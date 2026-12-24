@@ -1,0 +1,52 @@
+/// What happens on every tic: the players act, then everything else that moves. Once `p_tick.c`.
+namespace doom
+
+pub fn init_thinkers() needs { Vars, std.Unsafe } {
+    let cap: Thinker = thinkercap()
+    cap.set_prev(cap)
+    cap.set_next(cap)
+}
+
+/// Adds a thinker at the end of the ring, so it runs after all the others.
+pub fn add_thinker(t: Thinker) needs { Vars, std.Unsafe } {
+    let cap: Thinker = thinkercap()
+    cap.prev().set_next(t)
+    t.set_next(cap)
+    t.set_prev(cap.prev())
+    cap.set_prev(t)
+}
+
+/// Marks a thinker to be dropped. Its memory lasts until its next turn, as others may still look at it.
+pub fn remove_thinker(t: Thinker) needs { std.Unsafe } { t.set_run(GONE) }
+
+priv fn run_thinkers() needs { Play } {
+    let cap: Thinker = thinkercap()
+    let t: Thinker = cap.next()
+    while t != cap {
+        let run: u64 = t.run()
+        if run == GONE {
+            t.next().set_prev(t.prev())
+            t.prev().set_next(t.next())
+            // The zone leaves the memory as it was, so `next` can still be read.
+            Engine.free(std.ffi.MutPtr.from_raw<u8>(t.at))
+        } else if run != 0 {
+            Engine.call(run, t.at)
+        }
+        t = t.next()
+    }
+}
+
+/// Plays one tic.
+@overflow(wrap)
+pub fn play_tic() needs { Play } {
+    if paused() != 0 { return }
+    // The menu stops a game for one, once it has drawn a frame.
+    if !netgame() && menuactive() && !demoplayback() && player_at(consoleplayer()).viewz() != 1 { return }
+    for i in 0i32..MAX_PLAYERS {
+        if playing(i) { player_think(player_at(i)) }
+    }
+    run_thinkers()
+    update_specials()
+    respawn_items()
+    set_leveltime(leveltime() + 1)
+}

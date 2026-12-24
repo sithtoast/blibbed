@@ -1,0 +1,521 @@
+/// Moving things, shooting, using lines and explosions. Once `p_map.c`.
+///
+/// `check_position` works out whether a thing fits somewhere and leaves what it found in C's
+/// variables: `tmfloorz` and `tmceilingz` are the floor and ceiling there, `ceilingline` is the line
+/// that lowered the ceiling, and `spechit` lists the special lines touched.
+namespace doom
+
+/// Higher steps than this can't be climbed, and most monsters won't drop down one.
+priv const STEP: i32 = 24 * FRACUNIT
+
+/// Notes the thing being moved and where, and the floor and ceiling at that point.
+@overflow(wrap)
+priv fn begin_move(m: Mobj, x: i32, y: i32) needs { Vars, std.Unsafe } {
+    set_tmthing(m)
+    set_tmflags(m.flags())
+    set_tmx(x)
+    set_tmy(y)
+    let radius: i32 = m.radius()
+    set_tmbbox(BOX_TOP, y + radius)
+    set_tmbbox(BOX_BOTTOM, y - radius)
+    set_tmbbox(BOX_RIGHT, x + radius)
+    set_tmbbox(BOX_LEFT, x - radius)
+    let sector: SectorRef = subsector_of(x, y).sector()
+    set_ceilingline(NO_LINEREF)
+    set_tmfloorz(sector.floorheight())
+    set_tmdropoffz(sector.floorheight())
+    set_tmceilingz(sector.ceilingheight())
+    set_validcount(validcount() + 1)
+    set_numspechit(0)
+}
+
+/// The blocks from `x1` to `x2` and `y1` to `y2`.
+@derive(Copy)
+priv struct Blocks { x1: i32, x2: i32, y1: i32, y2: i32 }
+
+/// The blocks the moving thing touches, or with `margin` those of things that could touch it.
+@overflow(wrap)
+priv fn blocks_around(margin: i32) -> Blocks needs { Vars, std.Unsafe } {
+    Blocks {
+        x1: (tmbbox(BOX_LEFT) - bmaporgx() - margin) >> BLOCK_SHIFT,
+        x2: (tmbbox(BOX_RIGHT) - bmaporgx() + margin) >> BLOCK_SHIFT,
+        y1: (tmbbox(BOX_BOTTOM) - bmaporgy() - margin) >> BLOCK_SHIFT,
+        y2: (tmbbox(BOX_TOP) - bmaporgy() + margin) >> BLOCK_SHIFT,
+    }
+}
+
+/// Whether the moving thing, at its new place, overlaps `m`.
+@overflow(wrap)
+priv fn overlaps(m: Mobj) -> bool needs { Vars, std.Unsafe } {
+    let gap: i32 = m.radius() + tmthing().radius()
+    abs(m.x() - tmx()) < gap && abs(m.y() - tmy()) < gap && m != tmthing()
+}
+
+/// Kills what's in the way of a teleport. False when it can't: only players do that, except on level 30.
+priv fn stomp(m: Mobj) -> bool needs { Play } {
+    if !m.has(MF_SHOOTABLE) || !overlaps(m) { return true }
+    if !tmthing().player().some() && gamemap() != 30 { return false }
+    damage_mobj(m, tmthing(), tmthing(), 10000)
+    true
+}
+
+/// Moves a thing at once, killing anything there. False when it can't.
+@overflow(wrap)
+pub fn teleport_move(m: Mobj, x: i32, y: i32) -> bool needs { Play } {
+    begin_move(m, x, y)
+    let b: Blocks = blocks_around(MAX_RADIUS)
+    for bx in b.x1..b.x2 + 1 {
+        for by in b.y1..b.y2 + 1 {
+            let other: Mobj = first_in_block(bx, by)
+            while other.some() {
+                if !stomp(other) { return false }
+                other = other.bnext()
+            }
+        }
+    }
+    move_to(m, x, y)
+    true
+}
+
+priv fn move_to(m: Mobj, x: i32, y: i32) needs { Vars, std.Unsafe } {
+    unplace(m)
+    m.set_floorz(tmfloorz())
+    m.set_ceilingz(tmceilingz())
+    m.set_x(x)
+    m.set_y(y)
+    place(m)
+}
+
+/// The original had room for 8 lines and wrote over other variables after that. This does the same
+/// to those, with what the 9th and later lines' addresses were in it.
+@overflow(wrap)
+priv fn too_many_lines(line: LineRef) needs { Play } {
+    let value: i32 = 0x01c09c98 + line.index() * 0x3e
+    let n: i32 = numspechit()
+    if n <= 12 { set_tmbbox(n - 9, value) }
+    else if n == 13 { set_crushchange(value.to_u32()) }
+    else if n == 14 { set_nofit(value.to_u32()) }
+    else { Engine.print("SpechitOverrun: Warning: unable to emulatean overrun where numspechit=$n\n") }
+}
+
+/// Whether the moving thing can cross `line`, if it touches it. Narrows the gap it's in.
+@overflow(wrap)
+priv fn check_line(line: LineRef) -> bool needs { Play } {
+    if tmbbox(BOX_RIGHT) <= line.bbox(BOX_LEFT) || tmbbox(BOX_LEFT) >= line.bbox(BOX_RIGHT)
+        || tmbbox(BOX_TOP) <= line.bbox(BOX_BOTTOM) || tmbbox(BOX_BOTTOM) >= line.bbox(BOX_TOP) { return true }
+    if box_side(line) != -1 { return true }
+    if !line.backsector().some() { return false }
+    let m: Mobj = tmthing()
+    if !m.has(MF_MISSILE) {
+        if (line.flags() & ML_BLOCKING) != 0 { return false }
+        if !m.player().some() && (line.flags() & ML_BLOCKMONSTERS) != 0 { return false }
+    }
+    line_opening(line)
+    if opentop() < tmceilingz() {
+        set_tmceilingz(opentop())
+        set_ceilingline(line)
+    }
+    if openbottom() > tmfloorz() { set_tmfloorz(openbottom()) }
+    if lowfloor() < tmdropoffz() { set_tmdropoffz(lowfloor()) }
+    if line.special() != 0 {
+        let n: i32 = numspechit()
+        set_spechit(n, line)
+        set_numspechit(n + 1)
+        if n + 1 > 8 { too_many_lines(line) }
+    }
+    true
+}
+
+/// Whether the moving thing can share its new place with `m`. Missiles hit, and players pick up.
+@overflow(wrap)
+priv fn check_thing(m: Mobj) -> bool needs { Play } {
+    if !m.has(MF_SOLID | MF_SPECIAL | MF_SHOOTABLE) || !overlaps(m) { return true }
+    let mover: Mobj = tmthing()
+    if mover.has(MF_SKULLFLY) {
+        let damage: i32 = (random() % 8 + 1) * mover.info().damage()
+        damage_mobj(m, mover, mover, damage)
+        mover.turn_off(MF_SKULLFLY)
+        mover.stop()
+        let _ = start_state(mover, mover.info().spawnstate())
+        return false
+    }
+    if mover.has(MF_MISSILE) {
+        if mover.z() > m.z() + m.height() || mover.z() + mover.height() < m.z() { return true }
+        let shooter: Mobj = mover.target()
+        if shooter.some() {
+            let a: i32 = shooter.kind()
+            let b: i32 = m.kind()
+            // Monsters aren't hurt by missiles of their own kind.
+            if a == b || (a == MT_KNIGHT && b == MT_BRUISER) || (a == MT_BRUISER && b == MT_KNIGHT) {
+                if m == shooter { return true }
+                if b != MT_PLAYER { return false }
+            }
+        }
+        if !m.has(MF_SHOOTABLE) { return !m.has(MF_SOLID) }
+        let damage: i32 = (random() % 8 + 1) * mover.info().damage()
+        damage_mobj(m, mover, mover.target(), damage)
+        return false
+    }
+    if m.has(MF_SPECIAL) {
+        let solid: bool = m.has(MF_SOLID)
+        if (tmflags() & MF_PICKUP) != 0 { touch_special(m, mover) }
+        return !solid
+    }
+    !m.has(MF_SOLID)
+}
+
+/// Whether a thing fits at (`x`, `y`). It isn't moved, but things it touches there are hit or taken.
+@overflow(wrap)
+pub fn check_position(m: Mobj, x: i32, y: i32) -> bool needs { Play } {
+    begin_move(m, x, y)
+    if (tmflags() & MF_NOCLIP) != 0 { return true }
+    let near: Blocks = blocks_around(MAX_RADIUS)
+    for bx in near.x1..near.x2 + 1 {
+        for by in near.y1..near.y2 + 1 {
+            let other: Mobj = first_in_block(bx, by)
+            while other.some() {
+                if !check_thing(other) { return false }
+                other = other.bnext()
+            }
+        }
+    }
+    let b: Blocks = blocks_around(0)
+    for bx in b.x1..b.x2 + 1 {
+        for by in b.y1..b.y2 + 1 {
+            let list: u64 = lines_in_block(bx, by)
+            let line: LineRef = next_line(mut list)
+            while line.some() {
+                if !check_line(line) { return false }
+                line = next_line(mut list)
+            }
+        }
+    }
+    true
+}
+
+/// The next of the special lines touched, the last first. `NO_LINEREF` when there are no more, which
+/// leaves `numspechit` at -1 as the original does.
+@overflow(wrap)
+pub fn next_touched() -> LineRef needs { Vars, std.Unsafe } {
+    let n: i32 = numspechit() - 1
+    set_numspechit(n)
+    if n == -1 { NO_LINEREF } else { spechit(n) }
+}
+
+/// Moves a thing to (`x`, `y`) if it can go there, setting off the lines it crosses.
+@overflow(wrap)
+pub fn try_move(m: Mobj, x: i32, y: i32) -> bool needs { Play } {
+    set_floatok(false)
+    if !check_position(m, x, y) { return false }
+    if !m.has(MF_NOCLIP) {
+        if tmceilingz() - tmfloorz() < m.height() { return false }
+        // A flying thing could go there by rising or sinking.
+        set_floatok(true)
+        if !m.has(MF_TELEPORT) {
+            if tmceilingz() - m.z() < m.height() || tmfloorz() - m.z() > STEP { return false }
+        }
+        if !m.has(MF_DROPOFF | MF_FLOAT) && tmfloorz() - tmdropoffz() > STEP { return false }
+    }
+    let old_x: i32 = m.x()
+    let old_y: i32 = m.y()
+    move_to(m, x, y)
+    if !m.has(MF_TELEPORT | MF_NOCLIP) {
+        let line: LineRef = next_touched()
+        while line.some() {
+            let was: i32 = line_side(old_x, old_y, line)
+            if line_side(m.x(), m.y(), line) != was && line.special() != 0 { cross_line(line.index(), was, m) }
+            line = next_touched()
+        }
+    }
+    true
+}
+
+/// Fits a thing to a floor or ceiling that moved. False when there's no longer room.
+@overflow(wrap)
+priv fn refit(m: Mobj) -> bool needs { Play } {
+    let standing: bool = m.z() == m.floorz()
+    let _ = check_position(m, m.x(), m.y())
+    m.set_floorz(tmfloorz())
+    m.set_ceilingz(tmceilingz())
+    if standing { m.set_z(m.floorz()) }
+    else if m.z() + m.height() > m.ceilingz() { m.set_z(m.ceilingz() - m.height()) }
+    m.ceilingz() - m.floorz() >= m.height()
+}
+
+/// Bends what's left of a move so it runs along a wall.
+@overflow(wrap)
+priv fn bend_along(line: LineRef) needs { Vars, std.Unsafe } {
+    if line.slopetype() == ST_HORIZONTAL { set_tmymove(0); return }
+    if line.slopetype() == ST_VERTICAL { set_tmxmove(0); return }
+    let along: u32 = angle_to(0, 0, line.dx(), line.dy())
+    if line_side(slidemo().x(), slidemo().y(), line) == 1 { along += ANG180 }
+    let off: u32 = angle_to(0, 0, tmxmove(), tmymove()) - along
+    if off > ANG180 { off += ANG180 }
+    let length: i32 = mul(distance(tmxmove(), tmymove()), cos_at(fine(off)))
+    set_tmxmove(mul(length, cos_at(fine(along))))
+    set_tmymove(mul(length, sin_at(fine(along))))
+}
+
+/// Notes the nearest wall a slide runs into. True to look farther.
+@overflow(wrap)
+pub fn slide_past(hit: Intercept) -> bool needs { Play } {
+    if !hit.isaline() { Engine.error("PTR_SlideTraverse: not a line?") }
+    let line: LineRef = hit.line()
+    let m: Mobj = slidemo()
+    if (line.flags() & ML_TWOSIDED) == 0 {
+        if line_side(m.x(), m.y(), line) != 0 { return true }
+    } else {
+        line_opening(line)
+        if openrange() >= m.height() && opentop() - m.z() >= m.height() && openbottom() - m.z() <= STEP { return true }
+    }
+    if hit.frac() < bestslidefrac() {
+        set_bestslidefrac(hit.frac())
+        set_bestslideline(line)
+    }
+    false
+}
+
+/// Moves along only one axis, when nothing better works.
+@overflow(wrap)
+priv fn stair_step(m: Mobj) needs { Play } {
+    if !try_move(m, m.x(), m.y() + m.momy()) { let _ = try_move(m, m.x() + m.momx(), m.y()) }
+}
+
+/// Moves a player who has hit a wall along it.
+@overflow(wrap)
+pub fn slide_move(m: Mobj) needs { Play } {
+    set_slidemo(m)
+    for turn in 0i32..2 {
+        let r: i32 = m.radius()
+        let ahead_x: i32 = if m.momx() > 0 { m.x() + r } else { m.x() - r }
+        let behind_x: i32 = if m.momx() > 0 { m.x() - r } else { m.x() + r }
+        let ahead_y: i32 = if m.momy() > 0 { m.y() + r } else { m.y() - r }
+        let behind_y: i32 = if m.momy() > 0 { m.y() - r } else { m.y() + r }
+        set_bestslidefrac(FRACUNIT + 1)
+        trace_path(ahead_x, ahead_y, ahead_x + m.momx(), ahead_y + m.momy(), false, .Slide)
+        trace_path(behind_x, ahead_y, behind_x + m.momx(), ahead_y + m.momy(), false, .Slide)
+        trace_path(ahead_x, behind_y, ahead_x + m.momx(), behind_y + m.momy(), false, .Slide)
+        // Something stopped it that isn't a wall.
+        if bestslidefrac() == FRACUNIT + 1 { break }
+
+        // Go up to the wall, then use what's left along it.
+        set_bestslidefrac(bestslidefrac() - 0x800)
+        if bestslidefrac() > 0 {
+            let dx: i32 = mul(m.momx(), bestslidefrac())
+            let dy: i32 = mul(m.momy(), bestslidefrac())
+            if !try_move(m, m.x() + dx, m.y() + dy) { break }
+        }
+        set_bestslidefrac(std.num.min(FRACUNIT - (bestslidefrac() + 0x800), FRACUNIT))
+        if bestslidefrac() <= 0 { return }
+        set_tmxmove(mul(m.momx(), bestslidefrac()))
+        set_tmymove(mul(m.momy(), bestslidefrac()))
+        bend_along(bestslideline())
+        m.set_momx(tmxmove())
+        m.set_momy(tmymove())
+        if try_move(m, m.x() + tmxmove(), m.y() + tmymove()) { return }
+    }
+    stair_step(m)
+}
+
+priv fn floors_differ(line: LineRef) -> bool needs { std.Unsafe } {
+    !line.backsector().some() || line.frontsector().floorheight() != line.backsector().floorheight()
+}
+
+priv fn ceilings_differ(line: LineRef) -> bool needs { std.Unsafe } {
+    !line.backsector().some() || line.frontsector().ceilingheight() != line.backsector().ceilingheight()
+}
+
+/// Narrows the slopes a shot could take, or finds something to shoot. True to look farther.
+@overflow(wrap)
+pub fn aim_past(hit: Intercept) -> bool needs { Vars, std.Unsafe } {
+    let far: i32 = mul(attackrange(), hit.frac())
+    if hit.isaline() {
+        let line: LineRef = hit.line()
+        if (line.flags() & ML_TWOSIDED) == 0 { return false }
+        line_opening(line)
+        if openbottom() >= opentop() { return false }
+        if floors_differ(line) { set_bottomslope(std.num.max(bottomslope(), div(openbottom() - shootz(), far))) }
+        if ceilings_differ(line) { set_topslope(std.num.min(topslope(), div(opentop() - shootz(), far))) }
+        return topslope() > bottomslope()
+    }
+    let m: Mobj = hit.thing()
+    if m == shootthing() || !m.has(MF_SHOOTABLE) { return true }
+    let top: i32 = div(m.z() + m.height() - shootz(), far)
+    if top < bottomslope() { return true }
+    let bottom: i32 = div(m.z() - shootz(), far)
+    if bottom > topslope() { return true }
+    set_aimslope((std.num.min(top, topslope()) + std.num.max(bottom, bottomslope())) / 2)
+    set_linetarget(m)
+    false
+}
+
+/// Whether a shot goes through the gap at a line `far` away.
+@overflow(wrap)
+priv fn goes_through(line: LineRef, far: i32) -> bool needs { Vars, std.Unsafe } {
+    if (line.flags() & ML_TWOSIDED) == 0 { return false }
+    line_opening(line)
+    if floors_differ(line) && div(openbottom() - shootz(), far) > aimslope() { return false }
+    if ceilings_differ(line) && div(opentop() - shootz(), far) < aimslope() { return false }
+    true
+}
+
+/// Hits a wall or a thing with a shot. True when it goes past.
+@overflow(wrap)
+pub fn shoot_past(hit: Intercept, r: Ray) -> bool needs { Play } {
+    let line: LineRef = if hit.isaline() { hit.line() } else { NO_LINEREF }
+    let m: Mobj = if hit.isaline() { NO_MOBJ } else { hit.thing() }
+    let back_off: i32 = 4 * FRACUNIT
+    if line.some() {
+        if line.special() != 0 { shoot_line(shootthing(), line) }
+        if goes_through(line, mul(attackrange(), hit.frac())) { return true }
+    } else {
+        if m == shootthing() || !m.has(MF_SHOOTABLE) { return true }
+        let far: i32 = mul(attackrange(), hit.frac())
+        if div(m.z() + m.height() - shootz(), far) < aimslope() { return true }
+        if div(m.z() - shootz(), far) > aimslope() { return true }
+        back_off = 10 * FRACUNIT
+    }
+    // A little in front of what it hit.
+    let frac: i32 = hit.frac() - div(back_off, attackrange())
+    let x: i32 = r.x + mul(r.dx, frac)
+    let y: i32 = r.y + mul(r.dy, frac)
+    let z: i32 = shootz() + mul(aimslope(), mul(frac, attackrange()))
+    if line.some() {
+        if line.frontsector().ceilingpic() == skyflatnum() {
+            // Shots into the sky leave no mark.
+            if z > line.frontsector().ceilingheight() { return false }
+            if line.backsector().some() && line.backsector().ceilingpic() == skyflatnum() { return false }
+        }
+        spawn_puff(x, y, z)
+        return false
+    }
+    if m.has(MF_NOBLOOD) { spawn_puff(x, y, z) } else { spawn_blood(x, y, z, la_damage()) }
+    if la_damage() != 0 { damage_mobj(m, shootthing(), shootthing(), la_damage()) }
+    false
+}
+
+/// Finds something to shoot from `who` towards `angle`: sets `linetarget`, and gives the slope to it.
+@overflow(wrap)
+pub fn aim(who: Mobj, angle: u32, range: i32) -> i32 needs { Play } {
+    let m: Mobj = somebody(who)
+    set_shootthing(m)
+    set_shootz(m.z() + (m.height() >> 1) + 8 * FRACUNIT)
+    // As far up and down as the view shows.
+    set_topslope(100 * FRACUNIT / 160)
+    set_bottomslope(-100 * FRACUNIT / 160)
+    set_attackrange(range)
+    set_linetarget(NO_MOBJ)
+    let x: i32 = m.x() + (range >> 16) * cos_at(fine(angle))
+    let y: i32 = m.y() + (range >> 16) * sin_at(fine(angle))
+    trace_path(m.x(), m.y(), x, y, true, .Aim)
+    if linetarget().some() { aimslope() } else { 0 }
+}
+
+/// Fires a shot. With a `damage` of 0 it only shows where one would hit.
+@overflow(wrap)
+pub fn shoot(m: Mobj, angle: u32, range: i32, slope: i32, damage: i32) needs { Play } {
+    set_shootthing(m)
+    set_la_damage(damage)
+    set_shootz(m.z() + (m.height() >> 1) + 8 * FRACUNIT)
+    set_attackrange(range)
+    set_aimslope(slope)
+    let x: i32 = m.x() + (range >> 16) * cos_at(fine(angle))
+    let y: i32 = m.y() + (range >> 16) * sin_at(fine(angle))
+    trace_path(m.x(), m.y(), x, y, true, .Shoot)
+}
+
+/// Uses a special line in reach, or grunts at a wall. True to look farther.
+pub fn use_past(hit: Intercept) -> bool needs { Play } {
+    let line: LineRef = hit.line()
+    if line.special() == 0 {
+        line_opening(line)
+        if openrange() > 0 { return true }
+        usething().sound(SFX_NOWAY)
+        return false
+    }
+    let _ = use_line(usething(), line, line_side(usething().x(), usething().y(), line))
+    false
+}
+
+/// Uses whatever is in front of a player: a door or a switch.
+@overflow(wrap)
+pub fn use_lines(p: Player) needs { Play } {
+    let m: Mobj = p.mo()
+    set_usething(m)
+    let angle: i32 = fine(m.angle())
+    trace_path(m.x(), m.y(), m.x() + 64 * cos_at(angle), m.y() + 64 * sin_at(angle), false, .Use)
+}
+
+/// Hurts `m` if the explosion reaches it.
+@overflow(wrap)
+priv fn blast(m: Mobj) needs { Play } {
+    // The two biggest monsters aren't hurt by explosions.
+    if !m.has(MF_SHOOTABLE) || m.kind() == MT_CYBORG || m.kind() == MT_SPIDER { return }
+    let spot: Mobj = bombspot()
+    let far: i32 = std.num.max(abs(m.x() - spot.x()), abs(m.y() - spot.y()))
+    let near: i32 = std.num.max((far - m.radius()) >> 16, 0)
+    if near < bombdamage() && can_see(m, spot) { damage_mobj(m, spot, bombsource(), bombdamage() - near) }
+}
+
+/// Hurts everything near `spot`, less the farther away it is. `source` gets the blame.
+@overflow(wrap)
+pub fn explode(spot: Mobj, source: Mobj, damage: i32) needs { Play } {
+    // The original adds a radius that is already shifted, so it's lost here.
+    let reach: i32 = (damage + MAX_RADIUS) << 16
+    let y2: i32 = (spot.y() + reach - bmaporgy()) >> BLOCK_SHIFT
+    let y1: i32 = (spot.y() - reach - bmaporgy()) >> BLOCK_SHIFT
+    let x2: i32 = (spot.x() + reach - bmaporgx()) >> BLOCK_SHIFT
+    let x1: i32 = (spot.x() - reach - bmaporgx()) >> BLOCK_SHIFT
+    set_bombspot(spot)
+    set_bombsource(source)
+    set_bombdamage(damage)
+    for y in y1..y2 + 1 {
+        for x in x1..x2 + 1 {
+            let m: Mobj = first_in_block(x, y)
+            while m.some() {
+                blast(m)
+                m = m.bnext()
+            }
+        }
+    }
+}
+
+/// Fits `m` to a sector that moved: crushes the dead, drops ammo, and hurts the living.
+@overflow(wrap)
+priv fn squeeze(m: Mobj) needs { Play } {
+    if refit(m) { return }
+    if m.health() <= 0 {
+        let _ = start_state(m, S_GIBS)
+        m.turn_off(MF_SOLID)
+        m.set_height(0)
+        m.set_radius(0)
+        return
+    }
+    if m.has(MF_DROPPED) { remove_mobj(m); return }
+    if !m.has(MF_SHOOTABLE) { return }
+    set_nofit(1)
+    if crushchange() != 0 && (leveltime() & 3) == 0 {
+        damage_mobj(m, NO_MOBJ, NO_MOBJ, 10)
+        let blood: Mobj = spawn_mobj(m.x(), m.y(), m.z() + m.height() / 2, MT_BLOOD)
+        blood.set_momx(random_spread() << 12)
+        blood.set_momy(random_spread() << 12)
+    }
+}
+
+/// Fits everything near a sector to its new heights. 1 when something doesn't fit, or rarely some
+/// other number: see `too_many_lines`.
+@overflow(wrap)
+pub fn change_sector(s: SectorRef, crush: bool) -> u32 needs { Play } {
+    set_nofit(0)
+    set_crushchange(if crush { 1 } else { 0 })
+    for x in s.blockbox(BOX_LEFT)..s.blockbox(BOX_RIGHT) + 1 {
+        for y in s.blockbox(BOX_BOTTOM)..s.blockbox(BOX_TOP) + 1 {
+            let m: Mobj = first_in_block(x, y)
+            while m.some() {
+                squeeze(m)
+                m = m.bnext()
+            }
+        }
+    }
+    nofit()
+}

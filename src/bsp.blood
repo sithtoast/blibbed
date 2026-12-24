@@ -131,8 +131,8 @@ priv fn add_wall(mut r: Render, mut screen: [u8], w: World, at: u64) needs { Raw
     let seg: Seg = load<Seg>(at)
     let v1: Vertex = load<Vertex>(seg.v1)
     let v2: Vertex = load<Vertex>(seg.v2)
-    let a1: u32 = point_to_angle(w, r.x, r.y, v1.x, v1.y)
-    let a2: u32 = point_to_angle(w, r.x, r.y, v2.x, v2.y)
+    let a1: u32 = point_to_angle(w.arctan, r.x, r.y, v1.x, v1.y)
+    let a2: u32 = point_to_angle(w.arctan, r.x, r.y, v2.x, v2.y)
     // Seen from behind.
     if a1 - a2 >= ANG180 { return }
     let .Some(range) = r.columns(a1, a2, a1 - a2) else { return }
@@ -166,8 +166,8 @@ priv fn Render.box_shows(r: Render, w: World, edges: [i32; 4]) -> bool needs { s
     let from: u64 = down * 4 + across
     // Inside it.
     if from == 5 { return true }
-    let a1: u32 = point_to_angle(w, r.x, r.y, edges[CORNERS[from][0]], edges[CORNERS[from][1]])
-    let a2: u32 = point_to_angle(w, r.x, r.y, edges[CORNERS[from][2]], edges[CORNERS[from][3]])
+    let a1: u32 = point_to_angle(w.arctan, r.x, r.y, edges[CORNERS[from][0]], edges[CORNERS[from][1]])
+    let a2: u32 = point_to_angle(w.arctan, r.x, r.y, edges[CORNERS[from][2]], edges[CORNERS[from][3]])
     if a1 - a2 >= ANG180 { return true }
     let .Some(range) = r.columns(a1, a2, a1 - a2) else { return false }
     let start: u64 = 0

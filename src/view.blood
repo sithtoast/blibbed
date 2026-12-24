@@ -262,15 +262,15 @@ priv fn slope(num: i32, den: i32) -> i32 {
     std.num.min((num.to_u32() << 3) / (d >> 8), 2048u32).to_i32()
 }
 
-/// The angle from (`x1`, `y1`) to (`x2`, `y2`).
+/// The angle from (`x1`, `y1`) to (`x2`, `y2`). `arctan` is the address of the arctangent table.
 @overflow(wrap)
-pub fn point_to_angle(w: World, x1: i32, y1: i32, x2: i32, y2: i32) -> u32 needs { std.Unsafe } {
+pub fn point_to_angle(arctan: u64, x1: i32, y1: i32, x2: i32, y2: i32) -> u32 needs { std.Unsafe } {
     let x: i32 = x2 - x1
     let y: i32 = y2 - y1
     if x == 0 && y == 0 { return 0 }
     let ax: i32 = abs(x)
     let ay: i32 = abs(y)
-    let a: u32 = load_at<u32>(w.arctan, if ax > ay { slope(ay, ax) } else { slope(ax, ay) })
+    let a: u32 = load_at<u32>(arctan, if ax > ay { slope(ay, ax) } else { slope(ax, ay) })
     if x >= 0 {
         if y >= 0 { if ax > ay { a } else { ANG90 - 1 - a } }
         else { if ax > ay { 0 - a } else { ANG270 + a } }
@@ -307,12 +307,12 @@ pub fn side_of(x: i32, y: i32, lx: i32, ly: i32, ldx: i32, ldy: i32) -> u64 {
     if behind { 1 } else { 0 }
 }
 
-/// The number of the subsector (`x`, `y`) is in.
-pub fn find_subsector(w: World, x: i32, y: i32) -> i32 needs { std.Unsafe } {
-    if w.node_count == 0 { return 0 }
-    let n: i32 = w.node_count - 1
+/// The number of the subsector (`x`, `y`) is in, from the address of the nodes and how many there are.
+pub fn find_subsector(nodes: u64, count: i32, x: i32, y: i32) -> i32 needs { std.Unsafe } {
+    if count == 0 { return 0 }
+    let n: i32 = count - 1
     while (n & IS_SUBSECTOR) == 0 {
-        let node: Node = load_at<Node>(w.nodes, n)
+        let node: Node = load_at<Node>(nodes, n)
         n = node.children[side_of(x, y, node.x, node.y, node.dx, node.dy)].to_i32()
     }
     n & 0x7fff
@@ -448,11 +448,11 @@ pub fn blood_render_masked(mut r: Render, mut screen: [u8], w: World, eye: Eye, 
 
 @c_fn("blood_point_to_angle")
 pub fn blood_point_to_angle(w: World, x1: i32, y1: i32, x2: i32, y2: i32) -> u32 {
-    provide { std.Unsafe } { point_to_angle(w, x1, y1, x2, y2) }
+    provide { std.Unsafe } { point_to_angle(w.arctan, x1, y1, x2, y2) }
 }
 
 @c_fn("blood_find_subsector")
-pub fn blood_find_subsector(w: World, x: i32, y: i32) -> i32 { provide { std.Unsafe } { find_subsector(w, x, y) } }
+pub fn blood_find_subsector(w: World, x: i32, y: i32) -> i32 { provide { std.Unsafe } { find_subsector(w.nodes, w.node_count, x, y) } }
 
 test "sides of a line" {
     // Up the y axis: points to the right are in front.

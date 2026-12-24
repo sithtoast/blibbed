@@ -1,0 +1,320 @@
+/// Lines, points and distances, and which things and lines are near a place. Once `p_maputl.c`.
+namespace doom
+
+/// A line from (`x`, `y`) along (`dx`, `dy`).
+@derive(Copy)
+pub struct Ray { x: i32, y: i32, dx: i32, dy: i32 }
+
+/// Roughly how far (`x`, `y`) is from 0: right along each axis, and up to 12% too far between.
+@overflow(wrap)
+pub fn distance(x: i32, y: i32) -> i32 {
+    let ax: i32 = abs(x)
+    let ay: i32 = abs(y)
+    if ax < ay { ax + ay - (ax >> 1) } else { ax + ay - (ay >> 1) }
+}
+
+priv fn number(yes: bool) -> i32 { if yes { 1 } else { 0 } }
+
+/// Which side of `line` a point is on: 0 in front, 1 behind.
+@overflow(wrap)
+pub fn line_side(x: i32, y: i32, line: LineRef) -> i32 needs { std.Unsafe } {
+    let v: VertexRef = line.v1()
+    let ldx: i32 = line.dx()
+    let ldy: i32 = line.dy()
+    if ldx == 0 { return number(if x <= v.x() { ldy > 0 } else { ldy < 0 }) }
+    if ldy == 0 { return number(if y <= v.y() { ldx < 0 } else { ldx > 0 }) }
+    number(mul(y - v.y(), ldx >> 16) >= mul(ldy >> 16, x - v.x()))
+}
+
+/// Which side of `line` the box around the moving thing is on, or -1 when the line crosses it.
+priv fn box_side(line: LineRef) -> i32 needs { Vars, std.Unsafe } {
+    let slope: i32 = line.slopetype()
+    let one: i32 = 0
+    let two: i32 = 0
+    if slope == ST_HORIZONTAL {
+        let y: i32 = line.v1().y()
+        let back: i32 = number(line.dx() < 0)
+        one = number(tmbbox(BOX_TOP) > y) ^ back
+        two = number(tmbbox(BOX_BOTTOM) > y) ^ back
+    } else if slope == ST_VERTICAL {
+        let x: i32 = line.v1().x()
+        let back: i32 = number(line.dy() < 0)
+        one = number(tmbbox(BOX_RIGHT) < x) ^ back
+        two = number(tmbbox(BOX_LEFT) < x) ^ back
+    } else if slope == ST_POSITIVE {
+        one = line_side(tmbbox(BOX_LEFT), tmbbox(BOX_TOP), line)
+        two = line_side(tmbbox(BOX_RIGHT), tmbbox(BOX_BOTTOM), line)
+    } else {
+        one = line_side(tmbbox(BOX_RIGHT), tmbbox(BOX_TOP), line)
+        two = line_side(tmbbox(BOX_LEFT), tmbbox(BOX_BOTTOM), line)
+    }
+    if one == two { one } else { -1 }
+}
+
+/// Which side of `r` a point is on: 0 in front, 1 behind.
+@overflow(wrap)
+pub fn ray_side(x: i32, y: i32, r: Ray) -> i32 {
+    if r.dx == 0 { return number(if x <= r.x { r.dy > 0 } else { r.dy < 0 }) }
+    if r.dy == 0 { return number(if y <= r.y { r.dx < 0 } else { r.dx > 0 }) }
+    let dx: i32 = x - r.x
+    let dy: i32 = y - r.y
+    if (r.dy ^ r.dx ^ dx ^ dy) < 0 { return number((r.dy ^ dx) < 0) }
+    number(mul(dy >> 8, r.dx >> 8) >= mul(r.dy >> 8, dx >> 8))
+}
+
+/// How far along `r` it meets `other`, where FRACUNIT is its end.
+@overflow(wrap)
+pub fn meet(r: Ray, other: Ray) -> i32 {
+    let den: i32 = mul(other.dy >> 8, r.dx) - mul(other.dx >> 8, r.dy)
+    if den == 0 { return 0 }
+    div(mul((other.x - r.x) >> 8, other.dy) + mul((r.y - other.y) >> 8, other.dx), den)
+}
+
+pub fn LineRef.ray(line: LineRef) -> Ray needs { std.Unsafe } {
+    Ray { x: line.v1().x(), y: line.v1().y(), dx: line.dx(), dy: line.dy() }
+}
+
+/// Sets `opentop`, `openbottom`, `openrange` and `lowfloor` to the gap you can go through at `line`.
+/// With nothing behind it only `openrange` changes: some callers then see the last line's.
+@overflow(wrap)
+pub fn line_opening(line: LineRef) needs { Vars, std.Unsafe } {
+    if line.sidenum(1) == -1 { set_openrange(0); return }
+    let front: SectorRef = line.frontsector()
+    let back: SectorRef = line.backsector()
+    set_opentop(std.num.min(front.ceilingheight(), back.ceilingheight()))
+    set_openbottom(std.num.max(front.floorheight(), back.floorheight()))
+    set_lowfloor(std.num.min(front.floorheight(), back.floorheight()))
+    set_openrange(opentop() - openbottom())
+}
+
+/// Takes a thing out of its sector's list and its block's.
+@overflow(wrap)
+pub fn unplace(m: Mobj) needs { Vars, std.Unsafe } {
+    if !m.has(MF_NOSECTOR) {
+        if m.snext().some() { m.snext().set_sprev(m.sprev()) }
+        if m.sprev().some() { m.sprev().set_snext(m.snext()) } else { m.sector().set_thinglist(m.snext()) }
+    }
+    if !m.has(MF_NOBLOCKMAP) {
+        if m.bnext().some() { m.bnext().set_bprev(m.bprev()) }
+        if m.bprev().some() { m.bprev().set_bnext(m.bnext()) }
+        else {
+            let x: i32 = (m.x() - bmaporgx()) >> BLOCK_SHIFT
+            let y: i32 = (m.y() - bmaporgy()) >> BLOCK_SHIFT
+            if in_blocks(x, y) { set_blocklink(y * bmapwidth() + x, m.bnext()) }
+        }
+    }
+}
+
+/// Puts a thing in the lists for where it is.
+@overflow(wrap)
+pub fn place(m: Mobj) needs { Vars, std.Unsafe } {
+    let ss: SubsectorRef = subsector_of(m.x(), m.y())
+    m.set_subsector(ss)
+    if !m.has(MF_NOSECTOR) {
+        let sector: SectorRef = ss.sector()
+        let first: Mobj = sector.thinglist()
+        m.set_sprev(NO_MOBJ)
+        m.set_snext(first)
+        if first.some() { first.set_sprev(m) }
+        sector.set_thinglist(m)
+    }
+    if !m.has(MF_NOBLOCKMAP) {
+        let x: i32 = (m.x() - bmaporgx()) >> BLOCK_SHIFT
+        let y: i32 = (m.y() - bmaporgy()) >> BLOCK_SHIFT
+        m.set_bprev(NO_MOBJ)
+        if in_blocks(x, y) {
+            let n: i32 = y * bmapwidth() + x
+            let first: Mobj = blocklink(n)
+            m.set_bnext(first)
+            if first.some() { first.set_bprev(m) }
+            set_blocklink(n, m)
+        } else {
+            m.set_bnext(NO_MOBJ)
+        }
+    }
+}
+
+priv fn in_blocks(x: i32, y: i32) -> bool needs { Vars, std.Unsafe } {
+    x >= 0 && y >= 0 && x < bmapwidth() && y < bmapheight()
+}
+
+/// The first thing in a block. `bnext` leads to the rest.
+@overflow(wrap)
+pub fn first_in_block(x: i32, y: i32) -> Mobj needs { Vars, std.Unsafe } {
+    if in_blocks(x, y) { blocklink(y * bmapwidth() + x) } else { NO_MOBJ }
+}
+
+/// The address of the list of lines in a block, for `next_line`, or 0.
+@overflow(wrap)
+pub fn lines_in_block(x: i32, y: i32) -> u64 needs { Vars, std.Unsafe } {
+    if !in_blocks(x, y) { return 0 }
+    let start: i32 = blockmap(y * bmapwidth() + x)
+    load<u64>(Vars.blockmaplump().raw()) + (start.to_i64() * 2).to_u64()
+}
+
+/// The next line in the list, passing by those already seen since `validcount` last changed: a line
+/// can be in many blocks. `NO_LINEREF` at the end.
+@overflow(wrap)
+pub fn next_line(mut list: u64) -> LineRef needs { Vars, std.Unsafe } {
+    if list == 0 { return NO_LINEREF }
+    while true {
+        let n: i32 = load<i16>(list).to_i32()
+        if n == -1 { return NO_LINEREF }
+        list += 2
+        let line: LineRef = line_at(n)
+        if line.validcount() != validcount() {
+            line.set_validcount(validcount())
+            return line
+        }
+    }
+    NO_LINEREF
+}
+
+/// The most things and lines the original could note along a ray. Beyond it, it wrote over whatever
+/// variables came next in memory, and a few recorded games depend on that.
+priv const ROOM: i32 = 128
+
+/// Does to C's variables what writing past the end of the original's list did. `at` is how far past.
+@overflow(wrap)
+priv fn overrun(at: i32, value: i32) needs { Vars, std.Unsafe } {
+    match at {
+        12 => set_lowfloor(value),
+        16 => set_openbottom(value),
+        20 => set_opentop(value),
+        24 => set_openrange(value),
+        160 => set_bulletslope(value),
+        220 => set_bmapwidth(value),
+        228 => set_bmaporgx(value),
+        232 => set_bmaporgy(value),
+        240 => set_bmapheight(value),
+        _ => if at >= 176 && at < 216 { store<i32>(Vars.playerstart().raw() + (at - 176).to_u64(), value) },
+    }
+}
+
+/// Notes that the ray meets something `frac` of the way along.
+@overflow(wrap)
+priv fn add_intercept(frac: i32, line: LineRef, thing: Mobj) needs { Vars, std.Unsafe } {
+    let in_: Intercept = intercept_p()
+    let isaline: bool = line.some()
+    in_.set_frac(frac)
+    in_.set_isaline(isaline)
+    if isaline { in_.set_line(line) } else { in_.set_thing(thing) }
+    let past: i32 = in_.index() - ROOM
+    if past > 0 {
+        overrun((past - 1) * 12, frac)
+        overrun((past - 1) * 12 + 4, number(isaline))
+        overrun((past - 1) * 12 + 8, in_.thing().at.to_i32())
+    }
+    set_intercept_p(Intercept { at: in_.at + INTERCEPT_SIZE.to_u64() })
+}
+
+@overflow(wrap)
+priv fn note_line(r: Ray, line: LineRef) needs { Vars, std.Unsafe } {
+    // Two ways to tell whether it crosses, each more exact for its lengths.
+    let long: bool = r.dx > FRACUNIT * 16 || r.dy > FRACUNIT * 16 || r.dx < -FRACUNIT * 16 || r.dy < -FRACUNIT * 16
+    let crosses: bool = if long {
+        ray_side(line.v1().x(), line.v1().y(), r) != ray_side(line.v2().x(), line.v2().y(), r)
+    } else {
+        line_side(r.x, r.y, line) != line_side(r.x + r.dx, r.y + r.dy, line)
+    }
+    if !crosses { return }
+    let frac: i32 = meet(r, line.ray())
+    if frac >= 0 { add_intercept(frac, line, NO_MOBJ) }
+}
+
+/// Notes a thing when the ray crosses the wider diagonal of the square around it.
+@overflow(wrap)
+priv fn note_thing(r: Ray, m: Mobj) needs { Vars, std.Unsafe } {
+    let radius: i32 = m.radius()
+    let up: i32 = if (r.dx ^ r.dy) > 0 { radius } else { -radius }
+    let x1: i32 = m.x() - radius
+    let y1: i32 = m.y() + up
+    let x2: i32 = m.x() + radius
+    let y2: i32 = m.y() - up
+    if ray_side(x1, y1, r) == ray_side(x2, y2, r) { return }
+    let frac: i32 = meet(r, Ray { x: x1, y: y1, dx: x2 - x1, dy: y2 - y1 })
+    if frac >= 0 { add_intercept(frac, NO_LINEREF, m) }
+}
+
+/// What a traced ray is for.
+pub enum Purpose { Slide, Aim, Shoot, Use }
+
+/// Follows a line from (`ax`, `ay`) to (`bx`, `by`) and acts on what it meets, the nearest first,
+/// until something stops it.
+@overflow(wrap)
+pub fn trace_path(ax: i32, ay: i32, bx: i32, by: i32, things: bool, purpose: Purpose) needs { Play } {
+    set_validcount(validcount() + 1)
+    set_intercept_p(intercept_at(0))
+    let x1: i32 = ax
+    let y1: i32 = ay
+    // Don't start right on the edge of a block.
+    if ((x1 - bmaporgx()) & (128 * FRACUNIT - 1)) == 0 { x1 += FRACUNIT }
+    if ((y1 - bmaporgy()) & (128 * FRACUNIT - 1)) == 0 { y1 += FRACUNIT }
+    let r: Ray = Ray { x: x1, y: y1, dx: bx - x1, dy: by - y1 }
+    x1 -= bmaporgx()
+    y1 -= bmaporgy()
+    let x2: i32 = bx - bmaporgx()
+    let y2: i32 = by - bmaporgy()
+    let x: i32 = x1 >> BLOCK_SHIFT
+    let y: i32 = y1 >> BLOCK_SHIFT
+    let end_x: i32 = x2 >> BLOCK_SHIFT
+    let end_y: i32 = y2 >> BLOCK_SHIFT
+
+    // Walk the blocks: which way, and where the line leaves each column and row.
+    let step_x: i32 = if end_x > x { 1 } else if end_x < x { -1 } else { 0 }
+    let part: i32 = (x1 >> 7) & (FRACUNIT - 1)
+    if step_x > 0 { part = FRACUNIT - part }
+    if step_x == 0 { part = FRACUNIT }
+    let row_step: i32 = if step_x == 0 { 256 * FRACUNIT } else { div(y2 - y1, abs(x2 - x1)) }
+    let row: i32 = (y1 >> 7) + mul(part, row_step)
+
+    let step_y: i32 = if end_y > y { 1 } else if end_y < y { -1 } else { 0 }
+    part = (y1 >> 7) & (FRACUNIT - 1)
+    if step_y > 0 { part = FRACUNIT - part }
+    if step_y == 0 { part = FRACUNIT }
+    let column_step: i32 = if step_y == 0 { 256 * FRACUNIT } else { div(x2 - x1, abs(y2 - y1)) }
+    let column: i32 = (x1 >> 7) + mul(part, column_step)
+
+    for n in 0i32..64 {
+        let list: u64 = lines_in_block(x, y)
+        let line: LineRef = next_line(mut list)
+        while line.some() {
+            note_line(r, line)
+            line = next_line(mut list)
+        }
+        if things {
+            let m: Mobj = first_in_block(x, y)
+            while m.some() {
+                note_thing(r, m)
+                m = m.bnext()
+            }
+        }
+        if x == end_x && y == end_y { break }
+        if (row >> 16) == y {
+            row += row_step
+            x += step_x
+        } else if (column >> 16) == x {
+            column += column_step
+            y += step_y
+        }
+    }
+
+    let count: i32 = intercept_p().index()
+    let nearest: Intercept = intercept_at(0)
+    for turn in 0i32..count {
+        let least: i32 = std.i32.MAX
+        for i in 0i32..count {
+            let at: Intercept = intercept_at(i)
+            if at.frac() < least { least = at.frac(); nearest = at }
+        }
+        if least > FRACUNIT { return }
+        let go_on: bool = match purpose {
+            .Slide => slide_past(nearest),
+            .Aim => aim_past(nearest),
+            .Shoot => shoot_past(nearest, r),
+            .Use => use_past(nearest),
+        }
+        if !go_on { return }
+        nearest.set_frac(std.i32.MAX)
+    }
+}

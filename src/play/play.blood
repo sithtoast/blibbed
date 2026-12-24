@@ -1,0 +1,82 @@
+/// What the whole of the game logic shares.
+///
+/// Everything here must do exactly what the C did, down to its accidents: a recorded game is only a
+/// list of key presses, so the smallest difference sends the player into a wall. That's why sums
+/// wrap around, why random numbers must be drawn in the same order, and why some code looks odd.
+namespace doom
+
+/// What the game logic needs: C's variables, and the parts of the engine that are still C.
+pub bundle Play = { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe }
+
+/// The rest of the engine.
+pub extern service Game {
+    /// `origin` is a thing's or a sector's sound address, or 0 to hear it everywhere.
+    fn start_sound(origin: u64, sound: i32) = "S_StartSound"
+}
+
+/// The functions a `Thinker` can run, which also tell what it is.
+pub extern service Kinds {
+    @c_symbol("P_MobjThinker") fn mobj() -> std.ffi.CFn<Kept>
+}
+
+/// One tic is 1/35 of a second.
+pub const TICRATE: i32 = 35
+pub const MAX_PLAYERS: i32 = 4
+
+/// The places of each edge in a box.
+pub const BOX_TOP: i32 = 0
+pub const BOX_BOTTOM: i32 = 1
+pub const BOX_LEFT: i32 = 2
+pub const BOX_RIGHT: i32 = 3
+
+/// The level is cut into blocks 128 units wide. This turns a distance into blocks.
+pub const BLOCK_SHIFT: i32 = 23
+/// No thing is wider than this from its middle.
+pub const MAX_RADIUS: i32 = 32 * FRACUNIT
+
+pub const MELEE_RANGE: i32 = 64 * FRACUNIT
+pub const MISSILE_RANGE: i32 = 2048 * FRACUNIT
+
+/// `Thinker.run` once it's to be dropped.
+pub const GONE: u64 = 0xffffffffffffffff
+
+@inline(always)
+pub fn Mobj.has(m: Mobj, flags: i32) -> bool needs { std.Unsafe } { (m.flags() & flags) != 0 }
+
+@inline(always)
+pub fn Mobj.turn_on(m: Mobj, flags: i32) needs { std.Unsafe } { m.set_flags(m.flags() | flags) }
+
+@inline(always)
+pub fn Mobj.turn_off(m: Mobj, flags: i32) needs { std.Unsafe } { m.set_flags(m.flags() & (flags ^ -1)) }
+
+@inline(always)
+pub fn Mobj.sector(m: Mobj) -> SectorRef needs { std.Unsafe } { m.subsector().sector() }
+
+@inline(always)
+pub fn Mobj.stop(m: Mobj) needs { std.Unsafe } { m.set_momx(0); m.set_momy(0); m.set_momz(0) }
+
+pub fn Mobj.sound(m: Mobj, sound: i32) needs { Game } { Game.start_sound(m.at, sound) }
+
+pub fn SectorRef.sound(s: SectorRef, sound: i32) needs { Game } { Game.start_sound(s.soundorg().at, sound) }
+
+/// The sine and cosine of angle `i` of 8192.
+@inline(always)
+pub fn sin_at(i: i32) -> i32 needs { Vars, std.Unsafe } { finesine(i) }
+
+@inline(always)
+@overflow(wrap)
+pub fn cos_at(i: i32) -> i32 needs { Vars, std.Unsafe } { finesine(i + 2048) }
+
+/// A 32-bit angle as one of 8192.
+@inline(always)
+pub fn fine(angle: u32) -> i32 { (angle >> 19).to_i32() }
+
+/// The angle from one point to another.
+pub fn angle_to(x1: i32, y1: i32, x2: i32, y2: i32) -> u32 needs { Vars, std.Unsafe } {
+    point_to_angle(Vars.tantoangle().raw(), x1, y1, x2, y2)
+}
+
+/// The subsector (`x`, `y`) is in.
+pub fn subsector_of(x: i32, y: i32) -> SubsectorRef needs { Vars, std.Unsafe } {
+    subsector_at(find_subsector(load<u64>(Vars.node_at().raw()), numnodes(), x, y))
+}

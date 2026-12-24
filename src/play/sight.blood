@@ -1,0 +1,89 @@
+/// Whether two things can see each other. Once `p_sight.c`.
+namespace doom
+
+/// A look from one thing to another.
+priv struct Look {
+    ray: Ray,
+    /// Where it ends.
+    x: i32, y: i32,
+    /// The height it starts from, and the steepest slopes up and down that still get through.
+    z: i32, top: i32, bottom: i32,
+}
+
+/// Which side of `r` a point is on: 0 in front, 1 behind, 2 right on it.
+@overflow(wrap)
+priv fn exact_side(x: i32, y: i32, r: Ray) -> i32 {
+    if r.dx == 0 {
+        if x == r.x { return 2 }
+        return if (x < r.x) == (r.dy > 0) { 1 } else { 0 }
+    }
+    if r.dy == 0 {
+        // It should compare y here. The original doesn't, and recorded games depend on it.
+        if x == r.y { return 2 }
+        return if y <= r.y { if r.dx < 0 { 1 } else { 0 } } else { if r.dx > 0 { 1 } else { 0 } }
+    }
+    let left: i32 = (r.dy >> 16) * ((x - r.x) >> 16)
+    let right: i32 = ((y - r.y) >> 16) * (r.dx >> 16)
+    if right < left { 0 } else if left == right { 2 } else { 1 }
+}
+
+/// Whether the look gets through a subsector. Narrows its slopes.
+@overflow(wrap)
+priv fn cross_subsector(mut k: Look, n: i32) -> bool needs { Vars, std.Unsafe } {
+    let sub: SubsectorRef = subsector_at(n)
+    let first: i32 = sub.firstline()
+    for i in first..first + sub.numlines() {
+        let seg: SegRef = seg_at(i)
+        let line: LineRef = seg.linedef()
+        if line.validcount() == validcount() { continue }
+        line.set_validcount(validcount())
+        let v1: VertexRef = line.v1()
+        let v2: VertexRef = line.v2()
+        if exact_side(v1.x(), v1.y(), k.ray) == exact_side(v2.x(), v2.y(), k.ray) { continue }
+        let wall: Ray = Ray { x: v1.x(), y: v1.y(), dx: v2.x() - v1.x(), dy: v2.y() - v1.y() }
+        if exact_side(k.ray.x, k.ray.y, wall) == exact_side(k.x, k.y, wall) { continue }
+        if !line.backsector().some() || (line.flags() & ML_TWOSIDED) == 0 { return false }
+
+        let front: SectorRef = seg.frontsector()
+        let back: SectorRef = seg.backsector()
+        let floors_differ: bool = front.floorheight() != back.floorheight()
+        let ceilings_differ: bool = front.ceilingheight() != back.ceilingheight()
+        if !floors_differ && !ceilings_differ { continue }
+        let gap_top: i32 = std.num.min(front.ceilingheight(), back.ceilingheight())
+        let gap_bottom: i32 = std.num.max(front.floorheight(), back.floorheight())
+        if gap_bottom >= gap_top { return false }
+        let frac: i32 = meet(k.ray, wall)
+        if floors_differ { k.bottom = std.num.max(k.bottom, div(gap_bottom - k.z, frac)) }
+        if ceilings_differ { k.top = std.num.min(k.top, div(gap_top - k.z, frac)) }
+        if k.top <= k.bottom { return false }
+    }
+    true
+}
+
+/// Whether the look gets through a node, going from its near side to its far one.
+priv fn cross_node(mut k: Look, n: i32) -> bool needs { Vars, std.Unsafe } {
+    if (n & IS_SUBSECTOR) != 0 { return cross_subsector(mut k, if n == -1 { 0 } else { n & 0x7fff }) }
+    let node: NodeRef = node_at(n)
+    let split: Ray = Ray { x: node.x(), y: node.y(), dx: node.dx(), dy: node.dy() }
+    let side: i32 = exact_side(k.ray.x, k.ray.y, split) & 1
+    if !cross_node(mut k, node.child(side)) { return false }
+    if side == exact_side(k.x, k.y, split) { return true }
+    cross_node(mut k, node.child(side ^ 1))
+}
+
+/// Whether `from` has a clear line to any part of `to`.
+@overflow(wrap)
+pub fn can_see(from: Mobj, to: Mobj) -> bool needs { Vars, std.Unsafe } {
+    // The level comes with a list of sectors that can never see each other.
+    let pair: i32 = from.sector().index() * numsectors() + to.sector().index()
+    if (rejectmatrix(pair >> 3) & (1 << (pair & 7))) != 0 { return false }
+    set_validcount(validcount() + 1)
+    let z: i32 = from.z() + from.height() - (from.height() >> 2)
+    let look: Look = Look {
+        ray: Ray { x: from.x(), y: from.y(), dx: to.x() - from.x(), dy: to.y() - from.y() },
+        x: to.x(), y: to.y(), z,
+        top: to.z() + to.height() - z,
+        bottom: to.z() - z,
+    }
+    cross_node(mut look, numnodes() - 1)
+}

@@ -1,0 +1,98 @@
+/// Where C and the game logic call each other. Written by tools/layout; don't edit.
+namespace doom
+
+@c_fn("P_Random")
+pub fn c_random() -> i32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { random() } }
+
+@c_fn("M_Random")
+pub fn c_other_random() -> i32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { other_random() } }
+
+@c_fn("M_ClearRandom")
+pub fn c_clear_random() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { clear_random() } }
+
+@c_fn("P_InitThinkers")
+pub fn c_init_thinkers() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { init_thinkers() } }
+
+@c_fn("P_AddThinker")
+pub fn c_add_thinker(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { add_thinker(Thinker { at: a0 }) } }
+
+@c_fn("P_RemoveThinker")
+pub fn c_remove_thinker(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { remove_thinker(Thinker { at: a0 }) } }
+
+@c_fn("P_Ticker")
+pub fn c_play_tic() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { play_tic() } }
+
+@c_fn("P_AproxDistance")
+pub fn c_distance(a0: i32, a1: i32) -> i32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { distance(a0, a1) } }
+
+@c_fn("P_LineOpening")
+pub fn c_line_opening(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { line_opening(LineRef { at: a0 }) } }
+
+@c_fn("P_SetThingPosition")
+pub fn c_place(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { place(Mobj { at: a0 }) } }
+
+@c_fn("P_UnsetThingPosition")
+pub fn c_unplace(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { unplace(Mobj { at: a0 }) } }
+
+@c_fn("P_CheckSight")
+pub fn c_can_see(a0: u64, a1: u64) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if can_see(Mobj { at: a0 }, Mobj { at: a1 }) { 1 } else { 0 } } }
+
+@c_fn("P_CheckPosition")
+pub fn c_check_position(a0: u64, a1: i32, a2: i32) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if check_position(Mobj { at: a0 }, a1, a2) { 1 } else { 0 } } }
+
+@c_fn("P_TryMove")
+pub fn c_try_move(a0: u64, a1: i32, a2: i32) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if try_move(Mobj { at: a0 }, a1, a2) { 1 } else { 0 } } }
+
+@c_fn("P_TeleportMove")
+pub fn c_teleport_move(a0: u64, a1: i32, a2: i32) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if teleport_move(Mobj { at: a0 }, a1, a2) { 1 } else { 0 } } }
+
+@c_fn("P_SlideMove")
+pub fn c_slide_move(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { slide_move(Mobj { at: a0 }) } }
+
+@c_fn("P_AimLineAttack")
+pub fn c_aim(a0: u64, a1: u32, a2: i32) -> i32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { aim(Mobj { at: a0 }, a1, a2) } }
+
+@c_fn("P_LineAttack")
+pub fn c_shoot(a0: u64, a1: u32, a2: i32, a3: i32, a4: i32) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { shoot(Mobj { at: a0 }, a1, a2, a3, a4) } }
+
+@c_fn("P_UseLines")
+pub fn c_use_lines(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { use_lines(Player { at: a0 }) } }
+
+@c_fn("P_RadiusAttack")
+pub fn c_explode(a0: u64, a1: u64, a2: i32) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { explode(Mobj { at: a0 }, Mobj { at: a1 }, a2) } }
+
+@c_fn("P_ChangeSector")
+pub fn c_change_sector(a0: u64, a1: u32) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { change_sector(SectorRef { at: a0 }, a1 != 0) } }
+
+pub extern service Old {
+    @c_symbol("P_Ticker") fn none() -> std.ffi.CFn<Kept>
+    fn player_think(a0: u64) = "P_PlayerThink"
+    fn update_specials() = "P_UpdateSpecials"
+    fn respawn_items() = "P_RespawnSpecials"
+    fn damage_mobj(a0: u64, a1: u64, a2: u64, a3: i32) = "P_DamageMobj"
+    fn start_state(a0: u64, a1: i32) -> u32 = "P_SetMobjState"
+    fn touch_special(a0: u64, a1: u64) = "P_TouchSpecialThing"
+    fn cross_line(a0: i32, a1: i32, a2: u64) = "P_CrossSpecialLine"
+    fn shoot_line(a0: u64, a1: u64) = "P_ShootSpecialLine"
+    fn use_line(a0: u64, a1: u64, a2: i32) -> u32 = "P_UseSpecialLine"
+    fn spawn_puff(a0: i32, a1: i32, a2: i32) = "P_SpawnPuff"
+    fn spawn_blood(a0: i32, a1: i32, a2: i32, a3: i32) = "P_SpawnBlood"
+    fn spawn_mobj(a0: i32, a1: i32, a2: i32, a3: i32) -> u64 = "P_SpawnMobj"
+    fn remove_mobj(a0: u64) = "P_RemoveMobj"
+    fn somebody(a0: u64) -> u64 = "P_SubstNullMobj"
+}
+
+pub fn player_think(a0: Player) needs { Old } { Old.player_think(a0.at) }
+pub fn update_specials() needs { Old } { Old.update_specials() }
+pub fn respawn_items() needs { Old } { Old.respawn_items() }
+pub fn damage_mobj(a0: Mobj, a1: Mobj, a2: Mobj, a3: i32) needs { Old } { Old.damage_mobj(a0.at, a1.at, a2.at, a3) }
+pub fn start_state(a0: Mobj, a1: i32) -> bool needs { Old } { Old.start_state(a0.at, a1) != 0 }
+pub fn touch_special(a0: Mobj, a1: Mobj) needs { Old } { Old.touch_special(a0.at, a1.at) }
+pub fn cross_line(a0: i32, a1: i32, a2: Mobj) needs { Old } { Old.cross_line(a0, a1, a2.at) }
+pub fn shoot_line(a0: Mobj, a1: LineRef) needs { Old } { Old.shoot_line(a0.at, a1.at) }
+pub fn use_line(a0: Mobj, a1: LineRef, a2: i32) -> bool needs { Old } { Old.use_line(a0.at, a1.at, a2) != 0 }
+pub fn spawn_puff(a0: i32, a1: i32, a2: i32) needs { Old } { Old.spawn_puff(a0, a1, a2) }
+pub fn spawn_blood(a0: i32, a1: i32, a2: i32, a3: i32) needs { Old } { Old.spawn_blood(a0, a1, a2, a3) }
+pub fn spawn_mobj(a0: i32, a1: i32, a2: i32, a3: i32) -> Mobj needs { Old } { Mobj { at: Old.spawn_mobj(a0, a1, a2, a3) } }
+pub fn remove_mobj(a0: Mobj) needs { Old } { Old.remove_mobj(a0.at) }
+pub fn somebody(a0: Mobj) -> Mobj needs { Old } { Mobj { at: Old.somebody(a0.at) } }
