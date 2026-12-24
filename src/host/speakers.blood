@@ -6,22 +6,22 @@ priv const QUEUE: i32 = 3072
 
 /// Opens the speakers, or says why it can't and returns false.
 pub fn open_speakers() -> bool needs { Engine, Host, Libc, Vars, std.Unsafe } {
-    let trouble: str = if on_windows() { open_wave() } else if on_mac() { "there is none on macOS yet" } else { open_pulse() }
+    let trouble: str = if on_windows() { open_wave() } else if on_mac() { open_mac_sound() } else { open_pulse() }
     if trouble.is_empty() { return true }
     warn("blibbed: no sound: $trouble\n")
     false
 }
 
-pub fn close_speakers() needs { Host, Libc, Vars, std.Unsafe } { if on_windows() { close_wave() } else { close_pulse() } }
+pub fn close_speakers() needs { Host, Libc, Vars, std.Unsafe } { if on_windows() { close_wave() } else if on_mac() { set_mac_sounds(false); close_mac_sound() } else { close_pulse() } }
 
 /// How many samples for each side they need now, up to `SOUND_AHEAD`.
 pub fn speakers_want() -> i32 needs { Host, Vars, std.Unsafe } {
-    std.num.clamp(if on_windows() { wave_wants() } else { pulse_wants() }, 0, SOUND_AHEAD)
+    std.num.clamp(if on_windows() { wave_wants() } else if on_mac() { mac_sound_wants() } else { pulse_wants() }, 0, SOUND_AHEAD)
 }
 
 /// Gives them `count` samples for each side from `samples` on.
 pub fn play_samples(samples: u64, count: i32) needs { Host, Vars, std.Unsafe } {
-    if on_windows() { play_wave(samples, count) } else { play_pulse(samples, count) }
+    if on_windows() { play_wave(samples, count) } else if on_mac() { play_mac_sound(samples, count) } else { play_pulse(samples, count) }
 }
 
 // Linux: a PulseAudio server, or PipeWire's stand-in for one, reached by speaking its own protocol over its socket.
@@ -312,4 +312,128 @@ priv fn play_wave(samples: u64, count: i32) needs { Host, Vars, std.Unsafe } {
     if Host.wave_write(wave_id(), note, NOTE.to_u32()) != 0 { return }
     set_wave_given(wave_given() + count.to_u32())
     set_wave_next((wave_next() + 1) % BLOCKS)
+}
+
+// macOS: Core Audio's usual output, which follows the one that is chosen when that changes. It takes a few samples at a
+// time, just before they are heard, and does that in a thread of its own. So the two share a ring of samples and two
+// counts. The game only writes the first, how many it gave, and that thread only the second, how many it took.
+
+/// How many samples for each side the ring holds. It has to be a power of 2, and more than `QUEUE`.
+priv const RING: u32 = 4096
+/// After this many ms in which nothing was taken, the output is opened anew.
+priv const STUCK: u32 = 1000
+
+priv fn open_mac_sound() -> str needs { Host, Vars, std.Unsafe } {
+    let error: i32 = start_mac_sound()
+    set_mac_sounds(error == 0)
+    if error == 0 { "" } else if error == 1 { "there is nothing to play it on" } else { "macOS can't play it (error $error)" }
+}
+
+/// Opens the output. Returns the system's number for what is wrong, 1 if there is none, or 0.
+priv fn start_mac_sound() -> i32 needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    set_mac_given(0)
+    set_mac_taken(0)
+    set_mac_seen(0)
+    set_mac_seen_at(milliseconds())
+    // An output, the usual one, by Apple.
+    let what: u64 = Host.find_sound(0, [0x6175_6f75, 0x6465_6620, 0x6170_706c, 0, 0])
+    let made: [u64; 1] = [0]
+    let error: i32 = if what == 0 { 1 } else { Host.open_sound(what, mut made) }
+    if error != 0 { return error }
+    set_mac_sound(made[0])
+    let format = std.bytes.Bytes.new()
+    format.push_u64_le(SOUND_RATE.to_f64().to_bits())
+    // Plain numbers with a sign, 4 bytes for one of each side, two sides, 16 bits in a number, and nothing more.
+    for n in [0x6c70_636du32, 4 | 8, 4, 1, 4, 2, 16, 0] { format.push_u32_le(n) }
+    let asks = std.bytes.Bytes.new()
+    asks.push_u64_le(Host.mac_sound_asked().raw())
+    asks.push_u64_le(0)
+    error = Host.set_sound(made[0], 8, 1, 0, format, 40)
+    if error == 0 { error = Host.set_sound(made[0], 23, 1, 0, asks, 16) }
+    if error == 0 { error = Host.ready_sound(made[0]) }
+    if error == 0 { error = Host.start_sound(made[0]) }
+    if error != 0 { close_mac_sound() }
+    error
+}
+
+priv fn close_mac_sound() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    if mac_sound() == 0 { return }
+    // Once this returns, the other thread asks for nothing more.
+    let _ = Host.stop_sound(mac_sound())
+    let _ = Host.unready_sound(mac_sound())
+    let _ = Host.close_sound(mac_sound())
+    set_mac_sound(0)
+}
+
+/// Core Audio calls this in its own thread when it needs `count` samples for each side. What the game hasn't given in
+/// time is silence. This must never wait for anything.
+@target(os: "macos")
+@c_fn("blibbed_mac_sound")
+@overflow(wrap)
+pub fn mac_sound_asked(data: u64, flags: u64, time: u64, bus: u32, count: u32, list: u64) -> i32 {
+    provide { Vars, std.Unsafe } {
+        let from: u32 = mac_taken()
+        let some: u32 = std.num.min(mac_given() - from, count)
+        // The samples are read after the count that says they are there.
+        std.sync.fence(.Acquire)
+        // One buffer for both sides: how long it is, and where.
+        let to: u64 = load<u64>(list + 16)
+        let room: u32 = std.num.min(count, load<u32>(list + 12) / 4)
+        for i in 0u32..room { store_at<u32>(to, i.to_i32(), if i < some { mac_ring(((from + i) % RING).to_i32()) } else { 0 }) }
+        // And their places are free only once they were read.
+        std.sync.fence(.Release)
+        set_mac_taken(from + some)
+    }
+    0
+}
+
+@overflow(wrap)
+priv fn mac_sound_wants() -> i32 needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    if !mac_sounds() { return 0 }
+    let now: u32 = milliseconds()
+    let taken: u32 = mac_taken()
+    if mac_sound() != 0 && (taken != mac_seen() || taken == mac_given()) { set_mac_seen(taken); set_mac_seen_at(now) }
+    if now - mac_seen_at() > STUCK {
+        // Its output has gone, and it found no other. If there is none now, this tries again later.
+        close_mac_sound()
+        let _ = start_mac_sound()
+        return 0
+    }
+    if mac_sound() == 0 { return 0 }
+    let room: i32 = QUEUE - (mac_given() - taken).to_i32()
+    if room < LEAST { 0 } else { room }
+}
+
+@overflow(wrap)
+priv fn play_mac_sound(samples: u64, count: i32) needs { Vars, std.Unsafe } {
+    let from: u32 = mac_given()
+    std.sync.fence(.Acquire)
+    for i in 0i32..count { set_mac_ring(((from + i.to_u32()) % RING).to_i32(), load_at<u32>(samples, i)) }
+    std.sync.fence(.Release)
+    set_mac_given(from + count.to_u32())
+}
+
+test "samples for macOS go round the ring" {
+    if std.os.target() is .MacOs {
+        provide { Vars, std.Unsafe } {
+            let _ = make_memory()
+            // A list of one buffer with room for 300, and where that is. The counts are about to pass the highest number.
+            let list: u64 = sound_room_address()
+            let to: u64 = list + 4096
+            store<u32>(list + 12, 300 * 4)
+            store<u64>(list + 16, to)
+            set_mac_given(0xffff_ff80)
+            set_mac_taken(0xffff_ff80)
+            for i in 0i32..200 { store_at<u32>(list + 6000, i, i.to_u32() + 1) }
+            play_mac_sound(list + 6000, 200)
+            assert mac_given() == 72 && mac_sound_asked(0, 0, 0, 0, 150, list) == 0 && mac_taken() == 22
+            for i in 0i32..150 { assert load_at<u32>(to, i) == i.to_u32() + 1 }
+            // Only 50 are left, and the rest is silence.
+            assert mac_sound_asked(0, 0, 0, 0, 300, list) == 0 && mac_taken() == 72
+            assert load_at<u32>(to, 49) == 200 && load_at<u32>(to, 50) == 0 && load_at<u32>(to, 299) == 0
+        }
+    }
 }

@@ -232,6 +232,27 @@ pub extern service Host {
     @target(os: "macos")
     fn search(what: u64, list: u64, count: u64, size: u64, compare: u64) -> u64 = "bsearch"
 
+    // macOS: sound.
+    @target(os: "macos")
+    fn find_sound(after: u64, @ptr what: [u32]) -> u64 = "AudioComponentFindNext"
+    @target(os: "macos")
+    fn open_sound(what: u64, @ptr mut sound: [u64]) -> i32 = "AudioComponentInstanceNew"
+    @target(os: "macos")
+    fn set_sound(sound: u64, what: u32, side: u32, which: u32, @ptr data: [u8], size: u32) -> i32 = "AudioUnitSetProperty"
+    @target(os: "macos")
+    fn ready_sound(sound: u64) -> i32 = "AudioUnitInitialize"
+    @target(os: "macos")
+    fn start_sound(sound: u64) -> i32 = "AudioOutputUnitStart"
+    @target(os: "macos")
+    fn stop_sound(sound: u64) -> i32 = "AudioOutputUnitStop"
+    @target(os: "macos")
+    fn unready_sound(sound: u64) -> i32 = "AudioUnitUninitialize"
+    @target(os: "macos")
+    fn close_sound(sound: u64) -> i32 = "AudioComponentInstanceDispose"
+
+    /// `mac_sound_asked` in `speakers.blood`, which Core Audio calls for the samples to play next.
+    @target(os: "macos") @c_symbol("blibbed_mac_sound")
+    fn mac_sound_asked() -> std.ffi.CFn<Kept>
     /// `mac_told` in `mac.blood`, which AppKit calls for all that happens to the window.
     @target(os: "macos") @c_symbol("blibbed_mac_told")
     fn mac_told() -> std.ffi.CFn<Kept>
