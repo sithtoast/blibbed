@@ -1,0 +1,106 @@
+#!/bin/sh
+# Tests and builds Blibbed.app on a Mac, to double-click, and puts it in DIR.
+# Usage: tools/build-mac [DIR]     (default: here)
+# It downloads nothing, and needs only what tools/build does. The signature it gives the app is one without a name, which
+# is enough on the Mac that made it. On others, macOS first asks the player to allow it in System Settings.
+set -eu
+dir=$(cd "${1:-$(dirname "$0")/..}" && pwd)
+cd "$(dirname "$0")/.."
+[ "$(uname)" = Darwin ] || { echo "build-mac: this has to run on a Mac" >&2; exit 1; }
+id=io.github.sithtoast.blibbed
+app=$dir/Blibbed.app
+# Whatever else has that name isn't this script's to replace.
+if [ -e "$app" ] && [ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" 2>/dev/null)" != $id ]; then
+    echo "build-mac: $app is something else" >&2; exit 1
+fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+new=$work/Blibbed.app/Contents
+mkdir -p "$new/MacOS" "$new/Resources" "$work/Blibbed.iconset"
+tools/env blood test
+tools/build "$new/MacOS/Blibbed"
+cp LICENSE "$new/Resources/LICENSE.txt"
+
+# The icon: a letter in the picker's colours, on the rounded square that Mac icons have.
+python3 -I - "$work/icon.png" <<'PY'
+import struct, sys, zlib
+SIZE, EDGE, ROUND = 1024, 100, 185
+COLOURS = {".": (0x18, 0x0c, 0x0c), "B": (0xf0, 0xa0, 0x30), "r": (0xa0, 0x18, 0x18), "d": (0x7a, 0x0c, 0x0c)}
+PICTURE = """
+................
+................
+...BBBBBBBB.....
+...BBBBBBBBB....
+...BBBddddBBB...
+...BBBd...BBBd..
+...BBBd..BBBdd..
+...BBBBBBBBdd...
+...BBBBBBBBBB...
+...BBBddddBBBd..
+...BBBd...BBBd..
+...rrrrrrrrrrd..
+...rrrrrrrrrdd..
+....rddrdddrd...
+.......r........
+................
+""".split()
+inside = SIZE - 2 * EDGE
+rows = []
+for y in range(SIZE):
+    row = bytearray(SIZE * 4)
+    v = y - EDGE + .5
+    if 0 < v < inside:
+        # How far in the edge is here, on both sides. The pixel on it is partly see-through.
+        near = max(0, ROUND - min(v, inside - v))
+        start = EDGE + ROUND - (ROUND * ROUND - near * near) ** .5
+        line = PICTURE[int(v * 16 / inside)]
+        for x in range(int(start), SIZE - int(start)):
+            cover = min(1, x + 1 - start, SIZE - start - x)
+            row[x * 4:x * 4 + 4] = bytes((*COLOURS[line[min(15, max(0, (x - EDGE) * 16 // inside))]], round(255 * max(0, cover))))
+    rows.append(b"\0" + row)
+def part(name, data): return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+with open(sys.argv[1], "wb") as f:
+    f.write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", SIZE, SIZE, 8, 6, 0, 0, 0)) + part(b"sRGB", b"\0")
+            + part(b"IDAT", zlib.compress(b"".join(rows), 9)) + part(b"IEND", b""))
+PY
+# Not the smallest ones: macOS puts those on a grey plate, and makes better ones from these.
+for size in 64 128 256 512 1024; do
+    sips -z $size $size "$work/icon.png" --out "$work/$size.png" >/dev/null
+done
+cp "$work/64.png" "$work/Blibbed.iconset/icon_32x32@2x.png"
+for size in 128 256 512; do
+    cp "$work/$size.png" "$work/Blibbed.iconset/icon_${size}x$size.png"
+    cp "$work/$((size * 2)).png" "$work/Blibbed.iconset/icon_${size}x$size@2x.png"
+done
+iconutil -c icns "$work/Blibbed.iconset" -o "$new/Resources/Blibbed.icns"
+
+# macOS wants numbers for the build, so this leaves out the rest of what --version says.
+cat >"$new/Info.plist" <<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>$id</string>
+    <key>CFBundleName</key><string>Blibbed</string>
+    <key>CFBundleExecutable</key><string>Blibbed</string>
+    <key>CFBundleIconFile</key><string>Blibbed</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleShortVersionString</key><string>$(sed -n 's/^    version: "\(.*\)"$/\1/p' package.blood)</string>
+    <key>CFBundleVersion</key><string>$(git rev-list --count HEAD)</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.action-games</string>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSRemovableVolumesUsageDescription</key><string>Blibbed looks for your games in the Steam libraries you have there.</string>
+</dict>
+</plist>
+XML
+plutil -lint -s "$new/Info.plist"
+# With the limits that Apple asks for before it notarizes an app, so that it's always tried with those.
+codesign --force --options runtime --sign - "$work/Blibbed.app"
+codesign --verify --strict "$work/Blibbed.app"
+rm -rf "$app"
+mv "$work/Blibbed.app" "$app"
+echo "Built $app"

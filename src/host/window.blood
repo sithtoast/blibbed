@@ -1,6 +1,6 @@
 /// The window, whichever system it's on: what happened in it, its keys, and where the picture goes.
 ///
-/// `x11.blood` has the window on Linux, and `windows.blood` on Windows.
+/// `x11.blood` has the window on Linux, `windows.blood` on Windows, and `mac.blood` on macOS.
 namespace doom
 
 /// What `next_event` returns.
@@ -24,7 +24,7 @@ priv const MOST_HELD: i32 = 32
 
 /// Opens the window, or says why it can't and returns false.
 pub fn open_window(full: bool) -> bool needs { Engine, Host, Libc, Vars, std.Unsafe, std.sys.Env, std.sys.Fs } {
-    let trouble: str = if on_windows() { open_windows(full) } else { open_x(full) }
+    let trouble: str = if on_windows() { open_windows(full) } else if on_mac() { open_mac(full) } else { open_x(full) }
     if trouble.is_empty() { return true }
     warn("blibbed: $trouble\n")
     alert(trouble)
@@ -34,15 +34,15 @@ pub fn open_window(full: bool) -> bool needs { Engine, Host, Libc, Vars, std.Uns
 /// Names the window.
 pub fn set_title(text: str) needs { Host, Vars, std.Unsafe } {
     if window_id() == 0 { return }
-    if on_windows() { name_windows(text) } else { name_x(text) }
+    if on_windows() { name_windows(text) } else if on_mac() { name_mac(text) } else { name_x(text) }
 }
 
 /// Shows the picture for the window: 640 by 400 pixels, each 0xRRGGBB.
-pub fn show_pixels() needs { Host, Vars, std.Unsafe } { if on_windows() { draw_windows() } else { show_x() } }
+pub fn show_pixels() needs { Host, Vars, std.Unsafe } { if on_windows() { draw_windows() } else if on_mac() { show_mac() } else { show_x() } }
 
 /// What happened next: its kind, and up to two numbers in `what`. 0 when nothing did.
 pub fn next_event(mut what: [i32]) -> i32 needs { Host, Vars, std.Unsafe } {
-    if happened_in() == happened_out() { if on_windows() { look_windows() } else { look_x() } }
+    if happened_in() == happened_out() { if on_windows() { look_windows() } else if on_mac() { look_mac() } else { look_x() } }
     if happened_in() == happened_out() { return 0 }
     let at: i32 = happened_out() % MOST_HAPPENED * 3
     set_happened_out(happened_out() + 1)
@@ -78,7 +78,7 @@ pub fn key_changed(key: i32, down: bool) needs { Host, Vars, std.Unsafe } {
     let at: i32 = holder(key)
     if key == 0 || (!down && at < 0) { return }
     if down && key == 13 && (holds(LEFT_ALT) || holds(RIGHT_ALT)) {
-        if at < 0 { hold(key); if on_windows() { switch_windows() } else { switch_x() } }
+        if at < 0 { hold(key); if on_windows() { switch_windows() } else if on_mac() { switch_mac() } else { switch_x() } }
         return
     }
     if down && key == 'c' && (holds(LEFT_ALT) || holds(RIGHT_ALT)) {
@@ -96,21 +96,26 @@ pub fn focus_changed(on: bool) needs { Vars, std.Unsafe } {
     if on == window_focused() { return }
     set_window_focused(on)
     if on { return }
-    for i in 0i32..MOST_HELD { if held_key(i) != 0 { happen(KEY, 0, held_key(i)); set_held_key(i, 0) } }
+    let_go_keys()
     happen(LEFT_FOR, 0, 0)
+}
+
+/// Lets go of every key that is down.
+pub fn let_go_keys() needs { Vars, std.Unsafe } {
+    for i in 0i32..MOST_HELD { if held_key(i) != 0 { happen(KEY, 0, held_key(i)); set_held_key(i, 0) } }
 }
 
 /// Keeps the pointer in the window, unseen, so that only how far the mouse moves counts, or lets go of it.
 pub fn keep_pointer(on: bool) needs { Host, Vars, std.Unsafe } {
     set_wants_pointer(on)
-    if window_id() != 0 { if on_windows() { keep_windows() } else { keep_x() } }
+    if window_id() != 0 { if on_windows() { keep_windows() } else if on_mac() { keep_mac() } else { keep_x() } }
 }
 
 /// A display's frames in a second, or 0 if it can't be right.
 pub fn usual_rate(rate: i32) -> i32 { if rate < 35 { 0 } else { std.num.min(rate, 240) } }
 
 /// Hides the pointer over the window, or shows it again.
-pub fn hide_pointer(on: bool) needs { Host, Vars, std.Unsafe } { if window_id() != 0 && !on_windows() { hide_x(on) } }
+pub fn hide_pointer(on: bool) needs { Host, Vars, std.Unsafe } { if window_id() != 0 && !on_windows() && !on_mac() { hide_x(on) } }
 
 /// Where the pointer is, and the window's width and height. False if the keyboard is another window's.
 pub fn pointer_place(mut at: [i32]) -> bool needs { Vars, std.Unsafe } {

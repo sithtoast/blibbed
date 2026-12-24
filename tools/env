@@ -1,6 +1,7 @@
 #!/bin/sh
-# Runs a command with the Clang in ~/.local/blood-ui/local layered over /usr/local, in a private
-# mount namespace, because Blood wants its compiler there. The real /usr/local is untouched.
+# Runs a command with what Blood needs. On Linux that is the Clang in ~/.local/blood-ui/local layered over
+# /usr/local, in a private mount namespace, because Blood wants its compiler there. The real /usr/local is
+# untouched. On a Mac, Blood finds the Clang of the Xcode Command Line Tools by itself.
 # It also writes src/build.blood, which says which build this is and isn't in Git.
 here=$(cd "$(dirname "$0")/.." && pwd)
 build=unknown
@@ -14,6 +15,10 @@ namespace doom
 
 pub const BUILD: str = \"$build\""
 [ "$(cat "$here/src/build.blood" 2>/dev/null)" = "$text" ] || printf '%s\n' "$text" >"$here/src/build.blood"
+if [ "$(uname)" = Darwin ]; then
+    export PATH="$PATH:$HOME/.blood/bin:$HOME/.local/blood" # where Blood's installer and its guide put it
+    exec "$@"
+fi
 export BLOOD_UI_D="$HOME/.local/blood-ui"
 export PATH="$HOME/.local/blood:$PATH" BLOOD_CC=/usr/local/bin/clang LD_LIBRARY_PATH=/usr/local/lib64
 exec unshare --user --map-root-user --mount sh -c \

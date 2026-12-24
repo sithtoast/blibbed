@@ -41,6 +41,9 @@ priv const LINUX_STEAMS: [str; 6] = [
     ".var/app/com.valvesoftware.Steam/data/Steam", "snap/steam/common/.local/share/Steam",
 ]
 
+/// Where Steam is on macOS, in a home folder.
+priv const MAC_STEAM: str = "Library/Application Support/Steam"
+
 /// Where Linux distributions put games' WADs, such as Freedoom's.
 priv const LINUX_FOLDERS: [str; 5] = [
     "/usr/share/games/doom", "/usr/share/doom", "/usr/local/share/games/doom", "/usr/local/share/doom", "/usr/share/games/freedoom",
@@ -91,7 +94,7 @@ priv fn libraries_in(text: str) -> Vec<str> {
 
 /// A path as Steam for Windows writes it, for the Linux program under WSL. Others stay as they are.
 priv fn seen_from_here(path: str) -> str {
-    if on_windows() || path.len() < 3 || path.byte(1) != ':' { return path.clone() }
+    if on_windows() || on_mac() || path.len() < 3 || path.byte(1) != ':' { return path.clone() }
     let drive: u8 = lower(path.byte(0))
     let rest: str = path[3..].clone()
     "/mnt/${std.text.from_utf8_lossy([drive])}/${rest.replace("\\", "/")}"
@@ -100,13 +103,16 @@ priv fn seen_from_here(path: str) -> str {
 /// Every Steam library: those Steam lists, and those where it usually is.
 priv fn steam_libraries() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let steams: Vec<str> = []
-    if !on_windows() {
-        let home: str = std.sys.Env.var("HOME") ?? ""
-        for place in LINUX_STEAMS { steams.push("$home/$place") }
-    }
-    for drive in ["c", "d", "e", "f", "g", "h", "i"] {
-        for place in ["Program Files (x86)/Steam", "SteamLibrary"] {
-            steams.push(if on_windows() { "$drive:/$place" } else { "/mnt/$drive/$place" })
+    let home: str = std.sys.Env.var("HOME") ?? ""
+    if on_mac() {
+        // Steam lists its libraries on other disks. Looking on every disk would have macOS ask you about each.
+        steams.push("$home/$MAC_STEAM")
+    } else {
+        if !on_windows() { for place in LINUX_STEAMS { steams.push("$home/$place") } }
+        for drive in ["c", "d", "e", "f", "g", "h", "i"] {
+            for place in ["Program Files (x86)/Steam", "SteamLibrary"] {
+                steams.push(if on_windows() { "$drive:/$place" } else { "/mnt/$drive/$place" })
+            }
         }
     }
     let out: Vec<str> = []
@@ -135,7 +141,7 @@ priv fn places_to_look(own: str) -> Vec<(str, i32)> needs { std.sys.Env, std.sys
         let .Some(common) = below(library, "steamapps/common") else { continue }
         for folder in STEAM_FOLDERS { if below(common, folder) is .Some(dir) { out.push((dir, 1)) } }
     }
-    if !on_windows() { for dir in LINUX_FOLDERS { out.push((dir.clone(), 1)) } }
+    if !on_windows() && !on_mac() { for dir in LINUX_FOLDERS { out.push((dir.clone(), 1)) } }
     out
 }
 
@@ -395,7 +401,7 @@ test "finding WADs" {
         assert find_wads("/own").is_empty()
         std.sys.Env.Test.set("HOME", "/home/me")
         std.sys.Env.Test.set("DOOMWADDIR", "/other")
-        let steam: str = if on_windows() { "c:/Program Files (x86)/Steam" } else { "/home/me/.local/share/Steam" }
+        let steam: str = if on_windows() { "c:/Program Files (x86)/Steam" } else if on_mac() { "/home/me/$MAC_STEAM" } else { "/home/me/.local/share/Steam" }
         for dir in ["$steam/steamapps", "/big disk/lib/steamapps/common/Ultimate Doom/Base/doom2", "/own/packs", "/other"] { std.sys.Fs.make_dir_all(dir)? }
         std.sys.Fs.write_atomic("$steam/steamapps/libraryfolders.vdf", "\"libraryfolders\"\n{\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"/big disk/lib\"\n\t\t\"label\"\t\t\"\"\n\t}\n}\n")?
         let doom2: Vec<u8> = made_wad("IWAD", ["PLAYPAL", "MAP01"])
@@ -416,7 +422,8 @@ test "finding WADs" {
 test "Steam's list of libraries" {
     assert libraries_in("\"0\"\n{\n\t\"path\"\t\t\"D:\\\\Steam Library\"\n\t\"label\"\t\t\"path\"\n}") == ["D:\\Steam Library"]
     assert libraries_in("") == [] && libraries_in("\"path\"") == []
-    if !on_windows() { assert seen_from_here("D:\\Steam Library\\x") == "/mnt/d/Steam Library/x" && seen_from_here("/home/a") == "/home/a" }
+    if on_mac() { assert seen_from_here("/Volumes/a:b/x") == "/Volumes/a:b/x" }
+    else if !on_windows() { assert seen_from_here("D:\\Steam Library\\x") == "/mnt/d/Steam Library/x" && seen_from_here("/home/a") == "/home/a" }
 }
 
 test "names of levels" {
