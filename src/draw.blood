@@ -1,0 +1,185 @@
+/// Putting pixels on the screen: columns of walls and sprites, rows of floors, and the border around
+/// a small view. Once `r_draw.c`.
+namespace doom
+
+/// A column of a texture to draw, from row `y1` to row `y2`.
+@derive(Copy)
+pub struct Column {
+    x: i32, y1: i32, y2: i32,
+    /// How far down the texture each row goes, and the texture row at the middle of the view.
+    step: i32, mid: i32,
+    /// The address of the texture's pixels.
+    source: u64,
+    /// The brightness, as an offset into the colormaps, or `SHADOW`.
+    shade: i32,
+    /// Which recolouring to use for another player, or -1.
+    dye: i32,
+}
+
+/// The shade of something nearly invisible, which blurs what's behind it.
+pub const SHADOW: i32 = -1
+
+/// Where the blur takes each pixel from: the row below, or the one above.
+priv const FUZZ: [i32; 50] = [
+    320, -320, 320, -320, 320, 320, -320, 320, 320, -320, 320, 320, 320, -320, 320, 320, 320, -320, -320, -320, -320,
+    320, -320, -320, 320, 320, 320, 320, -320, 320, -320, 320, 320, -320, -320, 320, 320, -320, -320, -320, -320,
+    320, 320, 320, 320, -320, 320, 320, -320, 320,
+]
+
+/// The place on the screen of the view's column `x`, row `y`.
+@inline
+priv fn Render.place(r: Render, x: i32, y: i32) -> u64 {
+    ((r.view.y + y) * SCREEN_W + r.view.x + (x << r.low)).to_u64()
+}
+
+@overflow(wrap)
+pub fn draw_column(mut r: Render, mut screen: [u8], w: World, c: Column) needs { std.Unsafe } {
+    if c.shade == SHADOW { draw_shadow(mut r, mut screen, w, c); return }
+    if c.y2 < c.y1 { return }
+    let wide: bool = r.low != 0
+    let at: u64 = r.place(c.x, c.y1)
+    let row: i32 = c.mid + (c.y1 - r.center_y) * c.step
+    let map: u64 = w.colormaps + c.shade.to_u64()
+    if c.dye >= 0 {
+        let dye: u64 = w.translations + c.dye.to_u64()
+        for y in c.y1..c.y2 + 1 {
+            // Unlike the loop below, this one doesn't wrap at 128, as in the original.
+            let texel: u8 = load<u8>(c.source + (row >> 16).to_i64().to_u64())
+            let pixel: u8 = load<u8>(map + load<u8>(dye + texel.to_u64()).to_u64())
+            screen[at] = pixel
+            if wide { screen[at + 1] = pixel }
+            at += 320
+            row += c.step
+        }
+        return
+    }
+    if wide {
+        for y in c.y1..c.y2 + 1 {
+            let pixel: u8 = load<u8>(map + load<u8>(c.source + ((row >> 16) & 127).to_u64()).to_u64())
+            screen[at] = pixel
+            screen[at + 1] = pixel
+            at += 320
+            row += c.step
+        }
+        return
+    }
+    for y in c.y1..c.y2 + 1 {
+        screen[at] = load<u8>(map + load<u8>(c.source + ((row >> 16) & 127).to_u64()).to_u64())
+        at += 320
+        row += c.step
+    }
+}
+
+/// Darkens what's already there, taking each pixel from the row above or below.
+@overflow(wrap)
+priv fn draw_shadow(mut r: Render, mut screen: [u8], w: World, c: Column) needs { std.Unsafe } {
+    // Rows outside the view aren't there to take from.
+    let y1: i32 = if c.y1 == 0 { 1 } else { c.y1 }
+    let y2: i32 = if c.y2 == r.view.height - 1 { r.view.height - 2 } else { c.y2 }
+    if y2 < y1 { return }
+    let map: u64 = w.colormaps + 6 * 256
+    let at: i32 = r.place(c.x, y1).to_i32()
+    for y in y1..y2 + 1 {
+        let from: i32 = at + FUZZ[r.fuzz]
+        screen[at.to_u64()] = load<u8>(map + screen[from.to_u64()].to_u64())
+        if r.low != 0 { screen[(at + 1).to_u64()] = load<u8>(map + screen[(from + 1).to_u64()].to_u64()) }
+        r.fuzz = if r.fuzz == 49 { 0 } else { r.fuzz + 1 }
+        at += 320
+    }
+}
+
+/// A row of a floor or ceiling, from column `x1` to column `x2`.
+@derive(Copy)
+pub struct Span { y: i32, x1: i32, x2: i32, x: i32, y_at: i32, xstep: i32, ystep: i32, source: u64, shade: i32 }
+
+@overflow(wrap)
+pub fn draw_span(r: Render, mut screen: [u8], w: World, s: Span) needs { std.Unsafe } {
+    // Both coordinates in one number, each with 6 bits of whole part and 10 of fraction.
+    let spot: u32 = ((s.x.to_u32() << 10) & 0xffff0000) | ((s.y_at >> 6).to_u32() & 0xffff)
+    let step: u32 = ((s.xstep.to_u32() << 10) & 0xffff0000) | ((s.ystep >> 6).to_u32() & 0xffff)
+    let map: u64 = w.colormaps + s.shade.to_u64()
+    let at: u64 = r.place(s.x1, s.y)
+    let wide: bool = r.low != 0
+    for x in s.x1..s.x2 + 1 {
+        let pixel: u8 = load<u8>(map + load<u8>(s.source + (((spot >> 4) & 0xfc0) | (spot >> 26)).to_u64()).to_u64())
+        screen[at] = pixel
+        at += 1
+        if wide { screen[at] = pixel; at += 1 }
+        spot += step
+    }
+}
+
+/// Makes the tables that turn the green of the first player's armour grey, brown and red.
+pub fn init_translations(mut w: World) needs { Engine, std.Unsafe } {
+    let to: [i32; 3] = [0x60, 0x40, 0x20]
+    w.translations = Engine.alloc(256 * 3, PU_STATIC, 0).raw()
+    for i in 0i32..256i32 {
+        for t in 0i32..3i32 {
+            let c: i32 = if i >= 0x70 && i <= 0x7f { to[t.to_u64()] + (i & 15) } else { i }
+            store_at<u8>(w.translations, t * 256 + i, c.to_u8())
+        }
+    }
+}
+
+/// Draws the border for a small view into memory, for `draw_border` and `erase` to copy from.
+priv fn fill_border(mut r: Render, w: World) needs { Raw } {
+    let v: View = r.view
+    if v.scaled == SCREEN_W {
+        if r.border != 0 { Engine.free(std.ffi.MutPtr.from_raw<u8>(r.border)); r.border = 0 }
+        return
+    }
+    if r.border == 0 { r.border = Engine.alloc(SCREEN_W * (SCREEN_H - BAR_H), PU_STATIC, 0).raw() }
+    let tile: u64 = cache_lump(must_find_named(if w.commercial != 0 { "GRNROCK" } else { "FLOOR7_2" }), PU_CACHE).raw()
+    for y in 0i32..SCREEN_H - BAR_H {
+        for x in 0i32..SCREEN_W {
+            store_at<u8>(r.border, y * SCREEN_W + x, load_at<u8>(tile, (y & 63) * 64 + (x & 63)))
+        }
+    }
+    Engine.use_buffer(r.border)
+    let x: i32 = 0
+    while x < v.scaled {
+        Engine.draw_patch(v.x + x, v.y - 8, cache_lump(must_find_named("brdr_t"), PU_CACHE))
+        Engine.draw_patch(v.x + x, v.y + v.height, cache_lump(must_find_named("brdr_b"), PU_CACHE))
+        x += 8
+    }
+    let y: i32 = 0
+    while y < v.height {
+        Engine.draw_patch(v.x - 8, v.y + y, cache_lump(must_find_named("brdr_l"), PU_CACHE))
+        Engine.draw_patch(v.x + v.scaled, v.y + y, cache_lump(must_find_named("brdr_r"), PU_CACHE))
+        y += 8
+    }
+    Engine.draw_patch(v.x - 8, v.y - 8, cache_lump(must_find_named("brdr_tl"), PU_CACHE))
+    Engine.draw_patch(v.x + v.scaled, v.y - 8, cache_lump(must_find_named("brdr_tr"), PU_CACHE))
+    Engine.draw_patch(v.x - 8, v.y + v.height, cache_lump(must_find_named("brdr_bl"), PU_CACHE))
+    Engine.draw_patch(v.x + v.scaled, v.y + v.height, cache_lump(must_find_named("brdr_br"), PU_CACHE))
+    Engine.restore_buffer()
+}
+
+/// Copies `count` pixels of the border back over the screen.
+priv fn erase(r: Render, mut screen: [u8], from: i32, count: i32) needs { std.Unsafe } {
+    if r.border == 0 { return }
+    for i in from..from + count { screen[i.to_u64()] = load_at<u8>(r.border, i) }
+}
+
+priv fn draw_border(r: Render, mut screen: [u8]) needs { std.Unsafe } {
+    let v: View = r.view
+    if v.scaled == SCREEN_W { return }
+    let top: i32 = (SCREEN_H - BAR_H - v.height) / 2
+    let side: i32 = (SCREEN_W - v.scaled) / 2
+    // The top with one row's left side, then one row's right side with the bottom.
+    erase(r, mut screen, 0, top * SCREEN_W + side)
+    erase(r, mut screen, (v.height + top) * SCREEN_W - side, top * SCREEN_W + side)
+    // Each row's right side with the next one's left.
+    for i in 1i32..v.height { erase(r, mut screen, (top + i) * SCREEN_W - side, side * 2) }
+}
+
+@c_fn("blood_fill_border")
+pub fn blood_fill_border(mut r: Render, w: World) { provide { Engine, Libc, std.Unsafe } { fill_border(mut r, w) } }
+
+@c_fn("blood_draw_border")
+pub fn blood_draw_border(r: Render, mut screen: [u8]) { provide { std.Unsafe } { draw_border(r, mut screen) } }
+
+@c_fn("blood_erase")
+pub fn blood_erase(r: Render, mut screen: [u8], from: u32, count: i32) {
+    provide { std.Unsafe } { erase(r, mut screen, from.to_i32(), count) }
+}

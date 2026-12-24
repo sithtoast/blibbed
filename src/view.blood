@@ -1,0 +1,487 @@
+/// The renderer's state and the player's view: once `r_main.c`.
+///
+/// Doom draws a frame front to back. `bsp.blood` walks the level from the nearest part to the
+/// farthest, `walls.blood` draws each wall in columns and notes what floor and ceiling shows above
+/// and below it, `planes.blood` then fills those in, and `things.blood` draws sprites back to front.
+/// `draw.blood` puts the pixels on the screen and `textures.blood` finds them.
+///
+/// `Render` is ordinary Blood memory with checked indexes. The level, the lumps and the maths
+/// tables are still C's, so `World` holds their addresses.
+namespace doom
+
+/// What Blood code that touches C's memory needs.
+pub bundle Raw = { Engine, Libc, std.Unsafe }
+
+pub const SCREEN_W: i32 = 320
+pub const SCREEN_H: i32 = 200
+/// The status bar's height.
+pub const BAR_H: i32 = 32
+
+pub const ANG45: u32 = 0x20000000
+pub const ANG90: u32 = 0x40000000
+pub const ANG180: u32 = 0x80000000
+pub const ANG270: u32 = 0xc0000000
+
+/// How many brightness steps there are, and how finely each is told apart by distance.
+pub const LIGHTS: i32 = 16
+pub const SCALE_LIGHTS: i32 = 48
+pub const DEPTH_LIGHTS: i32 = 128
+priv const SHADES: i32 = 32
+
+/// What the renderer reads from the game. The same as `world_t` in `b_render.c`.
+@derive(Copy)
+@repr(C)
+pub struct World {
+    sine: u64, tangent: u64, arctan: u64,
+    segs: u64, sides: u64, sectors: u64, subsectors: u64, nodes: u64,
+    colormaps: u64, translations: u64,
+    /// `Texture`s and `SpriteSize`s, from `textures.blood`.
+    textures: u64, sprite_sizes: u64,
+    /// Which flat and texture to draw for each: animations change these.
+    flat_now: u64, texture_now: u64,
+    texture_heights: u64,
+    sprites: u64,
+    side_count: i32, sector_count: i32, subsector_count: i32, node_count: i32,
+    /// Goes up with every frame.
+    frame: i32,
+    sky_flat: i32, sky_texture: i32,
+    texture_count: i32, first_flat: i32, flat_count: i32, first_sprite: i32, sprite_lumps: i32, sprite_count: i32,
+    commercial: i32,
+}
+
+/// A weapon or its flash. The same as in `eye_t` in `b_render.c`.
+@derive(Copy)
+@repr(C)
+pub struct Hand { active: i32, sprite: i32, frame: i32, sx: i32, sy: i32 }
+
+/// Where the player looks from. The same as `eye_t` in `b_render.c`.
+@derive(Copy)
+@repr(C)
+pub struct Eye {
+    x: i32, y: i32, z: i32, angle: u32,
+    extra_light: i32, fixed_shade: i32, light: i32, shadowed: i32,
+    hands: [Hand; 2],
+}
+
+/// The view's size and place on the screen. The same as `view_t` in `b_render.c`.
+@derive(Copy)
+@repr(C)
+pub struct View { width: i32, scaled: i32, height: i32, x: i32, y: i32 }
+
+/// The columns from `first` to `last`.
+@derive(Copy)
+@repr(C)
+pub struct Range { first: i32, last: i32 }
+
+/// A wall that was drawn, kept to hide sprites behind it.
+@derive(Copy)
+@repr(C)
+pub struct DrawSeg {
+    /// The `Seg`'s address.
+    seg: u64,
+    x1: i32, x2: i32,
+    scale1: i32, scale2: i32, step: i32,
+    /// `SIL_BOTTOM` and `SIL_TOP`: which of its edges hide sprites.
+    silhouette: i32,
+    /// Sprites above this aren't hidden by the bottom, nor those below `top_height` by the top.
+    bottom_height: i32, top_height: i32,
+    /// Where the clipping starts for column 0: see `Render.clip_at`.
+    top_clip: i32, bottom_clip: i32,
+    /// The texture column of each see-through column, in the same form, or `NO_CLIP`.
+    masked: i32,
+}
+
+/// A floor or ceiling: the rows it shows in each column. A column with none has a top of 255.
+/// Column x is at x + 1, because drawing looks one past each end.
+@repr(C)
+pub struct Plane {
+    height: i32, flat: i32, light: i32,
+    min_x: i32, max_x: i32,
+    top: [u8; 322],
+    bottom: [u8; 322],
+}
+
+/// A sprite to draw.
+@derive(Copy)
+@repr(C)
+pub struct Vis {
+    x1: i32, x2: i32,
+    gx: i32, gy: i32, gz: i32, gz_top: i32,
+    start: i32, scale: i32, step: i32, mid: i32,
+    lump: i32,
+    /// An offset into the colormaps, or `SHADOW`.
+    shade: i32,
+    flags: i32,
+}
+
+pub const MAX_WALLS: u64 = 256
+pub const MAX_PLANES: u64 = 128
+pub const MAX_VIS: u64 = 128
+priv const MAX_OPENINGS: u64 = 20480
+
+/// Everything the renderer remembers. C allocates it, zeroed, and never looks inside.
+@repr(C)
+pub struct Render {
+    view: View,
+    /// 1 to draw every column twice as wide, for slow computers.
+    low: i32,
+    center_x: i32, center_y: i32, center_xf: i32, center_yf: i32,
+    projection: i32,
+    hand_scale: i32, hand_step: i32,
+    clip_angle: u32,
+    /// The column for each angle, and the angle for each column.
+    angle_x: [i32; 4096],
+    x_angle: [u32; 321],
+    row_slope: [i32; 200],
+    x_stretch: [i32; 320],
+    scale_light: [[i32; 48]; 16],
+    depth_light: [[i32; 128]; 16],
+
+    x: i32, y: i32, z: i32, angle: u32, cos: i32, sin: i32,
+    extra_light: i32,
+    /// The one shade for everything, for the light goggles and invulnerability, or -1.
+    fixed_shade: i32,
+
+    /// The rows still free in each column.
+    floor_clip: [i16; 320],
+    ceiling_clip: [i16; 320],
+    /// The columns already full, in order. Room for the most there can be: every other column.
+    solid: [Range; 164],
+    solid_end: u64,
+
+    walls: [DrawSeg; 256],
+    wall_count: u64,
+    /// These outlive a wall because the original's do: a very thin step uses the last wall's.
+    wall_step: i32, high: i32, high_step: i32, low_edge: i32, low_step: i32,
+
+    planes: [Plane; 128],
+    plane_count: u64,
+    /// The planes of the part of the level being drawn, or -1.
+    floor_plane: i32, ceiling_plane: i32,
+    openings: [i16; 20480],
+    opening_end: i32,
+    span_start: [i32; 200],
+    row_height: [i32; 200],
+    row_distance: [i32; 200],
+    row_xstep: [i32; 200],
+    row_ystep: [i32; 200],
+    base_xscale: i32, base_yscale: i32,
+
+    vis: [Vis; 128],
+    vis_count: u64,
+    /// The brightness row for the sprites being added.
+    sprite_light: i32,
+    clip_bottom: [i16; 320],
+    clip_top: [i16; 320],
+    fuzz: u64,
+    /// The border around a small view, or 0.
+    border: u64,
+}
+
+/// `DrawSeg` clips that aren't a place in `openings`.
+pub const NO_CLIP: i32 = -100000
+pub const CLIP_HEIGHT: i32 = -100001
+pub const CLIP_NEG_ONE: i32 = -100002
+pub const CLIP_BOTTOM: i32 = -100003
+pub const CLIP_TOP: i32 = -100004
+
+/// The clip row for column `x` of the clip `from`.
+@inline
+pub fn Render.clip_at(r: Render, from: i32, x: i32) -> i32 {
+    if from > NO_CLIP { return r.openings[(from + x).to_u64()].to_i32() }
+    if from == CLIP_HEIGHT { return r.view.height }
+    if from == CLIP_BOTTOM { return r.clip_bottom[x.to_u64()].to_i32() }
+    if from == CLIP_TOP { return r.clip_top[x.to_u64()].to_i32() }
+    -1
+}
+
+// Parts of the level, laid out as in `r_defs.h`. Some leave out what comes after the last field here.
+
+@derive(Copy) @repr(C)
+pub struct Vertex { x: i32, y: i32 }
+
+@derive(Copy) @repr(C)
+pub struct Seg { v1: u64, v2: u64, offset: i32, angle: u32, side: u64, line: u64, front: u64, back: u64 }
+
+@derive(Copy) @repr(C)
+pub struct Side { x_offset: i32, y_offset: i32, top: i16, bottom: i16, middle: i16, gap: i16, sector: u64 }
+
+@derive(Copy) @repr(C)
+pub struct Sector { floor: i32, ceiling: i32, floor_flat: i16, ceiling_flat: i16, light: i16, special: i16 }
+
+@derive(Copy) @repr(C)
+pub struct Subsector { sector: u64, count: i16, first: i16, gap: i32 }
+
+@derive(Copy) @repr(C)
+pub struct Node { x: i32, y: i32, dx: i32, dy: i32, boxes: [[i32; 4]; 2], children: [u16; 2] }
+
+pub const SECTOR_SIZE: u64 = 128
+pub const SECTOR_FRAME_AT: u64 = 88
+pub const SECTOR_THINGS_AT: u64 = 96
+pub const LINE_FLAGS_AT: u64 = 24
+
+/// Set on a node's child that is a subsector.
+pub const IS_SUBSECTOR: i32 = 0x8000
+
+/// The `T` at `address`.
+@inline(always)
+pub fn load<T: std.Copy>(address: u64) -> T needs { std.Unsafe } { std.ffi.Ptr.from_raw<T>(address).read() }
+
+/// The `i`th `T` from `address`.
+@inline(always)
+pub fn load_at<T: std.Copy>(address: u64, i: i32) -> T needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<T>(address).read_at(i.to_u64())
+}
+
+@inline(always)
+pub fn store<T: std.Copy>(address: u64, move value: T) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<T>(address).write(value)
+}
+
+@inline(always)
+pub fn store_at<T: std.Copy>(address: u64, i: i32, move value: T) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<T>(address).write_at(i.to_u64(), value)
+}
+
+@overflow(wrap)
+@inline(always)
+pub fn abs(x: i32) -> i32 { if x < 0 { -x } else { x } }
+
+/// The sine of a 32-bit angle.
+@inline(always)
+pub fn sine(w: World, angle: u32) -> i32 needs { std.Unsafe } { load_at<i32>(w.sine, (angle >> 19).to_i32()) }
+
+@inline(always)
+pub fn cosine(w: World, angle: u32) -> i32 needs { std.Unsafe } { load_at<i32>(w.sine, (angle >> 19).to_i32() + 2048) }
+
+/// `num / den` as a place in the arctangent table, which has 2049 entries.
+@overflow(wrap)
+priv fn slope(num: i32, den: i32) -> i32 {
+    let d: u32 = den.to_u32()
+    if d < 512 { return 2048 }
+    std.num.min((num.to_u32() << 3) / (d >> 8), 2048u32).to_i32()
+}
+
+/// The angle from (`x1`, `y1`) to (`x2`, `y2`).
+@overflow(wrap)
+pub fn point_to_angle(w: World, x1: i32, y1: i32, x2: i32, y2: i32) -> u32 needs { std.Unsafe } {
+    let x: i32 = x2 - x1
+    let y: i32 = y2 - y1
+    if x == 0 && y == 0 { return 0 }
+    let ax: i32 = abs(x)
+    let ay: i32 = abs(y)
+    let a: u32 = load_at<u32>(w.arctan, if ax > ay { slope(ay, ax) } else { slope(ax, ay) })
+    if x >= 0 {
+        if y >= 0 { if ax > ay { a } else { ANG90 - 1 - a } }
+        else { if ax > ay { 0 - a } else { ANG270 + a } }
+    } else {
+        if y >= 0 { if ax > ay { ANG180 - 1 - a } else { ANG90 + a } }
+        else { if ax > ay { ANG180 + a } else { ANG270 - 1 - a } }
+    }
+}
+
+/// The distance from the eye to (`x`, `y`).
+@overflow(wrap)
+pub fn Render.distance(r: Render, w: World, x: i32, y: i32) -> i32 needs { std.Unsafe } {
+    let dx: i32 = abs(x - r.x)
+    let dy: i32 = abs(y - r.y)
+    if dy > dx { let was: i32 = dx; dx = dy; dy = was }
+    let ratio: i32 = if dx != 0 { div(dy, dx) } else { 0 }
+    div(dx, sine(w, load_at<u32>(w.arctan, ratio >> 5) + ANG90))
+}
+
+/// Which side of the line from (`lx`, `ly`) along (`ldx`, `ldy`) a point is on: 0 in front, 1 behind.
+@overflow(wrap)
+pub fn side_of(x: i32, y: i32, lx: i32, ly: i32, ldx: i32, ldy: i32) -> u64 {
+    let behind: bool = if ldx == 0 {
+        if x <= lx { ldy > 0 } else { ldy < 0 }
+    } else if ldy == 0 {
+        if y <= ly { ldx < 0 } else { ldx > 0 }
+    } else {
+        let dx: i32 = x - lx
+        let dy: i32 = y - ly
+        // The signs often decide it without multiplying.
+        if (ldy ^ ldx ^ dx ^ dy) < 0 { (ldy ^ dx) < 0 }
+        else { mul(dy, ldx >> 16) >= mul(ldy >> 16, dx) }
+    }
+    if behind { 1 } else { 0 }
+}
+
+/// The number of the subsector (`x`, `y`) is in.
+pub fn find_subsector(w: World, x: i32, y: i32) -> i32 needs { std.Unsafe } {
+    if w.node_count == 0 { return 0 }
+    let n: i32 = w.node_count - 1
+    while (n & IS_SUBSECTOR) == 0 {
+        let node: Node = load_at<Node>(w.nodes, n)
+        n = node.children[side_of(x, y, node.x, node.y, node.dx, node.dy)].to_i32()
+    }
+    n & 0x7fff
+}
+
+/// The colormap offset for brightness step `level`.
+priv fn shade(level: i32) -> i32 { std.num.min(std.num.max(level, 0), SHADES - 1) * 256 }
+
+/// The brightness row for a light level, from 0 to 15.
+@overflow(wrap)
+pub fn light_row(light: i32) -> u64 { std.num.min(std.num.max(light, 0), LIGHTS - 1).to_u64() }
+
+/// Loads the textures and sprites and makes the tables that don't depend on the view's size.
+@overflow(wrap)
+priv fn init(mut r: Render, mut w: World) needs { Raw } {
+    init_textures(mut w)
+    Engine.print(".")
+    init_flats(mut w)
+    Engine.print(".")
+    init_sprite_sizes(mut w)
+    w.colormaps = cache_lump(must_find_named("COLORMAP"), PU_STATIC).raw()
+    init_translations(mut w)
+    Engine.print("....")
+    for i in 0i32..LIGHTS {
+        for j in 0i32..DEPTH_LIGHTS {
+            let scale: i32 = div(SCREEN_W / 2 * FRACUNIT, (j + 1) << 20) >> 12
+            r.depth_light[i.to_u64()][j.to_u64()] = shade((LIGHTS - 1 - i) * 4 - scale / 2)
+        }
+    }
+}
+
+/// Sets the view's size: `blocks` from 3 to 11, where 11 fills the screen.
+@overflow(wrap)
+priv fn resize(mut r: Render, w: World, blocks: i32, low: i32) needs { std.Unsafe } {
+    let scaled: i32 = if blocks == 11 { SCREEN_W } else { blocks * 32 }
+    let height: i32 = if blocks == 11 { SCREEN_H } else { (blocks * 168 / 10) & -8 }
+    let width: i32 = scaled >> low
+    r.low = low
+    r.view = View {
+        width, scaled, height,
+        x: (SCREEN_W - scaled) >> 1,
+        y: if scaled == SCREEN_W { 0 } else { (SCREEN_H - BAR_H - height) >> 1 },
+    }
+    r.center_x = width / 2
+    r.center_y = height / 2
+    r.center_xf = r.center_x << 16
+    r.center_yf = r.center_y << 16
+    r.projection = r.center_xf
+    r.hand_scale = FRACUNIT * width / SCREEN_W
+    r.hand_step = FRACUNIT * SCREEN_W / width
+
+    // The first column right of each angle, for a view 90 degrees wide.
+    let focal: i32 = div(r.center_xf, load_at<i32>(w.tangent, 3072))
+    for i in 0i32..4096i32 {
+        let t: i32 = load_at<i32>(w.tangent, i)
+        r.angle_x[i.to_u64()] = if t > FRACUNIT * 2 { -1 }
+            else if t < -FRACUNIT * 2 { width + 1 }
+            else { std.num.min(std.num.max((r.center_xf - mul(t, focal) + FRACUNIT - 1) >> 16, -1), width + 1) }
+    }
+    // And the smallest angle that lands on each column.
+    for x in 0i32..width + 1 {
+        let i: u32 = 0
+        while r.angle_x[i.to_u64()] > x { i += 1 }
+        r.x_angle[x.to_u64()] = (i << 19) - ANG90
+    }
+    for i in 0u64..4096u64 {
+        if r.angle_x[i] == -1 { r.angle_x[i] = 0 }
+        else if r.angle_x[i] == width + 1 { r.angle_x[i] = width }
+    }
+    r.clip_angle = r.x_angle[0]
+
+    for y in 0i32..height {
+        r.row_slope[y.to_u64()] = div((width << low) / 2 * FRACUNIT, abs(((y - height / 2) << 16) + FRACUNIT / 2))
+    }
+    for x in 0u64..width.to_u64() { r.x_stretch[x] = div(FRACUNIT, abs(cosine(w, r.x_angle[x]))) }
+    for i in 0i32..LIGHTS {
+        for j in 0i32..SCALE_LIGHTS {
+            r.scale_light[i.to_u64()][j.to_u64()] = shade((LIGHTS - 1 - i) * 4 - j * SCREEN_W / (width << low) / 2)
+        }
+    }
+}
+
+/// Starts a frame seen from `eye`.
+@overflow(wrap)
+priv fn begin(mut r: Render, w: World, eye: Eye) needs { std.Unsafe } {
+    r.x = eye.x
+    r.y = eye.y
+    r.z = eye.z
+    r.angle = eye.angle
+    r.sin = sine(w, eye.angle)
+    r.cos = cosine(w, eye.angle)
+    r.extra_light = eye.extra_light
+    r.fixed_shade = if eye.fixed_shade != 0 { eye.fixed_shade * 256 } else { -1 }
+    r.solid[0] = Range { first: -0x7fffffff, last: -1 }
+    r.solid[1] = Range { first: r.view.width, last: 0x7fffffff }
+    r.solid_end = 2
+    r.wall_count = 0
+    r.vis_count = 0
+    clear_planes(mut r, w)
+}
+
+// What `b_render.c` calls.
+
+@c_fn("blood_render_size")
+pub fn blood_render_size() -> u64 { std.mem.size_of<Render>() }
+
+@c_fn("blood_render_init")
+pub fn blood_render_init(mut r: Render, mut w: World) { provide { Engine, Libc, std.Unsafe } { init(mut r, mut w) } }
+
+@c_fn("blood_render_resize")
+pub fn blood_render_resize(mut r: Render, w: World, blocks: i32, low: i32, mut out: View) {
+    provide { std.Unsafe } { resize(mut r, w, blocks, low) }
+    out = r.view
+}
+
+@c_fn("blood_render_begin")
+pub fn blood_render_begin(mut r: Render, w: World, eye: Eye) { provide { std.Unsafe } { begin(mut r, w, eye) } }
+
+@c_fn("blood_render_walls")
+pub fn blood_render_walls(mut r: Render, mut screen: [u8], w: World) {
+    provide { Engine, Libc, std.Unsafe } { draw_node(mut r, mut screen, w, w.node_count - 1) }
+}
+
+@c_fn("blood_render_planes")
+pub fn blood_render_planes(mut r: Render, mut screen: [u8], w: World) {
+    provide { Engine, Libc, std.Unsafe } { draw_planes(mut r, mut screen, w) }
+}
+
+@c_fn("blood_render_masked")
+pub fn blood_render_masked(mut r: Render, mut screen: [u8], w: World, eye: Eye, hands: i32) {
+    provide { Engine, Libc, std.Unsafe } { draw_masked(mut r, mut screen, w, eye, hands != 0) }
+}
+
+@c_fn("blood_point_to_angle")
+pub fn blood_point_to_angle(w: World, x1: i32, y1: i32, x2: i32, y2: i32) -> u32 {
+    provide { std.Unsafe } { point_to_angle(w, x1, y1, x2, y2) }
+}
+
+@c_fn("blood_find_subsector")
+pub fn blood_find_subsector(w: World, x: i32, y: i32) -> i32 { provide { std.Unsafe } { find_subsector(w, x, y) } }
+
+test "sides of a line" {
+    // Up the y axis: points to the right are in front.
+    assert side_of(5, 0, 0, 0, 0, 10) == 0
+    assert side_of(-5, 0, 0, 0, 0, 10) == 1
+    assert side_of(0, -5 * FRACUNIT, 0, 0, FRACUNIT, 0) == 0
+    assert side_of(FRACUNIT, 0, 0, 0, FRACUNIT, FRACUNIT) == 0
+    assert side_of(0, FRACUNIT, 0, 0, FRACUNIT, FRACUNIT) == 1
+}
+
+test "layouts match C" {
+    // The sizes b_render.c checks on its side.
+    assert std.mem.size_of<Seg>() == 56
+    assert std.mem.size_of<Side>() == 24
+    assert std.mem.size_of<Subsector>() == 16
+    assert std.mem.size_of<Node>() == 52
+    assert std.mem.size_of<SpriteDef>() == 16
+    assert std.mem.size_of<Frame>() == 28
+    assert std.mem.size_of<World>() == 184
+    assert std.mem.size_of<Eye>() == 72
+    assert std.mem.size_of<View>() == 20
+}
+
+test "slopes and shades" {
+    assert slope(1, 100) == 2048
+    assert slope(FRACUNIT, FRACUNIT) == 2048
+    assert slope(FRACUNIT, 2 * FRACUNIT) == 1024
+    assert shade(-3) == 0
+    assert shade(99) == 31 * 256
+    assert light_row(-1) == 0
+    assert light_row(40) == 15
+}

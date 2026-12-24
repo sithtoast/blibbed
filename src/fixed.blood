@@ -5,15 +5,15 @@ pub const FRACBITS: i32 = 16
 pub const FRACUNIT: i32 = 65536
 
 /// `a * b`, keeping the low 32 bits like the C did.
+@inline(always)
+pub fn mul(a: i32, b: i32) -> i32 { ((a.to_i64() * b.to_i64()) >> 16).to_i32() }
+
 @c_fn("FixedMul")
-pub fn fixed_mul(a: i32, b: i32) -> i32 {
-    ((a.to_i64() * b.to_i64()) >> 16).to_i32()
-}
+pub fn fixed_mul(a: i32, b: i32) -> i32 { mul(a, b) }
 
 /// `a / b`, or the largest number of the right sign when that doesn't fit.
-@c_fn("FixedDiv")
 @overflow(wrap)
-pub fn fixed_div(a: i32, b: i32) -> i32 {
+pub fn div(a: i32, b: i32) -> i32 {
     // Negating the lowest number leaves it negative, as C's abs() does here.
     let aa: i32 = if a < 0 { -a } else { a }
     let bb: i32 = if b < 0 { -b } else { b }
@@ -23,6 +23,9 @@ pub fn fixed_div(a: i32, b: i32) -> i32 {
         ((a.to_i64() << 16) / b.to_i64()).to_i32()
     }
 }
+
+@c_fn("FixedDiv")
+pub fn fixed_div(a: i32, b: i32) -> i32 { div(a, b) }
 
 test "fixed-point" {
     assert fixed_mul(FRACUNIT, 5) == 5

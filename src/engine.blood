@@ -19,6 +19,11 @@ pub extern service Engine {
     fn change_tag(p: std.ffi.MutPtr<u8>, tag: i32) = "glue_change_tag"
     fn change_user(p: std.ffi.MutPtr<u8>, user: u64) = "Z_ChangeUser"
 
+    /// Draws a patch into the screen, or into the memory given to `use_buffer`.
+    fn draw_patch(x: i32, y: i32, patch: std.ffi.MutPtr<u8>) = "V_DrawPatch"
+    fn use_buffer(address: u64) = "V_UseBuffer"
+    fn restore_buffer() = "V_RestoreBuffer"
+
     fn file_base(path: std.ffi.Ptr<u8>, dest: std.ffi.MutPtr<u8>) = "M_ExtractFileBase"
     fn suggest_game(mission: i32, mode: i32) -> std.ffi.Ptr<u8> = "D_SuggestGameName"
     fn mission_name(mission: i32) -> std.ffi.Ptr<u8> = "D_GameMissionString"
@@ -58,14 +63,33 @@ pub extern service Exports {
     @c_symbol("W_ReleaseLumpName") fn release_name() -> std.ffi.CFn<Kept>
     @c_symbol("W_GenerateHashTable") fn make_hash() -> std.ffi.CFn<Kept>
     @c_symbol("W_CheckCorrectIWAD") fn check_iwad() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_render_size") fn render_size() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_render_init") fn render_init() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_render_resize") fn render_resize() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_render_begin") fn render_begin() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_render_walls") fn render_walls() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_render_planes") fn render_planes() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_render_masked") fn render_masked() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_init_sprites") fn init_sprites() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_precache") fn precache() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_flat_number") fn flat_number() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_texture_number") fn texture_number() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_point_to_angle") fn point_to_angle() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_find_subsector") fn find_subsector() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_fill_border") fn fill_border() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_draw_border") fn draw_border() -> std.ffi.CFn<Kept>
+    @c_symbol("blood_erase") fn erase() -> std.ffi.CFn<Kept>
 }
 
 /// Keeps every function in `Exports` in the program: Blood would drop them, as only C calls them.
 pub fn keep_exports() needs { Exports } {
-    let all: [std.ffi.CFn<Kept>; 15] = [
+    let all: [std.ffi.CFn<Kept>; 31] = [
         Exports.fixed_mul(), Exports.fixed_div(), Exports.name_hash(), Exports.add_file(), Exports.num_lumps(),
         Exports.check_num(), Exports.get_num(), Exports.lump_length(), Exports.read_lump(), Exports.cache_num(),
         Exports.cache_name(), Exports.release_num(), Exports.release_name(), Exports.make_hash(), Exports.check_iwad(),
+        Exports.render_size(), Exports.render_init(), Exports.render_resize(), Exports.render_begin(), Exports.render_walls(), Exports.render_planes(),
+        Exports.render_masked(), Exports.init_sprites(), Exports.precache(), Exports.flat_number(), Exports.texture_number(),
+        Exports.point_to_angle(), Exports.find_subsector(), Exports.fill_border(), Exports.draw_border(), Exports.erase(),
     ]
     for f in all { Exports.keep(f.raw()) }
 }

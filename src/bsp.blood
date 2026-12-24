@@ -1,0 +1,204 @@
+/// Walking the level from the nearest part to the farthest, and working out which columns of each
+/// wall show. Once `r_bsp.c`.
+///
+/// `Render.solid` lists the columns already full, so once something is drawn nothing behind it is.
+namespace doom
+
+/// A wall being drawn, with what it joins.
+@derive(Copy)
+pub struct Wall {
+    at: u64,
+    seg: Seg,
+    v1: Vertex, v2: Vertex,
+    side: Side,
+    front: Sector,
+    /// What's behind it. Only when `open`.
+    back: Sector,
+    open: bool,
+    /// The angle from the eye to `v1`.
+    angle1: u32,
+}
+
+/// Reads the wall at `at`.
+pub fn load_wall(at: u64) -> Wall needs { std.Unsafe } {
+    let seg: Seg = load<Seg>(at)
+    let front: Sector = load<Sector>(seg.front)
+    Wall {
+        at, seg, front,
+        v1: load<Vertex>(seg.v1), v2: load<Vertex>(seg.v2),
+        side: load<Side>(seg.side),
+        back: if seg.back != 0 { load<Sector>(seg.back) } else { front },
+        open: seg.back != 0,
+        angle1: 0,
+    }
+}
+
+/// Draws the columns from `first` to `last` that aren't full yet, and marks them full.
+@overflow(wrap)
+priv fn clip_solid(mut r: Render, mut screen: [u8], w: World, wall: Wall, first: i32, last: i32) needs { Raw } {
+    let start: u64 = 0
+    while r.solid[start].last < first - 1 { start += 1 }
+    let from: i32 = r.solid[start].first
+    if first < from {
+        if last < from - 1 {
+            // All of it shows, and it touches nothing: a new entry.
+            store_wall(mut r, mut screen, w, wall, first, last)
+            let next: u64 = r.solid_end
+            r.solid_end += 1
+            while next != start {
+                r.solid[next] = r.solid[next - 1]
+                next -= 1
+            }
+            r.solid[next] = Range { first, last }
+            return
+        }
+        store_wall(mut r, mut screen, w, wall, first, from - 1)
+        r.solid[start].first = first
+    }
+    if last <= r.solid[start].last { return }
+    let next: u64 = start
+    let end: i32 = last
+    let done: bool = false
+    while last >= r.solid[next + 1].first - 1 {
+        // The gap between two entries.
+        let a: i32 = r.solid[next].last + 1
+        let b: i32 = r.solid[next + 1].first - 1
+        store_wall(mut r, mut screen, w, wall, a, b)
+        next += 1
+        if last <= r.solid[next].last { end = r.solid[next].last; done = true; break }
+    }
+    if !done {
+        let a: i32 = r.solid[next].last + 1
+        store_wall(mut r, mut screen, w, wall, a, last)
+    }
+    r.solid[start].last = end
+    if next == start { return }
+    // `start` now covers the entries up to `next`.
+    while next != r.solid_end {
+        next += 1
+        start += 1
+        r.solid[start] = r.solid[next]
+    }
+    r.solid_end = start + 1
+}
+
+/// Draws the columns from `first` to `last` that aren't full yet, for a wall with an opening.
+@overflow(wrap)
+priv fn clip_open(mut r: Render, mut screen: [u8], w: World, wall: Wall, first: i32, last: i32) needs { Raw } {
+    let start: u64 = 0
+    while r.solid[start].last < first - 1 { start += 1 }
+    let from: i32 = r.solid[start].first
+    if first < from {
+        if last < from - 1 { store_wall(mut r, mut screen, w, wall, first, last); return }
+        store_wall(mut r, mut screen, w, wall, first, from - 1)
+    }
+    if last <= r.solid[start].last { return }
+    while last >= r.solid[start + 1].first - 1 {
+        let a: i32 = r.solid[start].last + 1
+        let b: i32 = r.solid[start + 1].first - 1
+        store_wall(mut r, mut screen, w, wall, a, b)
+        start += 1
+        if last <= r.solid[start].last { return }
+    }
+    let a: i32 = r.solid[start].last + 1
+    store_wall(mut r, mut screen, w, wall, a, last)
+}
+
+/// The columns between two angles from the eye, `a1` on the left: `.None` when they're out of view.
+/// `span` is the angle between them.
+@overflow(wrap)
+priv fn Render.columns(r: Render, a1: u32, a2: u32, span: u32) -> Option<Range> {
+    let left: u32 = a1 - r.angle
+    let right: u32 = a2 - r.angle
+    let clip: u32 = r.clip_angle
+    let over: u32 = left + clip
+    if over > 2 * clip {
+        if over - 2 * clip >= span { return .None }
+        left = clip
+    }
+    over = clip - right
+    if over > 2 * clip {
+        if over - 2 * clip >= span { return .None }
+        right = 0 - clip
+    }
+    let x1: i32 = r.angle_x[((left + ANG90) >> 19).to_u64()]
+    let x2: i32 = r.angle_x[((right + ANG90) >> 19).to_u64()]
+    if x1 == x2 { .None } else { .Some(Range { first: x1, last: x2 - 1 }) }
+}
+
+@overflow(wrap)
+priv fn add_wall(mut r: Render, mut screen: [u8], w: World, at: u64) needs { Raw } {
+    let seg: Seg = load<Seg>(at)
+    let v1: Vertex = load<Vertex>(seg.v1)
+    let v2: Vertex = load<Vertex>(seg.v2)
+    let a1: u32 = point_to_angle(w, r.x, r.y, v1.x, v1.y)
+    let a2: u32 = point_to_angle(w, r.x, r.y, v2.x, v2.y)
+    // Seen from behind.
+    if a1 - a2 >= ANG180 { return }
+    let .Some(range) = r.columns(a1, a2, a1 - a2) else { return }
+    let wall: Wall = load_wall(at)
+    wall.angle1 = a1
+    let f: Sector = wall.front
+    let b: Sector = wall.back
+    if !wall.open || b.ceiling <= f.floor || b.floor >= f.ceiling {
+        clip_solid(mut r, mut screen, w, wall, range.first, range.last)
+        return
+    }
+    // A line that only triggers something, with the same on both sides, doesn't show.
+    if b.ceiling == f.ceiling && b.floor == f.floor && b.ceiling_flat == f.ceiling_flat
+        && b.floor_flat == f.floor_flat && b.light == f.light && wall.side.middle == 0 { return }
+    clip_open(mut r, mut screen, w, wall, range.first, range.last)
+}
+
+/// The corners of a box that are its edges from each of the nine places around it, as places in
+/// (top, bottom, left, right).
+priv const CORNERS: [[u64; 4]; 11] = [
+    [3, 0, 2, 1], [3, 0, 2, 0], [3, 1, 2, 0], [0, 0, 0, 0],
+    [2, 0, 2, 1], [0, 0, 0, 0], [3, 1, 3, 0], [0, 0, 0, 0],
+    [2, 0, 3, 1], [2, 1, 3, 1], [2, 1, 3, 0],
+]
+
+/// Whether anything in `box` could show.
+@overflow(wrap)
+priv fn Render.box_shows(r: Render, w: World, edges: [i32; 4]) -> bool needs { std.Unsafe } {
+    let across: u64 = if r.x <= edges[2] { 0 } else if r.x < edges[3] { 1 } else { 2 }
+    let down: u64 = if r.y >= edges[0] { 0 } else if r.y > edges[1] { 1 } else { 2 }
+    let from: u64 = down * 4 + across
+    // Inside it.
+    if from == 5 { return true }
+    let a1: u32 = point_to_angle(w, r.x, r.y, edges[CORNERS[from][0]], edges[CORNERS[from][1]])
+    let a2: u32 = point_to_angle(w, r.x, r.y, edges[CORNERS[from][2]], edges[CORNERS[from][3]])
+    if a1 - a2 >= ANG180 { return true }
+    let .Some(range) = r.columns(a1, a2, a1 - a2) else { return false }
+    let start: u64 = 0
+    while r.solid[start].last < range.last { start += 1 }
+    !(range.first >= r.solid[start].first && range.last <= r.solid[start].last)
+}
+
+priv fn draw_subsector(mut r: Render, mut screen: [u8], w: World, n: i32) needs { Raw } {
+    if n >= w.subsector_count { Engine.error("R_Subsector: ss $n with numss = ${w.subsector_count}") }
+    let sub: Subsector = load_at<Subsector>(w.subsectors, n)
+    let s: Sector = load<Sector>(sub.sector)
+    let floor: i32 = if s.floor < r.z {
+        find_plane(mut r, w, s.floor, s.floor_flat.to_i32(), s.light.to_i32())
+    } else { -1 }
+    r.floor_plane = floor
+    let ceiling: i32 = if s.ceiling > r.z || s.ceiling_flat.to_i32() == w.sky_flat {
+        find_plane(mut r, w, s.ceiling, s.ceiling_flat.to_i32(), s.light.to_i32())
+    } else { -1 }
+    r.ceiling_plane = ceiling
+    add_sprites(mut r, w, sub.sector)
+    for i in 0i32..sub.count.to_i32() {
+        add_wall(mut r, mut screen, w, w.segs + (sub.first.to_i32() + i).to_u64() * std.mem.size_of<Seg>())
+    }
+}
+
+/// Draws everything in front of node `n`'s line, then what's behind it if that could show.
+pub fn draw_node(mut r: Render, mut screen: [u8], w: World, n: i32) needs { Raw } {
+    if n == -1 { draw_subsector(mut r, mut screen, w, 0); return }
+    if (n & IS_SUBSECTOR) != 0 { draw_subsector(mut r, mut screen, w, n & 0x7fff); return }
+    let node: Node = load_at<Node>(w.nodes, n)
+    let side: u64 = side_of(r.x, r.y, node.x, node.y, node.dx, node.dy)
+    draw_node(mut r, mut screen, w, node.children[side].to_i32())
+    if r.box_shows(w, node.boxes[side ^ 1]) { draw_node(mut r, mut screen, w, node.children[side ^ 1].to_i32()) }
+}

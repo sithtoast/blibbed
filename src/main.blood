@@ -41,7 +41,7 @@ priv fn find_wad(asked: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
 
 pub fn main() -> u8 {
     provide { std.sys.Host, Host, Exports } {
-        let c: Cli = try { cli.parse_versioned<Cli>("doom-blood", "0.1.0", std.os.args())? } catch { u => return cli.report(u) }
+        let c: Cli = try { cli.parse_versioned<Cli>("doom-blood", full_version(), std.os.args())? } catch { u => return cli.report(u) }
         let .Some(wad) = find_wad(c.wad) else {
             std.sys.Stdio.eprintln("doom-blood: no DOOM2.WAD found; give one with --wad FILE")
             return 2

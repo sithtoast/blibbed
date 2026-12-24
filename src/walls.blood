@@ -1,0 +1,333 @@
+/// Drawing walls. Once `r_segs.c`.
+///
+/// A wall is drawn a column at a time. A wall with an opening has a part above it and a part below.
+/// See-through textures in the opening, such as bars, are drawn later with the sprites.
+namespace doom
+
+pub const SIL_BOTTOM: i32 = 1
+pub const SIL_TOP: i32 = 2
+
+/// Line flags from `doomdata.h`: textures that hang from the top or stand on the bottom, and lines
+/// the map shows.
+priv const PEG_TOP: u16 = 8
+priv const PEG_BOTTOM: u16 = 16
+priv const MAPPED: u16 = 256
+
+/// Marks a see-through column that's done, or was never needed.
+priv const DONE: i16 = 32767
+
+/// What stays the same from column to column of a wall, and how the rest changes.
+@derive(Copy)
+priv struct Run {
+    x: i32, end: i32,
+    /// The textures: 0 for none.
+    middle: i32, upper: i32, lower: i32,
+    see_through: bool,
+    mark_floor: bool, mark_ceiling: bool,
+    textured: bool,
+    middle_mid: i32, upper_mid: i32, lower_mid: i32,
+    center_angle: u32, offset: i32, distance: i32,
+    light: u64,
+    scale: i32,
+    top: i32, top_step: i32, bottom: i32, bottom_step: i32,
+    /// Where see-through columns are noted, as in `DrawSeg.masked`.
+    masked: i32,
+}
+
+/// How big something at `angle` on the wall looks. `normal` points straight at the wall, `distance`
+/// away.
+@overflow(wrap)
+priv fn Render.scale_at(r: Render, w: World, angle: u32, normal: u32, distance: i32) -> i32 needs { std.Unsafe } {
+    let num: i32 = mul(r.projection, sine(w, ANG90 + (angle - normal))) << r.low
+    let den: i32 = mul(distance, sine(w, ANG90 + (angle - r.angle)))
+    if den > num >> 16 { std.num.min(std.num.max(div(num, den), 256), 64 * FRACUNIT) } else { 64 * FRACUNIT }
+}
+
+/// The brightness row for a wall: ones that run straight north are brighter, straight east darker.
+@overflow(wrap)
+priv fn Render.wall_light(r: Render, wall: Wall) -> u64 {
+    let light: i32 = (wall.front.light.to_i32() >> 4) + r.extra_light
+    if wall.v1.y == wall.v2.y { light -= 1 } else if wall.v1.x == wall.v2.x { light += 1 }
+    light_row(light)
+}
+
+/// The shade for something that looks `scale` big.
+@inline
+priv fn Render.scale_shade(r: Render, light: u64, scale: i32) -> i32 {
+    if r.fixed_shade >= 0 { return r.fixed_shade }
+    r.scale_light[light][std.num.min(scale.to_u32() >> 12, 47u32).to_u64()]
+}
+
+/// Draws columns `first` to `last` of a wall, and notes what it hides.
+@overflow(wrap)
+pub fn store_wall(mut r: Render, mut screen: [u8], w: World, wall: Wall, first: i32, last: i32) needs { Raw } {
+    // More walls than there's room for don't show.
+    if r.wall_count == MAX_WALLS { return }
+    if first >= r.view.width || first > last { Engine.error("Bad R_RenderWallRange: $first to $last") }
+    let n: u64 = r.wall_count
+    let side: Side = wall.side
+    let front: Sector = wall.front
+    let back: Sector = wall.back
+    let flags_at: u64 = wall.seg.line + LINE_FLAGS_AT
+    let flags: u16 = load<u16>(flags_at) | MAPPED
+    store<u16>(flags_at, flags)
+    let peg_bottom: bool = (flags & PEG_BOTTOM) != 0
+
+    let normal: u32 = wall.seg.angle + ANG90
+    let turn: u32 = std.num.min(abs((normal - wall.angle1).to_i32()).to_u32(), ANG90)
+    let length: i32 = r.distance(w, wall.v1.x, wall.v1.y)
+    let distance: i32 = mul(length, sine(w, ANG90 - turn))
+
+    let scale1: i32 = r.scale_at(w, r.angle + r.x_angle[first.to_u64()], normal, distance)
+    // A wall one column wide keeps the steps the last one left.
+    let ds: DrawSeg = DrawSeg {
+        seg: wall.at, x1: first, x2: last, scale1, scale2: scale1, step: r.walls[n].step,
+        silhouette: 0, bottom_height: 0, top_height: 0, top_clip: NO_CLIP, bottom_clip: NO_CLIP, masked: NO_CLIP,
+    }
+    if last > first {
+        ds.scale2 = r.scale_at(w, r.angle + r.x_angle[last.to_u64()], normal, distance)
+        ds.step = (ds.scale2 - scale1) / (last - first)
+        r.wall_step = ds.step
+    }
+
+    // Heights from the eye.
+    let world_top: i32 = front.ceiling - r.z
+    let world_bottom: i32 = front.floor - r.z
+    let world_high: i32 = back.ceiling - r.z
+    let world_low: i32 = back.floor - r.z
+    let run: Run = Run {
+        x: first, end: last + 1, middle: 0, upper: 0, lower: 0, see_through: false,
+        mark_floor: true, mark_ceiling: true, textured: false,
+        middle_mid: 0, upper_mid: 0, lower_mid: 0,
+        center_angle: 0, offset: 0, distance, light: 0,
+        scale: scale1, top: 0, top_step: 0, bottom: 0, bottom_step: 0, masked: NO_CLIP,
+    }
+    if !wall.open {
+        run.middle = load_at<i32>(w.texture_now, side.middle.to_i32())
+        run.middle_mid = side.y_offset + if peg_bottom {
+            front.floor + load_at<i32>(w.texture_heights, side.middle.to_i32()) - r.z
+        } else { world_top }
+        ds.silhouette = SIL_BOTTOM | SIL_TOP
+        ds.top_clip = CLIP_HEIGHT
+        ds.bottom_clip = CLIP_NEG_ONE
+        ds.bottom_height = std.i32.MAX
+        ds.top_height = std.i32.MIN
+    } else {
+        if front.floor > back.floor {
+            ds.silhouette = SIL_BOTTOM
+            ds.bottom_height = front.floor
+        } else if back.floor > r.z {
+            ds.silhouette = SIL_BOTTOM
+            ds.bottom_height = std.i32.MAX
+        }
+        if front.ceiling < back.ceiling {
+            ds.silhouette = ds.silhouette | SIL_TOP
+            ds.top_height = front.ceiling
+        } else if back.ceiling < r.z {
+            ds.silhouette = ds.silhouette | SIL_TOP
+            ds.top_height = std.i32.MIN
+        }
+        if back.ceiling <= front.floor {
+            ds.bottom_clip = CLIP_NEG_ONE
+            ds.bottom_height = std.i32.MAX
+            ds.silhouette = ds.silhouette | SIL_BOTTOM
+        }
+        if back.floor >= front.ceiling {
+            ds.top_clip = CLIP_HEIGHT
+            ds.top_height = std.i32.MIN
+            ds.silhouette = ds.silhouette | SIL_TOP
+        }
+        // Between two parts with sky above, the wall between their ceilings doesn't show.
+        if front.ceiling_flat.to_i32() == w.sky_flat && back.ceiling_flat.to_i32() == w.sky_flat { world_top = world_high }
+
+        let closed: bool = back.ceiling <= front.floor || back.floor >= front.ceiling
+        run.mark_floor = closed || world_low != world_bottom || back.floor_flat != front.floor_flat || back.light != front.light
+        run.mark_ceiling = closed || world_high != world_top || back.ceiling_flat != front.ceiling_flat || back.light != front.light
+        if world_high < world_top {
+            run.upper = load_at<i32>(w.texture_now, side.top.to_i32())
+            run.upper_mid = side.y_offset + if (flags & PEG_TOP) != 0 { world_top }
+                else { back.ceiling + load_at<i32>(w.texture_heights, side.top.to_i32()) - r.z }
+        }
+        if world_low > world_bottom {
+            run.lower = load_at<i32>(w.texture_now, side.bottom.to_i32())
+            run.lower_mid = side.y_offset + if peg_bottom { world_top } else { world_low }
+        }
+        if side.middle != 0 {
+            run.see_through = true
+            run.masked = r.opening_end - first
+            ds.masked = run.masked
+            r.opening_end += last + 1 - first
+        }
+    }
+
+    run.textured = run.middle != 0 || run.upper != 0 || run.lower != 0 || run.see_through
+    if run.textured {
+        let away: u32 = normal - wall.angle1
+        let bend: u32 = std.num.min(if away > ANG180 { 0 - away } else { away }, ANG90)
+        let along: i32 = mul(length, sine(w, bend))
+        run.offset = (if away < ANG180 { -along } else { along }) + side.x_offset + wall.seg.offset
+        run.center_angle = ANG90 + r.angle - normal
+        run.light = r.wall_light(wall)
+    }
+    // A floor above the eye or a ceiling below it doesn't show.
+    if front.floor >= r.z { run.mark_floor = false }
+    if front.ceiling <= r.z && front.ceiling_flat.to_i32() != w.sky_flat { run.mark_ceiling = false }
+
+    // The wall's edges on the screen, with 12 bits of fraction, and how they move each column.
+    let middle: i32 = r.center_yf >> 4
+    world_top = world_top >> 4
+    world_bottom = world_bottom >> 4
+    run.top_step = -mul(r.wall_step, world_top)
+    run.top = middle - mul(world_top, scale1)
+    run.bottom_step = -mul(r.wall_step, world_bottom)
+    run.bottom = middle - mul(world_bottom, scale1)
+    if wall.open {
+        world_high = world_high >> 4
+        world_low = world_low >> 4
+        if world_high < world_top {
+            r.high = middle - mul(world_high, scale1)
+            r.high_step = -mul(r.wall_step, world_high)
+        }
+        if world_low > world_bottom {
+            r.low_edge = middle - mul(world_low, scale1)
+            r.low_step = -mul(r.wall_step, world_low)
+        }
+    }
+    if run.mark_ceiling {
+        let p: i32 = r.ceiling_plane
+        let plane: i32 = check_plane(mut r, p, first, last)
+        r.ceiling_plane = plane
+    }
+    if run.mark_floor {
+        let p: i32 = r.floor_plane
+        let plane: i32 = check_plane(mut r, p, first, last)
+        r.floor_plane = plane
+    }
+    draw_run(mut r, mut screen, w, run)
+
+    // What sprites behind it are clipped to.
+    if ((ds.silhouette & SIL_TOP) != 0 || run.see_through) && ds.top_clip == NO_CLIP {
+        ds.top_clip = r.opening_end - first
+        for x in first..last + 1 { r.openings[(ds.top_clip + x).to_u64()] = r.ceiling_clip[x.to_u64()] }
+        r.opening_end += last + 1 - first
+    }
+    if ((ds.silhouette & SIL_BOTTOM) != 0 || run.see_through) && ds.bottom_clip == NO_CLIP {
+        ds.bottom_clip = r.opening_end - first
+        for x in first..last + 1 { r.openings[(ds.bottom_clip + x).to_u64()] = r.floor_clip[x.to_u64()] }
+        r.opening_end += last + 1 - first
+    }
+    if run.see_through && (ds.silhouette & SIL_TOP) == 0 {
+        ds.silhouette = ds.silhouette | SIL_TOP
+        ds.top_height = std.i32.MIN
+    }
+    if run.see_through && (ds.silhouette & SIL_BOTTOM) == 0 {
+        ds.silhouette = ds.silhouette | SIL_BOTTOM
+        ds.bottom_height = std.i32.MAX
+    }
+    r.walls[n] = ds
+    r.wall_count = n + 1
+}
+
+/// Draws a wall's columns, and notes the floor and ceiling rows they leave showing.
+@overflow(wrap)
+priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Raw } {
+    let scale: i32 = run.scale
+    let top: i32 = run.top
+    let bottom: i32 = run.bottom
+    for x in run.x..run.end {
+        let i: u64 = x.to_u64()
+        let ceiling: i32 = r.ceiling_clip[i].to_i32()
+        let floor: i32 = r.floor_clip[i].to_i32()
+        // The wall's first row, below what's already drawn, and its last row, above it.
+        let y1: i32 = std.num.max((top + 4095) >> 12, ceiling + 1)
+        if run.mark_ceiling {
+            let end: i32 = std.num.min(y1 - 1, floor - 1)
+            if ceiling + 1 <= end {
+                let p: u64 = r.ceiling_plane.to_u64()
+                r.planes[p].top[i + 1] = (ceiling + 1).to_u8()
+                r.planes[p].bottom[i + 1] = end.to_u8()
+            }
+        }
+        let y2: i32 = std.num.min(bottom >> 12, floor - 1)
+        if run.mark_floor {
+            let start: i32 = std.num.max(y2 + 1, ceiling + 1)
+            if start <= floor - 1 {
+                let p: u64 = r.floor_plane.to_u64()
+                r.planes[p].top[i + 1] = start.to_u8()
+                r.planes[p].bottom[i + 1] = (floor - 1).to_u8()
+            }
+        }
+        let u: i32 = 0
+        let c: Column = Column { x, y1, y2, step: 0, mid: 0, source: 0, shade: 0, dye: -1 }
+        if run.textured {
+            let angle: i32 = ((run.center_angle + r.x_angle[i]) >> 19).to_i32()
+            u = (run.offset - mul(load_at<i32>(w.tangent, angle), run.distance)) >> 16
+            c.shade = r.scale_shade(run.light, scale)
+            c.step = (0xffffffffu32 / scale.to_u32()).to_i32()
+        }
+        if run.middle != 0 {
+            c.mid = run.middle_mid
+            c.source = texture_column(w, run.middle, u)
+            draw_column(mut r, mut screen, w, c)
+            r.ceiling_clip[i] = r.view.height.to_i16()
+            r.floor_clip[i] = -1
+        } else {
+            if run.upper != 0 {
+                let y: i32 = std.num.min(r.high >> 12, floor - 1)
+                r.high += r.high_step
+                if y >= y1 {
+                    c.y1 = y1
+                    c.y2 = y
+                    c.mid = run.upper_mid
+                    c.source = texture_column(w, run.upper, u)
+                    draw_column(mut r, mut screen, w, c)
+                    r.ceiling_clip[i] = y.to_i16()
+                } else { r.ceiling_clip[i] = (y1 - 1).to_i16() }
+            } else if run.mark_ceiling { r.ceiling_clip[i] = (y1 - 1).to_i16() }
+            if run.lower != 0 {
+                let y: i32 = std.num.max((r.low_edge + 4095) >> 12, r.ceiling_clip[i].to_i32() + 1)
+                r.low_edge += r.low_step
+                if y <= y2 {
+                    c.y1 = y
+                    c.y2 = y2
+                    c.mid = run.lower_mid
+                    c.source = texture_column(w, run.lower, u)
+                    draw_column(mut r, mut screen, w, c)
+                    r.floor_clip[i] = y.to_i16()
+                } else { r.floor_clip[i] = (y2 + 1).to_i16() }
+            } else if run.mark_floor { r.floor_clip[i] = (y2 + 1).to_i16() }
+            if run.see_through { r.openings[(run.masked + x).to_u64()] = u.to_i16() }
+        }
+        scale += r.wall_step
+        top += run.top_step
+        bottom += run.bottom_step
+    }
+}
+
+/// Draws the see-through columns from `x1` to `x2` of wall `n`, unless they are already.
+@overflow(wrap)
+pub fn draw_see_through(mut r: Render, mut screen: [u8], w: World, n: u64, x1: i32, x2: i32) needs { Raw } {
+    let ds: DrawSeg = r.walls[n]
+    let wall: Wall = load_wall(ds.seg)
+    let texture: i32 = load_at<i32>(w.texture_now, wall.side.middle.to_i32())
+    let light: u64 = r.wall_light(wall)
+    let mid: i32 = wall.side.y_offset - r.z + if (load<u16>(wall.seg.line + LINE_FLAGS_AT) & PEG_BOTTOM) != 0 {
+        std.num.max(wall.front.floor, wall.back.floor) + load_at<i32>(w.texture_heights, texture)
+    } else { std.num.min(wall.front.ceiling, wall.back.ceiling) }
+    r.wall_step = ds.step
+    let scale: i32 = ds.scale1 + (x1 - ds.x1) * ds.step
+    for x in x1..x2 + 1 {
+        let i: u64 = (ds.masked + x).to_u64()
+        let u: i16 = r.openings[i]
+        if u != DONE {
+            let c: Column = Column {
+                x, y1: 0, y2: 0, step: (0xffffffffu32 / scale.to_u32()).to_i32(), mid,
+                source: texture_column(w, texture, u.to_i32()) - 3,
+                shade: r.scale_shade(light, scale), dye: -1,
+            }
+            draw_posts(mut r, mut screen, w, c, scale, r.center_yf - mul(mid, scale), ds.top_clip, ds.bottom_clip)
+            r.openings[i] = DONE
+        }
+        scale += ds.step
+    }
+}

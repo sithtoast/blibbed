@@ -1,11 +1,15 @@
 #!/bin/sh
 # Plays the same input through this tree and through the commit REF, and compares every frame.
-# Usage: tools/compare [REF]     (default: the tag c-engine, where the engine is all C)
-# It uses the demos in each game WAD found in DOOM_WADS (default: Steam's), and a scripted run that
-# walks, shoots, saves and loads. It leaves its files in .compare/.
+# Usage: tools/compare [REF]     (default: the tag c-renderer, the last with the renderer in C)
+# It uses the demos in each game WAD found in DOOM_WADS (default: Steam's), and scripted runs:
+#   keys   walks, shoots, saves and loads
+#   views  goes through every view size in high and low detail, nearly invisible, invulnerable and
+#          with light goggles
+#   coop   four players, each in their own colour
+# It leaves its files in .compare/ when something differs.
 set -eu
 cd "$(dirname "$0")/.."
-ref=$(git rev-parse --verify "${1:-c-engine}^{commit}")
+ref=$(git rev-parse --verify "${1:-c-renderer}^{commit}")
 wads=${DOOM_WADS:-"/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base"}
 out=$PWD/.compare
 mkdir -p "$out"
@@ -14,33 +18,64 @@ if [ ! -x "$out/$ref/doom-blood" ]; then
     git archive "$ref" | tar -x -C "$out/$ref"
     (cd "$out/$ref" && tools/env blood build doom.main -o ./doom-blood >build.log 2>&1) || { cat "$out/$ref/build.log"; exit 1; }
 fi
-tools/env blood build doom.main -o "$out/new" >"$out/build.log" 2>&1 || { cat "$out/build.log"; exit 1; }
+tools/build "$out/new" >"$out/build.log" 2>&1 || { cat "$out/build.log"; exit 1; }
 
 run=$(mktemp -d "$out/run.XXXXXX")
 up=0x40000052 ctrl=0x400000e0 f2=0x4000003b f3=0x4000003c left=0x40000050
 keys="60 down $up, 200 up $up, 210 down $ctrl, 300 up $ctrl, 310 down $f2, 311 up $f2, 320 down 13, 321 up 13, 330 down 97, 331 up 97, 340 down 13, 341 up 13, 400 down $left, 500 up $left, 520 down $f3, 521 up $f3, 540 down 13, 541 up 13, 700 down 27, 701 up 27, 760 quit"
 
-# One line for each game to play: name, WAD, demo.
+# Adds to $script: press the key $2 for two frames from frame $1.
+press() { script="$script$1 down $2, $(($1 + 2)) up $2, "; }
+script=; t=60
+for c in 105 100 100 113 100; do press $t $c; t=$((t + 4)); done                          # iddqd
+script="$script$t down $left, "
+for power in 105 118 108; do                                                             # idbeholdi, v, l
+    # Invulnerability hides the goggles, so end it first.
+    [ $power != 108 ] || for c in 105 100 98 101 104 111 108 100 118; do press $t $c; t=$((t + 4)); done
+    for c in 105 100 98 101 104 111 108 100 $power; do press $t $c; t=$((t + 4)); done
+    press $((t + 20)) $ctrl; t=$((t + 60))
+    # Shrink the view to the smallest, change the detail (F5), then grow it to the whole screen.
+    for k in 45 45 45 45 45 45 45 45 0x4000003e 61 61 61 61 61 61 61 61 61 0x4000003e 45 45; do
+        press $t $k; script="$script$((t + 4)) down $up, $((t + 14)) up $up, "; t=$((t + 24))
+    done
+done
+views="${script}$t quit"
+
+# A demo of four players who walk in circles, each at their own pace.
+{
+    printf '\155\003\001\001\000\000\000\000\000\001\001\001\001'
+    i=0
+    while [ $i -lt 700 ]; do
+        printf '\000\000\002\000\031\000\003\000\031\010\375\000\350\000\004\001'
+        i=$((i + 1))
+    done
+    printf '\200'
+} >"$run/coop.lmp"
+
+# One line for each game to play: name, WAD, then a demo, or a script and its map.
 {
     find "$wads" -iname '*.wad' -size +1M | while read -r wad; do
         base=$(basename "$wad" | tr 'A-Z' 'a-z'); base=${base%.wad}
         for d in 1 2 3; do printf '%s|%s|demo%s\n' "$base-demo$d" "$wad" $d; done
-        [ "$base" != doom2 ] || printf 'keys|%s|\n' "$wad"
+        [ "$base" != doom ] || continue
+        printf 'coop-%s|%s|%s\n' "$base" "$wad" "$run/coop"
+        for m in 1 7 15 28; do printf 'views-%s-%s|%s||views|%s\n' "$base" $m "$wad" $m; done
+        [ "$base" != doom2 ] || printf 'keys|%s||keys|1\n' "$wad"
     done
 } >"$run/list"
 [ -s "$run/list" ] || { echo "compare: no WADs in $wads"; exit 2; }
 
-export run keys
+export run keys views
 # Two thirds of the cores, so the computer stays usable.
 jobs=$(( ($(nproc) * 2 + 2) / 3 ))
 { sed "s#^#old|$out/$ref/doom-blood|#" "$run/list"; sed "s#^#new|$out/new|#" "$run/list"; } |
     tr '\n' '\0' | xargs -0 -P "$jobs" -n 1 sh -c '
-        IFS="|" read -r side program name wad demo <<L
+        IFS="|" read -r side program name wad demo script map <<L
 $1
 L
         home=$run/$name.$side.home; mkdir -p "$home"
         if [ -n "$demo" ]; then set -- --demo "$demo"
-        else set -- --warp 1 --skill 4; export DOOM_BLOOD_REPLAY="$keys"; fi
+        else set -- --warp "$map" --skill 4; eval "DOOM_BLOOD_REPLAY=\$$script"; export DOOM_BLOOD_REPLAY; fi
         code=0
         HOME=$home DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>&1 || code=$?
         echo "exit $code" >>"$run/$name.$side"' sh

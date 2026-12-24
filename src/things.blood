@@ -1,0 +1,321 @@
+/// Sprites: monsters, items, players and the weapon in your hands. Once `r_things.c`.
+///
+/// Sprites are drawn after everything else, the farthest first. Each is clipped to the walls in
+/// front of it, which `walls.blood` noted in `Render.walls`.
+namespace doom
+
+/// The start of `mobj_t` in `p_mobj.h`.
+@derive(Copy) @repr(C)
+pub struct Thing {
+    links: [u64; 3],
+    x: i32, y: i32, z: i32, gap: i32,
+    /// The next thing in the same sector, or 0.
+    next: u64, last: u64,
+    angle: u32, sprite: i32, frame: i32, gap2: i32,
+}
+priv const THING_FLAGS_AT: u64 = 160
+
+/// `spritedef_t` and `spriteframe_t` from `r_defs.h`, which `f_finale.c` uses too.
+@derive(Copy) @repr(C)
+pub struct SpriteDef { count: i32, gap: i32, frames: u64 }
+
+@derive(Copy) @repr(C)
+pub struct Frame {
+    /// 1 when it looks different from each side, 0 when it doesn't, and -1 while it's not known.
+    turns: i32,
+    /// The lump for each of eight sides, and whether it's mirrored.
+    lumps: [i16; 8],
+    mirrored: [u8; 8],
+}
+
+/// Frame numbers have this on when they're always at full brightness.
+priv const BRIGHT: i32 = 0x8000
+/// Thing flags: nearly invisible, and which colours another player wears.
+priv const IS_SHADOW: i32 = 0x40000
+priv const PLAYER_COLOR: i32 = 0xc000000
+/// Things nearer than this don't show.
+priv const NEAR: i32 = 4 * FRACUNIT
+/// The most frames a sprite can have.
+priv const MAX_FRAMES: u64 = 29
+
+/// Notes that `lump` is `frame` of the sprite `name`, seen from side `turn`: 0 for all of them.
+priv fn add_frame(mut frames: [Frame; 29], w: World, name: str, lump: i32, frame: i32, turn: i32, mirrored: bool) needs { Engine } {
+    if frame < 0 || frame >= 29 || turn < 0 || turn > 8 { Engine.error("R_InstallSpriteLump: Bad frame characters in lump $lump") }
+    let f: u64 = frame.to_u64()
+    let short: i16 = (lump - w.first_sprite).to_i16()
+    let flip: u8 = if mirrored { 1 } else { 0 }
+    if frames[f].turns == 0 { Engine.error("R_InitSprites: Sprite $name frame $frame has more than a rot=0 lump") }
+    if turn == 0 {
+        if frames[f].turns == 1 { Engine.error("R_InitSprites: Sprite $name frame $frame has rotations and a rot=0 lump") }
+        frames[f] = Frame { turns: 0, lumps: [short; 8], mirrored: [flip; 8] }
+        return
+    }
+    let side: u64 = (turn - 1).to_u64()
+    if frames[f].lumps[side] != -1 { Engine.error("R_InitSprites: Sprite $name frame $frame turn $turn has two lumps mapped to it") }
+    frames[f].turns = 1
+    frames[f].lumps[side] = short
+    frames[f].mirrored[side] = flip
+}
+
+/// Finds the lumps for each sprite in the C list `names`, which ends in a null.
+///
+/// A sprite lump is named for the sprite, a frame letter and a side, such as `TROOA1`. Two more
+/// characters mean it's also that frame and side, mirrored.
+priv fn init_sprites(mut w: World, names: u64, modified: bool) needs { Raw } {
+    let count: i32 = 0
+    while load_at<u64>(names, count) != 0 { count += 1 }
+    w.sprite_count = count
+    if count == 0 { return }
+    w.sprites = Engine.alloc(count * std.mem.size_of<SpriteDef>().to_i32(), PU_STATIC, 0).raw()
+    for i in 0i32..count {
+        let name_at: u64 = load_at<u64>(names, i)
+        let name: str = text_at(std.ffi.Ptr.from_raw<u8>(name_at))
+        // Four characters.
+        let key: u64 = name_key(std.ffi.Ptr.from_raw<u8>(name_at)) & 0xffffffff
+        let frames: [Frame; 29] = [Frame { turns: -1, lumps: [-1; 8], mirrored: [0xff; 8] }; 29]
+        let used: i32 = 0
+        for n in w.first_sprite..w.first_sprite + w.sprite_lumps {
+            let lump: Lump = lump_at(n.to_u64()).read()
+            let lump_key: u64 = name_key(std.ffi.Ptr.from_raw<u8>(lump_at(n.to_u64()).raw()))
+            if (lump_key & 0xffffffff) != key { continue }
+            let frame: i32 = lump.name[4].to_i32() - 65
+            add_frame(mut frames, w, name, if modified { find_lump(lump_key) } else { n }, frame, lump.name[5].to_i32() - 48, false)
+            used = std.num.max(used, frame + 1)
+            if lump.name[6] != 0 {
+                let other: i32 = lump.name[6].to_i32() - 65
+                add_frame(mut frames, w, name, n, other, lump.name[7].to_i32() - 48, true)
+                used = std.num.max(used, other + 1)
+            }
+        }
+        let def: SpriteDef = SpriteDef { count: used, gap: 0, frames: 0 }
+        if used > 0 {
+            def.frames = Engine.alloc(used * std.mem.size_of<Frame>().to_i32(), PU_STATIC, 0).raw()
+            for f in 0i32..used {
+                let frame: Frame = frames[f.to_u64()]
+                if frame.turns == -1 { Engine.error("R_InitSprites: No patches found for $name frame $f") }
+                if frame.turns == 1 {
+                    for lump in frame.lumps { if lump == -1 { Engine.error("R_InitSprites: Sprite $name frame $f is missing rotations") } }
+                }
+                store_at<Frame>(def.frames, f, frame)
+            }
+        }
+        store_at<SpriteDef>(w.sprites, i, def)
+    }
+}
+
+@c_fn("blood_init_sprites")
+pub fn blood_init_sprites(mut w: World, names: std.ffi.Ptr<u64>, modified: i32) {
+    provide { Engine, Libc, std.Unsafe } { init_sprites(mut w, names.raw(), modified != 0) }
+}
+
+/// Frame `frame` of `sprite`; stops with a message when there's none.
+priv fn find_frame(w: World, sprite: i32, frame: i32) -> Frame needs { Engine, std.Unsafe } {
+    if sprite < 0 || sprite >= w.sprite_count { Engine.error("R_ProjectSprite: invalid sprite number $sprite ") }
+    let def: SpriteDef = load_at<SpriteDef>(w.sprites, sprite)
+    let n: i32 = frame & 0x7fff
+    if n >= def.count { Engine.error("R_ProjectSprite: invalid sprite frame $sprite : $frame ") }
+    load_at<Frame>(def.frames, n)
+}
+
+/// Works out where a thing shows, and adds it to the sprites to draw.
+@overflow(wrap)
+priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, std.Unsafe } {
+    let t: Thing = load<Thing>(at)
+    let flags: i32 = load<i32>(at + THING_FLAGS_AT)
+    let dx: i32 = t.x - r.x
+    let dy: i32 = t.y - r.y
+    // How far ahead it is, and how far to the side.
+    let ahead: i32 = mul(dx, r.cos) + mul(dy, r.sin)
+    if ahead < NEAR { return }
+    let scale: i32 = div(r.projection, ahead)
+    let side: i32 = -(mul(dy, r.cos) - mul(dx, r.sin))
+    if abs(side) > ahead << 2 { return }
+
+    let frame: Frame = find_frame(w, t.sprite, t.frame)
+    let turn: u64 = if frame.turns != 0 {
+        ((point_to_angle(w, r.x, r.y, t.x, t.y) - t.angle + 0x90000000) >> 29).to_u64()
+    } else { 0 }
+    let lump: i32 = frame.lumps[turn].to_i32()
+    let size: SpriteSize = load_at<SpriteSize>(w.sprite_sizes, lump)
+    let left: i32 = side - size.left
+    let x1: i32 = (r.center_xf + mul(left, scale)) >> 16
+    if x1 > r.view.width { return }
+    let x2: i32 = ((r.center_xf + mul(left + size.width, scale)) >> 16) - 1
+    if x2 < 0 { return }
+    // More sprites than there's room for don't show.
+    if r.vis_count == MAX_VIS { return }
+
+    let step: i32 = div(FRACUNIT, scale)
+    let flip: bool = frame.mirrored[turn] != 0
+    let top: i32 = t.z + size.top
+    let v: Vis = Vis {
+        x1: std.num.max(x1, 0), x2: std.num.min(x2, r.view.width - 1),
+        gx: t.x, gy: t.y, gz: t.z, gz_top: top,
+        start: if flip { size.width - 1 } else { 0 },
+        scale: scale << r.low,
+        step: if flip { -step } else { step },
+        mid: top - r.z,
+        lump, flags,
+        shade: if (flags & IS_SHADOW) != 0 { SHADOW }
+            else if r.fixed_shade >= 0 { r.fixed_shade }
+            else if (t.frame & BRIGHT) != 0 { 0 }
+            else { r.scale_light[r.sprite_light.to_u64()][std.num.min(scale >> (12 - r.low), 47).to_u64()] },
+    }
+    if v.x1 > x1 { v.start += v.step * (v.x1 - x1) }
+    r.vis[r.vis_count] = v
+    r.vis_count += 1
+}
+
+/// Adds the things in the sector at `sector`, once a frame.
+pub fn add_sprites(mut r: Render, w: World, sector: u64) needs { Engine, std.Unsafe } {
+    if load<i32>(sector + SECTOR_FRAME_AT) == w.frame { return }
+    store<i32>(sector + SECTOR_FRAME_AT, w.frame)
+    r.sprite_light = light_row((load<Sector>(sector).light.to_i32() >> 4) + r.extra_light).to_i32()
+    let thing: u64 = load<u64>(sector + SECTOR_THINGS_AT)
+    while thing != 0 {
+        add_sprite(mut r, w, thing)
+        thing = load<Thing>(thing).next
+    }
+}
+
+/// Draws the column of posts at `c.source`, which has gaps where nothing shows. `scale` is how big
+/// it looks, `top` is where row 0 is on the screen, and the clips are as in `DrawSeg`.
+@overflow(wrap)
+pub fn draw_posts(mut r: Render, mut screen: [u8], w: World, c: Column, scale: i32, top: i32, top_clip: i32, bottom_clip: i32) needs { std.Unsafe } {
+    let ceiling: i32 = r.clip_at(top_clip, c.x)
+    let floor: i32 = r.clip_at(bottom_clip, c.x)
+    let post: u64 = c.source
+    let part: Column = c
+    while load<u8>(post) != 0xff {
+        let down: i32 = load<u8>(post).to_i32()
+        let length: i32 = load<u8>(post + 1).to_i32()
+        let first: i32 = top + scale * down
+        part.y1 = std.num.max((first + FRACUNIT - 1) >> 16, ceiling + 1)
+        part.y2 = std.num.min((first + scale * length - 1) >> 16, floor - 1)
+        if part.y1 <= part.y2 {
+            part.source = post + 3
+            part.mid = c.mid - (down << 16)
+            draw_column(mut r, mut screen, w, part)
+        }
+        post += length.to_u64() + 4
+    }
+}
+
+@overflow(wrap)
+priv fn draw_vis(mut r: Render, mut screen: [u8], w: World, v: Vis, top_clip: i32, bottom_clip: i32) needs { Raw } {
+    let patch: u64 = cache_lump(v.lump + w.first_sprite, PU_CACHE).raw()
+    let width: i32 = lump_i16(patch)
+    let top: i32 = r.center_yf - mul(v.mid, v.scale)
+    let color: i32 = v.flags & PLAYER_COLOR
+    let at: i32 = v.start
+    for x in v.x1..v.x2 + 1 {
+        let u: i32 = at >> 16
+        if u < 0 || u >= width { Engine.error("R_DrawSpriteRange: bad texturecolumn") }
+        let c: Column = Column {
+            x, y1: 0, y2: 0, step: abs(v.step) >> r.low, mid: v.mid,
+            source: patch_column(patch, u), shade: v.shade,
+            dye: if color != 0 { (color >> 18) - 256 } else { -1 },
+        }
+        draw_posts(mut r, mut screen, w, c, v.scale, top, top_clip, bottom_clip)
+        at += v.step
+    }
+}
+
+/// Draws a sprite, clipped to the walls in front of it.
+priv fn draw_sprite(mut r: Render, mut screen: [u8], w: World, v: Vis) needs { Raw } {
+    for x in v.x1..v.x2 + 1 {
+        r.clip_bottom[x.to_u64()] = -2
+        r.clip_top[x.to_u64()] = -2
+    }
+    let n: u64 = r.wall_count
+    while n > 0 {
+        n -= 1
+        let ds: DrawSeg = r.walls[n]
+        if ds.x1 > v.x2 || ds.x2 < v.x1 || (ds.silhouette == 0 && ds.masked == NO_CLIP) { continue }
+        let x1: i32 = std.num.max(ds.x1, v.x1)
+        let x2: i32 = std.num.min(ds.x2, v.x2)
+        let nearest: i32 = std.num.max(ds.scale1, ds.scale2)
+        let farthest: i32 = std.num.min(ds.scale1, ds.scale2)
+        if nearest < v.scale || (farthest < v.scale && !behind(v, ds.seg)) {
+            // The wall is behind it, so any bars in the wall come first.
+            if ds.masked != NO_CLIP { draw_see_through(mut r, mut screen, w, n, x1, x2) }
+            continue
+        }
+        let bottom: bool = (ds.silhouette & SIL_BOTTOM) != 0 && v.gz < ds.bottom_height
+        let top: bool = (ds.silhouette & SIL_TOP) != 0 && v.gz_top > ds.top_height
+        for x in x1..x2 + 1 {
+            let i: u64 = x.to_u64()
+            if bottom && r.clip_bottom[i] == -2 { r.clip_bottom[i] = r.clip_at(ds.bottom_clip, x).to_i16() }
+            if top && r.clip_top[i] == -2 { r.clip_top[i] = r.clip_at(ds.top_clip, x).to_i16() }
+        }
+    }
+    for x in v.x1..v.x2 + 1 {
+        let i: u64 = x.to_u64()
+        if r.clip_bottom[i] == -2 { r.clip_bottom[i] = r.view.height.to_i16() }
+        if r.clip_top[i] == -2 { r.clip_top[i] = -1 }
+    }
+    draw_vis(mut r, mut screen, w, v, CLIP_TOP, CLIP_BOTTOM)
+}
+
+/// Whether a sprite is behind the wall at `seg`.
+@overflow(wrap)
+priv fn behind(v: Vis, seg: u64) -> bool needs { std.Unsafe } {
+    let s: Seg = load<Seg>(seg)
+    let a: Vertex = load<Vertex>(s.v1)
+    let b: Vertex = load<Vertex>(s.v2)
+    side_of(v.gx, v.gy, a.x, a.y, b.x - a.x, b.y - a.y) == 1
+}
+
+/// Draws a weapon or its flash.
+@overflow(wrap)
+priv fn draw_hand(mut r: Render, mut screen: [u8], w: World, eye: Eye, h: Hand) needs { Raw } {
+    let frame: Frame = find_frame(w, h.sprite, h.frame)
+    let lump: i32 = frame.lumps[0].to_i32()
+    let size: SpriteSize = load_at<SpriteSize>(w.sprite_sizes, lump)
+    let left: i32 = h.sx - 160 * FRACUNIT - size.left
+    let x1: i32 = (r.center_xf + mul(left, r.hand_scale)) >> 16
+    if x1 > r.view.width { return }
+    let x2: i32 = ((r.center_xf + mul(left + size.width, r.hand_scale)) >> 16) - 1
+    if x2 < 0 { return }
+    let flip: bool = frame.mirrored[0] != 0
+    let v: Vis = Vis {
+        x1: std.num.max(x1, 0), x2: std.num.min(x2, r.view.width - 1),
+        gx: 0, gy: 0, gz: 0, gz_top: 0,
+        start: if flip { size.width - 1 } else { 0 },
+        scale: r.hand_scale << r.low,
+        step: if flip { -r.hand_step } else { r.hand_step },
+        mid: 100 * FRACUNIT + FRACUNIT / 2 - (h.sy - size.top),
+        lump, flags: 0,
+        shade: if eye.shadowed != 0 { SHADOW }
+            else if r.fixed_shade >= 0 { r.fixed_shade }
+            else if (h.frame & BRIGHT) != 0 { 0 }
+            else { r.scale_light[r.sprite_light.to_u64()][47] },
+    }
+    if v.x1 > x1 { v.start += v.step * (v.x1 - x1) }
+    draw_vis(mut r, mut screen, w, v, CLIP_NEG_ONE, CLIP_HEIGHT)
+}
+
+/// Draws the sprites, the see-through walls and, with `hands`, the weapon.
+@overflow(wrap)
+pub fn draw_masked(mut r: Render, mut screen: [u8], w: World, eye: Eye, hands: bool) needs { Raw } {
+    // The farthest first; ones equally far stay in the order they were found.
+    let order: [u64; 128] = [0; 128]
+    for i in 0u64..r.vis_count {
+        let at: u64 = i
+        while at > 0 && r.vis[order[at - 1]].scale > r.vis[i].scale { order[at] = order[at - 1]; at -= 1 }
+        order[at] = i
+    }
+    for i in 0u64..r.vis_count {
+        let v: Vis = r.vis[order[i]]
+        draw_sprite(mut r, mut screen, w, v)
+    }
+    let n: u64 = r.wall_count
+    while n > 0 {
+        n -= 1
+        let ds: DrawSeg = r.walls[n]
+        if ds.masked != NO_CLIP { draw_see_through(mut r, mut screen, w, n, ds.x1, ds.x2) }
+    }
+    if !hands { return }
+    r.sprite_light = light_row((eye.light >> 4) + r.extra_light).to_i32()
+    for h in eye.hands { if h.active != 0 { draw_hand(mut r, mut screen, w, eye, h) } }
+}

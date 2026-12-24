@@ -1,0 +1,8 @@
+The Doom engine, being moved from C to Blood. GPL-2.0. See README.md for the layout and stages.
+
+- Build with `tools/build`. Run other Blood commands through `tools/env`, as in `tools/env blood check`.
+- After a change to `src/`, `engine/` or `host/`, run `tools/env blood test` and `tools/compare`. Every frame must match the C engine.
+- Add changes a player or developer would notice to CHANGELOG.md under **Unreleased**, in the same commit.
+- To release: move Unreleased under a new version and date, set the same version in `package.blood` and `src/version.blood`, commit, and tag it `vX.Y.Z`.
+- Mark every change to a file in `engine/` with a `doom-blood:` comment, and list it in README.md.
+- Never commit WADs, saved games or pictures of the game.

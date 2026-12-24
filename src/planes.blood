@@ -1,0 +1,162 @@
+/// Floors and ceilings. Once `r_plane.c`.
+///
+/// Walls note which rows of floor and ceiling show in each column. Here those columns are turned
+/// into rows, because along a row the distance, and so the brightness, stays the same.
+namespace doom
+
+/// Forgets the last frame's planes and frees every row.
+@overflow(wrap)
+pub fn clear_planes(mut r: Render, w: World) needs { std.Unsafe } {
+    for x in 0u64..r.view.width.to_u64() {
+        r.floor_clip[x] = r.view.height.to_i16()
+        r.ceiling_clip[x] = -1
+    }
+    r.plane_count = 0
+    r.opening_end = 0
+    for y in 0u64..200u64 { r.row_height[y] = 0 }
+    r.base_xscale = div(cosine(w, r.angle - ANG90), r.center_xf)
+    r.base_yscale = -div(sine(w, r.angle - ANG90), r.center_xf)
+}
+
+/// Adds an empty plane; returns its number.
+priv fn new_plane(mut r: Render, height: i32, flat: i32, light: i32, min_x: i32, max_x: i32) -> i32 needs { Engine } {
+    let n: u64 = r.plane_count
+    if n == MAX_PLANES { Engine.error("R_FindPlane: no more visplanes") }
+    r.plane_count = n + 1
+    r.planes[n].height = height
+    r.planes[n].flat = flat
+    r.planes[n].light = light
+    r.planes[n].min_x = min_x
+    r.planes[n].max_x = max_x
+    // The bytes at each end stay, as in the original.
+    for x in 1u64..321u64 { r.planes[n].top[x] = 0xff }
+    n.to_i32()
+}
+
+/// The plane for a floor or ceiling like this: one there is already, or a new one.
+pub fn find_plane(mut r: Render, w: World, height: i32, flat: i32, light: i32) -> i32 needs { Engine } {
+    // All sky is the same.
+    let sky: bool = flat == w.sky_flat
+    let h: i32 = if sky { 0 } else { height }
+    let l: i32 = if sky { 0 } else { light }
+    for n in 0u64..r.plane_count {
+        if r.planes[n].height == h && r.planes[n].flat == flat && r.planes[n].light == l { return n.to_i32() }
+    }
+    new_plane(mut r, h, flat, l, SCREEN_W, -1)
+}
+
+/// The plane to use for columns `first` to `last` of plane `p`: a new one like it when some of them
+/// are taken.
+pub fn check_plane(mut r: Render, p: i32, first: i32, last: i32) -> i32 needs { Engine } {
+    let n: u64 = p.to_u64()
+    let min_x: i32 = r.planes[n].min_x
+    let max_x: i32 = r.planes[n].max_x
+    for x in std.num.max(first, min_x)..std.num.min(last, max_x) + 1 {
+        if r.planes[n].top[(x + 1).to_u64()] != 0xff {
+            let height: i32 = r.planes[n].height
+            let flat: i32 = r.planes[n].flat
+            let light: i32 = r.planes[n].light
+            return new_plane(mut r, height, flat, light, first, last)
+        }
+    }
+    r.planes[n].min_x = std.num.min(first, min_x)
+    r.planes[n].max_x = std.num.max(last, max_x)
+    p
+}
+
+/// The flat being drawn.
+@derive(Copy)
+priv struct Fill { source: u64, height: i32, light: u64 }
+
+/// Draws row `y` from column `x1` to column `x2`.
+@overflow(wrap)
+priv fn draw_row(mut r: Render, mut screen: [u8], w: World, f: Fill, y: i32, x1: i32, x2: i32) needs { Engine, std.Unsafe } {
+    if x2 < x1 || x1 < 0 || x2 >= r.view.width || y > r.view.height { Engine.error("R_MapPlane: $x1, $x2 at $y") }
+    let row: u64 = y.to_u64()
+    // Planes at the same height share these.
+    if f.height != r.row_height[row] {
+        let d: i32 = mul(f.height, r.row_slope[row])
+        r.row_height[row] = f.height
+        r.row_distance[row] = d
+        r.row_xstep[row] = mul(d, r.base_xscale)
+        r.row_ystep[row] = mul(d, r.base_yscale)
+    }
+    let distance: i32 = r.row_distance[row]
+    let length: i32 = mul(distance, r.x_stretch[x1.to_u64()])
+    let angle: u32 = r.angle + r.x_angle[x1.to_u64()]
+    draw_span(r, mut screen, w, Span {
+        y, x1, x2,
+        x: r.x + mul(cosine(w, angle), length),
+        y_at: -r.y - mul(sine(w, angle), length),
+        xstep: r.row_xstep[row], ystep: r.row_ystep[row],
+        source: f.source,
+        shade: if r.fixed_shade >= 0 { r.fixed_shade }
+            else { r.depth_light[f.light][std.num.min(distance.to_u32() >> 20, 127u32).to_u64()] },
+    })
+}
+
+/// Goes from one column, showing rows `top1` to `bottom1`, to the next, showing `top2` to
+/// `bottom2`: draws the rows that end and notes where the new ones start.
+priv fn next_column(mut r: Render, mut screen: [u8], w: World, f: Fill, x: i32, top1: i32, bottom1: i32, top2: i32, bottom2: i32) needs { Engine, std.Unsafe } {
+    let t1: i32 = top1
+    let b1: i32 = bottom1
+    let t2: i32 = top2
+    let b2: i32 = bottom2
+    while t1 < t2 && t1 <= b1 {
+        let from: i32 = r.span_start[t1.to_u64()]
+        draw_row(mut r, mut screen, w, f, t1, from, x - 1)
+        t1 += 1
+    }
+    while b1 > b2 && b1 >= t1 {
+        let from: i32 = r.span_start[b1.to_u64()]
+        draw_row(mut r, mut screen, w, f, b1, from, x - 1)
+        b1 -= 1
+    }
+    while t2 < t1 && t2 <= b2 { r.span_start[t2.to_u64()] = x; t2 += 1 }
+    while b2 > b1 && b2 >= t2 { r.span_start[b2.to_u64()] = x; b2 -= 1 }
+}
+
+@overflow(wrap)
+priv fn draw_sky(mut r: Render, mut screen: [u8], w: World, n: u64) needs { Raw } {
+    for x in r.planes[n].min_x..r.planes[n].max_x + 1 {
+        let y1: i32 = r.planes[n].top[(x + 1).to_u64()].to_i32()
+        let y2: i32 = r.planes[n].bottom[(x + 1).to_u64()].to_i32()
+        if y1 > y2 { continue }
+        let u: i32 = ((r.angle + r.x_angle[x.to_u64()]) >> 22).to_i32()
+        // Always at full brightness, even while invulnerable.
+        let c: Column = Column {
+            x, y1, y2, step: r.hand_step >> r.low, mid: 100 * FRACUNIT,
+            source: texture_column(w, w.sky_texture, u), shade: 0, dye: -1,
+        }
+        draw_column(mut r, mut screen, w, c)
+    }
+}
+
+/// Draws every floor and ceiling the walls left showing.
+@overflow(wrap)
+pub fn draw_planes(mut r: Render, mut screen: [u8], w: World) needs { Raw } {
+    for n in 0u64..r.plane_count {
+        let min_x: i32 = r.planes[n].min_x
+        let max_x: i32 = r.planes[n].max_x
+        if min_x > max_x { continue }
+        if r.planes[n].flat == w.sky_flat { draw_sky(mut r, mut screen, w, n); continue }
+        let lump: i32 = w.first_flat + load_at<i32>(w.flat_now, r.planes[n].flat)
+        let f: Fill = Fill {
+            source: cache_lump(lump, PU_STATIC).raw(),
+            height: abs(r.planes[n].height - r.z),
+            light: light_row((r.planes[n].light >> 4) + r.extra_light),
+        }
+        // Nothing shows just past each end, so every row gets finished.
+        r.planes[n].top[(max_x + 2).to_u64()] = 0xff
+        r.planes[n].top[min_x.to_u64()] = 0xff
+        for x in min_x..max_x + 2 {
+            let i: u64 = x.to_u64()
+            let t1: i32 = r.planes[n].top[i].to_i32()
+            let b1: i32 = r.planes[n].bottom[i].to_i32()
+            let t2: i32 = r.planes[n].top[i + 1].to_i32()
+            let b2: i32 = r.planes[n].bottom[i + 1].to_i32()
+            next_column(mut r, mut screen, w, f, x, t1, b1, t2, b2)
+        }
+        release_lump(lump)
+    }
+}

@@ -1,0 +1,297 @@
+/// Finding pixels: wall textures, floor and ceiling flats, and sprite sizes. Once `r_data.c`.
+///
+/// A wall texture is a list of patches. Most columns come from one patch, and are read straight from
+/// its lump. The rest are put together the first time they're drawn.
+namespace doom
+
+@derive(Copy)
+@repr(C)
+pub struct Texture {
+    /// The name, as `name_key`.
+    key: u64,
+    /// Addresses: a `TexColumn` for each column, and a `TexPatch` for each patch.
+    columns: u64,
+    patches: u64,
+    /// The columns made of several patches, or 0. The zone clears this when it drops the block.
+    made: u64,
+    made_size: i32,
+    width: i32, height: i32,
+    /// Keeps a column number inside the texture: one less than a power of two.
+    mask: i32,
+    patch_count: i32,
+    gap: i32,
+}
+
+/// Where a column's pixels are: `offset` into the lump `lump`, or into the texture's `made` when
+/// `lump` isn't above 0.
+@derive(Copy)
+@repr(C)
+priv struct TexColumn { lump: i32, offset: i32 }
+
+@derive(Copy)
+@repr(C)
+priv struct TexPatch { x: i32, y: i32, lump: i32 }
+
+/// A sprite lump's width and offsets, in fixed point.
+@derive(Copy)
+@repr(C)
+pub struct SpriteSize { width: i32, left: i32, top: i32 }
+
+priv const MADE_AT: u64 = 24
+
+/// Little-endian numbers from a lump, where they may not be aligned.
+@inline
+pub fn lump_i16(at: u64) -> i32 needs { std.Unsafe } {
+    (load<u8>(at).to_u16() | (load<u8>(at + 1).to_u16() << 8)).to_i16().to_i32()
+}
+
+@inline
+pub fn lump_i32(at: u64) -> i32 needs { std.Unsafe } {
+    (load<u8>(at).to_u32() | (load<u8>(at + 1).to_u32() << 8) | (load<u8>(at + 2).to_u32() << 16) | (load<u8>(at + 3).to_u32() << 24)).to_i32()
+}
+
+/// The lump called `name`; stops with a message when there's none.
+pub fn must_find_named(name: str) -> i32 needs { Engine, std.Unsafe } {
+    let n: i32 = find_lump(key_of(name))
+    if n < 0 { Engine.error("W_GetNumForName: $name not found!") }
+    n
+}
+
+/// The address in a patch of its column `x`.
+@inline
+pub fn patch_column(patch: u64, x: i32) -> u64 needs { std.Unsafe } { patch + lump_i32(patch + 8 + x.to_u64() * 4).to_u64() }
+
+/// `count` bytes that stay loaded.
+priv fn keep(count: i32) -> u64 needs { Engine } { Engine.alloc(count, PU_STATIC, 0).raw() }
+
+pub fn init_textures(mut w: World) needs { Raw } {
+    let names: u64 = cache_lump(must_find_named("PNAMES"), PU_STATIC).raw()
+    let patches: Vec<i32> = []
+    for i in 0i32..lump_i32(names) { patches.push(find_lump(name_key(std.ffi.Ptr.from_raw<u8>(names + 4 + i.to_u64() * 8)))) }
+    release_lump(must_find_named("PNAMES"))
+
+    let lumps: Vec<i32> = [must_find_named("TEXTURE1")]
+    let second: i32 = find_lump(key_of("TEXTURE2"))
+    if second >= 0 { lumps.push(second) }
+    let total: i32 = 0
+    for n in lumps { total += lump_i32(cache_lump(n, PU_STATIC).raw()) }
+    w.texture_count = total
+    w.textures = keep(total * std.mem.size_of<Texture>().to_i32())
+    w.texture_heights = keep(total * 4)
+    w.texture_now = keep((total + 1) * 4)
+
+    let i: i32 = 0
+    for n in lumps {
+        let base: u64 = cache_lump(n, PU_STATIC).raw()
+        let size: i32 = lump_at(n.to_u64()).read().size
+        for d in 0i32..lump_i32(base) {
+            if (i & 63) == 0 { Engine.print(".") }
+            let offset: i32 = lump_i32(base + 4 + d.to_u64() * 4)
+            if offset > size { Engine.error("R_InitTextures: bad texture directory") }
+            store_at<Texture>(w.textures, i, read_texture(base + offset.to_u64(), patches))
+            store_at<i32>(w.texture_heights, i, load_at<Texture>(w.textures, i).height << 16)
+            store_at<i32>(w.texture_now, i, i)
+            i += 1
+        }
+        release_lump(n)
+    }
+    for t in 0i32..total { plan_columns(w, t) }
+}
+
+/// Reads the texture described at `at`; `patches` are the lumps it numbers.
+priv fn read_texture(at: u64, patches: Vec<i32>) -> Texture needs { Raw } {
+    let width: i32 = lump_i16(at + 12)
+    let count: i32 = lump_i16(at + 20)
+    let list: u64 = keep(count * std.mem.size_of<TexPatch>().to_i32())
+    for p in 0i32..count {
+        let from: u64 = at + 22 + p.to_u64() * 10
+        let lump: i32 = patches[lump_i16(from + 4).to_u64()]
+        if lump == -1 { Engine.error("R_InitTextures: Missing patch in texture ${lump_name(at)}") }
+        store_at<TexPatch>(list, p, TexPatch { x: lump_i16(from), y: lump_i16(from + 2), lump })
+    }
+    let mask: i32 = 1
+    while mask * 2 <= width { mask *= 2 }
+    Texture {
+        key: name_key(std.ffi.Ptr.from_raw<u8>(at)),
+        columns: keep(width * std.mem.size_of<TexColumn>().to_i32()),
+        patches: list,
+        made: 0, made_size: 0,
+        width, height: lump_i16(at + 14),
+        mask: mask - 1,
+        patch_count: count,
+        gap: 0,
+    }
+}
+
+/// Up to eight characters at `at`, for messages.
+priv fn lump_name(at: u64) -> str needs { std.Unsafe } {
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..8u64 {
+        let c: u8 = load<u8>(at + i)
+        if c == 0 { break }
+        out.push_byte(c)
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Works out where each column of texture `n` comes from.
+priv fn plan_columns(w: World, n: i32) needs { Raw } {
+    let t: Texture = load_at<Texture>(w.textures, n)
+    let covers: Vec<u8> = std.Vec.filled(t.width.to_u64(), 0u8)
+    for x in 0i32..t.width { store_at<TexColumn>(t.columns, x, TexColumn { lump: 0, offset: 0 }) }
+    for p in 0i32..t.patch_count {
+        let part: TexPatch = load_at<TexPatch>(t.patches, p)
+        let patch: u64 = cache_lump(part.lump, PU_CACHE).raw()
+        for x in std.num.max(part.x, 0)..std.num.min(part.x + lump_i16(patch), t.width) {
+            covers[x.to_u64()] = covers[x.to_u64()].wrapping_add(1)
+            // Past the column's two-byte header and its first unused pixel. C keeps 16 bits of it.
+            let offset: i32 = (lump_i32(patch + 8 + (x - part.x).to_u64() * 4) + 3) & 0xffff
+            store_at<TexColumn>(t.columns, x, TexColumn { lump: part.lump, offset })
+        }
+    }
+    let size: i32 = 0
+    for x in 0i32..t.width {
+        if covers[x.to_u64()] == 0 {
+            Engine.print("R_GenerateLookup: column without a patch (${lump_name(std.ffi.Ptr.from_raw<u8>(w.textures).raw() + n.to_u64() * std.mem.size_of<Texture>())})\n")
+            break
+        }
+        if covers[x.to_u64()] > 1 {
+            if size > 0x10000 - t.height { Engine.error("R_GenerateLookup: texture $n is >64k") }
+            store_at<TexColumn>(t.columns, x, TexColumn { lump: -1, offset: size })
+            size += t.height
+        }
+    }
+    t.made_size = size
+    store_at<Texture>(w.textures, n, t)
+}
+
+/// Puts together the columns of texture `n` that several patches cover; returns their address.
+priv fn make_texture(w: World, n: i32) -> u64 needs { Raw } {
+    let at: u64 = w.textures + n.to_u64() * std.mem.size_of<Texture>()
+    let t: Texture = load<Texture>(at)
+    // The zone writes the block's address into the texture's `made` itself.
+    let block = Engine.alloc(t.made_size, PU_STATIC, at + MADE_AT)
+    // Some textures have holes that no patch covers.
+    for i in 0i32..t.made_size { store_at<u8>(block.raw(), i, 0) }
+    for p in 0i32..t.patch_count {
+        let part: TexPatch = load_at<TexPatch>(t.patches, p)
+        let patch: u64 = cache_lump(part.lump, PU_CACHE).raw()
+        for x in std.num.max(part.x, 0)..std.num.min(part.x + lump_i16(patch), t.width) {
+            let c: TexColumn = load_at<TexColumn>(t.columns, x)
+            if c.lump >= 0 { continue }
+            copy_posts(patch_column(patch, x - part.x), block.raw() + c.offset.to_u64(), part.y, t.height)
+        }
+    }
+    // It can be made again, so the zone may drop it.
+    Engine.change_tag(block, PU_CACHE)
+    block.raw()
+}
+
+/// Copies the column of posts at `post` into a column `height` tall at `into`, `y` rows down.
+priv fn copy_posts(post: u64, into: u64, y: i32, height: i32) needs { std.Unsafe } {
+    let at: u64 = post
+    while load<u8>(at) != 0xff {
+        let length: i32 = load<u8>(at + 1).to_i32()
+        let first: i32 = y + load<u8>(at).to_i32()
+        // As in the original, a post cut off at the top starts from its first pixel all the same.
+        let count: i32 = if first < 0 { length + first } else { length }
+        let row: i32 = std.num.max(first, 0)
+        for i in 0i32..std.num.min(count, height - row) { store_at<u8>(into, row + i, load_at<u8>(at + 3, i)) }
+        at += length.to_u64() + 4
+    }
+}
+
+/// The address of column `x` of texture `n`.
+pub fn texture_column(w: World, n: i32, x: i32) -> u64 needs { Raw } {
+    let t: Texture = load_at<Texture>(w.textures, n)
+    let c: TexColumn = load_at<TexColumn>(t.columns, x & t.mask)
+    let base: u64 = if c.lump > 0 { cache_lump(c.lump, PU_CACHE).raw() }
+        else if t.made != 0 { t.made }
+        else { make_texture(w, n) }
+    base + c.offset.to_u64()
+}
+
+pub fn init_flats(mut w: World) needs { Engine, std.Unsafe } {
+    w.first_flat = must_find_named("F_START") + 1
+    w.flat_count = must_find_named("F_END") - w.first_flat
+    w.flat_now = keep((w.flat_count + 1) * 4)
+    for i in 0i32..w.flat_count { store_at<i32>(w.flat_now, i, i) }
+}
+
+pub fn init_sprite_sizes(mut w: World) needs { Raw } {
+    w.first_sprite = must_find_named("S_START") + 1
+    w.sprite_lumps = must_find_named("S_END") - w.first_sprite
+    w.sprite_sizes = keep(w.sprite_lumps * std.mem.size_of<SpriteSize>().to_i32())
+    for i in 0i32..w.sprite_lumps {
+        if (i & 63) == 0 { Engine.print(".") }
+        let patch: u64 = cache_lump(w.first_sprite + i, PU_CACHE).raw()
+        store_at<SpriteSize>(w.sprite_sizes, i, SpriteSize {
+            width: lump_i16(patch) << 16, left: lump_i16(patch + 4) << 16, top: lump_i16(patch + 6) << 16,
+        })
+    }
+}
+
+/// Loads everything the level shows, so the game doesn't stop to do it later.
+priv fn precache(w: World) needs { Raw } {
+    let flats: Vec<bool> = std.Vec.filled(w.flat_count.to_u64(), false)
+    let textures: Vec<bool> = std.Vec.filled(w.texture_count.to_u64(), false)
+    let sprites: Vec<bool> = std.Vec.filled(w.sprite_count.to_u64(), false)
+    for i in 0u64..w.sector_count.to_u64() {
+        let at: u64 = w.sectors + i * SECTOR_SIZE
+        let s: Sector = load<Sector>(at)
+        flats[s.floor_flat.to_u64()] = true
+        flats[s.ceiling_flat.to_u64()] = true
+        let thing: u64 = load<u64>(at + SECTOR_THINGS_AT)
+        while thing != 0 {
+            let t: Thing = load<Thing>(thing)
+            sprites[t.sprite.to_u64()] = true
+            thing = t.next
+        }
+    }
+    for i in 0i32..w.side_count {
+        let s: Side = load_at<Side>(w.sides, i)
+        textures[s.top.to_u64()] = true
+        textures[s.middle.to_u64()] = true
+        textures[s.bottom.to_u64()] = true
+    }
+    textures[w.sky_texture.to_u64()] = true
+    for i in 0i32..w.flat_count { if flats[i.to_u64()] { let _ = cache_lump(w.first_flat + i, PU_CACHE) } }
+    for i in 0i32..w.texture_count {
+        if !textures[i.to_u64()] { continue }
+        let t: Texture = load_at<Texture>(w.textures, i)
+        for p in 0i32..t.patch_count { let _ = cache_lump(load_at<TexPatch>(t.patches, p).lump, PU_CACHE) }
+    }
+    for i in 0i32..w.sprite_count {
+        if !sprites[i.to_u64()] { continue }
+        let def: SpriteDef = load_at<SpriteDef>(w.sprites, i)
+        for f in 0i32..def.count {
+            let frame: Frame = load_at<Frame>(def.frames, f)
+            for lump in frame.lumps { let _ = cache_lump(w.first_sprite + lump.to_i32(), PU_CACHE) }
+        }
+    }
+}
+
+@c_fn("blood_precache")
+pub fn blood_precache(w: World) { provide { Engine, Libc, std.Unsafe } { precache(w) } }
+
+/// The number of the flat called what's at `name`; stops with a message when there's none.
+@c_fn("blood_flat_number")
+pub fn blood_flat_number(w: World, name: std.ffi.Ptr<u8>) -> i32 {
+    provide { Engine, std.Unsafe } {
+        let n: i32 = find_lump(name_key(name))
+        if n < 0 { Engine.error("R_FlatNumForName: ${lump_name(name.raw())} not found") }
+        n - w.first_flat
+    }
+}
+
+/// The number of the texture called what's at `name`: 0 for "-", which means none, and -1 when
+/// there's no such texture.
+@c_fn("blood_texture_number")
+pub fn blood_texture_number(w: World, name: std.ffi.Ptr<u8>) -> i32 {
+    provide { std.Unsafe } {
+        if name.read() == '-' { return 0 }
+        let key: u64 = name_key(name)
+        for i in 0i32..w.texture_count { if load_at<Texture>(w.textures, i).key == key { return i } }
+        -1
+    }
+}

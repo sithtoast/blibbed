@@ -36,14 +36,14 @@ priv struct Header { id: [u8; 4], count: i32, directory: i32 }
 priv struct Entry { position: i32, size: i32, name: [u8; 8] }
 
 /// Zone tags from `z_zone.h`.
-priv const PU_STATIC: i32 = 1
-priv const PU_CACHE: i32 = 8
+pub const PU_STATIC: i32 = 1
+pub const PU_CACHE: i32 = 8
 
 /// How far `cache` is into a `Lump`.
 priv const CACHE_AT: u64 = 24
 
 /// The C string at `p`, for messages.
-priv fn text_at(p: std.ffi.Ptr<u8>) -> str needs { std.Unsafe } {
+pub fn text_at(p: std.ffi.Ptr<u8>) -> str needs { std.Unsafe } {
     let out = std.bytes.Bytes.new()
     let i: u64 = 0
     while p.read_at(i) != 0 { out.push_byte(p.read_at(i)); i += 1 }
@@ -55,7 +55,7 @@ priv fn upper(c: u8) -> u8 { if c >= 97 && c <= 122 { c - 32 } else { c } }
 
 /// A lump name as one number, so that names equal apart from case are equal numbers. Reads up to
 /// eight characters, or to the zero that ends a shorter name.
-priv fn name_key(p: std.ffi.Ptr<u8>) -> u64 needs { std.Unsafe } {
+pub fn name_key(p: std.ffi.Ptr<u8>) -> u64 needs { std.Unsafe } {
     let key: u64 = 0
     for i in 0u64..8u64 {
         let c: u8 = p.read_at(i)
@@ -66,7 +66,7 @@ priv fn name_key(p: std.ffi.Ptr<u8>) -> u64 needs { std.Unsafe } {
 }
 
 /// `name_key` for a name in the program.
-priv fn key_of(name: [u8]) -> u64 {
+pub fn key_of(name: [u8]) -> u64 {
     let key: u64 = 0
     for i in 0u64..std.num.min(name.len(), 8) { key = key | (lower(name[i]).to_u64() << (i * 8)) }
     key
@@ -84,13 +84,13 @@ priv fn hash_key(key: u64) -> u32 {
 }
 
 /// Lump `i`'s place in the table.
-priv fn lump_at(i: u64) -> std.ffi.MutPtr<Lump> needs { Engine, std.Unsafe } { std.ffi.MutPtr.from_raw<Lump>(Engine.lumps()).add(i) }
+pub fn lump_at(i: u64) -> std.ffi.MutPtr<Lump> needs { Engine, std.Unsafe } { std.ffi.MutPtr.from_raw<Lump>(Engine.lumps()).add(i) }
 
 /// The address of a lump's name: it comes first.
 priv fn name_of(p: std.ffi.MutPtr<Lump>) -> std.ffi.Ptr<u8> needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(p.raw()) }
 
 /// The number of the lump called `key`, or -1. The last one added wins, so add-ons can replace lumps.
-priv fn find_lump(key: u64) -> i32 needs { Engine, std.Unsafe } {
+pub fn find_lump(key: u64) -> i32 needs { Engine, std.Unsafe } {
     let count: u32 = Engine.lump_count()
     let table: u64 = Engine.hash()
     if table == 0 {
@@ -169,7 +169,7 @@ priv fn must_find(name: std.ffi.Ptr<u8>) -> i32 needs { Engine, std.Unsafe } {
 }
 
 /// Loads lump `n` unless it still is, and tags it `tag`.
-priv fn cache_lump(n: i32, tag: i32) -> std.ffi.MutPtr<u8> needs { Engine, Libc, std.Unsafe } {
+pub fn cache_lump(n: i32, tag: i32) -> std.ffi.MutPtr<u8> needs { Engine, Libc, std.Unsafe } {
     need_lump(n.to_u32(), "W_CacheLumpNum")
     let p = lump_at(n.to_u32().to_u64())
     let lump: Lump = p.read()
@@ -184,7 +184,7 @@ priv fn cache_lump(n: i32, tag: i32) -> std.ffi.MutPtr<u8> needs { Engine, Libc,
     block
 }
 
-priv fn release_lump(n: i32) needs { Engine, std.Unsafe } {
+pub fn release_lump(n: i32) needs { Engine, std.Unsafe } {
     need_lump(n.to_u32(), "W_ReleaseLumpNum")
     Engine.change_tag(std.ffi.MutPtr.from_raw<u8>(lump_at(n.to_u32().to_u64()).read().cache), PU_CACHE)
 }
