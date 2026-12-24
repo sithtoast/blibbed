@@ -4,6 +4,16 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-24
+
+Crispy mode: a sharper picture and smoother motion, when you want them. The game looks and plays as before until you turn it on.
+
+- Alt+C turns it on and off while you play. So does C in the picker, and `--crispy` starts with it on. It's kept for next time.
+- The level is drawn at 640 by 400, twice as fine each way. The menus, the status bar and the messages keep their original look.
+- Between the 35 steps a second that the game takes, it shows the ones in between, as many as your display can, up to 240 a second. If the display doesn't say, or says fewer than 35, as over Remote Desktop, it's 60.
+- `crispy_sharp` and `crispy_smooth` in `settings.json` turn off one of the two.
+- The rules, demos and saved games are the same in both. `tools/compare-crispy` checks that on every level.
+
 ## 0.19.0 - 2026-12-24
 
 SDL2 is gone, and with it the last of the C. The window, the keys, the mouse and the speakers are now Blood too.

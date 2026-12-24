@@ -19,15 +19,27 @@ pub struct Wall {
     angle1: u32,
 }
 
+/// The sector at `at`, whose floor and ceiling may be on their way.
+priv fn seen_sector(w: World, at: u64) -> Sector needs { std.Unsafe } {
+    let s: Sector = load<Sector>(at)
+    if w.blend == FRACUNIT { return s }
+    let i: i32 = ((at - w.sectors) / SECTOR_SIZE).to_i32()
+    if i < 65536 {
+        s.floor = between(load_at<i32>(w.was_floor, i), s.floor, w.blend)
+        s.ceiling = between(load_at<i32>(w.was_ceiling, i), s.ceiling, w.blend)
+    }
+    s
+}
+
 /// Reads the wall at `at`.
-pub fn load_wall(at: u64) -> Wall needs { std.Unsafe } {
+pub fn load_wall(w: World, at: u64) -> Wall needs { std.Unsafe } {
     let seg: Seg = load<Seg>(at)
-    let front: Sector = load<Sector>(seg.front)
+    let front: Sector = seen_sector(w, seg.front)
     Wall {
         at, seg, front,
         v1: load<Vertex>(seg.v1), v2: load<Vertex>(seg.v2),
         side: load<Side>(seg.side),
-        back: if seg.back != 0 { load<Sector>(seg.back) } else { front },
+        back: if seg.back != 0 { seen_sector(w, seg.back) } else { front },
         open: seg.back != 0,
         angle1: 0,
     }
@@ -136,7 +148,7 @@ priv fn add_wall(mut r: Render, mut screen: [u8], w: World, at: u64) needs { Raw
     // Seen from behind.
     if a1 - a2 >= ANG180 { return }
     let .Some(range) = r.columns(a1, a2, a1 - a2) else { return }
-    let wall: Wall = load_wall(at)
+    let wall: Wall = load_wall(w, at)
     wall.angle1 = a1
     let f: Sector = wall.front
     let b: Sector = wall.back
@@ -178,7 +190,7 @@ priv fn Render.box_shows(r: Render, w: World, edges: [i32; 4]) -> bool needs { s
 priv fn draw_subsector(mut r: Render, mut screen: [u8], w: World, n: i32) needs { Raw } {
     if n >= w.subsector_count { stop_with("R_Subsector: ss $n with numss = ${w.subsector_count}") }
     let sub: Subsector = load_at<Subsector>(w.subsectors, n)
-    let s: Sector = load<Sector>(sub.sector)
+    let s: Sector = seen_sector(w, sub.sector)
     let floor: i32 = if s.floor < r.z {
         find_plane(mut r, w, s.floor, s.floor_flat.to_i32(), s.light.to_i32())
     } else { -1 }

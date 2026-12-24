@@ -1,0 +1,235 @@
+/// Crispy mode: a sharper picture of the level, and motion between the tics. It is off unless you turn it on, and it
+/// changes nothing in the game itself: only what is drawn, and how often.
+///
+/// The level is drawn twice as fine, on a picture of its own. Everything else is drawn on the screen as always, and
+/// `cover_at` says where the screen hides that picture: 1 for each of its pixels that does.
+///
+/// For the motion, `remember_places` notes where everything is before each tic, and the renderer draws things on their
+/// way from there to where they are now. So what shows is up to a tic late, as it is without this.
+namespace doom
+
+/// The renderer's fine picture, and how many of the screen's pixels it covers.
+pub const SHARP_SIZE: u64 = 256000
+priv const COVER_SIZE: i32 = 64000
+
+/// Turns it on or off, as Alt+C does.
+pub fn switch_crispy() needs { Vars, std.Unsafe } {
+    set_crispy(!crispy())
+    set_view(screenblocks(), detail_level())
+    if gamestate() == GS_LEVEL { player_at(consoleplayer()).say(if crispy() { c"Crispy mode ON" } else { c"Crispy mode OFF" }) }
+}
+
+/// Whether the level should be drawn twice as fine. A new size is what makes it so: see `Render.change_size`.
+pub fn wants_sharp() -> bool needs { Vars, std.Unsafe } { crispy() && crispy_sharp() && pixel_scale() == 2 }
+
+/// Where the renderer draws, and how many pixels that has.
+pub fn view_at() -> u64 needs { Vars, std.Unsafe } { if sharp() { sharp_at_address() } else { screen_at() } }
+pub fn view_size() -> u64 needs { Vars, std.Unsafe } { if sharp() { SHARP_SIZE } else { COVER_SIZE.to_u64() } }
+
+/// Says that the screen hides all of the fine picture, or none of it.
+pub fn cover_all(hidden: bool) needs { Vars, std.Unsafe } {
+    let all: u64 = if hidden { 0x0101_0101_0101_0101 } else { 0 }
+    for i in 0i32..COVER_SIZE / 8 { store_at<u64>(cover_at_address(), i, all) }
+}
+
+/// The level is about to be drawn: it shows inside the view, and the screen around that.
+pub fn uncover_view() needs { Vars, std.Unsafe } {
+    cover_all(true)
+    for y in viewwindowy()..viewwindowy() + viewheight() {
+        let row: u64 = cover_at_address() + (y * SCREEN_W + viewwindowx()).to_u64()
+        for x in 0i32..scaledviewwidth() { store_at<u8>(row, x, 0) }
+    }
+}
+
+/// Puts what shows now, twice as fine, at `to`.
+pub fn flatten(to: u64) needs { Engine, Vars, std.Unsafe } {
+    let _ = Engine.flatten_fn()
+    Engine.flatten(screen_at(), COVER_SIZE.to_u64(), cover_at_address(), COVER_SIZE.to_u64(), sharp_at_address(), SHARP_SIZE, to, SHARP_SIZE)
+}
+
+@c_fn("part_flatten")
+pub fn part_flatten(screen: [u8], cover: [u8], fine: [u8], mut to: [u8]) {
+    for y in 0u64..200u64 {
+        for x in 0u64..320u64 {
+            let from: u64 = y * 320 + x
+            let at: u64 = y * 1280 + x * 2
+            if cover[from] != 0 {
+                let p: u8 = screen[from]
+                to[at] = p
+                to[at + 1] = p
+                to[at + 640] = p
+                to[at + 641] = p
+            } else {
+                to[at] = fine[at]
+                to[at + 1] = fine[at + 1]
+                to[at + 640] = fine[at + 640]
+                to[at + 641] = fine[at + 641]
+            }
+        }
+    }
+}
+
+/// Gives each pixel of the window's picture its colour.
+@c_fn("part_colour_fine")
+pub fn part_colour_fine(screen: [u8], cover: [u8], fine: [u8], colours: [u32], mut pixels: [u32]) {
+    for y in 0u64..200u64 {
+        for x in 0u64..320u64 {
+            let from: u64 = y * 320 + x
+            let at: u64 = y * 1280 + x * 2
+            if cover[from] != 0 {
+                let c: u32 = colours[screen[from].to_u64()]
+                pixels[at] = c
+                pixels[at + 1] = c
+                pixels[at + 640] = c
+                pixels[at + 641] = c
+            } else {
+                pixels[at] = colours[fine[at].to_u64()]
+                pixels[at + 1] = colours[fine[at + 1].to_u64()]
+                pixels[at + 640] = colours[fine[at + 640].to_u64()]
+                pixels[at + 641] = colours[fine[at + 641].to_u64()]
+            }
+        }
+    }
+}
+
+// Motion between the tics.
+
+/// Where a thing was. `stamp` says when it was noted.
+@derive(Copy)
+@repr(C)
+priv struct Was { thing: u64, stamp: i32, kind: i32, x: i32, y: i32, z: i32, gap: i32 }
+
+priv const SPOTS: u64 = 32768
+/// How many places to look for a thing in. One that finds none just moves in whole tics.
+priv const PLACE_TRIES: u64 = 16
+/// Nothing goes further than this in a tic by itself, so what does was put there, as by a teleporter.
+priv const LEAP: i32 = 64 * FRACUNIT
+
+/// Whether to draw between the tics.
+pub fn wants_smooth() -> bool needs { Vars, std.Unsafe } { crispy() && crispy_smooth() && !singletics() }
+
+/// Whether anything can move between the tics now. The menu stops a game for one.
+pub fn is_smooth() -> bool needs { Vars, std.Unsafe } {
+    wants_smooth() && gamestate() == GS_LEVEL && !automapactive() && paused() == 0 && (!menuactive() || demoplayback() || netgame())
+}
+
+@overflow(wrap)
+priv fn first_spot(thing: u64) -> u64 { ((thing >> 4) * 0x9e37_79b9_7f4a_7c15) >> 49 }
+
+priv fn spot_at(i: u64) -> u64 needs { Vars, std.Unsafe } { spots_address() + (i % SPOTS) * 32 }
+
+/// Notes where everything is, before a tic moves it.
+pub fn remember_places() needs { Vars, std.Unsafe } {
+    set_has_places(wants_smooth() && gamestate() == GS_LEVEL)
+    if !has_places() { return }
+    set_spot_stamp(spot_stamp() + 1)
+    let count: i32 = std.num.min(numsectors(), 65536)
+    for i in 0i32..count {
+        let s: SectorRef = sector_at(i)
+        set_was_floor(i, s.floorheight())
+        set_was_ceiling(i, s.ceilingheight())
+        let m: Mobj = s.thinglist()
+        while m.some() {
+            let at: u64 = first_spot(m.at)
+            for n in 0u64..PLACE_TRIES {
+                if load<Was>(spot_at(at + n)).stamp == spot_stamp() { continue }
+                store<Was>(spot_at(at + n), Was { thing: m.at, stamp: spot_stamp(), kind: m.kind(), x: m.x(), y: m.y(), z: m.z(), gap: 0 })
+                break
+            }
+            m = m.snext()
+        }
+    }
+    let p: Player = player_at(displayplayer())
+    set_was_viewer(p.mo().at)
+    set_was_viewz(p.viewz())
+    if p.mo().some() { set_was_angle(p.mo().angle()) }
+    set_was_hand_x(p.psprite(0).sx())
+    set_was_hand_y(p.psprite(0).sy())
+}
+
+priv fn find_spot(thing: u64) -> Option<Was> needs { Vars, std.Unsafe } {
+    let at: u64 = first_spot(thing)
+    for n in 0u64..PLACE_TRIES {
+        let s: Was = load<Was>(spot_at(at + n))
+        if s.stamp != spot_stamp() { return .None }
+        if s.thing == thing { return .Some(s) }
+    }
+    .None
+}
+
+/// How much of a tic has gone by since the last one ran, of `FRACUNIT`.
+priv fn tic_part() -> i32 needs { Host, Vars, std.Unsafe } { if tics_now() > ran_at() { FRACUNIT } else { past_tic() } }
+
+/// Whether it's time to show another frame: as many as the display shows in a second, or 60 if it doesn't say.
+pub fn frame_is_due() -> bool needs { Host, Vars, std.Unsafe } {
+    let now: i32 = frames_now(if refresh() == 0 { 60 } else { refresh() })
+    if now == frame_shown() { return false }
+    set_frame_shown(now)
+    true
+}
+
+/// How far the picture is from the last tic to this one, of `FRACUNIT`.
+pub fn blend_now() -> i32 needs { Host, Vars, std.Unsafe } {
+    if !has_places() || !is_smooth() || leveltime() <= 1 { FRACUNIT } else { tic_part() }
+}
+
+/// The place `blend` of the way from `was` to `now`.
+@overflow(wrap)
+@inline
+pub fn between(was: i32, now: i32, blend: i32) -> i32 { if was == now { now } else { was + mul(now - was, blend) } }
+
+@overflow(wrap)
+priv fn leaps(was: i32, now: i32) -> bool { abs(now - was) > LEAP }
+
+/// Where to draw a thing that is at `t`.
+pub fn seen_thing(at: u64, t: Thing, blend: i32) -> Thing needs { Vars, std.Unsafe } {
+    let out: Thing = t
+    let .Some(s) = find_spot(at) else { return out }
+    let m: Mobj = Mobj { at }
+    if s.kind != m.kind() || leaps(s.x, t.x) || leaps(s.y, t.y) || leaps(s.z, t.z) { return out }
+    out.x = between(s.x, t.x, blend)
+    out.y = between(s.y, t.y, blend)
+    out.z = between(s.z, t.z, blend)
+    out
+}
+
+/// Where a player looks from, on the way to `eye`.
+@overflow(wrap)
+pub fn seen_eye(p: Player, eye: Eye, blend: i32) -> Eye needs { Vars, std.Unsafe } {
+    let out: Eye = eye
+    if blend == FRACUNIT || was_viewer() != p.mo().at { return out }
+    let .Some(s) = find_spot(p.mo().at) else { return out }
+    // Its height is 1 until the level has been drawn.
+    if leaps(s.x, eye.x) || leaps(s.y, eye.y) || leaps(was_viewz(), eye.z) || was_viewz() == 1 { return out }
+    out.x = between(s.x, eye.x, blend)
+    out.y = between(s.y, eye.y, blend)
+    out.z = between(was_viewz(), eye.z, blend)
+    let turned: i32 = (p.mo().angle() - was_angle()).to_i32()
+    out.angle = eye.angle - turned.to_u32() + mul(turned, blend).to_u32()
+    // The flash is where the weapon is.
+    for i in 0u64..2u64 {
+        out.hands[i].sx = between(was_hand_x(), eye.hands[i].sx, blend)
+        out.hands[i].sy = between(was_hand_y(), eye.hands[i].sy, blend)
+    }
+    out
+}
+
+test "on the way" {
+    assert between(10, 10, 5) == 10 && between(0, 100, FRACUNIT / 2) == 50 && between(100, 0, FRACUNIT / 4) == 75
+    assert between(-7 * FRACUNIT, 7 * FRACUNIT, 0) == -7 * FRACUNIT && between(-7 * FRACUNIT, 7 * FRACUNIT, FRACUNIT) == 7 * FRACUNIT
+    assert leaps(0, 65 * FRACUNIT) && leaps(65 * FRACUNIT, 0) && !leaps(0, 30 * FRACUNIT)
+    for t in [16u64, 0x3000_0000_1230, 0xffff_ffff_ffff_fff0] { assert first_spot(t) < SPOTS }
+}
+
+test "the fine picture and the screen" {
+    let screen: Vec<u8> = std.Vec.filled(64000, 7u8)
+    let cover: Vec<u8> = std.Vec.filled(64000, 1u8)
+    let fine: Vec<u8> = []
+    for i in 0u64..256000u64 { fine.push((i % 5).to_u8()) }
+    let out: Vec<u8> = std.Vec.filled(256000, 0u8)
+    cover[321] = 0
+    part_flatten(screen, cover, fine, mut out)
+    // The second pixel of the second row: columns 2 and 3 of rows 2 and 3.
+    for at in [1282u64, 1283, 1922, 1923] { assert out[at] == fine[at] }
+    for at in [1281u64, 1284, 643, 2562] { assert out[at] == 7 }
+}

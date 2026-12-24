@@ -1,4 +1,4 @@
-/// What you choose in the menu and with F11, kept between games in `settings.json`, next to the
+/// What you choose in the menu and with F11 and Alt+C, kept between games in `settings.json`, next to the
 /// saved games.
 namespace doom
 
@@ -18,6 +18,11 @@ pub struct Settings {
     mouse_walk: bool = true,
     /// From 0 to 4.
     brightness: i64 = 0,
+    /// Crispy mode, which Alt+C turns on and off, and what of it you want: the level drawn twice as fine, and
+    /// motion between the tics. The menu has no place for these either.
+    crispy: bool = false,
+    crispy_sharp: bool = true,
+    crispy_smooth: bool = true,
 }
 
 priv const SETTINGS_FILE: str = "settings.json"
@@ -64,6 +69,9 @@ pub fn Settings.apply(s: Settings) needs { Vars, std.Unsafe } {
     set_mouse_sensitivity(s.mouse_speed.to_i32())
     set_mouse_walk(if s.mouse_walk { 1 } else { 0 })
     set_usegamma(s.brightness.to_i32())
+    set_crispy(s.crispy)
+    set_crispy_sharp(s.crispy_sharp)
+    set_crispy_smooth(s.crispy_smooth)
 }
 
 /// What the engine's settings are now.
@@ -77,11 +85,14 @@ pub fn current_settings() -> Settings needs { Vars, std.Unsafe } {
         mouse_speed: mouse_sensitivity().to_i64(),
         mouse_walk: mouse_walk() != 0,
         brightness: usegamma().to_i64(),
+        crispy: crispy(),
+        crispy_sharp: crispy_sharp(),
+        crispy_smooth: crispy_smooth(),
     }
 }
 
 test "settings" {
-    let s: Settings = Settings { sound_volume: 3, messages: false, screen_size: 11 }
+    let s: Settings = Settings { sound_volume: 3, messages: false, screen_size: 11, crispy: true, crispy_smooth: false }
     let back: Settings = settings_in(std.json.encode(s))?
     assert back == s
     // What's missing is as usual, and what the menu couldn't set is brought within its limits.

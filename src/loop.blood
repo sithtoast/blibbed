@@ -99,8 +99,14 @@ pub fn Loop.catch_up(mut t: Loop) needs { Host, Parts, Vars, std.Unsafe } {
     for i in 0i32..due { if !t.make() { break } }
 }
 
-/// Runs the tics that are due. If none is, it waits for one.
+/// Runs the tics that are due. If none is, it waits for one, or in Crispy mode for the time to show another frame.
 pub fn Loop.run(mut t: Loop) needs { Play } {
+    if is_smooth() {
+        // There are frames between the tics too.
+        t.catch_up()
+        while !frame_is_due() { sleep(1); t.catch_up() }
+        if t.made == gametic() { return }
+    }
     let now: i32 = tics_now()
     let due: i32 = now - t.ran
     t.ran = now
@@ -119,6 +125,8 @@ pub fn Loop.run(mut t: Loop) needs { Play } {
         game_tic(mut t)
         for n in 0i32..MAX_PLAYERS { command_for(gametic(), n).set_letter(0) }
         set_gametic(gametic() + 1)
+        // Only Crispy mode asks, and only it looks at the clock again.
+        if wants_smooth() { set_ran_at(tics_now()) }
         t.catch_up()
     }
 }

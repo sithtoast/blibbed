@@ -102,6 +102,8 @@ pub extern service Parts {
     @c_symbol("part_start_melt") fn start_melt_fn() -> std.ffi.CFn<Kept>
     fn run_melt(at: u64, a0: i32, a1: u64, n1: u64) -> i32 = "part_run_melt"
     @c_symbol("part_run_melt") fn run_melt_fn() -> std.ffi.CFn<Kept>
+    fn melt_sharp(at: u64, a0: u64, n0: u64, a1: u64, n1: u64, a2: u64, n2: u64) = "part_melt_sharp"
+    @c_symbol("part_melt_sharp") fn melt_sharp_fn() -> std.ffi.CFn<Kept>
     fn open_renderer(at: u64) = "part_open_renderer"
     @c_symbol("part_open_renderer") fn open_renderer_fn() -> std.ffi.CFn<Kept>
     fn change_view(at: u64) = "part_change_view"
@@ -512,6 +514,13 @@ pub fn run_melt(a0: i32) -> bool needs { Parts, Vars, std.Unsafe } {
     Parts.run_melt(melt_part(), a0, screen_at(), 64000) != 0
 }
 
+@c_fn("part_melt_sharp")
+pub fn part_melt_sharp(mut p: Melt, a0: [u8], a1: [u8], mut a2: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.sharpen(a0, a1, mut a2) } }
+pub fn melt_sharp() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.melt_sharp_fn()
+    Parts.melt_sharp(melt_part(), sharp_old_address(), SHARP_SIZE, sharp_new_address(), SHARP_SIZE, sharp_at_address(), SHARP_SIZE)
+}
+
 @c_fn("part_open_renderer")
 pub fn part_open_renderer(mut p: Render) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.open() } }
 pub fn open_renderer() needs { Parts, Vars, std.Unsafe } {
@@ -530,7 +539,7 @@ pub fn change_view() needs { Parts, Vars, std.Unsafe } {
 pub fn part_draw_view(mut p: Render, a0: u64, mut a1: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw(Player { at: a0 }, mut a1) } }
 pub fn draw_view(a0: Player) needs { Parts, Vars, std.Unsafe } {
     let _ = Parts.draw_view_fn()
-    Parts.draw_view(render_part(), a0.at, screen_at(), 64000)
+    Parts.draw_view(render_part(), a0.at, view_at(), view_size())
 }
 
 @c_fn("part_fill_border")

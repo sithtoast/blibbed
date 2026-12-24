@@ -160,6 +160,12 @@ viewactive:bool setsizeneeded:bool view_blocks:i32 view_detail:i32
 viewwindowx:i32 viewwindowy:i32 viewwidth:i32 viewheight:i32 scaledviewwidth:i32 hu_font:u64[63]
 # The screen, a byte for each pixel, what src/patches.blood draws on, and the picture for the window.
 screen_at:u64 canvas_at:u64 pixel_scale:i32 colour_at:u32[256] pixel_at:u32[256000]
+# Crispy mode (src/crispy.blood): what of it you want, whether the fine picture is in use, that picture, what hides it, and
+# two for the melt. Then where everything was before the last tic, and the time of that tic and of the last frame.
+crispy:bool crispy_sharp:bool crispy_smooth:bool sharp:bool
+sharp_at:u8[256000] cover_at:u64[8000] sharp_old:u8[256000] sharp_new:u8[256000]
+has_places:bool spot_stamp:i32 spots:u64[131072] was_floor:i32[65536] was_ceiling:i32[65536]
+was_viewer:u64 was_viewz:i32 was_angle:u32 was_hand_x:i32 was_hand_y:i32 ran_at:i32 frame_shown:i32
 
 # Keys and the mouse, as src/events.blood keeps them until the next tic.
 waiting_key:i32[256] keys_in:i32 keys_out:i32
@@ -176,13 +182,13 @@ state_hash:u64 hashed_tic:i32
 # What stays when the program goes from one game to another: a second list like that.
 LASTING = """
 # The replay that is running, if one is, and whether the game follows the pointer (src/events.blood).
-replay_next:u64 replay_frame:i32 in_replay:bool hash_file:u64 note_file:u64 wav_file:u64 follows:bool
+replay_next:u64 replay_frame:i32 in_replay:bool hash_file:u64 note_file:u64 wav_file:u64 follows:bool hash_unmapped:bool
 
 # The window (src/host/window.blood): its number, size and state, what happened there, the keys that are down, and the pointer.
 clock_started:bool clock_start:u32 no_console:bool
 window_id:u64 window_wide:i32 window_high:i32 window_focused:bool window_full:bool
 happened:i32[3072] happened_in:i32 happened_out:i32 held_key:i32[32]
-wants_pointer:bool keeps_pointer:bool last_x:i32 last_y:i32
+wants_pointer:bool keeps_pointer:bool last_x:i32 last_y:i32 refresh:i32
 
 # On Linux (src/host/x11.blood): the connection and what has arrived there, and the display's numbers for things.
 x_file:i32 x_inbox:u64 x_have:u64 x_read:u64 x_requests:u64 x_ids:u32 x_root:u32 x_visual:u32 x_black_pixel:u32
@@ -201,7 +207,8 @@ wave_id:u64 wave_room:u64 wave_next:i32 wave_given:u32
 # Parts of the game that remember something, each a Blood structure in memory of its own, and what the rest
 # asks of them: "name = Part.method(types) result". Only a function that is reached by its address can have an
 # address made into a structure, so each gets one, and a plain function called `name` that calls it. Types
-# are as above, or `screen` (the screen, to draw on), `shown` (the screen, to look at), `samples` (an address
+# are as above, or `screen` (the screen, to draw on), `shown` (the screen, to look at), `view` (what the level is drawn on),
+# `sharp`, `was` and `will` (Crispy mode's fine picture, and the two it melts from and to), `samples` (an address
 # and a count of i16) or another part. A part with a ? may not be there, and then nothing happens.
 PARTS = """
 open_bar = Bar.open()
@@ -252,9 +259,10 @@ draw_frame = Display.draw()
 keep_old = Melt.keep_old(shown)
 start_melt = Melt.start(screen)
 run_melt = Melt.run(i32 screen) bool
+melt_sharp = Melt.sharpen(was will sharp)
 open_renderer = Render.open()
 change_view = Render.change_size()
-draw_view = Render.draw(Player screen)
+draw_view = Render.draw(Player view)
 fill_border = Render.fill_border()
 draw_border = Render.draw_border(screen)
 erase_border = Render.erase(screen i32 i32)
@@ -449,6 +457,9 @@ def argument(i, kind):
     """How an argument looks to the plain function, how that passes it, how it crosses, how it arrives and is used."""
     a = f"a{i}"
     if kind in ("screen", "shown"): return None, f"screen_at(), {320 * 200}", f"{a}: u64, n{i}: u64", f"{'mut ' * (kind == 'screen')}{a}: [u8]", f"{'mut ' * (kind == 'screen')}{a}"
+    fine = {"view": ("view_at(), view_size()", "mut "), "sharp": ("sharp_at_address(), SHARP_SIZE", "mut "),
+            "was": ("sharp_old_address(), SHARP_SIZE", ""), "will": ("sharp_new_address(), SHARP_SIZE", "")}
+    if kind in fine: return None, fine[kind][0], f"{a}: u64, n{i}: u64", f"{fine[kind][1]}{a}: [u8]", f"{fine[kind][1]}{a}"
     if kind == "samples": return f"{a}: u64, n{i}: u64", f"{a}, n{i}", f"{a}: u64, n{i}: u64", f"mut {a}: [i16]", f"mut {a}"
     if kind in parts: return None, f"{kind.lower()}_part()", f"{a}: u64", f"mut {a}: {kind}", f"mut {a}"
     if kind in names: return f"{a}: {kind}", f"{a}.at", f"{a}: u64", f"{a}: u64", f"{kind} {{ at: {a} }}"

@@ -21,15 +21,14 @@ pub const SHADOW: i32 = -1
 
 /// Where the blur takes each pixel from: the row below, or the one above.
 priv const FUZZ: [i32; 50] = [
-    320, -320, 320, -320, 320, 320, -320, 320, 320, -320, 320, 320, 320, -320, 320, 320, 320, -320, -320, -320, -320,
-    320, -320, -320, 320, 320, 320, 320, -320, 320, -320, 320, 320, -320, -320, 320, 320, -320, -320, -320, -320,
-    320, 320, 320, 320, -320, 320, 320, -320, 320,
+    1, -1, 1, -1, 1, 1, -1, 1, 1, -1, 1, 1, 1, -1, 1, 1, 1, -1, -1, -1, -1, 1, -1, -1, 1, 1, 1, 1, -1, 1, -1, 1, 1, -1, -1,
+    1, 1, -1, -1, -1, -1, 1, 1, 1, 1, -1, 1, 1, -1, 1,
 ]
 
 /// The place on the screen of the view's column `x`, row `y`.
 @inline
 priv fn Render.place(r: Render, x: i32, y: i32) -> u64 {
-    ((r.view.y + y) * SCREEN_W + r.view.x + (x << r.low)).to_u64()
+    ((r.view.y + y) * r.stride + r.view.x + (x << r.low)).to_u64()
 }
 
 @overflow(wrap)
@@ -40,6 +39,7 @@ pub fn draw_column(mut r: Render, mut screen: [u8], w: World, c: Column) needs {
     let at: u64 = r.place(c.x, c.y1)
     let row: i32 = c.mid + (c.y1 - r.center_y) * c.step
     let map: u64 = w.colormaps + c.shade.to_u64()
+    let down: u64 = r.stride.to_u64()
     if c.dye >= 0 {
         let dye: u64 = w.translations + c.dye.to_u64()
         for y in c.y1..c.y2 + 1 {
@@ -48,7 +48,7 @@ pub fn draw_column(mut r: Render, mut screen: [u8], w: World, c: Column) needs {
             let pixel: u8 = load<u8>(map + load<u8>(dye + texel.to_u64()).to_u64())
             screen[at] = pixel
             if wide { screen[at + 1] = pixel }
-            at += 320
+            at += down
             row += c.step
         }
         return
@@ -58,14 +58,14 @@ pub fn draw_column(mut r: Render, mut screen: [u8], w: World, c: Column) needs {
             let pixel: u8 = load<u8>(map + load<u8>(c.source + ((row >> 16) & 127).to_u64()).to_u64())
             screen[at] = pixel
             screen[at + 1] = pixel
-            at += 320
+            at += down
             row += c.step
         }
         return
     }
     for y in c.y1..c.y2 + 1 {
         screen[at] = load<u8>(map + load<u8>(c.source + ((row >> 16) & 127).to_u64()).to_u64())
-        at += 320
+        at += down
         row += c.step
     }
 }
@@ -80,11 +80,11 @@ priv fn draw_shadow(mut r: Render, mut screen: [u8], w: World, c: Column) needs 
     let map: u64 = w.colormaps + 6 * 256
     let at: i32 = r.place(c.x, y1).to_i32()
     for y in y1..y2 + 1 {
-        let from: i32 = at + FUZZ[r.fuzz]
+        let from: i32 = at + FUZZ[r.fuzz] * r.stride
         screen[at.to_u64()] = load<u8>(map + screen[from.to_u64()].to_u64())
         if r.low != 0 { screen[(at + 1).to_u64()] = load<u8>(map + screen[(from + 1).to_u64()].to_u64()) }
         r.fuzz = if r.fuzz == 49 { 0 } else { r.fuzz + 1 }
-        at += 320
+        at += r.stride
     }
 }
 
@@ -123,7 +123,7 @@ pub fn init_translations(mut w: World) needs { Engine, Vars, std.Unsafe } {
 
 /// Draws the border for a small view into memory, for `draw_border` and `erase` to copy from.
 pub fn Render.fill_border(mut r: Render) needs { Raw } {
-    let v: View = r.view
+    let v: View = r.plain
     if v.scaled == SCREEN_W {
         if r.border != 0 { free_block(r.border); r.border = 0 }
         return
@@ -162,7 +162,7 @@ pub fn Render.erase(r: Render, mut screen: [u8], from: i32, count: i32) needs { 
 }
 
 pub fn Render.draw_border(r: Render, mut screen: [u8]) needs { std.Unsafe } {
-    let v: View = r.view
+    let v: View = r.plain
     if v.scaled == SCREEN_W { return }
     let top: i32 = (SCREEN_H - BAR_H - v.height) / 2
     let side: i32 = (SCREEN_W - v.scaled) / 2

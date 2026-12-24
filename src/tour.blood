@@ -172,7 +172,8 @@ pub fn tour_hash() -> u64 needs { Vars, std.Unsafe } {
         let m: Mobj = s.thinglist()
         while m.some() { mix(trace_of(m).to_i64()); m = m.snext() }
     }
-    for i in 0i32..numlines() { mix_all([line_at(i).special(), line_at(i).flags(), line_at(i).tag()]) }
+    let seen: i32 = if hash_unmapped() { ML_MAPPED ^ -1 } else { -1 }
+    for i in 0i32..numlines() { mix_all([line_at(i).special(), line_at(i).flags() & seen, line_at(i).tag()]) }
     for i in 0i32..numsides() {
         let s: SideRef = side_at(i)
         mix_all([s.toptexture(), s.midtexture(), s.bottomtexture(), s.textureoffset(), s.rowoffset()])

@@ -15,6 +15,8 @@ pub const BUTTON: i32 = 4
 pub const WHEEL: i32 = 5
 /// Another window has the keyboard now.
 pub const LEFT_FOR: i32 = 6
+/// Alt and C were pressed together.
+pub const CRISPY: i32 = 7
 
 /// How many things that happened can wait. Each is three numbers.
 priv const MOST_HAPPENED: i32 = 1024
@@ -71,12 +73,16 @@ priv fn holder(key: i32) -> i32 needs { Vars, std.Unsafe } {
 /// Whether `key` is down.
 pub fn holds(key: i32) -> bool needs { Vars, std.Unsafe } { holder(key) >= 0 }
 
-/// Takes note of a key. Alt and Enter together switch to the whole screen and back.
+/// Takes note of a key. Alt and Enter together switch to the whole screen and back, and Alt and C to Crispy mode and back.
 pub fn key_changed(key: i32, down: bool) needs { Host, Vars, std.Unsafe } {
     let at: i32 = holder(key)
     if key == 0 || (!down && at < 0) { return }
     if down && key == 13 && (holds(LEFT_ALT) || holds(RIGHT_ALT)) {
         if at < 0 { hold(key); if on_windows() { switch_windows() } else { switch_x() } }
+        return
+    }
+    if down && key == 'c' && (holds(LEFT_ALT) || holds(RIGHT_ALT)) {
+        if at < 0 { hold(key); happen(CRISPY, 0, 0) }
         return
     }
     if down { if at < 0 { hold(key) } } else { set_held_key(at, 0) }
@@ -99,6 +105,9 @@ pub fn keep_pointer(on: bool) needs { Host, Vars, std.Unsafe } {
     set_wants_pointer(on)
     if window_id() != 0 { if on_windows() { keep_windows() } else { keep_x() } }
 }
+
+/// A display's frames in a second, or 0 if it can't be right.
+pub fn usual_rate(rate: i32) -> i32 { if rate < 35 { 0 } else { std.num.min(rate, 240) } }
 
 /// Hides the pointer over the window, or shows it again.
 pub fn hide_pointer(on: bool) needs { Host, Vars, std.Unsafe } { if window_id() != 0 && !on_windows() { hide_x(on) } }
@@ -134,6 +143,11 @@ pub const RIGHT_CTRL: i32 = 0x400000e4
 pub const RIGHT_SHIFT: i32 = 0x400000e5
 pub const RIGHT_ALT: i32 = 0x400000e6
 pub const F1: i32 = 0x4000003a
+
+test "a display's frames in a second" {
+    // Remote Desktop says 32, and 0 and 1 mean the usual.
+    assert usual_rate(32) == 0 && usual_rate(1) == 0 && usual_rate(60) == 60 && usual_rate(144) == 144 && usual_rate(500) == 240
+}
 
 test "what happened waits in order" {
     provide { Vars, std.Unsafe } {

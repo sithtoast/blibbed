@@ -6,9 +6,11 @@
 /// "60 wait 200" makes the frame take that many ms more. "60 late 200 3" does so when the engine has looked at
 /// the clock 3 more times, which can be in the middle of anything.
 /// "60 change /a/doom2.wad;/a/add-on.wad" goes on with another game, without the picker.
+/// "60 crispy" is Alt+C.
 /// "tour", "say", "finish" and what `tour_do` knows are in `tour.blood`. BLIBBED_HASHES=FILE writes two hashes for each
 /// frame there, of the picture and of the state of the game, and opens no window. BLIBBED_SOUNDS=FILE writes a
 /// line for each sound that starts, changes or stops, after the frame's number. BLIBBED_WAV=FILE records it all.
+/// With BLIBBED_UNMAPPED, the state leaves out which walls have been seen, for the map: a finer picture shows more.
 /// A replay or hashes replace the clock with one that only moves when the engine sleeps or draws, so two
 /// runs of the same input give the same frames however fast the machine is.
 namespace doom
@@ -35,6 +37,7 @@ pub fn open_replay() needs { Engine, Libc, Vars, std.Unsafe } {
     set_note_file(open_named(Libc.getenv(c"BLIBBED_SOUNDS")))
     set_wav_file(open_named(Libc.getenv(c"BLIBBED_WAV")))
     if wav_file() != 0 { write_wav_header(0) }
+    set_hash_unmapped(Libc.getenv(c"BLIBBED_UNMAPPED") != 0)
     set_in_replay(replay_next() != 0 || hash_file() != 0)
 }
 
@@ -229,6 +232,7 @@ pub fn replay_show() needs { Play } {
             "late" => { set_replay_late(number_in(o.rest, 0)); set_replay_late_reads(number_in(o.rest, 1)) },
             "quit" => quit_game(),
             "change" => plan_change(o.rest),
+            "crispy" => switch_crispy(),
             "shot" => save_picture(o.rest),
             // What's left is for `replay_input`.
             _ => if !tour_do(o.verb, o.rest) { return },

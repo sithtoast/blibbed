@@ -13,6 +13,9 @@ priv const ADDS_W: u64 = 41
 priv const BUTTON_X: u64 = 68
 priv const BUTTON_W: u64 = 10
 priv const BUTTON_Y: u64 = 24
+/// And what turns Crispy mode on and off.
+priv const CRISPY_X: u64 = 30
+priv const CRISPY_W: u64 = 19
 /// The most add-ons at once.
 pub const MOST_ADD_ONS: u64 = 40
 
@@ -39,6 +42,8 @@ pub struct Picker {
     unsaved: bool = false,
     /// Whether the window was closed.
     closed: bool = false,
+    /// Whether Crispy mode is on.
+    crispy: bool = false,
     /// The keys that went down here. The game never saw them.
     down: Vec<i32> = [],
 }
@@ -116,6 +121,7 @@ pub fn Picker.press(mut p: Picker, key: i32) -> Next {
     match key {
         27 => return .Leave,
         'r' => return .Look,
+        'c' => p.crispy = !p.crispy,
         13 | 0x40000058 => return if p.games.is_empty() { .Stay } else { .Play },
         32 => if p.right { p.toggle() },
         9 => p.turn(!p.right),
@@ -137,6 +143,7 @@ priv fn Picker.turn(mut p: Picker, right: bool) { p.right = right && !p.shown().
 
 /// The mouse was clicked at this letter.
 pub fn Picker.click(mut p: Picker, x: u64, y: u64) -> Next {
+    if y == 0 && x >= CRISPY_X && x < CRISPY_X + CRISPY_W { p.crispy = !p.crispy; return .Stay }
     if y == BUTTON_Y && x >= BUTTON_X && x < BUTTON_X + BUTTON_W && !p.games.is_empty() { return .Play }
     if y < LIST_Y || y >= LIST_Y + LIST_ROWS { return .Stay }
     let row: u64 = y - LIST_Y
@@ -175,7 +182,8 @@ priv fn Picker.leaving(p: Picker) -> str { if p.playing { "back" } else { "quit"
 pub fn Picker.draw(p: Picker) -> Sheet {
     let s: Sheet = new_sheet()
     s.band(0, 0, SHEET_W, BAR)
-    s.write(2, 0, 40, "Blibbed", BRIGHT_INK)
+    s.write(2, 0, 20, "Blibbed", BRIGHT_INK)
+    s.write(CRISPY_X, 0, CRISPY_W, if p.crispy { "C: Crispy mode [on]" } else { "C: Crispy mode [ ]" }, if p.crispy { BRIGHT_INK } else { PLAIN_INK })
     s.write(SHEET_W - 2 - VERSION.len(), 0, 20, VERSION, PLAIN_INK)
     if p.games.is_empty() {
         s.write(4, 5, 72, "No games found.", BRIGHT_INK)
@@ -317,8 +325,10 @@ pub fn pick_another(own: str, data: str, now: Found, add_ons: Vec<Found>) -> Cho
     p.unsaved = usergame()
     set_title("Blibbed")
     let from: u32 = milliseconds()
+    let was: bool = crispy()
     if show_picker(mut p, playing) { return finish_picking(p, data) }
     if p.closed || !release_keys() { return .End }
+    if crispy() != was { set_view(screenblocks(), detail_level()) }
     // The time in the picker isn't the game's.
     set_basetime(basetime() + (milliseconds() - from))
     set_mouse_down(0)
@@ -338,9 +348,12 @@ priv fn with_these(found: Vec<Found>, more: Vec<Found>) -> Vec<Found> {
 
 /// Shows it until there's something to play, or returns false to leave. It always has those that are being played.
 priv fn show_picker(mut p: Picker, playing: Vec<Found>) -> bool needs { Host, Vars, std.Unsafe, std.sys.Env, std.sys.Fs } {
+    p.crispy = crispy()
     p.draw().show()
     while true {
-        match wait_for_player(mut p) {
+        let next: Next = wait_for_player(mut p)
+        set_crispy(p.crispy)
+        match next {
             .Play => return true,
             .Leave => return false,
             .Close => { p.closed = true; return false },
@@ -348,6 +361,7 @@ priv fn show_picker(mut p: Picker, playing: Vec<Found>) -> bool needs { Host, Va
                 let (back, unsaved) = (p.playing, p.unsaved)
                 p = new_picker(with_these(find_wads(p.folder), playing), remembered(p), p.folder)
                 p.playing = back
+                p.crispy = crispy()
                 p.unsaved = unsaved
                 p.draw().show()
             },
@@ -393,6 +407,7 @@ priv fn wait_for_player(mut p: Picker) -> Next needs { Host, Vars, std.Unsafe } 
             KEY => if what[0] != 0 { p.down.push(what[1]); return p.press(what[1]) } else if p.playing { p.let_go(what[1]) },
             BUTTON => if what[0] == 1 && what[1] != 0 { if under_pointer() is .Some(l) { return p.click(l.0, l.1) } },
             WHEEL => if what[0] != 0 { if under_pointer() is .Some(l) { p.roll(l.0, what[0] > 0); return .Stay } },
+            CRISPY => return p.press('c'),
             0 => wait_for(10),
             _ => (),
         }
@@ -471,6 +486,8 @@ test "picking with the mouse" {
     assert p.game == 0
     p.roll(ADDS_X, false)
     assert p.right && p.at == 3
+    assert p.click(CRISPY_X, 0) == .Stay && p.crispy && p.draw().row(0).contains("Crispy mode [on]") && p.press('c') == .Stay && !p.crispy
+    assert p.click(CRISPY_X - 1, 0) == .Stay && !p.crispy && p.draw().row(0).contains("Crispy mode [ ]")
     assert p.click(BUTTON_X, BUTTON_Y) == .Play && p.click(BUTTON_X - 1, BUTTON_Y) == .Stay
     assert letter_under(0, 0, 960, 720) == .Some((0, 0)) && letter_under(959, 719, 960, 720) == .Some((79, 24)) && letter_under(960, 0, 960, 720) is .None
     // A wide window has empty sides, and a tall one an empty top and bottom.

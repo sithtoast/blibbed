@@ -34,6 +34,15 @@ pub fn tics_now() -> i32 needs { Host, Vars, std.Unsafe } {
 @overflow(wrap)
 priv fn tics_between(from: u32, to: u32) -> i32 { ((to - from).to_u64() * 35 / 1000).to_i32() }
 
+/// How far the time is into a tic, of `FRACUNIT`.
+@overflow(wrap)
+pub fn past_tic() -> i32 needs { Host, Vars, std.Unsafe } {
+    (((ticks() - basetime()).to_u64() * 35 % 1000) * FRACUNIT.to_u64() / 1000).to_i32()
+}
+
+/// The time in frames, of which there are `rate` in a second. It starts again from 0 after some months.
+pub fn frames_now(rate: i32) -> i32 needs { Host, Vars, std.Unsafe } { ((ticks().to_u64() * rate.to_u64() / 1000) & 0x3fff_ffff).to_i32() }
+
 test "tics" {
     assert tics_between(5, 5) == 0 && tics_between(5, 33) == 0 && tics_between(5, 34) == 1 && tics_between(5, 1005) == 35
     assert tics_between(0, 122713352) == 4294967 && tics_between(0xffffff00, 0x2f0) == 35

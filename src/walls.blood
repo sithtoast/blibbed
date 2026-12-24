@@ -40,7 +40,7 @@ priv struct Run {
 priv fn Render.scale_at(r: Render, w: World, angle: u32, normal: u32, distance: i32) -> i32 needs { std.Unsafe } {
     let num: i32 = mul(r.projection, sine(w, ANG90 + (angle - normal))) << r.low
     let den: i32 = mul(distance, sine(w, ANG90 + (angle - r.angle)))
-    if den > num >> 16 { std.num.min(std.num.max(div(num, den), 256), 64 * FRACUNIT) } else { 64 * FRACUNIT }
+    if den > num >> 16 { std.num.min(std.num.max(div(num, den), 256), 64 * r.fine * FRACUNIT) } else { 64 * r.fine * FRACUNIT }
 }
 
 /// The brightness row for a wall: ones that run straight north are brighter, straight east darker.
@@ -55,14 +55,14 @@ priv fn Render.wall_light(r: Render, wall: Wall) -> u64 {
 @inline
 priv fn Render.scale_shade(r: Render, light: u64, scale: i32) -> i32 {
     if r.fixed_shade >= 0 { return r.fixed_shade }
-    r.scale_light[light][std.num.min(scale.to_u32() >> 12, 47u32).to_u64()]
+    r.scale_light[light][std.num.min(scale.to_u32() >> r.shade_shift, 47u32).to_u64()]
 }
 
 /// Draws columns `first` to `last` of a wall, and notes what it hides.
 @overflow(wrap)
 pub fn store_wall(mut r: Render, mut screen: [u8], w: World, wall: Wall, first: i32, last: i32) needs { Raw } {
     // More walls than there's room for don't show.
-    if r.wall_count == MAX_WALLS { return }
+    if r.wall_count == r.most_walls { return }
     if first >= r.view.width || first > last { stop_with("Bad R_RenderWallRange: $first to $last") }
     let n: u64 = r.wall_count
     let side: Side = wall.side
@@ -244,8 +244,8 @@ priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Ra
             let end: i32 = std.num.min(y1 - 1, floor - 1)
             if ceiling + 1 <= end {
                 let p: u64 = r.ceiling_plane.to_u64()
-                r.planes[p].top[i + 1] = (ceiling + 1).to_u8()
-                r.planes[p].bottom[i + 1] = end.to_u8()
+                r.planes[p].top[i + 1] = (ceiling + 1).to_u16()
+                r.planes[p].bottom[i + 1] = end.to_u16()
             }
         }
         let y2: i32 = std.num.min(bottom >> 12, floor - 1)
@@ -253,8 +253,8 @@ priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Ra
             let start: i32 = std.num.max(y2 + 1, ceiling + 1)
             if start <= floor - 1 {
                 let p: u64 = r.floor_plane.to_u64()
-                r.planes[p].top[i + 1] = start.to_u8()
-                r.planes[p].bottom[i + 1] = (floor - 1).to_u8()
+                r.planes[p].top[i + 1] = start.to_u16()
+                r.planes[p].bottom[i + 1] = (floor - 1).to_u16()
             }
         }
         let u: i32 = 0
@@ -308,7 +308,7 @@ priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Ra
 @overflow(wrap)
 pub fn draw_see_through(mut r: Render, mut screen: [u8], w: World, n: u64, x1: i32, x2: i32) needs { Raw } {
     let ds: DrawSeg = r.walls[n]
-    let wall: Wall = load_wall(ds.seg)
+    let wall: Wall = load_wall(w, ds.seg)
     let texture: i32 = load_at<i32>(w.texture_now, wall.side.middle.to_i32())
     let light: u64 = r.wall_light(wall)
     let mid: i32 = wall.side.y_offset - r.z + if (load<u16>(wall.seg.line + LINE_FLAGS_AT) & PEG_BOTTOM) != 0 {

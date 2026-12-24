@@ -124,8 +124,9 @@ priv fn find_frame(w: World, sprite: i32, frame: i32) -> Frame needs { Engine, s
 
 /// Works out where a thing shows, and adds it to the sprites to draw.
 @overflow(wrap)
-priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, std.Unsafe } {
+priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, Vars, std.Unsafe } {
     let t: Thing = load<Thing>(at)
+    if w.blend != FRACUNIT { t = seen_thing(at, t, w.blend) }
     let flags: i32 = load<i32>(at + THING_FLAGS_AT)
     let dx: i32 = t.x - r.x
     let dy: i32 = t.y - r.y
@@ -148,7 +149,7 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, std.Unsafe 
     let x2: i32 = ((r.center_xf + mul(left + size.width, scale)) >> 16) - 1
     if x2 < 0 { return }
     // More sprites than there's room for don't show.
-    if r.vis_count == MAX_VIS { return }
+    if r.vis_count == r.most_vis { return }
 
     let step: i32 = div(FRACUNIT, scale)
     let flip: bool = frame.mirrored[turn] != 0
@@ -164,7 +165,7 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, std.Unsafe 
         shade: if (flags & IS_SHADOW) != 0 { SHADOW }
             else if r.fixed_shade >= 0 { r.fixed_shade }
             else if (t.frame & BRIGHT) != 0 { 0 }
-            else { r.scale_light[r.sprite_light.to_u64()][std.num.min(scale >> (12 - r.low), 47).to_u64()] },
+            else { r.scale_light[r.sprite_light.to_u64()][std.num.min(scale >> (r.shade_shift.to_i32() - r.low), 47).to_u64()] },
     }
     if v.x1 > x1 { v.start += v.step * (v.x1 - x1) }
     r.vis[r.vis_count] = v
@@ -172,7 +173,7 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, std.Unsafe 
 }
 
 /// Adds the things in the sector at `sector`, once a frame.
-pub fn add_sprites(mut r: Render, w: World, sector: u64) needs { Engine, std.Unsafe } {
+pub fn add_sprites(mut r: Render, w: World, sector: u64) needs { Engine, Vars, std.Unsafe } {
     if load<i32>(sector + SECTOR_FRAME_AT) == w.frame { return }
     store<i32>(sector + SECTOR_FRAME_AT, w.frame)
     r.sprite_light = light_row((load<Sector>(sector).light.to_i32() >> 4) + r.extra_light).to_i32()
@@ -289,7 +290,7 @@ priv fn draw_hand(mut r: Render, mut screen: [u8], w: World, eye: Eye, h: Hand) 
         start: if flip { size.width - 1 } else { 0 },
         scale: r.hand_scale << r.low,
         step: if flip { -r.hand_step } else { r.hand_step },
-        mid: 100 * FRACUNIT + FRACUNIT / 2 - (h.sy - size.top),
+        mid: 100 * FRACUNIT + FRACUNIT / 2 / r.fine - (h.sy - size.top),
         lump, flags: 0,
         shade: if eye.shadowed != 0 { SHADOW }
             else if r.fixed_shade >= 0 { r.fixed_shade }
@@ -304,7 +305,7 @@ priv fn draw_hand(mut r: Render, mut screen: [u8], w: World, eye: Eye, h: Hand) 
 @overflow(wrap)
 pub fn draw_masked(mut r: Render, mut screen: [u8], w: World, eye: Eye, hands: bool) needs { Raw } {
     // The farthest first; ones equally far stay in the order they were found.
-    let order: [u64; 128] = [0; 128]
+    let order: [u64; 512] = [0; 512]
     for i in 0u64..r.vis_count {
         let at: u64 = i
         while at > 0 && r.vis[order[at - 1]].scale > r.vis[i].scale { order[at] = order[at - 1]; at -= 1 }

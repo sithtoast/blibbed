@@ -25,6 +25,15 @@ pub fn open_video() needs { Engine, Vars, std.Unsafe } {
 
 /// Shows what has been drawn.
 pub fn show_screen() needs { Play } {
+    if sharp() {
+        let _ = Engine.colour_fine_fn()
+        Engine.colour_fine(
+            screen_at(), (SCREEN_W * SCREEN_H).to_u64(), cover_at_address(), (SCREEN_W * SCREEN_H).to_u64(), sharp_at_address(), SHARP_SIZE,
+            colour_at_address(), 256, pixel_at_address(), (PIXELS_W * PIXELS_H).to_u64(),
+        )
+        show_picture()
+        return
+    }
     // Asking for its address is what keeps `part_colour_in` in the program.
     let _ = Engine.colour_in_fn()
     Engine.colour_in(

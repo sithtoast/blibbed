@@ -226,8 +226,21 @@ pub fn open_x(full: bool) -> str needs { Engine, Host, Libc, Vars, std.Unsafe, s
     // Demos play for a long time with nobody touching a key.
     let saver: u8 = extension("MIT-SCREEN-SAVER")
     if saver != 0 { ask(saver, 5, words([1])) }
+    ask_rate()
     ask(8, 0, words([window]))
     if x_file() < 0 { "the display closed the connection" } else { "" }
+}
+
+/// Asks how many frames the display shows in a second. Some don't say, or say 0.
+priv fn ask_rate() needs { Host, Vars, std.Unsafe } {
+    let randr: u8 = extension("RANDR")
+    if randr == 0 { return }
+    // It answers as the version that is asked for, and rates came with 1.1.
+    ask(randr, 0, words([1, 1]))
+    if answer_x() == 0 { return }
+    ask(randr, 5, words([x_root()]))
+    let p: u64 = answer_x()
+    if p != 0 { set_refresh(usual_rate(x_u16(p + 26))) }
 }
 
 /// Reads the display's first words: who we are to it, and what its screen is like.

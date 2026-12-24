@@ -51,6 +51,8 @@ priv fn can_draw(left: i32, top: i32, patch: u64) -> bool needs { std.Unsafe } {
 /// pixels and another spare byte. It ends with a row of 255. This leaves out `skip` columns on each side.
 priv fn draw_columns(left: i32, top: i32, patch: u64, mirrored: bool, skip: i32) needs { Engine, Vars, std.Unsafe } {
     let corner: u64 = canvas_at() + (top * SCREEN_W + left).to_u64()
+    // In Crispy mode, what's drawn on the screen hides the level behind it.
+    let covers: bool = sharp() && canvas_at() == screen_at()
     let width: i32 = Picture { at: patch }.width()
     for i in 0i32..width - skip * 2 {
         let post: u64 = patch_column(patch, if mirrored { width - 1 - i } else { i + skip })
@@ -59,6 +61,7 @@ priv fn draw_columns(left: i32, top: i32, patch: u64, mirrored: bool, skip: i32)
             let count: i32 = load<u8>(post + 1).to_i32()
             let to: u64 = corner + i.to_u64() + row.to_u64() * SCREEN_W.to_u64()
             for n in 0i32..count { store<u8>(to + (n * SCREEN_W).to_u64(), load_at<u8>(post + 3, n)) }
+            if covers { for n in 0i32..count { store<u8>(to - screen_at() + cover_at_address() + (n * SCREEN_W).to_u64(), 1) } }
             post += count.to_u64() + 4
             row = load<u8>(post)
         }

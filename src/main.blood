@@ -11,6 +11,7 @@ pub struct Cli {
     @cli.Command(last_wins: true, default: "", value_name: "1-5", help: "difficulty, with --warp") skill: str,
     @cli.Command(last_wins: true, default: "", value_name: "NAME", help: "play a recorded demo, such as demo1, then quit") demo: str,
     @cli.Command(help: "fill the screen (Alt+Enter switches)") fullscreen: bool,
+    @cli.Command(help: "turn Crispy mode on: a sharper picture and smoother motion (Alt+C switches)") crispy: bool,
 }
 
 pub fn on_windows() -> bool { std.os.target() is .Windows }
@@ -131,6 +132,8 @@ pub fn main() -> u8 {
         // A relative path would mean something else once the program moves to a game's own folder.
         data = whole_path(".") ?? data
         own = "$data/wads"
+        let kept: Settings = load_settings(data)
+        set_crispy(kept.crispy || c.crispy)
         if picking {
             match pick_game(own, data, c.pick) {
                 .Play(picked, more) => { game = .Some(picked.clone()); add_ons = more.clone() },
@@ -138,9 +141,9 @@ pub fn main() -> u8 {
             }
         }
         let .Some(wad) = game else { return 2 }
-        let kept: Settings = load_settings(data)
         let can_keep: bool = true
         let first: bool = true
+        let crisp: bool = crispy()
         while true {
             if !enter_folder(data, folder_for(wad, add_ons)) { return 2 }
             add_word("blibbed")
@@ -153,6 +156,8 @@ pub fn main() -> u8 {
             if first && c.demo.len() > 0 { add_word("-playdemo"); add_word(c.demo) }
             first = false
             kept.apply()
+            // The picker may have changed this, which is then kept below.
+            set_crispy(crisp)
             set_can_change(!replaying())
             start_game()
             // The engine ends the program itself when you quit.
@@ -171,6 +176,7 @@ pub fn main() -> u8 {
                     .End => quit_game(),
                 }
             }
+            crisp = crispy()
             forget_game()
         }
         0

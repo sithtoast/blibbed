@@ -50,6 +50,17 @@ pub fn Melt.run(mut m: Melt, tics: i32, mut screen: [u8]) -> bool {
     done
 }
 
+/// Draws the melt as it is now, twice as fine, from pictures as fine as that.
+pub fn Melt.sharpen(m: Melt, old: [u8], new: [u8], mut to: [u8]) {
+    for strip in 0u64..STRIPS.to_u64() {
+        let sunk: u64 = std.num.clamp(m.sunk[strip], 0, SCREEN_H).to_u64() * 2
+        for row in 0u64..400u64 {
+            let at: u64 = row * 640 + strip * 4
+            for i in at..at + 4 { to[i] = if row < sunk { new[i] } else { old[i - sunk * 640] } }
+        }
+    }
+}
+
 @inline(always)
 priv fn copy_pair(mut screen: [u8], to_row: i32, from: [u8], from_row: i32, strip: i32) {
     let to: u64 = (to_row * SCREEN_W + strip * 2).to_u64()

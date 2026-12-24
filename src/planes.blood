@@ -13,7 +13,7 @@ pub fn clear_planes(mut r: Render, w: World) needs { std.Unsafe } {
     }
     r.plane_count = 0
     r.opening_end = 0
-    for y in 0u64..200u64 { r.row_height[y] = 0 }
+    for y in 0u64..400u64 { r.row_height[y] = 0 }
     r.base_xscale = div(cosine(w, r.angle - ANG90), r.center_xf)
     r.base_yscale = -div(sine(w, r.angle - ANG90), r.center_xf)
 }
@@ -21,7 +21,7 @@ pub fn clear_planes(mut r: Render, w: World) needs { std.Unsafe } {
 /// Adds an empty plane; returns its number.
 priv fn new_plane(mut r: Render, height: i32, flat: i32, light: i32, min_x: i32, max_x: i32) -> i32 needs { Engine } {
     let n: u64 = r.plane_count
-    if n == MAX_PLANES { stop_with("R_FindPlane: no more visplanes") }
+    if n == r.most_planes { stop_with("R_FindPlane: no more visplanes") }
     r.plane_count = n + 1
     r.planes[n].height = height
     r.planes[n].flat = flat
@@ -29,7 +29,7 @@ priv fn new_plane(mut r: Render, height: i32, flat: i32, light: i32, min_x: i32,
     r.planes[n].min_x = min_x
     r.planes[n].max_x = max_x
     // The bytes at each end stay, as in the original.
-    for x in 1u64..321u64 { r.planes[n].top[x] = 0xff }
+    for x in 1u64..r.stride.to_u64() + 1 { r.planes[n].top[x] = NO_ROWS }
     n.to_i32()
 }
 
@@ -42,7 +42,7 @@ pub fn find_plane(mut r: Render, w: World, height: i32, flat: i32, light: i32) -
     for n in 0u64..r.plane_count {
         if r.planes[n].height == h && r.planes[n].flat == flat && r.planes[n].light == l { return n.to_i32() }
     }
-    new_plane(mut r, h, flat, l, SCREEN_W, -1)
+    new_plane(mut r, h, flat, l, r.stride, -1)
 }
 
 /// The plane to use for columns `first` to `last` of plane `p`: a new one like it when some of them
@@ -52,7 +52,7 @@ pub fn check_plane(mut r: Render, p: i32, first: i32, last: i32) -> i32 needs { 
     let min_x: i32 = r.planes[n].min_x
     let max_x: i32 = r.planes[n].max_x
     for x in std.num.max(first, min_x)..std.num.min(last, max_x) + 1 {
-        if r.planes[n].top[(x + 1).to_u64()] != 0xff {
+        if r.planes[n].top[(x + 1).to_u64()] != NO_ROWS {
             let height: i32 = r.planes[n].height
             let flat: i32 = r.planes[n].flat
             let light: i32 = r.planes[n].light
@@ -147,8 +147,8 @@ pub fn draw_planes(mut r: Render, mut screen: [u8], w: World) needs { Raw } {
             light: light_row((r.planes[n].light >> 4) + r.extra_light),
         }
         // Nothing shows just past each end, so every row gets finished.
-        r.planes[n].top[(max_x + 2).to_u64()] = 0xff
-        r.planes[n].top[min_x.to_u64()] = 0xff
+        r.planes[n].top[(max_x + 2).to_u64()] = NO_ROWS
+        r.planes[n].top[min_x.to_u64()] = NO_ROWS
         for x in min_x..max_x + 2 {
             let i: u64 = x.to_u64()
             let t1: i32 = r.planes[n].top[i].to_i32()

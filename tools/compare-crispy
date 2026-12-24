@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Checks that Crispy mode changes only what shows: the state of the game and its sounds must be the same with it as without.
+
+Usage: tools/compare-crispy [PROGRAM]     (default: ./blibbed; it can be the Windows one)
+Every level of each game in DOOM_WADS (default: Steam's) is played twice by the same random input, once with the finer picture.
+There are more frames with the smoother motion, so input that goes by frames would come at other times. Demos go by tics, so
+those are played with all of it, and so is every other level with nobody touching a key; those compare each tic. When more sounds
+overlap than there is room for, which are left out depends on when frames show, as on a faster computer: one in 50 may differ.
+See src/crispy.blood."""
+import collections, concurrent.futures, itertools, json, os, random, shutil, subprocess, sys, tempfile
+
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+program = os.path.realpath(sys.argv[1] if len(sys.argv) > 1 else "blibbed")
+windows = program.endswith(".exe")
+base = os.environ.get("DOOM_WADS", "/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base")
+wads = {n: f"{base}/{p}" for n, p in dict(doom2="doom2/DOOM2.WAD", doom="DOOM.WAD", tnt="tnt/TNT.WAD", plutonia="plutonia/PLUTONIA.WAD").items()}
+wads = {n: p for n, p in wads.items() if os.path.exists(p)}
+scratch = tempfile.mkdtemp(prefix="crispy.", dir=os.path.dirname(program) if windows else None)
+UP, DOWN, LEFT, RIGHT, CTRL, SHIFT = 0x40000052, 0x40000051, 0x40000050, 0x4000004f, 0x400000e0, 0x400000e1
+FRAMES = 700
+
+
+def path(p): return subprocess.check_output(["wslpath", "-w", p], text=True).strip() if windows else p
+
+
+paths = {n: path(p) for n, p in wads.items()}
+
+
+def script(seed):
+    """Walks, shoots, opens doors, sets things off, changes the view, opens the menu and the map."""
+    r, at, orders = random.Random(seed), 20, []
+    if seed % 3 == 0: orders.append(f"40 tour {seed}")
+    while at < FRAMES - 60:
+        key = r.choice([UP, UP, UP, UP, LEFT, RIGHT, DOWN, CTRL, 32, SHIFT, 9, 45, 61, 27, 0x4000003e])
+        long = r.randrange(20, 70) if key in (UP, DOWN, CTRL) else r.randrange(3, 14)
+        orders += [f"{at} down {key}", f"{at + long} up {key}"]
+        # What opens closes again.
+        if key in (9, 27): orders += [f"{at + long + 20} down {key}", f"{at + long + 22} up {key}"]; long += 25
+        at += long + 2
+    return sorted(orders, key=lambda o: int(o.split()[0]))
+
+
+def play(name, args, orders, sharp, smooth):
+    home = f"{scratch}/{name}-{sharp:d}{smooth:d}"
+    folder = f"{home}/Blibbed" if windows else f"{home}/.local/share/blibbed"
+    os.makedirs(folder)
+    json.dump(dict(crispy=sharp or smooth, crispy_sharp=sharp, crispy_smooth=smooth), open(f"{folder}/settings.json", "w"))
+    env = dict(os.environ, HOME=home, APPDATA=home, BLIBBED_UNMAPPED="1", BLIBBED_REPLAY=", ".join(orders),
+               BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds",
+               WSLENV="APPDATA/p:BLIBBED_REPLAY:BLIBBED_UNMAPPED:BLIBBED_HASHES/p:BLIBBED_SOUNDS/p")
+    r = subprocess.run([program, *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=110)
+    # The original stops at some of what a tour does, such as a weapon with less than no ammunition.
+    trouble = "" if r.returncode == 0 else f"exit {r.returncode}: " + r.stdout.decode(errors="replace").strip().split("\n")[-1]
+    if trouble and "Bad V_DrawPatch" not in trouble: raise RuntimeError(trouble)
+    frames = [l.split() for l in open(f"{home}/hashes")]
+    sounds = [l.split(None, 1) for l in open(f"{home}/sounds")]
+    shutil.rmtree(home)
+    if not smooth and not name.startswith(("demo", "idle")): return [f[2] for f in frames] + [trouble], sounds, [f[1] for f in frames]
+    # Each tic once, and which sounds start, how loud and where.
+    return [k for k, _ in itertools.groupby(f[2] for f in frames)], [" ".join(s[1].split()[2:]) for s in sounds if s[1].startswith("start")], [f[1] for f in frames]
+
+
+def both(job):
+    name, args, orders, sharp, smooth = job
+    try: was, now = play(name, args, orders, False, False), play(name, args, orders, sharp, smooth)
+    except (RuntimeError, subprocess.TimeoutExpired) as e: return f"FAILED {name}: {e}"
+    # An idle game stops after so many frames, which are fewer tics with more of them.
+    if name.startswith("idle"):
+        n = min(len(was[0]), len(now[0]))
+        if n < 100: return f"FAILED {name}: only {n} tics"
+        was, now = (was[0][:n], [], was[2]), (now[0][:n], [], now[2])
+    wrong = [w for w, a, b in zip(("state", "sounds"), was, now) if a != b]
+    if name.startswith("demo"):
+        a, b = collections.Counter(was[1]), collections.Counter(now[1])
+        if (a - b + (b - a)).total() * 50 <= len(was[1]): wrong = [w for w in wrong if w != "sounds"]
+    if len(was[0]) < 100: wrong.append("nothing played")
+    if was[2] == now[2]: wrong.append("the picture is no different")
+    if "state" in wrong: wrong.append(f"first at {next((i for i, (a, b) in enumerate(zip(was[0], now[0])) if a != b), 'the end')} of {len(was[0])} and {len(now[0])}")
+    return f"DIFFERENT {name}: " + ", ".join(wrong) if wrong else f"same {name} ({len(was[0])})"
+
+
+jobs = []
+for game, wad in paths.items():
+    maps = [f"{e} {m}" for e in range(1, 5) for m in range(1, 10)] if game == "doom" else [str(m) for m in range(1, 33)]
+    for i in range(1, 5 if game == "doom" else 4): jobs.append((f"demo-{game}-{i}", ["--wad", wad, "--demo", f"demo{i}"], ["60000 quit"], True, True))
+    for i, m in enumerate(maps):
+        where = ["--wad", wad, "--warp", m, "--skill", "4"]
+        jobs.append((f"play-{game}-{m.replace(' ', '')}", where, script(i) + [f"{FRAMES} quit"], True, False))
+        if i % 2 == 0: jobs.append((f"idle-{game}-{m.replace(' ', '')}", where, ["500 quit"], i % 4 == 0, True))
+bad = 0
+with concurrent.futures.ThreadPoolExecutor(max(2, min(12, (os.cpu_count() or 4) * 3 // 4))) as pool:
+    results = list(pool.map(both, jobs))
+for r in results:
+    if not r.startswith("same"): print(r); bad = 1
+print(f"{sum(r.startswith('same') for r in results)} of {len(jobs)} the same, {sum(int(r.split('(')[1][:-1]) for r in results if r.startswith('same'))} states compared")
+if bad: sys.exit(1)
+shutil.rmtree(scratch)
