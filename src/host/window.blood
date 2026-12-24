@@ -24,7 +24,7 @@ priv const MOST_HELD: i32 = 32
 
 /// Opens the window, or says why it can't and returns false.
 pub fn open_window(full: bool) -> bool needs { Engine, Host, Libc, Vars, std.Unsafe, std.sys.Env, std.sys.Fs } {
-    let trouble: str = if on_windows() { open_windows(full) } else { open_x(full) }
+    let trouble: str = if on_windows() { open_windows(full) } else if on_mac() { "there is no window on macOS yet" } else { open_x(full) }
     if trouble.is_empty() { return true }
     warn("blibbed: $trouble\n")
     alert(trouble)

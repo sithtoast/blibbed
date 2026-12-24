@@ -3,17 +3,20 @@ namespace doom
 
 /// What gives the block of memory that holds the game's variables.
 pub extern service Vars {
-    @target(os: "linux")
+    @target(os: "linux", os: "macos")
     fn map(at: u64, size: u64, access: i32, how: i32, file: i32, from: i64) -> u64 = "mmap"
     @target(os: "windows")
     fn reserve(at: u64, size: u64, how: u32, access: u32) -> u64 = "VirtualAlloc"
 }
 
 /// Sets aside the block, all zeros. Blood has no variables outside functions, so this is always at the same address,
-/// which is far from where either system puts anything else. False if that is taken.
+/// which is far from where any of the systems puts anything else. False if that is taken.
 pub fn make_memory() -> bool needs { Vars } {
     // To read and write, private, in no file, and not on top of something else.
     if std.os.target() is .Linux { return Vars.map(MEMORY_AT, WHOLE_MEMORY, 3, 0x10_0022, -1, 0) == MEMORY_AT }
+    // The same. macOS has no way to ask for exactly this address without taking it from something else, but it gives
+    // the one asked for if that is free, and another if not.
+    if std.os.target() is .MacOs { return Vars.map(MEMORY_AT, WHOLE_MEMORY, 3, 0x1002, -1, 0) == MEMORY_AT }
     if std.os.target() is .Windows { return Vars.reserve(MEMORY_AT, WHOLE_MEMORY, 0x3000, 4) == MEMORY_AT }
     false
 }
@@ -81,7 +84,7 @@ priv fn write_text(file: i32, text: [u8]) needs { Engine } {
     let at: u64 = 0
     while at < text.len() {
         let done: i64 = 0
-        if std.os.target() is .Linux { done = Engine.write(file, text[at..]) }
+        if std.os.target() is .Linux || std.os.target() is .MacOs { done = Engine.write(file, text[at..]) }
         if std.os.target() is .Windows {
             let some: [u32; 1] = [0]
             if Engine.write_file(Engine.stream(if file == 1 { 0xffff_fff5 } else { 0xffff_fff4 }), text[at..], mut some, 0) != 0 { done = some[0].to_i64() }
@@ -99,14 +102,14 @@ pub fn alert(text: [u8]) needs { Host, Vars, std.Unsafe } {
 
 /// Saves and settings go in the current folder, so the program moves to its own.
 pub fn go_to_folder(path: str) -> bool needs { Host } {
-    if std.os.target() is .Linux { return Host.go_to(ended(std.bytes.of_str(path))) == 0 }
+    if std.os.target() is .Linux || std.os.target() is .MacOs { return Host.go_to(ended(std.bytes.of_str(path))) == 0 }
     if std.os.target() is .Windows { return Host.set_folder(wide(path)) != 0 }
     false
 }
 
 /// The full path of a file or folder, or nothing if there is none.
 pub fn whole_path(path: str) -> Option<str> needs { Host } {
-    if std.os.target() is .Linux {
+    if std.os.target() is .Linux || std.os.target() is .MacOs {
         let whole: Vec<u8> = std.Vec.filled(4096, 0u8)
         if Host.real_path(ended(std.bytes.of_str(path)), mut whole) == 0 { return .None }
         let n: u64 = 0
@@ -133,9 +136,10 @@ pub fn milliseconds() -> u32 needs { Host, Vars, std.Unsafe } {
 
 @overflow(wrap)
 priv fn system_time() -> u32 needs { Host } {
-    if std.os.target() is .Linux {
+    if std.os.target() is .Linux || std.os.target() is .MacOs {
         let now: [i64; 2] = [0; 2]
-        let _ = Host.clock(1, mut now)
+        // The clock that stops while the computer sleeps.
+        let _ = Host.clock(if on_mac() { 8 } else { 1 }, mut now)
         return ((now[0] * 1000 + now[1] / 1_000_000) & 0xffff_ffff).to_u32()
     }
     if std.os.target() is .Windows { return Host.time() }
@@ -144,7 +148,7 @@ priv fn system_time() -> u32 needs { Host } {
 
 pub fn wait_for(ms: i32) needs { Host } {
     if ms <= 0 { return }
-    if std.os.target() is .Linux { let none: [i32; 2] = [-1, 0]; let _ = Host.poll(mut none, 1, ms) }
+    if std.os.target() is .Linux || std.os.target() is .MacOs { let none: [i32; 2] = [-1, 0]; let _ = Host.poll(mut none, 1, ms) }
     if std.os.target() is .Windows { Host.sleep(ms.to_u32()) }
 }
 

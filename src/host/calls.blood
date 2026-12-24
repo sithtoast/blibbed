@@ -1,11 +1,11 @@
 /// What the program asks of the system itself. Nothing is in between: no C of its own, and no library for windows
 /// or sound. On Linux those are programs that it talks to over sockets, and on Windows functions of the system.
 ///
-/// Each of these is only there on one system, so a function that calls one first leaves if it isn't on that.
+/// Each of these is only there on the systems it names, so a function that calls one first leaves if it isn't on those.
 namespace doom
 
 pub extern service Host {
-    // Sockets, files' places and the clock, on Linux.
+    // Sockets, files' places and the clock, on Linux. macOS has the last ones too.
     @target(os: "linux")
     fn socket(family: i32, kind: i32, protocol: i32) -> i32 = "socket"
     @target(os: "linux")
@@ -17,17 +17,17 @@ pub extern service Host {
     @target(os: "linux")
     fn receive(file: i32, to: u64, size: u64, flags: i32) -> i64 = "recv"
     /// Waits up to `ms` until something can be done with a file: its number, and what (see `ready`).
-    @target(os: "linux")
+    @target(os: "linux", os: "macos")
     fn poll(@ptr mut what: [i32], count: u64, ms: i32) -> i32 = "poll"
     @target(os: "linux")
     fn close(file: i32) -> i32 = "close"
-    @target(os: "linux")
+    @target(os: "linux", os: "macos")
     fn clock(which: i32, @ptr mut now: [i64]) -> i32 = "clock_gettime"
-    @target(os: "linux")
+    @target(os: "linux", os: "macos")
     fn go_to(@ptr path: [u8]) -> i32 = "chdir"
     @target(os: "linux")
     fn open_to_read(@ptr path: [u8], how: std.ffi.CStr) -> u64 = "fopen"
-    @target(os: "linux")
+    @target(os: "linux", os: "macos")
     fn real_path(@ptr path: [u8], @ptr mut whole: [u8]) -> u64 = "realpath"
 
     // Windows: text, paths, time and the console.
