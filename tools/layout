@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes src/play/layout.blood, which is how the game logic reads and changes the engine's memory,
-engine/b_actions.h, which numbers what states do, engine/b_layout.c, which stops the build if a C structure no longer matches it, src/play/bridge.blood,
+engine/b_layout.c, which stops the build if a C structure no longer matches it, src/play/bridge.blood,
 where C and the game logic call each other, and src/exports.blood, which keeps what C calls.
 
 Run it after changing the lists below, a C structure they name, or which C constants the Blood
@@ -13,9 +13,7 @@ os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 # Types: i32 u32 u64 bool, i16 and smaller (which Blood sees as i32), a name from this list (a
 # pointer to one), @Name (one held inside), and TYPE*N for N of them.
 STRUCTS = [
-    ("SoundInfo", "sfxinfo_t", "What the engine knows about a sound.", "name:u8*9 priority:i32 link:SoundInfo volume:i32"),
     ("Picture", "patch_t", "A picture in the WAD.", "width:i16 height:i16 leftoffset:i16 topoffset:i16"),
-    ("SongInfo", "musicinfo_t", "What it knows about a song.", "name:u64"),
     ("Thinker", "thinker_t", "Something that acts on every tic, in a ring of them all.",
      "prev:Thinker next:Thinker run=function:u64"),
     ("MapThing", "mapthing_t", "Where the level says to put a thing.",
@@ -44,8 +42,6 @@ STRUCTS = [
     ("Event", "event_t", "Something a key or the mouse did.", "kind=type:i32 a=data1:i32 b=data2:i32 c=data3:i32"),
     ("Plans", "plans_t", "What `gameaction()` is about, and what else waits for the next tic.",
      "skill:i32 episode:i32 map:i32 load_slot:i32 save_slot:i32 saving:bool save_name:u8*32 secret:bool started:bool"),
-    ("WeaponInfo", "weaponinfo_t", "What a kind of weapon uses and looks like.",
-     "ammo:i32 upstate:i32 downstate:i32 readystate:i32 atkstate:i32 flashstate:i32"),
     ("VertexRef", "vertex_t", "A corner.", "x:i32 y:i32"),
     ("SectorRef", "sector_t", "An area with one floor and ceiling.",
      "floorheight:i32 ceilingheight:i32 floorpic:i16 ceilingpic:i16 lightlevel:i16 special:i16 tag:i16 "
@@ -90,7 +86,7 @@ STRUCTS = [
 # of many; both are read with an index, and for a Name from above the index gives that one.
 GLOBALS = """
 sfxVolume:i32 musicVolume:i32 showMessages:i32 detailLevel:i32 screenblocks:i32 mouseSensitivity:i32 mouse_walk:i32 usegamma:i32
-sound_info=S_sfx:SoundInfo[] song_info=S_music:SongInfo[]
+basetime:u32 stopping:bool event_now:@Event path_text:u8[] null_sector:@SectorRef donut_told:bool numflats:i32
 inhelpscreens:bool viewactive:bool viewwindowx:i32 viewwindowy:i32 viewwidth:i32 viewheight:i32 singledemo:bool hu_font:u64[] chat_on:bool message_dontfuckwithme:bool usergame:bool gamestate:i32 wipegamestate:i32 gameaction:i32 sprites:u64 firstspritelump:i32 gamemission:i32
 plans:@Plans command_at=commands:Command[] body_at=bodyque:Mobj[]@ skytexture:i32 finetangent:i32[]
 leveltime:i32 gametic:i32 paused:i32 menuactive:bool netgame:bool deathmatch:i32 demoplayback:bool gameskill:i32
@@ -100,13 +96,13 @@ advancedemo:bool demorecording:bool netdemo:bool timingdemo:bool singletics:bool
 consoleplayer:i32 automapactive:bool precaching=precache:bool timelimit:i32 validcount:i32 skyflatnum:i32
 totalkills:i32 totalitems:i32 totalsecret:i32 bodyqueslot:i32 playing=playeringame:bool[] rndindex:i32 prndindex:i32
 finesine:i32[] tantoangle:u32[] textureheight:i32^ flat_now=flattranslation:i32^ texture_now=texturetranslation:i32^
-player_at=players:Player[] state_at=states:State[] info_at=mobjinfo:MobjInfo[] weapon_info=weaponinfo:WeaponInfo[]
+player_at=players:Player[] state_at=states:State[] info_at=mobjinfo:MobjInfo[]
 vertex_at=vertexes:VertexRef^ seg_at=segs:SegRef^ sector_at=sectors:SectorRef^ subsector_at=subsectors:SubsectorRef^
 node_at=nodes:NodeRef^ line_at=lines:LineRef^ side_at=sides:SideRef^
 numvertexes:i32 numsegs:i32 numsectors:i32 numsubsectors:i32 numnodes:i32 numlines:i32 numsides:i32
 bmapwidth:i32 bmapheight:i32 bmaporgx:i32 bmaporgy:i32 blockmap:i16^ blockmaplump:i16^ blocklink=blocklinks:Mobj^@
 rejectmatrix:u8^ deathmatchstart=deathmatchstarts:MapThing[] deathmatch_p:u64 playerstart=playerstarts:MapThing[]
-outcome=wminfo:@Outcome nobody:@Mobj sprnames:u64[] thinkercap:@Thinker itemrespawn=itemrespawnque:MapThing[] itemrespawntime:i32[] iquehead:i32 iquetail:i32
+outcome=wminfo:@Outcome nobody:@Mobj thinkercap:@Thinker itemrespawn=itemrespawnque:MapThing[] itemrespawntime:i32[] iquehead:i32 iquetail:i32
 opentop:i32 openbottom:i32 openrange:i32 lowfloor:i32 intercept_at=intercepts:Intercept[] intercept_p:Intercept
 tmbbox:i32[] tmthing:Mobj tmflags:i32 tmx:i32 tmy:i32 floatok:bool tmfloorz:i32 tmceilingz:i32
 tmdropoffz:i32 ceilingline:LineRef spechit:LineRef[]@ numspechit:i32 bestslidefrac:i32 bestslideline:LineRef slidemo:Mobj
@@ -161,8 +157,8 @@ P_Init = init_play()
 P_SetupLevel = load_level(i32 i32 i32 i32)
 """
 
-HEADERS = ["doomdef.h", "doomstat.h", "doomdata.h", "d_items.h", "info.h", "m_random.h", "p_local.h", "p_saveg.h",
-           "p_setup.h", "r_local.h", "r_sky.h", "s_sound.h", "sounds.h", "tables.h", "z_zone.h", "d_event.h", "doomkeys.h", "hu_stuff.h", "b_play.h"]
+HEADERS = ["doomdef.h", "doomstat.h", "doomdata.h", "info.h", "m_random.h", "p_local.h", "p_saveg.h",
+           "p_setup.h", "r_local.h", "r_sky.h", "s_sound.h", "sounds.h", "tables.h", "d_event.h", "doomkeys.h", "hu_stuff.h", "b_play.h"]
 SMALL = {"i8": "to_i8", "u8": "to_u8", "i16": "to_i16", "u16": "to_u16"}
 SIZES = {"i8": 1, "u8": 1, "i16": 2, "u16": 2, "i32": 4, "u32": 4, "bool": 4, "u64": 8}
 names = {s[0] for s in STRUCTS}
@@ -259,11 +255,8 @@ for name, c, kind in map(split, GLOBALS):
 # The C constants the Blood code uses, by prefix: some are lower case in C.
 PREFIXES = {"MT": "MT", "S": "S", "SPR": "SPR", "SFX": "sfx", "MF": "MF", "ML": "ML", "PST": "PST", "CF": "CF", "BT": "BT",
             "WP": "wp", "AM": "am", "PW": "pw", "IT": "it", "SK": "sk", "MUS": "mus", "EXE": "exe", "ST": "ST", "KEY": "KEY", "GS": "GS", "GA": "ga", "BTS": "BTS", "EV": "ev"}
-# What states do. The numbers go by the order in the C table, so nothing should save them.
-actions = list(dict.fromkeys(re.findall(r"\{A_(\w+)\}", open("engine/info.c").read())))
-with open("engine/b_actions.h", "w") as f:
-    f.write("// doom-blood: new file, written by tools/layout.\n")
-    for i, a in enumerate(actions): f.write(f"#define A_{a} ((actionf_v){i + 1})\n")
+# What states do. The numbers go by the order in that table, so nothing should save them.
+actions = list(dict.fromkeys(re.findall(r"\bACT_([A-Z0-9_]+)", open("src/play/states.blood").read())))
 
 used, defined, at = set(), set(), set()
 for folder, _, files in os.walk("src"):
@@ -293,7 +286,7 @@ pub extern service Vars {
     for (t, name, _, _), o in zip(fields, offsets):
         n = f"{t[0].upper()}_AT_{name.upper()}"
         if n in at: f.write(f"pub const {n}: u64 = {o}\n")
-    for i, a in enumerate(actions): f.write(f"pub const ACT_{a.upper()}: i32 = {i + 1}\n")
+    for i, a in enumerate(actions): f.write(f"pub const ACT_{a}: i32 = {i + 1}\n")
     for n, c in (("MOBJ_KINDS", "NUMMOBJTYPES"), ("SOUND_COUNT", "NUMSFX"), ("SONG_COUNT", "NUMMUSIC")): f.write(f"pub const {n}: i32 = {ask([c])[0]}\n")
     for n, v in zip(used, values): f.write(f"pub const {n}: i32 = {v}\n")
 with open("engine/b_layout.c", "w") as f:

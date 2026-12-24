@@ -10,9 +10,6 @@ priv const MAP_NODE: i32 = 28
 priv const MAP_LINE: i32 = 14
 priv const MAP_SIDE: i32 = 30
 
-/// Zone tags from this one can be dropped at any time.
-priv const PU_PURGE: i32 = 7
-
 /// One of a level's lumps: a list of things that are all `size` bytes.
 @derive(Copy)
 priv struct Table { lump: i32, at: u64, size: i32, count: i32 }
@@ -35,7 +32,7 @@ priv fn half(at: u64, i: i32) -> i32 needs { std.Unsafe } { load<i16>(at + (i * 
 /// Memory for the level, all 0.
 @overflow(wrap)
 priv fn level_memory(count: i32, size: i32) -> u64 needs { Play } {
-    let at: u64 = Game.alloc_at(count * size, PU_LEVEL, 0)
+    let at: u64 = alloc(count * size, PU_LEVEL, 0)
     clear(at, count * size)
     at
 }
@@ -136,7 +133,7 @@ priv fn load_nodes(lump: i32) needs { Play } {
     let t: Table = open_table(lump, MAP_NODE)
     set_numnodes(t.count)
     // A node has no address in it, and its size isn't a multiple of 8.
-    set_node_at_array(Game.alloc_at(t.count * NODEREF_SIZE, PU_LEVEL, 0))
+    set_node_at_array(alloc(t.count * NODEREF_SIZE, PU_LEVEL, 0))
     for i in 0i32..t.count {
         let from: u64 = t.entry(i)
         let node: NodeRef = node_at(i)
@@ -148,6 +145,39 @@ priv fn load_nodes(lump: i32) needs { Play } {
         for side in 0i32..2 { node.set_child(side, half(from, 12 + side)) }
     }
     release_lump(lump)
+}
+
+/// What was at the start of memory, for a computer with each version of DOS: 6.22, 7.1 and DOSBox's.
+priv const DOS_622: [u8; 10] = [0x57, 0x92, 0x19, 0x00, 0xf4, 0x06, 0x70, 0x00, 0x16, 0x00]
+priv const DOS_71: [u8; 10] = [0x9e, 0x0f, 0xc9, 0x00, 0x65, 0x04, 0x70, 0x00, 0x16, 0x00]
+priv const DOSBOX: [u8; 10] = [0x00, 0x00, 0x00, 0xf1, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00]
+
+/// That, or what the option `-setmem` says it was.
+priv fn start_of_memory() -> [u8; 10] needs { Engine, std.Unsafe } {
+    let p: i32 = option("-setmem", 1)
+    if p == 0 { return DOS_622 }
+    let asked: str = argument(p + 1)
+    if alike(asked, "dos622") { return DOS_622 }
+    if alike(asked, "dos71") { return DOS_71 }
+    if alike(asked, "dosbox") { return DOSBOX }
+    // Numbers. The program this follows skips every other byte.
+    let bytes: [u8; 10] = [0; 10]
+    let last: i32 = 0
+    for i in 0i32..5 {
+        let at: i32 = p + 1 + i
+        if at >= Engine.argument_count() || Engine.argument(at).read_at(0) == '-' { break }
+        last = any_number(argument(at)) ?? last
+        bytes[(i * 2).to_u64()] = (last & 255).to_u8()
+    }
+    bytes
+}
+
+/// The sector the original found at address 0.
+priv fn sector_nowhere() -> SectorRef needs { Engine, Vars, std.Unsafe } {
+    let bytes: [u8; 10] = start_of_memory()
+    let s: SectorRef = null_sector()
+    for i in 0i32..8 { store_at<u8>(s.at, i, bytes[i.to_u64()]) }
+    s
 }
 
 @overflow(wrap)
@@ -171,7 +201,7 @@ priv fn load_segs(lump: i32) needs { Play } {
             let other: i32 = line.sidenum(side ^ 1)
             // Some levels say there's something behind when there isn't.
             let missing: bool = other < 0 || other >= numsides()
-            seg.set_backsector(if missing { SectorRef { at: Game.null_sector() } } else { side_at(other).sector() })
+            seg.set_backsector(if missing { sector_nowhere() } else { side_at(other).sector() })
         }
     }
     release_lump(lump)
@@ -179,7 +209,7 @@ priv fn load_segs(lump: i32) needs { Play } {
 
 @overflow(wrap)
 priv fn load_blocks(lump: i32) needs { Play } {
-    let at: u64 = Game.alloc_at(lump_size(lump), PU_LEVEL, 0)
+    let at: u64 = alloc(lump_size(lump), PU_LEVEL, 0)
     read_lump(lump.to_u32(), std.ffi.MutPtr.from_raw<u8>(at))
     set_blockmaplump_array(at)
     set_blockmap_array(at + 8)
@@ -203,7 +233,7 @@ priv fn group_lines() -> i32 needs { Play } {
             if s.some() { s.set_linecount(s.linecount() + 1); total += 1 }
         }
     }
-    let next: u64 = Game.alloc_at(total * 8, PU_LEVEL, 0)
+    let next: u64 = alloc(total * 8, PU_LEVEL, 0)
     for i in 0i32..numsectors() {
         sector_at(i).set_lines(next)
         next += sector_at(i).linecount().to_u64() * 8
@@ -260,13 +290,13 @@ priv fn load_reject(lump: i32, total_lines: i32) needs { Play } {
         set_rejectmatrix_array(cache_lump(lump, PU_LEVEL).raw())
         return
     }
-    let at: u64 = Game.alloc_at(need, PU_LEVEL, Vars.rejectmatrix().raw())
+    let at: u64 = alloc(need, PU_LEVEL, Vars.rejectmatrix().raw())
     set_rejectmatrix_array(at)
     read_lump(lump.to_u32(), std.ffi.MutPtr.from_raw<u8>(at))
     let after: [u32; 4] = [(((total_lines * 4 + 3) & -4) + 24).to_u32(), 0, 50, 0x1d4a11]
     let missing: i32 = need - have
     if missing > 16 { Engine.warn("PadRejectArray: REJECT lump too short to pad! ($missing > 16)\n") }
-    let rest: u8 = if Game.option(c"-reject_pad_with_ff") != 0 { 0xff } else { 0 }
+    let rest: u8 = if option("-reject_pad_with_ff", 0) != 0 { 0xff } else { 0 }
     for i in 0i32..missing {
         let byte: u8 = if i < 16 { (after[(i / 4).to_u64()] >> (i % 4 * 8).to_u32()).to_u8() } else { rest }
         store<u8>(at + (have + i).to_u64(), byte)
@@ -306,7 +336,7 @@ pub fn load_level(episode: i32, map: i32, _players: i32, _skill: i32) needs { Pl
     // Shows that no frame has been drawn yet: see `play_tic`.
     player_at(consoleplayer()).set_viewz(1)
     Game.start_music()
-    Game.free_tags(PU_LEVEL, PU_PURGE - 1)
+    free_tags(PU_LEVEL, PU_PURGE - 1)
     init_thinkers()
     let name: str = if gamemode() != 2 { "E${episode}M$map" } else if map < 10 { "map0$map" } else { "map$map" }
     let lump: i32 = find_lump(key_of(name))
@@ -341,5 +371,5 @@ pub fn load_level(episode: i32, map: i32, _players: i32, _skill: i32) needs { Pl
 pub fn init_play() needs { Play } {
     init_switches()
     init_animations()
-    Game.find_sprites(Vars.sprnames().raw())
+    Game.find_sprites()
 }

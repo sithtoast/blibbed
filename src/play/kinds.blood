@@ -1,0 +1,644 @@
+/// What each kind of thing is like: every monster, item, missile and decoration. Once part of `info.c`.
+namespace doom
+
+/// The same as `mobjinfo_t` in `info.h`. States start with `S_` and sounds with `SFX_`; 0 is none.
+@derive(Copy)
+@repr(C, nopad)
+priv struct Kind {
+    /// What levels call it, or -1.
+    number: i32,
+    start: i32,
+    health: i32,
+    /// The state when it first sees someone, the sound it makes, and how long it takes to shoot back.
+    see: i32, see_sound: i32, reaction: i32,
+    attack_sound: i32,
+    /// The chance that a shot hurts, of 256.
+    pain: i32, pain_chance: i32, pain_sound: i32,
+    /// The states in which it attacks, close to and from afar.
+    melee: i32, missile: i32,
+    /// The states in which it dies, whole and in pieces.
+    death: i32, burst: i32, death_sound: i32,
+    /// In fixed point for missiles, and in whole units for monsters.
+    speed: i32,
+    radius: i32, height: i32, mass: i32, damage: i32,
+    active_sound: i32,
+    flags: i32,
+    /// The state in which an arch-vile brings it back.
+    raise: i32,
+}
+
+priv const NOTHING: Kind = Kind {
+    number: 0, start: 0, health: 0, see: 0, see_sound: 0, reaction: 0, attack_sound: 0, pain: 0, pain_chance: 0, pain_sound: 0,
+    melee: 0, missile: 0, death: 0, burst: 0, death_sound: 0, speed: 0, radius: 0, height: 0, mass: 0, damage: 0,
+    active_sound: 0, flags: 0, raise: 0,
+}
+
+/// By the numbers that start with `MT_`.
+priv const KINDS: [Kind; 137] = [
+    Kind { // MT_PLAYER
+        number: -1, start: S_PLAY, health: 100, see: S_PLAY_RUN1, pain: S_PLAY_PAIN, pain_chance: 255, pain_sound: SFX_PLPAIN,
+        missile: S_PLAY_ATK1, death: S_PLAY_DIE1, burst: S_PLAY_XDIE1, death_sound: SFX_PLDETH, radius: 16 * FRACUNIT,
+        height: 56 * FRACUNIT, mass: 100, flags: MF_SOLID | MF_SHOOTABLE | MF_DROPOFF | MF_PICKUP | MF_NOTDMATCH, ..NOTHING
+    },
+    Kind { // MT_POSSESSED
+        number: 3004, start: S_POSS_STND, health: 20, see: S_POSS_RUN1, see_sound: SFX_POSIT1, reaction: 8,
+        attack_sound: SFX_PISTOL, pain: S_POSS_PAIN, pain_chance: 200, pain_sound: SFX_POPAIN, missile: S_POSS_ATK1,
+        death: S_POSS_DIE1, burst: S_POSS_XDIE1, death_sound: SFX_PODTH1, speed: 8, radius: 20 * FRACUNIT, height: 56 * FRACUNIT,
+        mass: 100, active_sound: SFX_POSACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, raise: S_POSS_RAISE1, ..NOTHING
+    },
+    Kind { // MT_SHOTGUY
+        number: 9, start: S_SPOS_STND, health: 30, see: S_SPOS_RUN1, see_sound: SFX_POSIT2, reaction: 8, pain: S_SPOS_PAIN,
+        pain_chance: 170, pain_sound: SFX_POPAIN, missile: S_SPOS_ATK1, death: S_SPOS_DIE1, burst: S_SPOS_XDIE1,
+        death_sound: SFX_PODTH2, speed: 8, radius: 20 * FRACUNIT, height: 56 * FRACUNIT, mass: 100, active_sound: SFX_POSACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, raise: S_SPOS_RAISE1, ..NOTHING
+    },
+    Kind { // MT_VILE
+        number: 64, start: S_VILE_STND, health: 700, see: S_VILE_RUN1, see_sound: SFX_VILSIT, reaction: 8, pain: S_VILE_PAIN,
+        pain_chance: 10, pain_sound: SFX_VIPAIN, missile: S_VILE_ATK1, death: S_VILE_DIE1, death_sound: SFX_VILDTH, speed: 15,
+        radius: 20 * FRACUNIT, height: 56 * FRACUNIT, mass: 500, active_sound: SFX_VILACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, ..NOTHING
+    },
+    Kind { // MT_FIRE
+        number: -1, start: S_FIRE1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_UNDEAD
+        number: 66, start: S_SKEL_STND, health: 300, see: S_SKEL_RUN1, see_sound: SFX_SKESIT, reaction: 8, pain: S_SKEL_PAIN,
+        pain_chance: 100, pain_sound: SFX_POPAIN, melee: S_SKEL_FIST1, missile: S_SKEL_MISS1, death: S_SKEL_DIE1,
+        death_sound: SFX_SKEDTH, speed: 10, radius: 20 * FRACUNIT, height: 56 * FRACUNIT, mass: 500, active_sound: SFX_SKEACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, raise: S_SKEL_RAISE1, ..NOTHING
+    },
+    Kind { // MT_TRACER
+        number: -1, start: S_TRACER, health: 1000, see_sound: SFX_SKEATK, reaction: 8, death: S_TRACEEXP1,
+        death_sound: SFX_BAREXP, speed: 10 * FRACUNIT, radius: 11 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 10,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_SMOKE
+        number: -1, start: S_SMOKE1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_FATSO
+        number: 67, start: S_FATT_STND, health: 600, see: S_FATT_RUN1, see_sound: SFX_MANSIT, reaction: 8, pain: S_FATT_PAIN,
+        pain_chance: 80, pain_sound: SFX_MNPAIN, missile: S_FATT_ATK1, death: S_FATT_DIE1, death_sound: SFX_MANDTH, speed: 8,
+        radius: 48 * FRACUNIT, height: 64 * FRACUNIT, mass: 1000, active_sound: SFX_POSACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, raise: S_FATT_RAISE1, ..NOTHING
+    },
+    Kind { // MT_FATSHOT
+        number: -1, start: S_FATSHOT1, health: 1000, see_sound: SFX_FIRSHT, reaction: 8, death: S_FATSHOTX1,
+        death_sound: SFX_FIRXPL, speed: 20 * FRACUNIT, radius: 6 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 8,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_CHAINGUY
+        number: 65, start: S_CPOS_STND, health: 70, see: S_CPOS_RUN1, see_sound: SFX_POSIT2, reaction: 8, pain: S_CPOS_PAIN,
+        pain_chance: 170, pain_sound: SFX_POPAIN, missile: S_CPOS_ATK1, death: S_CPOS_DIE1, burst: S_CPOS_XDIE1,
+        death_sound: SFX_PODTH2, speed: 8, radius: 20 * FRACUNIT, height: 56 * FRACUNIT, mass: 100, active_sound: SFX_POSACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, raise: S_CPOS_RAISE1, ..NOTHING
+    },
+    Kind { // MT_TROOP
+        number: 3001, start: S_TROO_STND, health: 60, see: S_TROO_RUN1, see_sound: SFX_BGSIT1, reaction: 8, pain: S_TROO_PAIN,
+        pain_chance: 200, pain_sound: SFX_POPAIN, melee: S_TROO_ATK1, missile: S_TROO_ATK1, death: S_TROO_DIE1,
+        burst: S_TROO_XDIE1, death_sound: SFX_BGDTH1, speed: 8, radius: 20 * FRACUNIT, height: 56 * FRACUNIT, mass: 100,
+        active_sound: SFX_BGACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, raise: S_TROO_RAISE1, ..NOTHING
+    },
+    Kind { // MT_SERGEANT
+        number: 3002, start: S_SARG_STND, health: 150, see: S_SARG_RUN1, see_sound: SFX_SGTSIT, reaction: 8,
+        attack_sound: SFX_SGTATK, pain: S_SARG_PAIN, pain_chance: 180, pain_sound: SFX_DMPAIN, melee: S_SARG_ATK1,
+        death: S_SARG_DIE1, death_sound: SFX_SGTDTH, speed: 10, radius: 30 * FRACUNIT, height: 56 * FRACUNIT, mass: 400,
+        active_sound: SFX_DMACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, raise: S_SARG_RAISE1, ..NOTHING
+    },
+    Kind { // MT_SHADOWS
+        number: 58, start: S_SARG_STND, health: 150, see: S_SARG_RUN1, see_sound: SFX_SGTSIT, reaction: 8,
+        attack_sound: SFX_SGTATK, pain: S_SARG_PAIN, pain_chance: 180, pain_sound: SFX_DMPAIN, melee: S_SARG_ATK1,
+        death: S_SARG_DIE1, death_sound: SFX_SGTDTH, speed: 10, radius: 30 * FRACUNIT, height: 56 * FRACUNIT, mass: 400,
+        active_sound: SFX_DMACT, flags: MF_SOLID | MF_SHOOTABLE | MF_SHADOW | MF_COUNTKILL, raise: S_SARG_RAISE1, ..NOTHING
+    },
+    Kind { // MT_HEAD
+        number: 3005, start: S_HEAD_STND, health: 400, see: S_HEAD_RUN1, see_sound: SFX_CACSIT, reaction: 8, pain: S_HEAD_PAIN,
+        pain_chance: 128, pain_sound: SFX_DMPAIN, missile: S_HEAD_ATK1, death: S_HEAD_DIE1, death_sound: SFX_CACDTH, speed: 8,
+        radius: 31 * FRACUNIT, height: 56 * FRACUNIT, mass: 400, active_sound: SFX_DMACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_FLOAT | MF_NOGRAVITY | MF_COUNTKILL, raise: S_HEAD_RAISE1, ..NOTHING
+    },
+    Kind { // MT_BRUISER
+        number: 3003, start: S_BOSS_STND, health: 1000, see: S_BOSS_RUN1, see_sound: SFX_BRSSIT, reaction: 8, pain: S_BOSS_PAIN,
+        pain_chance: 50, pain_sound: SFX_DMPAIN, melee: S_BOSS_ATK1, missile: S_BOSS_ATK1, death: S_BOSS_DIE1,
+        death_sound: SFX_BRSDTH, speed: 8, radius: 24 * FRACUNIT, height: 64 * FRACUNIT, mass: 1000, active_sound: SFX_DMACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, raise: S_BOSS_RAISE1, ..NOTHING
+    },
+    Kind { // MT_BRUISERSHOT
+        number: -1, start: S_BRBALL1, health: 1000, see_sound: SFX_FIRSHT, reaction: 8, death: S_BRBALLX1,
+        death_sound: SFX_FIRXPL, speed: 15 * FRACUNIT, radius: 6 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 8,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_KNIGHT
+        number: 69, start: S_BOS2_STND, health: 500, see: S_BOS2_RUN1, see_sound: SFX_KNTSIT, reaction: 8, pain: S_BOS2_PAIN,
+        pain_chance: 50, pain_sound: SFX_DMPAIN, melee: S_BOS2_ATK1, missile: S_BOS2_ATK1, death: S_BOS2_DIE1,
+        death_sound: SFX_KNTDTH, speed: 8, radius: 24 * FRACUNIT, height: 64 * FRACUNIT, mass: 1000, active_sound: SFX_DMACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, raise: S_BOS2_RAISE1, ..NOTHING
+    },
+    Kind { // MT_SKULL
+        number: 3006, start: S_SKULL_STND, health: 100, see: S_SKULL_RUN1, reaction: 8, attack_sound: SFX_SKLATK,
+        pain: S_SKULL_PAIN, pain_chance: 256, pain_sound: SFX_DMPAIN, missile: S_SKULL_ATK1, death: S_SKULL_DIE1,
+        death_sound: SFX_FIRXPL, speed: 8, radius: 16 * FRACUNIT, height: 56 * FRACUNIT, mass: 50, damage: 3,
+        active_sound: SFX_DMACT, flags: MF_SOLID | MF_SHOOTABLE | MF_FLOAT | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_SPIDER
+        number: 7, start: S_SPID_STND, health: 3000, see: S_SPID_RUN1, see_sound: SFX_SPISIT, reaction: 8,
+        attack_sound: SFX_SHOTGN, pain: S_SPID_PAIN, pain_chance: 40, pain_sound: SFX_DMPAIN, missile: S_SPID_ATK1,
+        death: S_SPID_DIE1, death_sound: SFX_SPIDTH, speed: 12, radius: 128 * FRACUNIT, height: 100 * FRACUNIT, mass: 1000,
+        active_sound: SFX_DMACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, ..NOTHING
+    },
+    Kind { // MT_BABY
+        number: 68, start: S_BSPI_STND, health: 500, see: S_BSPI_SIGHT, see_sound: SFX_BSPSIT, reaction: 8, pain: S_BSPI_PAIN,
+        pain_chance: 128, pain_sound: SFX_DMPAIN, missile: S_BSPI_ATK1, death: S_BSPI_DIE1, death_sound: SFX_BSPDTH, speed: 12,
+        radius: 64 * FRACUNIT, height: 64 * FRACUNIT, mass: 600, active_sound: SFX_BSPACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, raise: S_BSPI_RAISE1, ..NOTHING
+    },
+    Kind { // MT_CYBORG
+        number: 16, start: S_CYBER_STND, health: 4000, see: S_CYBER_RUN1, see_sound: SFX_CYBSIT, reaction: 8, pain: S_CYBER_PAIN,
+        pain_chance: 20, pain_sound: SFX_DMPAIN, missile: S_CYBER_ATK1, death: S_CYBER_DIE1, death_sound: SFX_CYBDTH, speed: 16,
+        radius: 40 * FRACUNIT, height: 110 * FRACUNIT, mass: 1000, active_sound: SFX_DMACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, ..NOTHING
+    },
+    Kind { // MT_PAIN
+        number: 71, start: S_PAIN_STND, health: 400, see: S_PAIN_RUN1, see_sound: SFX_PESIT, reaction: 8, pain: S_PAIN_PAIN,
+        pain_chance: 128, pain_sound: SFX_PEPAIN, missile: S_PAIN_ATK1, death: S_PAIN_DIE1, death_sound: SFX_PEDTH, speed: 8,
+        radius: 31 * FRACUNIT, height: 56 * FRACUNIT, mass: 400, active_sound: SFX_DMACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_FLOAT | MF_NOGRAVITY | MF_COUNTKILL, raise: S_PAIN_RAISE1, ..NOTHING
+    },
+    Kind { // MT_WOLFSS
+        number: 84, start: S_SSWV_STND, health: 50, see: S_SSWV_RUN1, see_sound: SFX_SSSIT, reaction: 8, pain: S_SSWV_PAIN,
+        pain_chance: 170, pain_sound: SFX_POPAIN, missile: S_SSWV_ATK1, death: S_SSWV_DIE1, burst: S_SSWV_XDIE1,
+        death_sound: SFX_SSDTH, speed: 8, radius: 20 * FRACUNIT, height: 56 * FRACUNIT, mass: 100, active_sound: SFX_POSACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, raise: S_SSWV_RAISE1, ..NOTHING
+    },
+    Kind { // MT_KEEN
+        number: 72, start: S_KEENSTND, health: 100, reaction: 8, pain: S_KEENPAIN, pain_chance: 256, pain_sound: SFX_KEENPN,
+        death: S_COMMKEEN, death_sound: SFX_KEENDT, radius: 16 * FRACUNIT, height: 72 * FRACUNIT, mass: 10000000,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY | MF_SHOOTABLE | MF_COUNTKILL, ..NOTHING
+    },
+    Kind { // MT_BOSSBRAIN
+        number: 88, start: S_BRAIN, health: 250, reaction: 8, pain: S_BRAIN_PAIN, pain_chance: 255, pain_sound: SFX_BOSPN,
+        death: S_BRAIN_DIE1, death_sound: SFX_BOSDTH, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 10000000,
+        flags: MF_SOLID | MF_SHOOTABLE, ..NOTHING
+    },
+    Kind { // MT_BOSSSPIT
+        number: 89, start: S_BRAINEYE, health: 1000, see: S_BRAINEYESEE, reaction: 8, radius: 20 * FRACUNIT,
+        height: 32 * FRACUNIT, mass: 100, flags: MF_NOBLOCKMAP | MF_NOSECTOR, ..NOTHING
+    },
+    Kind { // MT_BOSSTARGET
+        number: 87, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 32 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOSECTOR, ..NOTHING
+    },
+    Kind { // MT_SPAWNSHOT
+        number: -1, start: S_SPAWN1, health: 1000, see_sound: SFX_BOSPIT, reaction: 8, death_sound: SFX_FIRXPL,
+        speed: 10 * FRACUNIT, radius: 6 * FRACUNIT, height: 32 * FRACUNIT, mass: 100, damage: 3,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY | MF_NOCLIP, ..NOTHING
+    },
+    Kind { // MT_SPAWNFIRE
+        number: -1, start: S_SPAWNFIRE1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_BARREL
+        number: 2035, start: S_BAR1, health: 20, reaction: 8, death: S_BEXP, death_sound: SFX_BAREXP, radius: 10 * FRACUNIT,
+        height: 42 * FRACUNIT, mass: 100, flags: MF_SOLID | MF_SHOOTABLE | MF_NOBLOOD, ..NOTHING
+    },
+    Kind { // MT_TROOPSHOT
+        number: -1, start: S_TBALL1, health: 1000, see_sound: SFX_FIRSHT, reaction: 8, death: S_TBALLX1, death_sound: SFX_FIRXPL,
+        speed: 10 * FRACUNIT, radius: 6 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 3,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_HEADSHOT
+        number: -1, start: S_RBALL1, health: 1000, see_sound: SFX_FIRSHT, reaction: 8, death: S_RBALLX1, death_sound: SFX_FIRXPL,
+        speed: 10 * FRACUNIT, radius: 6 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 5,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_ROCKET
+        number: -1, start: S_ROCKET, health: 1000, see_sound: SFX_RLAUNC, reaction: 8, death: S_EXPLODE1,
+        death_sound: SFX_BAREXP, speed: 20 * FRACUNIT, radius: 11 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 20,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_PLASMA
+        number: -1, start: S_PLASBALL, health: 1000, see_sound: SFX_PLASMA, reaction: 8, death: S_PLASEXP,
+        death_sound: SFX_FIRXPL, speed: 25 * FRACUNIT, radius: 13 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 5,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_BFG
+        number: -1, start: S_BFGSHOT, health: 1000, reaction: 8, death: S_BFGLAND, death_sound: SFX_RXPLOD, speed: 25 * FRACUNIT,
+        radius: 13 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 100,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_ARACHPLAZ
+        number: -1, start: S_ARACH_PLAZ, health: 1000, see_sound: SFX_PLASMA, reaction: 8, death: S_ARACH_PLEX,
+        death_sound: SFX_FIRXPL, speed: 25 * FRACUNIT, radius: 13 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 5,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_PUFF
+        number: -1, start: S_PUFF1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_BLOOD
+        number: -1, start: S_BLOOD1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP, ..NOTHING
+    },
+    Kind { // MT_TFOG
+        number: -1, start: S_TFOG, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_IFOG
+        number: -1, start: S_IFOG, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_TELEPORTMAN
+        number: 14, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOSECTOR, ..NOTHING
+    },
+    Kind { // MT_EXTRABFG
+        number: -1, start: S_BFGEXP, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC0
+        number: 2018, start: S_ARM1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC1
+        number: 2019, start: S_ARM2, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC2
+        number: 2014, start: S_BON1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, ..NOTHING
+    },
+    Kind { // MT_MISC3
+        number: 2015, start: S_BON2, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, ..NOTHING
+    },
+    Kind { // MT_MISC4
+        number: 5, start: S_BKEY, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_NOTDMATCH, ..NOTHING
+    },
+    Kind { // MT_MISC5
+        number: 13, start: S_RKEY, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_NOTDMATCH, ..NOTHING
+    },
+    Kind { // MT_MISC6
+        number: 6, start: S_YKEY, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_NOTDMATCH, ..NOTHING
+    },
+    Kind { // MT_MISC7
+        number: 39, start: S_YSKULL, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_NOTDMATCH, ..NOTHING
+    },
+    Kind { // MT_MISC8
+        number: 38, start: S_RSKULL, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_NOTDMATCH, ..NOTHING
+    },
+    Kind { // MT_MISC9
+        number: 40, start: S_BSKULL, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_NOTDMATCH, ..NOTHING
+    },
+    Kind { // MT_MISC10
+        number: 2011, start: S_STIM, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC11
+        number: 2012, start: S_MEDI, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC12
+        number: 2013, start: S_SOUL, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, ..NOTHING
+    },
+    Kind { // MT_INV
+        number: 2022, start: S_PINV, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, ..NOTHING
+    },
+    Kind { // MT_MISC13
+        number: 2023, start: S_PSTR, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, ..NOTHING
+    },
+    Kind { // MT_INS
+        number: 2024, start: S_PINS, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, ..NOTHING
+    },
+    Kind { // MT_MISC14
+        number: 2025, start: S_SUIT, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC15
+        number: 2026, start: S_PMAP, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, ..NOTHING
+    },
+    Kind { // MT_MISC16
+        number: 2045, start: S_PVIS, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, ..NOTHING
+    },
+    Kind { // MT_MEGA
+        number: 83, start: S_MEGA, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, ..NOTHING
+    },
+    Kind { // MT_CLIP
+        number: 2007, start: S_CLIP, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC17
+        number: 2048, start: S_AMMO, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC18
+        number: 2010, start: S_ROCK, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC19
+        number: 2046, start: S_BROK, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC20
+        number: 2047, start: S_CELL, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC21
+        number: 17, start: S_CELP, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC22
+        number: 2008, start: S_SHEL, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC23
+        number: 2049, start: S_SBOX, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC24
+        number: 8, start: S_BPAK, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC25
+        number: 2006, start: S_BFUG, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_CHAINGUN
+        number: 2002, start: S_MGUN, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC26
+        number: 2005, start: S_CSAW, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC27
+        number: 2003, start: S_LAUN, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC28
+        number: 2004, start: S_PLAS, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_SHOTGUN
+        number: 2001, start: S_SHOT, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_SUPERSHOTGUN
+        number: 82, start: S_SHOT2, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..NOTHING
+    },
+    Kind { // MT_MISC29
+        number: 85, start: S_TECHLAMP, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC30
+        number: 86, start: S_TECH2LAMP, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC31
+        number: 2028, start: S_COLU, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC32
+        number: 30, start: S_TALLGRNCOL, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC33
+        number: 31, start: S_SHRTGRNCOL, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC34
+        number: 32, start: S_TALLREDCOL, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC35
+        number: 33, start: S_SHRTREDCOL, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC36
+        number: 37, start: S_SKULLCOL, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC37
+        number: 36, start: S_HEARTCOL, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC38
+        number: 41, start: S_EVILEYE, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC39
+        number: 42, start: S_FLOATSKULL, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC40
+        number: 43, start: S_TORCHTREE, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC41
+        number: 44, start: S_BLUETORCH, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC42
+        number: 45, start: S_GREENTORCH, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC43
+        number: 46, start: S_REDTORCH, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC44
+        number: 55, start: S_BTORCHSHRT, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC45
+        number: 56, start: S_GTORCHSHRT, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC46
+        number: 57, start: S_RTORCHSHRT, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC47
+        number: 47, start: S_STALAGTITE, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC48
+        number: 48, start: S_TECHPILLAR, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC49
+        number: 34, start: S_CANDLESTIK, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        ..NOTHING
+    },
+    Kind { // MT_MISC50
+        number: 35, start: S_CANDELABRA, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC51
+        number: 49, start: S_BLOODYTWITCH, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 68 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC52
+        number: 50, start: S_MEAT2, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 84 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC53
+        number: 51, start: S_MEAT3, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 84 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC54
+        number: 52, start: S_MEAT4, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 68 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC55
+        number: 53, start: S_MEAT5, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 52 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC56
+        number: 59, start: S_MEAT2, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 84 * FRACUNIT, mass: 100,
+        flags: MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC57
+        number: 60, start: S_MEAT4, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 68 * FRACUNIT, mass: 100,
+        flags: MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC58
+        number: 61, start: S_MEAT3, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 52 * FRACUNIT, mass: 100,
+        flags: MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC59
+        number: 62, start: S_MEAT5, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 52 * FRACUNIT, mass: 100,
+        flags: MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC60
+        number: 63, start: S_BLOODYTWITCH, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 68 * FRACUNIT, mass: 100,
+        flags: MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC61
+        number: 22, start: S_HEAD_DIE6, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        ..NOTHING
+    },
+    Kind { // MT_MISC62
+        number: 15, start: S_PLAY_DIE7, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        ..NOTHING
+    },
+    Kind { // MT_MISC63
+        number: 18, start: S_POSS_DIE5, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        ..NOTHING
+    },
+    Kind { // MT_MISC64
+        number: 21, start: S_SARG_DIE6, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        ..NOTHING
+    },
+    Kind { // MT_MISC65
+        number: 23, start: S_SKULL_DIE6, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        ..NOTHING
+    },
+    Kind { // MT_MISC66
+        number: 20, start: S_TROO_DIE5, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        ..NOTHING
+    },
+    Kind { // MT_MISC67
+        number: 19, start: S_SPOS_DIE5, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        ..NOTHING
+    },
+    Kind { // MT_MISC68
+        number: 10, start: S_PLAY_XDIE9, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        ..NOTHING
+    },
+    Kind { // MT_MISC69
+        number: 12, start: S_PLAY_XDIE9, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        ..NOTHING
+    },
+    Kind { // MT_MISC70
+        number: 28, start: S_HEADSONSTICK, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC71
+        number: 24, start: S_GIBS, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100, ..NOTHING
+    },
+    Kind { // MT_MISC72
+        number: 27, start: S_HEADONASTICK, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC73
+        number: 29, start: S_HEADCANDLES, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC74
+        number: 25, start: S_DEADSTICK, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC75
+        number: 26, start: S_LIVESTICK, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC76
+        number: 54, start: S_BIGTREE, health: 1000, reaction: 8, radius: 32 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC77
+        number: 70, start: S_BBAR1, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..NOTHING
+    },
+    Kind { // MT_MISC78
+        number: 73, start: S_HANGNOGUTS, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 88 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC79
+        number: 74, start: S_HANGBNOBRAIN, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 88 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC80
+        number: 75, start: S_HANGTLOOKDN, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 64 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC81
+        number: 76, start: S_HANGTSKULL, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 64 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC82
+        number: 77, start: S_HANGTLOOKUP, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 64 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC83
+        number: 78, start: S_HANGTNOBRAIN, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 64 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..NOTHING
+    },
+    Kind { // MT_MISC84
+        number: 79, start: S_COLONGIBS, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP, ..NOTHING
+    },
+    Kind { // MT_MISC85
+        number: 80, start: S_SMALLPOOL, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP, ..NOTHING
+    },
+    Kind { // MT_MISC86
+        number: 81, start: S_BRAINSTEM, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP, ..NOTHING
+    },
+]
+
+/// Puts them where the game keeps them. A nightmare makes some faster.
+pub fn open_kinds() needs { Vars, std.Unsafe } {
+    let i: i32 = 0
+    for kind in KINDS { store<Kind>(info_at(i).at, kind); i += 1 }
+}
+
+test "kinds" {
+    assert std.mem.size_of<Kind>() == MOBJINFO_SIZE.to_u64()
+}

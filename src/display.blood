@@ -22,15 +22,6 @@ pub extern service Draws {
 
     /// Reads the keys and mouse, if it's time to.
     fn catch_up() = "NetUpdate"
-    /// Shows the frame.
-    fn finish() = "I_FinishUpdate"
-}
-
-/// The engine's clock.
-pub extern service Clock {
-    /// In tics, of which there are 35 in a second.
-    fn now() -> i32 = "I_GetTime"
-    fn sleep(ms: i32) = "I_Sleep"
 }
 
 /// What the last frame showed. C only holds a pointer to one.
@@ -109,24 +100,24 @@ pub fn Display.draw(mut d: Display) needs { Clock, Draws, Engine, Flow, Libc, Va
     }
     Draws.menu()
     Draws.catch_up()
-    if melts { melt() } else { Draws.finish() }
+    if melts { melt() } else { show_screen() }
 }
 
 /// Shows the whole melt. The game waits for it.
-priv fn melt() needs { Clock, Draws } {
+priv fn melt() needs { Clock, Draws, Engine, Vars, std.Unsafe } {
     Draws.start_melt()
-    let last: i32 = Clock.now() - 1
+    let last: i32 = tics_now() - 1
     while true {
-        let now: i32 = Clock.now()
+        let now: i32 = tics_now()
         Clock.sleep(1)
         while now <= last {
-            now = Clock.now()
+            now = tics_now()
             Clock.sleep(1)
         }
         let done: bool = Draws.run_melt(now - last) != 0
         last = now
         Draws.menu()
-        Draws.finish()
+        show_screen()
         if done { return }
     }
 }

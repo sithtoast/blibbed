@@ -1,4 +1,4 @@
-/// Turns SDL key codes into the engine's.
+/// Turns SDL key codes into the engine's, and those into letters. Once part of `i_input.c`.
 namespace doom
 
 /// Marks the address of a C function shaped like `doom_key`: `uint8_t (*)(int32_t)`.
@@ -44,7 +44,26 @@ pub fn doom_key(sym: i32) -> u8 {
     }
 }
 
+/// What a few keys type with Shift, on the American keyboard the original was made for. It has \\ wrong.
+priv const SHIFTED: [(u8, u8); 20] = [
+    ('\'', '"'), (',', '<'), ('-', '_'), ('.', '>'), ('/', '?'), ('0', ')'), ('1', '!'), ('2', '@'), ('3', '#'), ('4', '$'),
+    ('5', '%'), ('6', '^'), ('7', '&'), ('8', '*'), ('9', '('), (';', ':'), ('=', '+'), ('\\', '!'), ('^', '"'), ('`', '\''),
+]
+
+/// The letter that the engine's key `key` types, or 0 when that isn't one it knows with Shift.
+pub fn typed_by(key: i32, shift: bool) -> i32 {
+    if !shift { return key }
+    if key > 127 { return 0 }
+    for (plain, other) in SHIFTED { if plain.to_i32() == key { return other.to_i32() } }
+    capital(key)
+}
+
 test "keys" {
+    assert typed_by('a', false) == 'a' && typed_by('a', true) == 'A' && typed_by('1', true) == '!' && typed_by('\\', true) == '!'
+    assert typed_by(200, false) == 200 && typed_by(200, true) == 0 && typed_by('`', true) == 39 && typed_by('[', true) == '['
+    let sum: i32 = 0
+    for key in 0i32..128 { sum += typed_by(key, true) * (key + 1) }
+    assert sum == 590011
     assert doom_key(13) == 13
     assert doom_key(97) == 97
     assert doom_key(0x40000052) == 0xad

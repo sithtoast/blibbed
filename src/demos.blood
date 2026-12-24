@@ -2,10 +2,6 @@
 /// rest again, which is why it must always do exactly the same. Once part of `g_game.c`.
 namespace doom
 
-pub extern service Demos {
-    fn write_file(name: std.ffi.Ptr<u8>, data: u64, len: i32) -> i32 = "M_WriteFile"
-}
-
 /// The byte after the last tic.
 priv const STOP: i32 = 0x80
 /// How long a demo's header is.
@@ -83,7 +79,7 @@ priv fn recorded_by(version: i32) -> str {
 }
 
 /// Starts the demo that `play_later` chose.
-pub fn Demo.play(mut d: Demo) needs { Clock, Demos, Play } {
+pub fn Demo.play(mut d: Demo) needs { Clock, Play } {
     set_gameaction(GA_NOTHING)
     let name: str = text_of(d.name)
     d.lump = must_find_named(name)
@@ -108,7 +104,7 @@ pub fn Demo.play(mut d: Demo) needs { Clock, Demos, Play } {
     set_nomonsters(d.next() != 0)
     set_consoleplayer(d.next())
     for i in 0i32..4 { set_playing(i, d.next() != 0) }
-    if playing(1) || Game.option(c"-solo-net") > 0 || Game.option(c"-netdemo") > 0 {
+    if playing(1) || option("-solo-net", 0) > 0 || option("-netdemo", 0) > 0 {
         set_netgame(true)
         set_netdemo(true)
     }
@@ -116,13 +112,13 @@ pub fn Demo.play(mut d: Demo) needs { Clock, Demos, Play } {
     set_precaching(false)
     begin_game(skill, episode, map)
     set_precaching(true)
-    d.began = Clock.now()
+    d.began = tics_now()
     set_usergame(false)
     set_demoplayback(true)
 }
 
 /// Reads what a player does in this tic. At the end of the demo they go on as they were.
-pub fn Demo.read(mut d: Demo, c: Command) needs { Clock, Demos, Flow, Play } {
+pub fn Demo.read(mut d: Demo, c: Command) needs { Clock, Flow, Play } {
     let length: u64 = if d.long_turns { 5 } else { 4 }
     // The original looked only for the last byte, and read on through memory if a demo was cut short.
     if d.at >= d.end || load<u8>(d.at).to_i32() == STOP || d.at + length > d.end { d.finish(); return }
@@ -137,19 +133,19 @@ pub fn Demo.read(mut d: Demo, c: Command) needs { Clock, Demos, Flow, Play } {
 priv fn signed(b: i32) -> i32 { if b > 127 { b - 256 } else { b } }
 
 /// Gets ready to record to `name`, with ".lmp" after it.
-pub fn Demo.record(mut d: Demo, name: str) needs { Play, Setup } {
+pub fn Demo.record(mut d: Demo, name: str) needs { Play } {
     set_usergame(false)
     d.file = c_text("$name.lmp").raw()
-    let p: i32 = Setup.option(c"-maxdemo", 1)
+    let p: i32 = option("-maxdemo", 1)
     let size: i32 = if p != 0 { std.num.clamp(to_number(argument(p + 1)), 1, 1 << 20) * 1024 } else { 0x20000 }
-    d.from = Engine.alloc(size, PU_STATIC, 0).raw()
+    d.from = alloc(size, PU_STATIC, 0)
     d.end = d.from + size.to_u64()
     set_demorecording(true)
 }
 
 /// Writes the header, once the game to record has started.
 pub fn Demo.begin(mut d: Demo) needs { Play } {
-    d.long_turns = Game.option(c"-longtics") != 0
+    d.long_turns = option("-longtics", 0) != 0
     d.at = d.from
     d.put(if d.long_turns { LONG_VERSION } else { version_code() })
     d.put(gameskill())
@@ -165,7 +161,7 @@ pub fn Demo.begin(mut d: Demo) needs { Play } {
 }
 
 /// Records what a player does in this tic, and reads it back so that they do exactly that.
-pub fn Demo.write(mut d: Demo, c: Command) needs { Clock, Demos, Flow, Play } {
+pub fn Demo.write(mut d: Demo, c: Command) needs { Clock, Flow, Play } {
     let at: u64 = d.at
     d.put(c.forward())
     d.put(c.side())
@@ -178,9 +174,9 @@ pub fn Demo.write(mut d: Demo, c: Command) needs { Clock, Demos, Flow, Play } {
 }
 
 /// Ends the demo, if there is one. When it was timed or recorded, or was all there was to play, so does the program.
-pub fn Demo.finish(mut d: Demo) needs { Clock, Demos, Flow, Play } {
+pub fn Demo.finish(mut d: Demo) needs { Clock, Flow, Play } {
     if timingdemo() {
-        let real: i32 = Clock.now() - d.began
+        let real: i32 = tics_now() - d.began
         let speed: f32 = gametic().to_f32() * 35.0f32 / real.to_f32()
         // The error comes back here as the program ends.
         set_timingdemo(false)
@@ -204,8 +200,8 @@ pub fn Demo.finish(mut d: Demo) needs { Clock, Demos, Flow, Play } {
     if demorecording() {
         d.put(STOP)
         let name = std.ffi.Ptr.from_raw<u8>(d.file)
-        let _ = Demos.write_file(name, d.from, (d.at - d.from).to_i32())
-        Engine.free(std.ffi.MutPtr.from_raw<u8>(d.from))
+        write_file(name, d.from, d.at - d.from)
+        free_block(d.from)
         set_demorecording(false)
         Engine.error("Demo ${text_at(name)} recorded")
     }

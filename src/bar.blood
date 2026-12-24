@@ -96,7 +96,7 @@ pub fn Bar.open(mut b: Bar) needs { Engine, Libc, Vars, std.Unsafe } {
     }
     b.faces[GOD_FACE.to_u64()] = keep_picture("STFGOD0")
     b.faces[DEAD_FACE.to_u64()] = keep_picture("STFDEAD0")
-    b.behind = Engine.alloc(SCREEN_W * BAR_H, PU_STATIC, 0).raw()
+    b.behind = alloc(SCREEN_W * BAR_H, PU_STATIC, 0)
     b.rage_tics = -1
 }
 
@@ -122,7 +122,7 @@ pub fn Bar.start(mut b: Bar) needs { Engine, Flow, Libc, Vars, std.Unsafe } {
 
 /// The kind of ammunition the player's weapon uses, or -1.
 priv fn Player.ammo_kind(p: Player) -> i32 needs { Vars, std.Unsafe } {
-    let kind: i32 = weapon_info(p.readyweapon()).ammo()
+    let kind: i32 = WEAPONS[p.readyweapon().to_u64()].ammo
     if kind == AM_NOAMMO { -1 } else { kind }
 }
 
@@ -232,11 +232,11 @@ pub fn Bar.draw(mut b: Bar, full: bool, refresh: bool) needs { Engine, Flow, Lib
     b.stale = false
     if full && !automapactive() { return }
     if all {
-        Engine.use_buffer(b.behind)
+        draw_on(b.behind)
         b.empty.draw(0, 0)
         if netgame() { b.face_back.draw(143, 0) }
-        Engine.restore_buffer()
-        Flow.copy_rect(0, 0, b.behind, SCREEN_W, BAR_H, 0, BAR_Y)
+        draw_on_screen()
+        copy_rect(0, 0, b.behind, SCREEN_W, BAR_H, 0, BAR_Y)
     }
     b.number(44, 171, b.tall, 3, if b.ammo_kind < 0 { NO_NUMBER } else { p.ammo(b.ammo_kind) })
     for i in 0i32..4 {
@@ -265,10 +265,10 @@ pub fn Bar.draw(mut b: Bar, full: bool, refresh: bool) needs { Engine, Flow, Lib
 }
 
 /// Puts back the empty bar where `picture` was drawn.
-priv fn Bar.wipe(b: Bar, picture: Picture, x: i32, y: i32) needs { Flow, std.Unsafe } {
+priv fn Bar.wipe(b: Bar, picture: Picture, x: i32, y: i32) needs { Engine, std.Unsafe } {
     let left: i32 = x - picture.leftoffset()
     let top: i32 = y - picture.topoffset()
-    Flow.copy_rect(left, top - BAR_Y, b.behind, picture.width(), picture.height(), left, top)
+    copy_rect(left, top - BAR_Y, b.behind, picture.width(), picture.height(), left, top)
 }
 
 /// Draws number `which` of `pictures`, if that isn't what shows. -1 leaves things as they are.
@@ -283,7 +283,7 @@ priv fn Bar.icon(b: Bar, icon: Icon, pictures: [Picture], which: i32, all: bool)
 priv fn Bar.number(b: Bar, x: i32, y: i32, digits: [Picture], places: i32, value: i32) needs { Engine, Flow, std.Unsafe } {
     let wide: i32 = digits[0].width()
     let left: i32 = x - places * wide
-    Flow.copy_rect(left, y - BAR_Y, b.behind, wide * places, digits[0].height(), left, y)
+    copy_rect(left, y - BAR_Y, b.behind, wide * places, digits[0].height(), left, y)
     if value == NO_NUMBER { return }
     // What doesn't fit is cut: negative numbers to their limit, others to their last digits.
     let rest: i32 = if value >= 0 { value } else if places == 2 { std.num.min(-value, 9) } else { std.num.min(-value, 99) }

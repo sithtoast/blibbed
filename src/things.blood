@@ -29,7 +29,7 @@ pub struct Frame {
 }
 
 /// Frame numbers have this on when they're always at full brightness.
-priv const BRIGHT: i32 = 0x8000
+pub const BRIGHT: i32 = 0x8000
 /// Thing flags: nearly invisible, and which colours another player wears.
 priv const IS_SHADOW: i32 = 0x40000
 priv const PLAYER_COLOR: i32 = 0xc000000
@@ -57,21 +57,17 @@ priv fn add_frame(mut frames: [Frame; 29], w: World, name: str, lump: i32, frame
     frames[f].mirrored[side] = flip
 }
 
-/// Finds the lumps for each sprite in the C list `names`, which ends in a null.
+/// Finds the lumps for each sprite in `SPRITE_NAMES`.
 ///
 /// A sprite lump is named for the sprite, a frame letter and a side, such as `TROOA1`. Two more
 /// characters mean it's also that frame and side, mirrored.
-priv fn init_sprites(mut w: World, names: u64, modified: bool) needs { Raw } {
-    let count: i32 = 0
-    while load_at<u64>(names, count) != 0 { count += 1 }
+priv fn init_sprites(mut w: World, modified: bool) needs { Raw } {
+    let count: i32 = SPRITE_NAMES.len().to_i32()
     w.sprite_count = count
-    if count == 0 { return }
-    w.sprites = Engine.alloc(count * std.mem.size_of<SpriteDef>().to_i32(), PU_STATIC, 0).raw()
+    w.sprites = alloc(count * std.mem.size_of<SpriteDef>().to_i32(), PU_STATIC, 0)
     for i in 0i32..count {
-        let name_at: u64 = load_at<u64>(names, i)
-        let name: str = text_at(std.ffi.Ptr.from_raw<u8>(name_at))
-        // Four characters.
-        let key: u64 = name_key(std.ffi.Ptr.from_raw<u8>(name_at)) & 0xffffffff
+        let name: str = SPRITE_NAMES[i.to_u64()].clone()
+        let key: u64 = key_of(name)
         let frames: [Frame; 29] = [Frame { turns: -1, lumps: [-1; 8], mirrored: [0xff; 8] }; 29]
         let used: i32 = 0
         for n in w.first_sprite..w.first_sprite + w.sprite_lumps {
@@ -89,7 +85,7 @@ priv fn init_sprites(mut w: World, names: u64, modified: bool) needs { Raw } {
         }
         let def: SpriteDef = SpriteDef { count: used, gap: 0, frames: 0 }
         if used > 0 {
-            def.frames = Engine.alloc(used * std.mem.size_of<Frame>().to_i32(), PU_STATIC, 0).raw()
+            def.frames = alloc(used * std.mem.size_of<Frame>().to_i32(), PU_STATIC, 0)
             for f in 0i32..used {
                 let frame: Frame = frames[f.to_u64()]
                 if frame.turns == -1 { Engine.error("R_InitSprites: No patches found for $name frame $f") }
@@ -104,8 +100,8 @@ priv fn init_sprites(mut w: World, names: u64, modified: bool) needs { Raw } {
 }
 
 @c_fn("blood_init_sprites")
-pub fn blood_init_sprites(mut w: World, names: std.ffi.Ptr<u64>, modified: i32) {
-    provide { Engine, Libc, std.Unsafe } { init_sprites(mut w, names.raw(), modified != 0) }
+pub fn blood_init_sprites(mut w: World, modified: i32) {
+    provide { Engine, Libc, std.Unsafe } { init_sprites(mut w, modified != 0) }
 }
 
 /// Frame `frame` of `sprite`; stops with a message when there's none.

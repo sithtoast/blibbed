@@ -1,0 +1,269 @@
+/// The engine's memory: one piece of it from the system, cut into blocks. Once `z_zone.c`.
+///
+/// Every block has a tag that says how long it's wanted. Those tagged `PU_PURGE` or higher can go whenever
+/// something else needs the room, and then the zone writes a 0 where their owner keeps their address.
+/// Blocks follow each other without gaps, in a ring that starts and ends at the zone's own `Block`, and
+/// there are never two free ones side by side.
+namespace doom
+
+/// Tags. The level's go when it ends, those for its moving parts too.
+pub const PU_STATIC: i32 = 1
+priv const PU_FREE: i32 = 4
+pub const PU_LEVEL: i32 = 5
+pub const PU_PART: i32 = 6
+pub const PU_PURGE: i32 = 7
+pub const PU_CACHE: i32 = 8
+
+/// What comes before a block's memory.
+@derive(Copy)
+@repr(C)
+priv struct Block {
+    /// In bytes, with this and whatever is left over.
+    size: i32,
+    /// The address of the owner's pointer to the block, or 0.
+    owner: u64,
+    tag: i32,
+    /// `MARK` while it's in use, to tell a block from anything else.
+    mark: i32,
+    next: u64,
+    prev: u64,
+}
+
+/// The start of the zone. The first block follows it.
+@derive(Copy)
+@repr(C)
+priv struct Zone {
+    size: i32,
+    ring: Block,
+    /// Where to look for room next.
+    rover: u64,
+}
+
+priv const MARK: i32 = 0x1d4a11
+priv const RING_AT: u64 = 8
+priv const ROVER_AT: u64 = 48
+priv const ZONE_SIZE: u64 = 56
+priv const BLOCK_SIZE: u64 = 40
+/// Less than this isn't worth a block of its own.
+priv const SMALLEST: i32 = 64
+/// Zeros after each block. The renderer reads up to 127 bytes past the end of short textures.
+priv const PADDING: i32 = 128
+/// How much there is, in megabytes, unless the option `-mb` says.
+priv const USUAL_MB: i32 = 6
+priv const MOST_MB: i32 = 2047
+
+/// A block, by the address of its `Block`.
+@derive(Copy, Eq)
+@repr(C)
+priv struct Piece { at: u64 }
+
+@inline(always) priv fn Piece.size(p: Piece) -> i32 needs { std.Unsafe } { load<i32>(p.at) }
+@inline(always) priv fn Piece.set_size(p: Piece, v: i32) needs { std.Unsafe } { store<i32>(p.at, v) }
+@inline(always) priv fn Piece.owner(p: Piece) -> u64 needs { std.Unsafe } { load<u64>(p.at + 8) }
+@inline(always) priv fn Piece.set_owner(p: Piece, v: u64) needs { std.Unsafe } { store<u64>(p.at + 8, v) }
+@inline(always) priv fn Piece.tag(p: Piece) -> i32 needs { std.Unsafe } { load<i32>(p.at + 16) }
+@inline(always) priv fn Piece.set_tag(p: Piece, v: i32) needs { std.Unsafe } { store<i32>(p.at + 16, v) }
+@inline(always) priv fn Piece.mark(p: Piece) -> i32 needs { std.Unsafe } { load<i32>(p.at + 20) }
+@inline(always) priv fn Piece.set_mark(p: Piece, v: i32) needs { std.Unsafe } { store<i32>(p.at + 20, v) }
+@inline(always) priv fn Piece.next(p: Piece) -> Piece needs { std.Unsafe } { Piece { at: load<u64>(p.at + 24) } }
+@inline(always) priv fn Piece.set_next(p: Piece, v: Piece) needs { std.Unsafe } { store<u64>(p.at + 24, v.at) }
+@inline(always) priv fn Piece.prev(p: Piece) -> Piece needs { std.Unsafe } { Piece { at: load<u64>(p.at + 32) } }
+@inline(always) priv fn Piece.set_prev(p: Piece, v: Piece) needs { std.Unsafe } { store<u64>(p.at + 32, v.at) }
+@inline(always) priv fn Piece.free(p: Piece) -> bool needs { std.Unsafe } { p.tag() == PU_FREE }
+
+priv fn rover() -> Piece needs { Engine, std.Unsafe } { Piece { at: load<u64>(Engine.zone() + ROVER_AT) } }
+priv fn set_rover(p: Piece) needs { Engine, std.Unsafe } { store<u64>(Engine.zone() + ROVER_AT, p.at) }
+/// Where the ring of blocks starts and ends.
+priv fn ring() -> Piece needs { Engine } { Piece { at: Engine.zone() + RING_AT } }
+
+/// Gets the memory from the system.
+pub fn open_zone() needs { Engine, Libc, std.Unsafe } {
+    let p: i32 = option("-mb", 1)
+    let mb: i32 = if p > 0 { to_number(argument(p + 1)) } else { USUAL_MB }
+    let at: u64 = if mb < 1 || mb > MOST_MB { 0 } else { Libc.calloc(std.ffi.CSize.from_u64(mb.to_u64()), std.ffi.CSize.from_u64(1 << 20)) }
+    if at == 0 { Engine.error("Unable to allocate $mb MiB of RAM for zone") }
+    Engine.print("zone memory: $mb MiB allocated for zone\n")
+    use_memory(at, mb << 20)
+}
+
+/// Makes the `size` bytes at `at` the zone, all of it free.
+priv fn use_memory(at: u64, size: i32) needs { Engine, std.Unsafe } {
+    Engine.set_zone(at)
+    store<i32>(at, size)
+    let first: Piece = Piece { at: at + ZONE_SIZE }
+    let ends: Piece = ring()
+    ends.set_next(first)
+    ends.set_prev(first)
+    ends.set_owner(at)
+    ends.set_tag(PU_STATIC)
+    set_rover(first)
+    first.set_next(ends)
+    first.set_prev(ends)
+    first.set_tag(PU_FREE)
+    first.set_size(size - ZONE_SIZE.to_i32())
+}
+
+/// The block whose memory is at `at`. Stops if there is none.
+priv fn piece_at(at: u64, who: str) -> Piece needs { Engine, std.Unsafe } {
+    let p: Piece = Piece { at: at - BLOCK_SIZE }
+    if p.mark() != MARK { Engine.error("$who: a block without a ZONEID") }
+    p
+}
+
+/// Joins `p` and the free block after it.
+priv fn swallow_next(p: Piece) needs { Engine, std.Unsafe } {
+    let gone: Piece = p.next()
+    p.set_size(p.size() + gone.size())
+    p.set_next(gone.next())
+    p.next().set_prev(p)
+    if rover() == gone { set_rover(p) }
+}
+
+/// Frees the memory at `at`, from `alloc`.
+pub fn free_block(at: u64) needs { Engine, std.Unsafe } {
+    let p: Piece = piece_at(at, "Z_Free")
+    if p.owner() != 0 { store<u64>(p.owner(), 0) }
+    p.set_tag(PU_FREE)
+    p.set_owner(0)
+    p.set_mark(0)
+    if p.prev().free() { p = p.prev(); swallow_next(p) }
+    if p.next().free() { swallow_next(p) }
+}
+
+/// The address of `size` new bytes. `owner` is the address of a pointer to keep it in, or 0 for a tag that
+/// lasts. What is in them is left from before, except in a level's moving parts, which start as zeros.
+@overflow(wrap)
+pub fn alloc(size: i32, tag: i32, owner: u64) -> u64 needs { Engine, std.Unsafe } {
+    let need: i32 = ((size + 7) & -8) + PADDING + BLOCK_SIZE.to_i32()
+    // From `base` on, everything up to `here` is free, or has just been freed.
+    let base: Piece = rover()
+    if base.prev().free() { base = base.prev() }
+    let here: Piece = base
+    let start: Piece = base.prev()
+    while !base.free() || base.size() < need {
+        if here == start { Engine.error("Z_Malloc: failed on allocation of $need bytes") }
+        if here.free() {
+            here = here.next()
+        } else if here.tag() < PU_PURGE {
+            here = here.next()
+            base = here
+        } else {
+            // Freeing it can join it to the block before, even when it is `base` itself.
+            base = base.prev()
+            free_block(here.at + BLOCK_SIZE)
+            base = base.next()
+            here = base.next()
+        }
+    }
+
+    let extra: i32 = base.size() - need
+    if extra > SMALLEST {
+        let rest: Piece = Piece { at: base.at + need.to_u64() }
+        rest.set_size(extra)
+        rest.set_tag(PU_FREE)
+        rest.set_owner(0)
+        rest.set_mark(0)
+        rest.set_prev(base)
+        rest.set_next(base.next())
+        rest.next().set_prev(rest)
+        base.set_next(rest)
+        base.set_size(need)
+    }
+    if owner == 0 && tag >= PU_PURGE { Engine.error("Z_Malloc: an owner is required for purgable blocks") }
+    let at: u64 = base.at + BLOCK_SIZE
+    base.set_owner(owner)
+    base.set_tag(tag)
+    base.set_mark(MARK)
+    if owner != 0 { store<u64>(owner, at) }
+    set_rover(base.next())
+
+    // Doors, lifts and stairs don't set everything in them.
+    let used: i32 = if tag == PU_PART { 0 } else { size }
+    for i in used..base.size() - BLOCK_SIZE.to_i32() { store_at<u8>(at, i, 0) }
+    at
+}
+
+/// Frees every block with a tag from `from` to `to`.
+pub fn free_tags(from: i32, to: i32) needs { Engine, std.Unsafe } {
+    let p: Piece = ring().next()
+    while p != ring() {
+        let next: Piece = p.next()
+        if !p.free() && p.tag() >= from && p.tag() <= to { free_block(p.at + BLOCK_SIZE) }
+        p = next
+    }
+}
+
+pub fn set_block_tag(at: u64, tag: i32) needs { Engine, std.Unsafe } {
+    let p: Piece = piece_at(at, "Z_ChangeTag")
+    if tag >= PU_PURGE && p.owner() == 0 { Engine.error("Z_ChangeTag: an owner is required for purgable blocks") }
+    p.set_tag(tag)
+}
+
+/// Gives a block another owner, which has its address already.
+pub fn set_block_owner(at: u64, owner: u64) needs { Engine, std.Unsafe } { piece_at(at, "Z_ChangeUser").set_owner(owner) }
+
+/// Stops if something has written over the blocks.
+pub fn check_zone() needs { Engine, std.Unsafe } {
+    if fault() is .Some(what) { Engine.error("Z_CheckHeap: $what\n") }
+}
+
+priv fn fault() -> Option<str> needs { Engine, std.Unsafe } {
+    let p: Piece = ring().next()
+    while p.next() != ring() {
+        if p.at + p.size().to_u64() != p.next().at { return .Some("block size does not touch the next block") }
+        if p.next().prev() != p { return .Some("next block doesn't have proper back link") }
+        if p.free() && p.next().free() { return .Some("two consecutive free blocks") }
+        p = p.next()
+    }
+    .None
+}
+
+test "zone sizes" {
+    assert std.mem.size_of<Block>() == BLOCK_SIZE && std.mem.size_of<Zone>() == ZONE_SIZE
+}
+
+test "blocks come, go and are dropped" {
+    provide { Engine, Exports, Libc, std.Unsafe } {
+        // For `Engine.error`.
+        keep_exports()
+        let was: u64 = Engine.zone()
+        let size: i32 = 100000
+        let memory: u64 = Libc.calloc(std.ffi.CSize.from_u64(size.to_u64()), std.ffi.CSize.from_u64(1))
+        // The addresses of up to 40 blocks, and how long each is. Every byte of block `n` holds `n`.
+        let owners: u64 = Libc.calloc(std.ffi.CSize.from_u64(40), std.ffi.CSize.from_u64(8))
+        let sizes: [i32; 40] = [0; 40]
+        use_memory(memory, size)
+        let seed: u64 = 1
+        let dropped: i32 = 0
+        for round in 0i32..5000 {
+            seed = seed * 48271 % 2147483647
+            let n: i32 = (seed % 40).to_i32()
+            let at: u64 = load_at<u64>(owners, n)
+            if at != 0 {
+                if (seed / 40) % 3 == 0 { set_block_tag(at, PU_CACHE) } else { free_block(at); assert load_at<u64>(owners, n) == 0 }
+            } else {
+                // A block that was dropped to make room has had its owner's pointer cleared.
+                if sizes[n.to_u64()] != 0 { dropped += 1 }
+                sizes[n.to_u64()] = (seed / 40 % 3000).to_i32() + 1
+                // Few enough stay that there is always room.
+                let made: u64 = alloc(sizes[n.to_u64()], if n < 12 { PU_LEVEL } else { PU_CACHE }, owners + n.to_u64() * 8)
+                assert load_at<u64>(owners, n) == made && made % 8 == 0
+                for i in 0i32..sizes[n.to_u64()] { store_at<u8>(made, i, n.to_u8()) }
+            }
+            assert fault() is .None
+            for k in 0i32..40 {
+                let kept: u64 = load_at<u64>(owners, k)
+                if kept != 0 {
+                    let last: i32 = sizes[k.to_u64()] - 1
+                    assert load_at<u8>(kept, 0) == k.to_u8() && load_at<u8>(kept, last) == k.to_u8() && load_at<u8>(kept, last + PADDING) == 0
+                }
+            }
+        }
+        assert dropped > 100
+        free_tags(PU_STATIC, PU_CACHE)
+        assert ring().next().free() && ring().next().next() == ring() && ring().next().size() == size - ZONE_SIZE.to_i32()
+        Engine.set_zone(was)
+        Libc.free(owners)
+        Libc.free(memory)
+    }
+}

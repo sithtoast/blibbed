@@ -1,6 +1,7 @@
 // doom-blood: new file. The renderer is Blood (src/view.blood and the files it names). This holds what other
 // C files share with it, and gathers what it needs from the game.
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include "doomdef.h"
 #include "doomstat.h"
@@ -9,13 +10,12 @@
 #include "p_local.h"
 #include "r_local.h"
 #include "r_sky.h"
-#include "i_system.h"
-#include "i_video.h"
+#include "b_glue.h"
 
 int viewwidth, scaledviewwidth, viewheight, viewwindowx, viewwindowy;
 int viewangleoffset, validcount = 1;
 int skyflatnum, skytexture, skytexturemid;
-int firstspritelump, numflats, numsprites;
+int firstspritelump, numflats;
 int *flattranslation, *texturetranslation;
 fixed_t *textureheight;
 spritedef_t *sprites;
@@ -61,7 +61,7 @@ extern void blood_render_begin(void *r, const world_t *w, const eye_t *eye);
 extern void blood_render_walls(void *r, uint8_t *screen, size_t len, const world_t *w);
 extern void blood_render_planes(void *r, uint8_t *screen, size_t len, const world_t *w);
 extern void blood_render_masked(void *r, uint8_t *screen, size_t len, const world_t *w, const eye_t *eye, int hands);
-extern void blood_init_sprites(world_t *w, char **names, int modified);
+extern void blood_init_sprites(world_t *w, int modified);
 extern void blood_precache(const world_t *w);
 extern int blood_flat_number(const world_t *w, const char *name);
 extern int blood_texture_number(const world_t *w, const char *name);
@@ -97,8 +97,7 @@ static const world_t *now(void) {
 }
 
 void R_Init(void) {
-    render = calloc(1, blood_render_size());
-    if (!render) I_Error("R_Init: out of memory");
+    render = glue_make(blood_render_size());
     world.sine = finesine; world.tangent = finetangent; world.arctan = tantoangle;
     world.commercial = gamemode == commercial;
     blood_render_init(render, &world);
@@ -128,7 +127,7 @@ void R_RenderPlayerView(player_t *player) {
         .light = player->mo->subsector->sector->lightlevel,
         .shadowed = player->powers[pw_invisibility] > 4 * 32 || player->powers[pw_invisibility] & 8,
     };
-    size_t len = SCREENWIDTH * SCREENHEIGHT;
+    size_t len = SCREEN_SIZE;
     for (int i = 0; i < NUMPSPRITES; i++) {
         pspdef_t *p = &player->psprites[i];
         eye.hands[i].active = p->state != NULL;
@@ -142,18 +141,17 @@ void R_RenderPlayerView(player_t *player) {
     const world_t *w = now();
     blood_render_begin(render, w, &eye);
     NetUpdate();
-    blood_render_walls(render, I_VideoBuffer, len, w);
+    blood_render_walls(render, glue_screen_at, len, w);
     NetUpdate();
-    blood_render_planes(render, I_VideoBuffer, len, w);
+    blood_render_planes(render, glue_screen_at, len, w);
     NetUpdate();
-    blood_render_masked(render, I_VideoBuffer, len, w, &eye, viewangleoffset == 0);
+    blood_render_masked(render, glue_screen_at, len, w, &eye, viewangleoffset == 0);
     NetUpdate();
 }
 
-void R_InitSprites(char **names) {
-    blood_init_sprites(&world, names, modifiedgame);
+void R_InitSprites(void) {
+    blood_init_sprites(&world, modifiedgame);
     sprites = world.sprites;
-    numsprites = world.numsprites;
 }
 
 void R_PrecacheLevel(void) { if (!demoplayback) blood_precache(now()); }
@@ -162,7 +160,10 @@ int R_CheckTextureNumForName(char *name) { return blood_texture_number(&world, n
 
 int R_TextureNumForName(char *name) {
     int i = R_CheckTextureNumForName(name);
-    if (i == -1) I_Error("R_TextureNumForName: %.8s not found", name);
+    if (i == -1) {
+        char text[64];
+        glue_error((uint8_t *)text, snprintf(text, sizeof text, "R_TextureNumForName: %.8s not found", name));
+    }
     return i;
 }
 
@@ -172,5 +173,5 @@ angle_t R_PointToAngle2(fixed_t x1, fixed_t y1, fixed_t x2, fixed_t y2) {
 
 subsector_t *R_PointInSubsector(fixed_t x, fixed_t y) { return &subsectors[blood_find_subsector(now(), x, y)]; }
 void R_FillBackScreen(void) { blood_fill_border(render, &world); }
-void R_DrawViewBorder(void) { blood_draw_border(render, I_VideoBuffer, SCREENWIDTH * SCREENHEIGHT); }
-void R_VideoErase(unsigned from, int count) { blood_erase(render, I_VideoBuffer, SCREENWIDTH * SCREENHEIGHT, from, count); }
+void R_DrawViewBorder(void) { blood_draw_border(render, glue_screen_at, SCREEN_SIZE); }
+void R_VideoErase(unsigned from, int count) { blood_erase(render, glue_screen_at, SCREEN_SIZE, from, count); }

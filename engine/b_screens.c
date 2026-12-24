@@ -3,10 +3,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include "am_map.h"
+#include "b_glue.h"
 #include "f_finale.h"
 #include "hu_stuff.h"
-#include "i_system.h"
-#include "i_video.h"
 #include "m_menu.h"
 #include "st_stuff.h"
 #include "v_patch.h"
@@ -60,14 +59,7 @@ boolean automapactive, chat_on;
 boolean message_dontfuckwithme;
 patch_t *hu_font[HU_FONTSIZE];
 
-static void *make(uint64_t size)
-{
-    void *p = calloc(1, size);
-    if (!p) I_Error("b_screens: out of memory");
-    return p;
-}
-
-void ST_Init(void) { bar = make(blood_bar_size()); blood_bar_open(bar); }
+void ST_Init(void) { bar = glue_make(blood_bar_size()); blood_bar_open(bar); }
 void ST_Start(void) { blood_bar_start(bar); }
 void ST_Ticker(void) { blood_bar_tic(bar); }
 void ST_Drawer(boolean full, boolean refresh) { blood_bar_draw(bar, full, refresh); }
@@ -78,7 +70,7 @@ boolean ST_Responder(event_t *ev)
     return false;
 }
 
-void M_Init(void) { menu = make(blood_menu_size()); blood_menu_open(menu); }
+void M_Init(void) { menu = glue_make(blood_menu_size()); blood_menu_open(menu); }
 void M_Ticker(void) { blood_menu_tic(menu); }
 void M_Drawer(void) { blood_menu_draw(menu); }
 void M_StartControlPanel(void) { blood_menu_show(menu); }
@@ -91,15 +83,15 @@ void screens_map_opened(void) { blood_bar_refresh(bar); }
 void screens_map_closed(void) { blood_bar_key(bar, 0); }
 
 void AM_Ticker(void) { blood_map_tic(map); }
-void AM_Drawer(void) { blood_map_draw(map, I_VideoBuffer, SCREENWIDTH * SCREENHEIGHT); }
+void AM_Drawer(void) { blood_map_draw(map, glue_screen_at, SCREEN_SIZE); }
 void AM_Stop(void) { blood_map_close(map); }
 boolean AM_Responder(event_t *ev) { return is_key(ev) && blood_map_key(map, ev->data1, (uint8_t)ev->data2, ev->type == ev_keydown); }
 
 void HU_Init(void)
 {
-    messages = make(blood_messages_size());
+    messages = glue_make(blood_messages_size());
     blood_messages_open(messages);
-    map = make(blood_map_size());
+    map = glue_make(blood_map_size());
     blood_map_open(map);
 }
 void HU_Start(void) { blood_messages_start(messages); }
@@ -109,11 +101,11 @@ void HU_Erase(void) { blood_messages_erase(messages); }
 char HU_dequeueChatChar(void) { return blood_messages_next(messages); }
 boolean HU_Responder(event_t *ev) { return is_key(ev) && blood_messages_key(messages, ev->data1, (uint8_t)ev->data2, ev->type == ev_keydown); }
 
-void WI_Start(void) { if (!scores) scores = make(blood_scores_size()); blood_scores_start(scores); }
+void WI_Start(void) { if (!scores) scores = glue_make(blood_scores_size()); blood_scores_start(scores); }
 void WI_Ticker(void) { blood_scores_tic(scores); }
 void WI_Drawer(void) { blood_scores_draw(scores); }
 
-void F_StartFinale(void) { if (!ending) ending = make(blood_ending_size()); blood_ending_start(ending); }
+void F_StartFinale(void) { if (!ending) ending = glue_make(blood_ending_size()); blood_ending_start(ending); }
 void F_Ticker(void) { blood_ending_tic(ending); }
-void F_Drawer(void) { blood_ending_draw(ending, I_VideoBuffer, SCREENWIDTH * SCREENHEIGHT); }
+void F_Drawer(void) { blood_ending_draw(ending, glue_screen_at, SCREEN_SIZE); }
 boolean F_Responder(event_t *ev) { return ev->type == ev_keydown && blood_ending_key(ending); }

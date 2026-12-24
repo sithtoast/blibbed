@@ -1,64 +1,47 @@
-// doom-blood: what the Blood code needs from C, for as long as other C files share it.
+// doom-blood: new file. What the Blood code keeps in C's memory, and the parts of C's library that it can't call itself.
 #include <stdint.h>
 #include <stdio.h>
-#include "doomtype.h"
-#include "i_system.h"
-#include "m_argv.h"
-#include "m_misc.h"
+#include <stdlib.h>
+#include "b_glue.h"
 #include "w_wad.h"
-#include "z_zone.h"
 
-// The lump table.
-lumpinfo_t *lumpinfo;
-unsigned int numlumps;
-static lumpinfo_t **lumphash;
+static lumpinfo_t *lumps;
+static uint32_t lump_count;
+static lumpinfo_t **lump_hash;
 
-lumpinfo_t *glue_lumps(void) { return lumpinfo; }
-uint32_t glue_lump_count(void) { return numlumps; }
-void glue_set_lumps(lumpinfo_t *lumps, uint32_t count) { lumpinfo = lumps; numlumps = count; }
-lumpinfo_t **glue_hash(void) { return lumphash; }
-void glue_set_hash(lumpinfo_t **hash) { lumphash = hash; }
+lumpinfo_t *glue_lumps(void) { return lumps; }
+uint32_t glue_lump_count(void) { return lump_count; }
+void glue_set_lumps(lumpinfo_t *all, uint32_t count) { lumps = all; lump_count = count; }
+lumpinfo_t **glue_hash(void) { return lump_hash; }
+void glue_set_hash(lumpinfo_t **hash) { lump_hash = hash; }
 
-// Blood can't call functions that take a variable number of arguments, or macros.
-void glue_error(const uint8_t *text, size_t len) { I_Error("%.*s", (int)len, text); }
 void glue_print(const uint8_t *text, size_t len) { printf("%.*s", (int)len, text); }
 void glue_warn(const uint8_t *text, size_t len) { fprintf(stderr, "%.*s", (int)len, text); }
-void glue_change_tag(void *ptr, int32_t tag) { Z_ChangeTag(ptr, tag); }
 
-// Blood drops a function that only C calls unless something asks for its address.
+// Keeps a function that only C calls: Blood would drop it, if nothing asked for its address.
 void glue_keep(uint64_t address) { (void)address; }
 
-// What the original found in memory when it read or wrote past the end of something, or what
-// -donut and -spechit say it did.
-static int donut[2] = { 0, 0x16 };
+// The zone (src/zone.blood), and what src/patches.blood draws on.
+static uint8_t *zone, *canvas;
+uint8_t *glue_screen_at;
+uint8_t *glue_zone(void) { return zone; }
+void glue_set_zone(uint8_t *at) { zone = at; }
+uint8_t *glue_screen(void) { return glue_screen_at; }
+void glue_set_screen(uint8_t *at) { glue_screen_at = at; }
+uint8_t *glue_canvas(void) { return canvas; }
+void glue_set_canvas(uint8_t *at) { canvas = at; }
 
-static void read_donut(void)
+// For src/video.blood.
+static uint32_t colours[256], pixels[640 * 400];
+static int32_t scale;
+uint32_t *glue_colours(void) { return colours; }
+uint32_t *glue_pixels(void) { return pixels; }
+int32_t glue_scale(void) { return scale; }
+void glue_set_scale(int32_t n) { scale = n; }
+
+void *glue_make(uint64_t size)
 {
-    static boolean done;
-    if (done) return;
-    done = true;
-    int p = M_CheckParmWithArgs("-donut", 2);
-    if (p <= 0) return;
-    M_StrToInt(myargv[p + 1], &donut[0]);
-    M_StrToInt(myargv[p + 2], &donut[1]);
-    extern int numflats;
-    if (donut[1] >= numflats) {
-        fprintf(stderr, "DonutOverrun: The second parameter for \"-donut\" switch should be greater than 0 and less than "
-                "number of flats (%d). Using default value (%d) instead. \n", numflats, 0x16);
-        donut[1] = 0x16;
-    }
-}
-
-int32_t glue_donut_height(void) { read_donut(); return donut[0]; }
-int32_t glue_donut_pic(void) { read_donut(); return (short)donut[1]; }
-
-int32_t glue_spechit_base(void)
-{
-    static int base;
-    if (!base) {
-        int p = M_CheckParmWithArgs("-spechit", 1);
-        if (p > 0) M_StrToInt(myargv[p + 1], &base);
-        else base = 0x01C09C98;
-    }
-    return base;
+    void *p = calloc(1, size);
+    if (!p) { fprintf(stderr, "doom-blood: out of memory\n"); exit(1); }
+    return p;
 }

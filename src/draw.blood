@@ -112,7 +112,7 @@ pub fn draw_span(r: Render, mut screen: [u8], w: World, s: Span) needs { std.Uns
 /// Makes the tables that turn the green of the first player's armour grey, brown and red.
 pub fn init_translations(mut w: World) needs { Engine, std.Unsafe } {
     let to: [i32; 3] = [0x60, 0x40, 0x20]
-    w.translations = Engine.alloc(256 * 3, PU_STATIC, 0).raw()
+    w.translations = alloc(256 * 3, PU_STATIC, 0)
     for i in 0i32..256i32 {
         for t in 0i32..3i32 {
             let c: i32 = if i >= 0x70 && i <= 0x7f { to[t.to_u64()] + (i & 15) } else { i }
@@ -125,34 +125,34 @@ pub fn init_translations(mut w: World) needs { Engine, std.Unsafe } {
 priv fn fill_border(mut r: Render, w: World) needs { Raw } {
     let v: View = r.view
     if v.scaled == SCREEN_W {
-        if r.border != 0 { Engine.free(std.ffi.MutPtr.from_raw<u8>(r.border)); r.border = 0 }
+        if r.border != 0 { free_block(r.border); r.border = 0 }
         return
     }
-    if r.border == 0 { r.border = Engine.alloc(SCREEN_W * (SCREEN_H - BAR_H), PU_STATIC, 0).raw() }
+    if r.border == 0 { r.border = alloc(SCREEN_W * (SCREEN_H - BAR_H), PU_STATIC, 0) }
     let tile: u64 = cache_lump(must_find_named(if w.commercial != 0 { "GRNROCK" } else { "FLOOR7_2" }), PU_CACHE).raw()
     for y in 0i32..SCREEN_H - BAR_H {
         for x in 0i32..SCREEN_W {
             store_at<u8>(r.border, y * SCREEN_W + x, load_at<u8>(tile, (y & 63) * 64 + (x & 63)))
         }
     }
-    Engine.use_buffer(r.border)
+    draw_on(r.border)
     let x: i32 = 0
     while x < v.scaled {
-        Engine.draw_patch(v.x + x, v.y - 8, cache_lump(must_find_named("brdr_t"), PU_CACHE))
-        Engine.draw_patch(v.x + x, v.y + v.height, cache_lump(must_find_named("brdr_b"), PU_CACHE))
+        draw_patch(v.x + x, v.y - 8, cache_lump(must_find_named("brdr_t"), PU_CACHE).raw())
+        draw_patch(v.x + x, v.y + v.height, cache_lump(must_find_named("brdr_b"), PU_CACHE).raw())
         x += 8
     }
     let y: i32 = 0
     while y < v.height {
-        Engine.draw_patch(v.x - 8, v.y + y, cache_lump(must_find_named("brdr_l"), PU_CACHE))
-        Engine.draw_patch(v.x + v.scaled, v.y + y, cache_lump(must_find_named("brdr_r"), PU_CACHE))
+        draw_patch(v.x - 8, v.y + y, cache_lump(must_find_named("brdr_l"), PU_CACHE).raw())
+        draw_patch(v.x + v.scaled, v.y + y, cache_lump(must_find_named("brdr_r"), PU_CACHE).raw())
         y += 8
     }
-    Engine.draw_patch(v.x - 8, v.y - 8, cache_lump(must_find_named("brdr_tl"), PU_CACHE))
-    Engine.draw_patch(v.x + v.scaled, v.y - 8, cache_lump(must_find_named("brdr_tr"), PU_CACHE))
-    Engine.draw_patch(v.x - 8, v.y + v.height, cache_lump(must_find_named("brdr_bl"), PU_CACHE))
-    Engine.draw_patch(v.x + v.scaled, v.y + v.height, cache_lump(must_find_named("brdr_br"), PU_CACHE))
-    Engine.restore_buffer()
+    draw_patch(v.x - 8, v.y - 8, cache_lump(must_find_named("brdr_tl"), PU_CACHE).raw())
+    draw_patch(v.x + v.scaled, v.y - 8, cache_lump(must_find_named("brdr_tr"), PU_CACHE).raw())
+    draw_patch(v.x - 8, v.y + v.height, cache_lump(must_find_named("brdr_bl"), PU_CACHE).raw())
+    draw_patch(v.x + v.scaled, v.y + v.height, cache_lump(must_find_named("brdr_br"), PU_CACHE).raw())
+    draw_on_screen()
 }
 
 /// Copies `count` pixels of the border back over the screen.

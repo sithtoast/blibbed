@@ -6,28 +6,18 @@ pub bundle Screens = { Engine, Flow, Game, Kinds, Libc, Vars, std.Unsafe }
 
 /// What the menus, the cheats and these screens make the rest of the game do.
 pub extern service Flow {
-    /// Copies part of the screen-wide picture at `source` onto the screen.
-    fn copy_rect(from_x: i32, from_y: i32, source: u64, width: i32, height: i32, x: i32, y: i32) = "V_CopyRect"
     /// Puts back the border around the view, from byte `from` of the screen.
     fn erase(from: u32, count: i32) = "R_VideoErase"
-    /// The colours of the screen: the address of 768 bytes.
-    fn set_palette(colours: u64) = "I_SetPalette"
     /// A change of view waits for the next frame.
     fn set_view(size: i32, low_detail: i32) = "R_SetViewSize"
-
-    /// The path of a saved game. The next call overwrites it.
-    fn save_path(slot: i32) -> u64 = "P_SaveGameFile"
 
     /// The status bar needs drawing again when the map opens, and closing it disturbs a cheat being typed.
     fn map_opened() = "screens_map_opened"
     fn map_closed() = "screens_map_closed"
 
-    /// Draws a patch the other way round.
-    fn draw_mirrored(x: i32, y: i32, patch: u64) = "V_DrawPatchFlipped"
-
     fn show_title() = "D_StartTitle"
-    /// Waits, in seventieths of a second.
-    fn wait(count: i32) = "I_WaitVBL"
+    /// Waits, in thousandths of a second.
+    fn wait(ms: i32) = "host_sleep"
     fn quit() = "I_Quit"
 
     fn change_music(song: i32, looping: i32) = "S_ChangeMusic"
@@ -58,14 +48,14 @@ pub fn first_doom() -> bool needs { Vars, std.Unsafe } { gamemission() == DOOM |
 /// Loads the picture called `name` for good.
 pub fn keep_picture(name: str) -> Picture needs { Raw } { Picture { at: cache_lump(must_find_named(name), PU_STATIC).raw() } }
 
-pub fn Picture.draw(p: Picture, x: i32, y: i32) needs { Engine, std.Unsafe } { Engine.draw_patch(x, y, std.ffi.MutPtr.from_raw<u8>(p.at)) }
+pub fn Picture.draw(p: Picture, x: i32, y: i32) needs { Engine, std.Unsafe } { draw_patch(x, y, p.at) }
 
 /// Draws the picture called `name`, loading it if need be.
-pub fn draw_picture(x: i32, y: i32, name: str) needs { Raw } { Engine.draw_patch(x, y, cache_lump(must_find_named(name), PU_CACHE)) }
+pub fn draw_picture(x: i32, y: i32, name: str) needs { Raw } { draw_patch(x, y, cache_lump(must_find_named(name), PU_CACHE).raw()) }
 
 /// Sets the screen's colours to number `n` of the WAD's palettes.
-pub fn use_palette(n: i32) needs { Engine, Flow, Libc, std.Unsafe } {
-    Flow.set_palette(cache_lump(must_find_named("PLAYPAL"), PU_CACHE).raw() + n.to_u64() * 768)
+pub fn use_palette(n: i32) needs { Engine, Libc, Vars, std.Unsafe } {
+    set_palette(cache_lump(must_find_named("PLAYPAL"), PU_CACHE).raw() + n.to_u64() * 768)
 }
 
 /// The letters the small font has, from `!`.

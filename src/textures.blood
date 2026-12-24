@@ -62,7 +62,7 @@ pub fn must_find_named(name: str) -> i32 needs { Engine, std.Unsafe } {
 pub fn patch_column(patch: u64, x: i32) -> u64 needs { std.Unsafe } { patch + lump_i32(patch + 8 + x.to_u64() * 4).to_u64() }
 
 /// `count` bytes that stay loaded.
-priv fn keep(count: i32) -> u64 needs { Engine } { Engine.alloc(count, PU_STATIC, 0).raw() }
+priv fn keep(count: i32) -> u64 needs { Engine, std.Unsafe } { alloc(count, PU_STATIC, 0) }
 
 pub fn init_textures(mut w: World) needs { Raw } {
     let names: u64 = cache_lump(must_find_named("PNAMES"), PU_STATIC).raw()
@@ -170,21 +170,21 @@ priv fn make_texture(w: World, n: i32) -> u64 needs { Raw } {
     let at: u64 = w.textures + n.to_u64() * std.mem.size_of<Texture>()
     let t: Texture = load<Texture>(at)
     // The zone writes the block's address into the texture's `made` itself.
-    let block = Engine.alloc(t.made_size, PU_STATIC, at + MADE_AT)
+    let block: u64 = alloc(t.made_size, PU_STATIC, at + MADE_AT)
     // Some textures have holes that no patch covers.
-    for i in 0i32..t.made_size { store_at<u8>(block.raw(), i, 0) }
+    for i in 0i32..t.made_size { store_at<u8>(block, i, 0) }
     for p in 0i32..t.patch_count {
         let part: TexPatch = load_at<TexPatch>(t.patches, p)
         let patch: u64 = cache_lump(part.lump, PU_CACHE).raw()
         for x in std.num.max(part.x, 0)..std.num.min(part.x + lump_i16(patch), t.width) {
             let c: TexColumn = load_at<TexColumn>(t.columns, x)
             if c.lump >= 0 { continue }
-            copy_posts(patch_column(patch, x - part.x), block.raw() + c.offset.to_u64(), part.y, t.height)
+            copy_posts(patch_column(patch, x - part.x), block + c.offset.to_u64(), part.y, t.height)
         }
     }
     // It can be made again, so the zone may drop it.
-    Engine.change_tag(block, PU_CACHE)
-    block.raw()
+    set_block_tag(block, PU_CACHE)
+    block
 }
 
 /// Copies the column of posts at `post` into a column `height` tall at `into`, `y` rows down.

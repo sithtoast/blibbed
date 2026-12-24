@@ -1153,8 +1153,8 @@ typedef struct
     int misc2;
 } state_t;
 
+// doom-blood: the sprites' names are in src/play/states.blood.
 extern state_t	states[NUMSTATES];
-extern char *sprnames[];
 
 typedef enum {
     MT_PLAYER,

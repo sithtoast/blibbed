@@ -2,9 +2,10 @@
 # Plays the same input through this tree and through the commit REF, and compares every frame: the
 # picture, the state of the game (every monster, door, player and so on) and every sound. Two of them
 # also record what would come out of the speakers.
-# Usage: tools/compare [REF]     (default: the tag c-game, the last with new games, input, loading,
-#        saving and the loop in C. c-screens is the last with the sound rules, menus, status bar, map, messages, scores
-#        and endings in C, and c-logic with the rules of the game. Those lack some of what the scripts ask for)
+# Usage: tools/compare [REF]     (default: the tag c-core, the last with memory, drawing, the tables of
+#        monsters and what talks to the system in C. c-game is the last with new games, input, loading,
+#        saving and the loop in C, c-screens is the last with the sound rules, menus, status bar, map, messages, scores
+#        and endings in C, and c-logic the last with the rules of the game. Those lack some of what the scripts ask for)
 # Or: tools/compare windows EXE     (this tree against the program tools/build-windows made from it)
 # It uses the demos in each game WAD found in DOOM_WADS (default: Steam's), and scripted runs:
 #   keys   walks, shoots, saves and loads
@@ -34,12 +35,17 @@
 #   again  dies and comes back, alone or among others, where starts are taken, turned or missing
 #   new    starts games of every difficulty from each other
 #   left   loads saved games: good, spoilt and missing. In stuck and crowd, saving one fails
+#   mem    plays with little memory, or too little
+#   hole   a level with walls missing their other side, and what the original read from address 0 there
+#   over   what else it overran, with the options that change it
+#   bad    pictures too big for where they go
+#   typed  every letter there is, with shift and without. bright goes through F11's settings
 #   tour   sets off every kind of switch, monster, item and weapon; see host/tour.c
 # It leaves its files in .compare/ when something differs.
 set -eu
 cd "$(dirname "$0")/.."
 windows=
-if [ "${1:-}" = windows ]; then windows=$2; else ref=$(git rev-parse --verify "${1:-c-game}^{commit}"); fi
+if [ "${1:-}" = windows ]; then windows=$2; else ref=$(git rev-parse --verify "${1:-c-core}^{commit}"); fi
 wads=${DOOM_WADS:-"/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base"}
 out=$PWD/.compare
 mkdir -p "$out"
@@ -325,7 +331,7 @@ PY
 }
 
 # Copies a WAD in the background, hiding some lumps and adding others that share the data of one it has.
-# Arguments: from, to, the names to hide, then NAME=LUMP for each to add.
+# Arguments: from, to, the names to hide, then NAME=LUMP for each to add, or NAME:LUMP to change one where it is.
 remake() {
     mkdir -p "$(dirname "$2")"
     python3 -I - "$@" <<'PY' &
@@ -335,7 +341,8 @@ count, at = struct.unpack("<ii", data[4:12])
 entries = [data[at + 16 * i:at + 16 * i + 16] for i in range(count)]
 name = lambda text: text.encode().ljust(8, b"\0")
 find = lambda text: next(e for e in entries if e[8:] == name(text))
-added = [find(old)[:8] + name(new) for new, old in (a.split("=") for a in sys.argv[4:])]
+added = [find(old)[:8] + name(new) for new, old in (a.split("=") for a in sys.argv[4:] if "=" in a)]
+for new, old in (a.split(":") for a in sys.argv[4:] if ":" in a): entries = [find(old)[:8] + e[8:] if e[8:] == name(new) else e for e in entries]
 entries = [e[:8] + name("HIDDEN") if e[8:] in [name(n) for n in sys.argv[3].split()] else e for e in entries] + added
 with open(sys.argv[2], "wb") as f:
     f.write(data[:4] + struct.pack("<ii", len(entries), len(data)) + data[12:] + b"".join(entries))
@@ -359,6 +366,21 @@ for i in range(at, at + 16 * count, 16):
     entries += entry
 with open(sys.argv[2], "wb") as f:
     f.write(data[:4] + struct.pack("<ii", count, 12 + len(lumps)) + lumps + entries)
+PY
+}
+# Copies a WAD, telling some of the lines of its first level that they have another side. Arguments: from, to.
+hole() {
+    mkdir -p "$(dirname "$2")"
+    python3 -I - "$@" <<'PY'
+import struct, sys
+data = bytearray(open(sys.argv[1], "rb").read())
+count, at = struct.unpack("<ii", data[4:12])
+names = [bytes(data[at + 16 * i + 8:at + 16 * i + 16]).rstrip(b"\0") for i in range(count)]
+start, size = struct.unpack_from("<ii", data, at + 16 * names.index(b"LINEDEFS"))
+for line in range(start, start + size, 14):
+    flags, = struct.unpack_from("<h", data, line + 4)
+    if struct.unpack_from("<h", data, line + 12)[0] == -1 and line // 14 % 3 == 0: struct.pack_into("<h", data, line + 4, flags | 4)
+open(sys.argv[2], "wb").write(data)
 PY
 }
 # Writes a demo of one player who walks about. Arguments: name, version, how long a turn is in bytes, its length, and what ends it.
@@ -597,6 +619,27 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
         begin left-small "$wad" '3' '98 down 45, 100 load 0, 101 up 45, 129 down 61, 130 load 0, 132 up 61, 160 load 0, 160 down 45, 163 up 45, 190 load 0, 191 down 45, 194 up 45, 220 load 0, 222 down 61, 225 up 61, 300 quit'
         begin left-paused "$wad" '3' "100 down $pause, 102 up $pause, 150 load 0, 200 finish 0 0, 300 load 0, 500 quit"
         begin stuck "$wad" '1' "$keys"; begin crowd "$wad" '15' "60 crowd 1400, 100 down $f2, 102 up $f2, 110 down 13, 112 up 13, 120 down 97, 122 up 97, 130 down 13, 132 up 13, 300 quit"
+        for m in 1 2 3 4 5 32; do begin mem-$m "$wad" "15 -mb $m" '60 down '$up', 240 up '$up', 300 finish 0 14, 400 down 32, 402 up 32, 460 down 32, 462 up 32, 900 quit'; done
+        hole "$wad" "$run/hole/doom2.wad"
+        for o in '' '-setmem dos71' '-setmem dosbox' '-setmem 1 2 0x30 4 5 -fast' '-setmem 9 9 9 017 9 9 9 9 9 9 9'; do
+            begin "hole$(echo "$o" | tr -d ' ')" "$run/hole/doom2.wad" "1 $o" "60 down $up, 160 up $up, 170 down $ctrl, 200 up $ctrl, 210 down $left, 400 up $left, 410 down $up, 600 up $up, 700 quit"
+        done
+        for o in '0x20 3' '-17 010' '0X1f 9999' '08 x'; do printf 'over-donut%s|%s||60 tour 33, 4500 quit|15 -donut %s|4\n' "$(echo "$o" | tr -d ' ')" "$wad" "$o"; done
+        for o in 0x01400000 12; do printf 'over-lines%s|%s||60 tour 194, 3600 quit|4 -spechit %s|4\n' "$o" "$wad" "$o"; done
+        begin start-scaling1 "$wad" '1 -scaling 1' '200 quit'; begin start-scaling2 "$wad" '1 -scaling 2' '200 quit'
+        for o in M_DOOM STTNUM0; do remake "$wad" "$run/bad$o/doom2.wad" '' $o:TITLEPIC; begin bad-$o "$run/bad$o/doom2.wad" 1 '60 down 27, 62 up 27, 100 quit'; done
+        script="60 down $shift, "; t=64; row=39
+        for slot in 0 1 2 3 4 5; do
+            taps $f2; for _ in $(seq $slot); do taps $down; done; taps 13
+            for _ in $(seq 16); do taps $row; row=$((row == 126 ? 39 : row + 1)); done; taps 13
+        done
+        printf 'typed-shift|%s||%s%s up %s, %s quit|1|1\n' "$wad" "$script" $((t + 10)) $shift $((t + 40))
+        script=; t=60; for _ in 1 2 3 4 5 6; do taps $f11; script="$script$t down $up, $((t + 30)) up $up, "; t=$((t + 40)); done
+        printf 'bright|%s||60 tour 2, %s%s quit|7|4\n' "$wad" "$script" $((t + 300))
+        cp "$run/extra.lmp" "$run/a_long-name.lump"; cp "$run/extra.lmp" "$run/short"
+        begin start-lumps "$wad" "1 -file $run/extra.lmp $run/short $run/a_long-name.lump" '100 quit'
+        begin record-nowhere "$wad" '1 -record no/such/rec' "$recorded, 500 quit"
+        script=; t=520; taps $(spell idclev35); begin record-lost "$wad" '1 -record rec' "$recorded, ${script}700 quit"
         begin record-stop "$wad" '1 -skill 4 -record rec' "$recorded, 600 down 113, 602 up 113, 700 quit"
         begin record-quit "$wad" '7 -record rec -nomonsters' "$recorded, 500 quit"
         begin record-long "$wad" '1 -longtics -fast -record rec' "$recorded, 800 quit"
@@ -623,7 +666,7 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
         for v in 1.666 1.7 1.8 1.9 ultimate final final2 chex hacx 2.0; do begin start-doom2-$v "$wad" "12 -gameversion $v"; done
         for v in tnt PLUTONIA nothing; do begin start-pack-$v "$wad" "12 -pack $v"; done
         begin start-file "$wad" "1 -file $run/extra.wad $run/nowhere.wad -skill 2"
-        begin left-loaded "$wad" '1 -loadgame 0' "60 down $up, 200 up $up, 400 quit"
+        begin left-loaded "$wad" '1 -loadgame 0' "60 down $up, 200 up $up, 400 quit"; begin left-missing "$wad" '1 -loadgame 4' '300 quit'
         script=; t=60; taps $f7 121; begin start-title "$wad" "1 -file $run/extra.wad" "${script}900 quit"
         remake "$wad" "$run/bfg/doom2.wad" TITLEPIC DMENUPIC=CREDIT; printf 'loop-bfg|%s||9500 quit||\n' "$run/bfg/doom2.wad"
         begin record-bfg "$run/bfg/doom2.wad" '1 -record rec'; printf 'demo-bfg|%s|demo1|300 quit||\n' "$run/bfg/doom2.wad"

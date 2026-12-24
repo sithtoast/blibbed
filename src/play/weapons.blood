@@ -1,6 +1,24 @@
 /// The player's weapons. Once `p_pspr.c`.
 namespace doom
 
+/// A kind of weapon: what it shoots, and the states in which it comes up, goes down, waits, shoots and flashes.
+@derive(Copy)
+@repr(C, nopad)
+pub struct Weapon { ammo: i32, up: i32, down: i32, ready: i32, attack: i32, flash: i32 }
+
+/// By the numbers that start with `WP_`. Once `d_items.c`.
+pub const WEAPONS: [Weapon; 9] = [
+    Weapon { ammo: AM_NOAMMO, up: S_PUNCHUP, down: S_PUNCHDOWN, ready: S_PUNCH, attack: S_PUNCH1, flash: S_NULL },
+    Weapon { ammo: AM_CLIP, up: S_PISTOLUP, down: S_PISTOLDOWN, ready: S_PISTOL, attack: S_PISTOL1, flash: S_PISTOLFLASH },
+    Weapon { ammo: AM_SHELL, up: S_SGUNUP, down: S_SGUNDOWN, ready: S_SGUN, attack: S_SGUN1, flash: S_SGUNFLASH1 },
+    Weapon { ammo: AM_CLIP, up: S_CHAINUP, down: S_CHAINDOWN, ready: S_CHAIN, attack: S_CHAIN1, flash: S_CHAINFLASH1 },
+    Weapon { ammo: AM_MISL, up: S_MISSILEUP, down: S_MISSILEDOWN, ready: S_MISSILE, attack: S_MISSILE1, flash: S_MISSILEFLASH1 },
+    Weapon { ammo: AM_CELL, up: S_PLASMAUP, down: S_PLASMADOWN, ready: S_PLASMA, attack: S_PLASMA1, flash: S_PLASMAFLASH1 },
+    Weapon { ammo: AM_CELL, up: S_BFGUP, down: S_BFGDOWN, ready: S_BFG, attack: S_BFG1, flash: S_BFGFLASH1 },
+    Weapon { ammo: AM_NOAMMO, up: S_SAWUP, down: S_SAWDOWN, ready: S_SAW, attack: S_SAW1, flash: S_NULL },
+    Weapon { ammo: AM_SHELL, up: S_DSGUNUP, down: S_DSGUNDOWN, ready: S_DSGUN, attack: S_DSGUN1, flash: S_DSGUNFLASH1 },
+]
+
 /// The places of a player's weapon and of its flash in `Player.psprite`.
 pub const WEAPON: i32 = 0
 pub const FLASH: i32 = 1
@@ -42,13 +60,13 @@ pub fn set_sprite_state(p: Player, place: i32, first: i32) needs { Play } {
     }
 }
 
-priv fn info_of(p: Player) -> WeaponInfo needs { Vars, std.Unsafe } { weapon_info(p.readyweapon()) }
+priv fn info_of(p: Player) -> Weapon needs { std.Unsafe } { WEAPONS[p.readyweapon().to_u64()] }
 
 /// Starts raising the weapon the player is changing to.
 priv fn bring_up(p: Player) needs { Play } {
     if p.pendingweapon() == NO_CHANGE { p.set_pendingweapon(p.readyweapon()) }
     if p.pendingweapon() == WP_CHAINSAW { p.mo().sound(SFX_SAWUP) }
-    let up: i32 = weapon_info(p.pendingweapon()).upstate()
+    let up: i32 = WEAPONS[p.pendingweapon().to_u64()].up
     p.set_pendingweapon(NO_CHANGE)
     p.psprite(WEAPON).set_sy(LOW)
     set_sprite_state(p, WEAPON, up)
@@ -57,7 +75,7 @@ priv fn bring_up(p: Player) needs { Play } {
 /// Whether there's enough ammunition for a shot. If not, starts changing to the best weapon that has some.
 pub fn check_ammo(p: Player) -> bool needs { Play } {
     let ready: i32 = p.readyweapon()
-    let kind: i32 = info_of(p).ammo()
+    let kind: i32 = info_of(p).ammo
     let need: i32 = match ready { WP_BFG => BFG_CELLS, WP_SUPERSHOTGUN => 2, _ => 1 }
     if kind == NO_AMMO || p.ammo(kind) >= need { return true }
     let shareware: bool = gamemode() == 0
@@ -78,12 +96,12 @@ pub fn check_ammo(p: Player) -> bool needs { Play } {
 priv fn fire(p: Player) needs { Play } {
     if !check_ammo(p) { return }
     let _ = start_state(p.mo(), S_PLAY_ATK1)
-    set_sprite_state(p, WEAPON, info_of(p).atkstate())
+    set_sprite_state(p, WEAPON, info_of(p).attack)
     make_noise(p.mo(), p.mo())
 }
 
 /// Starts lowering the weapon, to change it or because the player died.
-pub fn drop_weapon(p: Player) needs { Play } { set_sprite_state(p, WEAPON, info_of(p).downstate()) }
+pub fn drop_weapon(p: Player) needs { Play } { set_sprite_state(p, WEAPON, info_of(p).down) }
 
 /// The weapon is up: it can fire, change, or sway with the player's steps.
 @overflow(wrap)
@@ -135,7 +153,7 @@ pub fn raise_weapon(p: Player, w: Psp) needs { Play } {
     w.set_sy(w.sy() - RAISE_SPEED)
     if w.sy() > HIGH { return }
     w.set_sy(HIGH)
-    set_sprite_state(p, WEAPON, info_of(p).readystate())
+    set_sprite_state(p, WEAPON, info_of(p).ready)
 }
 
 priv fn face(m: Mobj, at: Mobj) -> u32 needs { Vars, std.Unsafe } { angle_to(m.x(), m.y(), at.x(), at.y()) }
@@ -179,7 +197,7 @@ pub fn saw(p: Player) needs { Play } {
 /// none, against the room for other kinds, and a hacked game can depend on that.
 @overflow(wrap)
 priv fn use_ammo(p: Player, amount: i32) needs { Vars, std.Unsafe } {
-    let kind: i32 = info_of(p).ammo()
+    let kind: i32 = info_of(p).ammo
     if kind < 4 { p.set_ammo(kind, p.ammo(kind) - amount) }
     else { p.set_maxammo(kind - 4, p.maxammo(kind - 4) - amount) }
 }
@@ -192,7 +210,7 @@ pub fn fire_missile(p: Player, kind: i32, amount: i32) needs { Play } {
 @overflow(wrap)
 pub fn fire_plasma(p: Player) needs { Play } {
     use_ammo(p, 1)
-    set_sprite_state(p, FLASH, info_of(p).flashstate() + (random() & 1))
+    set_sprite_state(p, FLASH, info_of(p).flash + (random() & 1))
     spawn_player_missile(p.mo(), MT_PLASMA)
 }
 
@@ -222,7 +240,7 @@ priv fn bullet(m: Mobj, accurate: bool) needs { Play } {
 priv fn start_gun(p: Player, amount: i32, flash: i32) needs { Play } {
     let _ = start_state(p.mo(), S_PLAY_ATK2)
     use_ammo(p, amount)
-    set_sprite_state(p, FLASH, info_of(p).flashstate() + flash)
+    set_sprite_state(p, FLASH, info_of(p).flash + flash)
     aim_bullets(p.mo())
 }
 
@@ -253,7 +271,7 @@ pub fn fire_super_shotgun(p: Player) needs { Play } {
 @overflow(wrap)
 pub fn fire_chaingun(p: Player, w: Psp) needs { Play } {
     p.mo().sound(SFX_PISTOL)
-    if p.ammo(info_of(p).ammo()) == 0 { return }
+    if p.ammo(info_of(p).ammo) == 0 { return }
     start_gun(p, 1, w.state().index() - S_CHAIN1)
     bullet(p.mo(), p.refire() == 0)
 }

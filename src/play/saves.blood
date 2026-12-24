@@ -281,7 +281,7 @@ priv fn write_thinker(t: Thinker, tag: i32, form: [Part]) needs { Play } {
 /// Reads a thinker into new memory, but doesn't start it.
 priv fn read_thinker(size: i32, form: [Part]) -> Thinker needs { Play } {
     pad_read()
-    let t: Thinker = Thinker { at: Game.alloc_at(size, PU_LEVEL, 0) }
+    let t: Thinker = Thinker { at: alloc(size, PU_LEVEL, 0) }
     clear(t.at, size)
     let _ = read_parts(read_parts(t.at, THINKER_FORM), form)
     t
@@ -305,7 +305,7 @@ pub fn read_things() needs { Play } {
     while t != cap {
         let next: Thinker = t.next()
         if t.run() == Kinds.mobj().raw() { remove_mobj(Mobj { at: t.at }) }
-        else { Engine.free(std.ffi.MutPtr.from_raw<u8>(t.at)) }
+        else { free_block(t.at) }
         t = next
     }
     init_thinkers()

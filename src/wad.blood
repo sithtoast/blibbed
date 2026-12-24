@@ -35,10 +35,6 @@ priv struct Header { id: [u8; 4], count: i32, directory: i32 }
 @repr(C)
 priv struct Entry { position: i32, size: i32, name: [u8; 8] }
 
-/// Zone tags from `z_zone.h`.
-pub const PU_STATIC: i32 = 1
-pub const PU_CACHE: i32 = 8
-
 /// How far `cache` is into a `Lump`.
 priv const CACHE_AT: u64 = 24
 
@@ -130,7 +126,7 @@ priv fn open_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe
     if stream == 0 { return 0 }
     let _ = Libc.fseek(stream, std.ffi.CLong.from_i64(0), 2)
     let length: u64 = std.num.max(Libc.ftell(stream).to_i64(), 0).to_u64()
-    let at: u64 = Engine.alloc(std.mem.size_of<WadFile>().to_i32(), PU_STATIC, 0).raw()
+    let at: u64 = alloc(std.mem.size_of<WadFile>().to_i32(), PU_STATIC, 0)
     std.ffi.MutPtr.from_raw<WadFile>(at).write(WadFile { stream, length })
     at
 }
@@ -149,7 +145,7 @@ priv fn grow_lumps(count: u32) needs { Engine, Libc, std.Unsafe } {
         new.write_at(i, lump)
         // A loaded lump's block points back at the table, which has moved.
         if lump.cache != 0 {
-            Engine.change_user(std.ffi.MutPtr.from_raw<u8>(lump.cache), new.add(i).raw() + CACHE_AT)
+            set_block_owner(lump.cache, new.add(i).raw() + CACHE_AT)
         }
     }
     Libc.free(old)
@@ -181,19 +177,18 @@ pub fn cache_lump(n: i32, tag: i32) -> std.ffi.MutPtr<u8> needs { Engine, Libc, 
     let p = lump_at(n.to_u32().to_u64())
     let lump: Lump = p.read()
     if lump.cache != 0 {
-        let loaded = std.ffi.MutPtr.from_raw<u8>(lump.cache)
-        Engine.change_tag(loaded, tag)
-        return loaded
+        set_block_tag(lump.cache, tag)
+        return std.ffi.MutPtr.from_raw<u8>(lump.cache)
     }
     // The zone writes the block's address into the lump's `cache` itself.
-    let block = Engine.alloc(lump.size, tag, p.raw() + CACHE_AT)
+    let block = std.ffi.MutPtr.from_raw<u8>(alloc(lump.size, tag, p.raw() + CACHE_AT))
     read_lump(n.to_u32(), block)
     block
 }
 
 pub fn release_lump(n: i32) needs { Engine, std.Unsafe } {
     need_lump(n.to_u32(), "W_ReleaseLumpNum")
-    Engine.change_tag(std.ffi.MutPtr.from_raw<u8>(lump_at(n.to_u32().to_u64()).read().cache), PU_CACHE)
+    set_block_tag(lump_at(n.to_u32().to_u64()).read().cache, PU_CACHE)
 }
 
 /// Whether the C string at `path` ends in "wad", in any case.
@@ -212,7 +207,7 @@ pub fn add_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe }
     }
     let count: u32 = 1
     let at: u64 = 0
-    let scratch = Engine.alloc(std.mem.size_of<Header>().to_i32(), PU_STATIC, 0)
+    let scratch = std.ffi.MutPtr.from_raw<u8>(alloc(std.mem.size_of<Header>().to_i32(), PU_STATIC, 0))
     let wad: bool = is_wad(name)
     if wad {
         let _ = read_file(file, 0, scratch, std.mem.size_of<Header>())
@@ -221,16 +216,15 @@ pub fn add_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe }
         count = h.count.to_u32()
         at = h.directory.to_u32().to_u64()
     }
-    Engine.free(scratch)
+    free_block(scratch.raw())
     let bytes: u64 = count.to_u64() * std.mem.size_of<Entry>()
-    let block = Engine.alloc(bytes.to_i32(), PU_STATIC, 0)
+    let block = std.ffi.MutPtr.from_raw<u8>(alloc(bytes.to_i32(), PU_STATIC, 0))
     let entries = std.ffi.MutPtr.from_raw<Entry>(block.raw())
     if wad {
         let _ = read_file(file, at, block, bytes)
     } else {
         let length: u64 = std.ffi.MutPtr.from_raw<WadFile>(file).read().length
-        entries.write(Entry { position: 0, size: length.to_i32(), name: [0; 8] })
-        Engine.file_base(path, block.add(8))
+        entries.write(Entry { position: 0, size: length.to_i32(), name: lump_name_of(name) })
     }
     let first: u32 = Engine.lump_count()
     grow_lumps(first + count)
@@ -244,7 +238,7 @@ pub fn add_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe }
         }
         lump_at(first.to_u64() + i).write(Lump { name, file, position: e.position, size: e.size, cache: 0, next: 0 })
     }
-    Engine.free(block)
+    free_block(block.raw())
     drop_hash()
     file
 }
@@ -252,7 +246,7 @@ pub fn add_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe }
 priv fn drop_hash() needs { Engine, std.Unsafe } {
     let table: u64 = Engine.hash()
     if table != 0 {
-        Engine.free(std.ffi.MutPtr.from_raw<u8>(table))
+        free_block(table)
         Engine.set_hash(0)
     }
 }
@@ -262,7 +256,7 @@ pub fn make_hash() needs { Engine, std.Unsafe } {
     drop_hash()
     let count: u32 = Engine.lump_count()
     if count == 0 { return }
-    let table = std.ffi.MutPtr.from_raw<u64>(Engine.alloc((count.to_u64() * 8).to_i32(), PU_STATIC, 0).raw())
+    let table = std.ffi.MutPtr.from_raw<u64>(alloc((count.to_u64() * 8).to_i32(), PU_STATIC, 0))
     for i in 0u64..count.to_u64() { table.write_at(i, 0) }
     for i in 0u64..count.to_u64() {
         let p = lump_at(i)
@@ -325,8 +319,6 @@ pub fn w_release_lump_num(n: i32) { provide { Engine, std.Unsafe } { release_lum
 
 @c_fn("W_ReleaseLumpName")
 pub fn w_release_lump_name(name: std.ffi.Ptr<u8>) { provide { Engine, std.Unsafe } { release_lump(must_find(name)) } }
-
-
 
 test "lump names" {
     assert key_of("playpal") == key_of("PLAYPAL")

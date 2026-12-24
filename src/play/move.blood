@@ -86,11 +86,17 @@ priv fn move_to(m: Mobj, x: i32, y: i32) needs { Vars, std.Unsafe } {
     place(m)
 }
 
+/// Where the lines were in the original's memory: a usual place, or what the option `-spechit` says.
+priv fn touched_base() -> i32 needs { Engine, std.Unsafe } {
+    let p: i32 = option("-spechit", 1)
+    if p == 0 { 0x01c09c98 } else { any_number(argument(p + 1)) ?? 0 }
+}
+
 /// The original had room for 8 lines and wrote over other variables after that. This does the same
 /// to those, with what the 9th and later lines' addresses were in it.
 @overflow(wrap)
 priv fn too_many_lines(line: LineRef) needs { Play } {
-    let value: i32 = Engine.touched_base() + line.index() * 0x3e
+    let value: i32 = touched_base() + line.index() * 0x3e
     let n: i32 = numspechit()
     if n <= 12 { set_tmbbox(n - 9, value) }
     else if n == 13 { set_crushchange(value.to_u32()) }

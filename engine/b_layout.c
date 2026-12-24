@@ -3,7 +3,6 @@
 #include "doomdef.h"
 #include "doomstat.h"
 #include "doomdata.h"
-#include "d_items.h"
 #include "info.h"
 #include "m_random.h"
 #include "p_local.h"
@@ -14,25 +13,17 @@
 #include "s_sound.h"
 #include "sounds.h"
 #include "tables.h"
-#include "z_zone.h"
 #include "d_event.h"
 #include "doomkeys.h"
 #include "hu_stuff.h"
 #include "b_play.h"
 #define SIZE(type, size) _Static_assert(sizeof(type) == size, #type)
 #define AT(type, field, offset, size) _Static_assert(offsetof(type, field) == offset && sizeof(((type *)0)->field) == size, #type "." #field)
-SIZE(sfxinfo_t, 64);
-AT(sfxinfo_t, name, 8, 9);
-AT(sfxinfo_t, priority, 20, 4);
-AT(sfxinfo_t, link, 24, 8);
-AT(sfxinfo_t, volume, 36, 4);
 SIZE(patch_t, 40);
 AT(patch_t, width, 0, 2);
 AT(patch_t, height, 2, 2);
 AT(patch_t, leftoffset, 4, 2);
 AT(patch_t, topoffset, 6, 2);
-SIZE(musicinfo_t, 32);
-AT(musicinfo_t, name, 0, 8);
 SIZE(thinker_t, 24);
 AT(thinker_t, prev, 0, 8);
 AT(thinker_t, next, 8, 8);
@@ -179,13 +170,6 @@ AT(plans_t, saving, 20, 4);
 AT(plans_t, save_name, 24, 32);
 AT(plans_t, secret, 56, 4);
 AT(plans_t, started, 60, 4);
-SIZE(weaponinfo_t, 24);
-AT(weaponinfo_t, ammo, 0, 4);
-AT(weaponinfo_t, upstate, 4, 4);
-AT(weaponinfo_t, downstate, 8, 4);
-AT(weaponinfo_t, readystate, 12, 4);
-AT(weaponinfo_t, atkstate, 16, 4);
-AT(weaponinfo_t, flashstate, 20, 4);
 SIZE(vertex_t, 8);
 AT(vertex_t, x, 0, 4);
 AT(vertex_t, y, 4, 4);

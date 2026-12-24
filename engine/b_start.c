@@ -4,18 +4,14 @@
 // what it shares with them.
 #include <stdint.h>
 #include <stdlib.h>
+#include "b_glue.h"
 #include "d_event.h"
 #include "d_main.h"
-#include "doomgeneric.h"
 #include "doomstat.h"
 #include "b_play.h"
-#include "i_system.h"
-#include "i_video.h"
-#include "m_argv.h"
 #include "m_menu.h"
 #include "r_local.h"
 #include "s_sound.h"
-#include "v_video.h"
 
 void R_ExecuteSetViewSize(void);
 
@@ -37,6 +33,7 @@ extern void blood_loop_catch_up(void *l);
 extern uint64_t blood_display_size(void);
 extern void blood_display_open(void *d, int hidden);
 extern void blood_display_draw(void *d);
+extern void blood_video_open(void);
 extern uint64_t blood_melt_size(void);
 extern void blood_melt_keep_old(void *m, const uint8_t *screen, uint64_t size);
 extern void blood_melt_start(void *m, uint8_t *screen, uint64_t size);
@@ -53,17 +50,6 @@ boolean advancedemo;
 boolean timingdemo;
 // Doom II without its first level is a demonstration for shops, and takes no input.
 boolean storedemo;
-pixel_t *DG_ScreenBuffer;
-
-int32_t glue_argument_count(void) { return myargc; }
-char *glue_argument(int32_t i) { return myargv[i]; }
-
-static void *make(uint64_t size)
-{
-    void *p = calloc(1, size);
-    if (!p) I_Error("b_start: out of memory");
-    return p;
-}
 
 // Keys, and the tics that are due. Drawing calls it too, so that neither waits for the other.
 void NetUpdate(void) { blood_loop_catch_up(loop); }
@@ -72,15 +58,15 @@ void title_next(void) { blood_title_next(title, demo); }
 void G_DoPlayDemo(void) { blood_demo_play(demo); }
 void G_ReadDemoTiccmd(ticcmd_t *cmd) { blood_demo_read(demo, cmd); }
 void G_WriteDemoTiccmd(ticcmd_t *cmd) { blood_demo_write(demo, cmd); }
-void G_CheckDemoStatus(void) { blood_demo_finish(demo); }
+void G_CheckDemoStatus(void) { if (demo) blood_demo_finish(demo); }
 
 void D_StartTitle(void) { blood_title_restart(title); }
 void D_PageTicker(void) { blood_title_tic(title); }
 void D_PageDrawer(void) { blood_title_draw(title); }
 
-void melt_keep_old(void) { blood_melt_keep_old(melt, I_VideoBuffer, SCREENWIDTH * SCREENHEIGHT); }
-void melt_start(void) { blood_melt_start(melt, I_VideoBuffer, SCREENWIDTH * SCREENHEIGHT); }
-int melt_run(int tics) { return blood_melt_run(melt, tics, I_VideoBuffer, SCREENWIDTH * SCREENHEIGHT); }
+void melt_keep_old(void) { blood_melt_keep_old(melt, glue_screen_at, SCREEN_SIZE); }
+void melt_start(void) { blood_melt_start(melt, glue_screen_at, SCREEN_SIZE); }
+int melt_run(int tics) { return blood_melt_run(melt, tics, glue_screen_at, SCREEN_SIZE); }
 
 void engine_frame(void)
 {
@@ -89,21 +75,16 @@ void engine_frame(void)
     blood_display_draw(display);
 }
 
-void engine_start(int count, char **arguments)
+void engine_start(void)
 {
-    myargc = count;
-    myargv = arguments;
-    DG_ScreenBuffer = make(DOOMGENERIC_RESX * DOOMGENERIC_RESY * sizeof *DG_ScreenBuffer);
-    demo = make(blood_demo_size());
-    title = make(blood_title_size());
-    display = make(blood_display_size());
-    melt = make(blood_melt_size());
-    loop = make(blood_loop_size());
-    I_AtExit(G_CheckDemoStatus, true);
+    demo = glue_make(blood_demo_size());
+    title = glue_make(blood_title_size());
+    display = glue_make(blood_display_size());
+    melt = glue_make(blood_melt_size());
+    loop = glue_make(blood_loop_size());
     blood_display_open(display, blood_start(demo, title));
     blood_loop_run(loop);
-    I_InitGraphics();
-    V_RestoreBuffer();
+    blood_video_open();
     R_ExecuteSetViewSize();
     blood_loop_start(loop);
     engine_frame();

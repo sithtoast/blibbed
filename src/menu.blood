@@ -332,9 +332,9 @@ priv fn change_brightness() needs { Screens } {
 // Saved games.
 
 /// Reads the names of the saved games.
-priv fn Menu.read_names(mut m: Menu) needs { Flow, Libc, std.Unsafe } {
+priv fn Menu.read_names(mut m: Menu) needs { Libc, Vars, std.Unsafe } {
     for i in 0i32..SLOTS {
-        let file: u64 = Libc.fopen(std.ffi.Ptr.from_raw<u8>(Flow.save_path(i)), c"rb")
+        let file: u64 = Libc.fopen(save_path(i), c"rb")
         m.saved[i.to_u64()] = file != 0
         if file == 0 { put_text(m.name(i), NO_NAME, NAME_SIZE); continue }
         let _ = Libc.fread(std.ffi.MutPtr.from_raw<u8>(m.name(i)), std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(NAME_SIZE.to_u64()), file)
@@ -453,7 +453,7 @@ priv fn say_goodbye() needs { Flow, Game, Vars, std.Unsafe } {
     if !netgame() {
         let i: u64 = ((gametic() >> 2) & 7).to_u64()
         play(if gamemode() == COMMERCIAL { DOOM2_LAST_SOUNDS[i] } else { DOOM_LAST_SOUNDS[i] })
-        Flow.wait(105)
+        Flow.wait(1500)
     }
     Flow.quit()
 }

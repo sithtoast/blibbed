@@ -46,17 +46,15 @@
 #define ANGLETOFINESHIFT	19		
 
 // Effective size is 10240.
-extern const fixed_t finesine[5*FINEANGLES/4];
+// doom-blood: these are filled as the program starts, so they aren't const.
+extern fixed_t finesine[5*FINEANGLES/4];
 
 // Re-use data, is just PI/2 pahse shift.
 extern const fixed_t *finecosine;
 
 
 // Effective size is 4096.
-extern const fixed_t finetangent[FINEANGLES/2];
-
-// Gamma correction tables.
-extern const byte gammatable[5][256];
+extern fixed_t finetangent[FINEANGLES/2];
 
 // Binary Angle Measument, BAM.
 
@@ -84,12 +82,7 @@ typedef unsigned angle_t;
 // Effective size is 2049;
 // The +1 size is to handle the case when x==y
 //  without additional checking.
-extern const angle_t tantoangle[SLOPERANGE+1];
-
-
-// Utility function,
-//  called by R_PointToAngle.
-int SlopeDiv(unsigned int num, unsigned int den);
+extern angle_t tantoangle[SLOPERANGE+1];
 
 
 #endif

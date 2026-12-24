@@ -1,0 +1,64 @@
+/// Files other than the WADs: where they go, and writing them. Once `m_misc.c`.
+namespace doom
+
+/// Where saved games go, inside the folder that `src/main.blood` moves to.
+pub const SAVE_FOLDER: str = ".savegame"
+/// What a saved game is called until all of it is there.
+pub fn new_save() -> std.ffi.Ptr<u8> needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(c"./.savegame/temp.dsg".as_ptr()) }
+
+/// Room for the path of a saved game: `path_text` in `b_play.c`.
+priv const PATH_SIZE: i32 = 64
+
+/// The path of a saved game. The next call overwrites it.
+pub fn save_path(slot: i32) -> std.ffi.Ptr<u8> needs { Vars, std.Unsafe } {
+    let at: u64 = Vars.path_text().raw()
+    put_text(at, "./$SAVE_FOLDER/doomsav$slot.dsg", PATH_SIZE)
+    std.ffi.Ptr.from_raw<u8>(at)
+}
+
+/// The path of a file in the system's folder for temporary ones.
+pub fn temporary_path(name: str) -> std.ffi.Ptr<u8> needs { Engine, Libc, std.Unsafe } {
+    if !on_windows() { return c_text("/tmp/$name") }
+    let folder: u64 = Libc.getenv(c"TEMP")
+    c_text("${if folder == 0 { "." } else { text_at(std.ffi.Ptr.from_raw<u8>(folder)) }}\\$name")
+}
+
+pub fn file_exists(path: std.ffi.Ptr<u8>) -> bool needs { Libc } {
+    let file: u64 = Libc.fopen(path, c"r")
+    if file == 0 { return false }
+    let _ = Libc.fclose(file)
+    true
+}
+
+/// Writes `size` bytes from `at` to a file. If it can't, it doesn't.
+pub fn write_file(path: std.ffi.Ptr<u8>, at: u64, size: u64) needs { Libc, std.Unsafe } {
+    let file: u64 = Libc.fopen(path, c"wb")
+    if file == 0 { return }
+    let _ = Libc.fwrite(std.ffi.Ptr.from_raw<u8>(at), std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(size), file)
+    let _ = Libc.fclose(file)
+}
+
+/// The rest of `text` from byte `from`.
+priv fn tail_of(text: str, from: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in from..text.len() { out.push_byte(text.byte(i)) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The name for a file's lump: up to eight capitals, from the last slash to the first dot after it.
+pub fn lump_name_of(path: str) -> [u8; 8] needs { Engine } {
+    let from: u64 = 0
+    // A slash at the very end doesn't count.
+    for i in 1u64..path.len() { if path.byte(i - 1) == '/' || (on_windows() && path.byte(i - 1) == '\\') { from = i } }
+    let name: [u8; 8] = [0; 8]
+    let n: u64 = 0
+    while from + n < path.len() && path.byte(from + n) != '.' {
+        if n == 8 {
+            Engine.print("Warning: Truncated '${tail_of(path, from)}' lump name to '${text_of(name)}'.\n")
+            break
+        }
+        name[n] = capital(path.byte(from + n).to_i32()).to_u8()
+        n += 1
+    }
+    name
+}

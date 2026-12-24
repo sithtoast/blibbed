@@ -1,0 +1,24 @@
+/// The engine's clock. Once `i_timer.c`.
+namespace doom
+
+pub extern service Clock {
+    /// Goes up by 1000 in a second.
+    fn ticks() -> u32 = "host_ticks"
+    fn sleep(ms: i32) = "host_sleep"
+}
+
+/// The time in tics, of which there are 35 in a second, since this was first asked.
+pub fn tics_now() -> i32 needs { Clock, Vars, std.Unsafe } {
+    let ticks: u32 = Clock.ticks()
+    if basetime() == 0 { set_basetime(ticks) }
+    tics_between(basetime(), ticks)
+}
+
+/// The C ran out of room after 34 hours, and started again from 0.
+@overflow(wrap)
+priv fn tics_between(from: u32, to: u32) -> i32 { ((to - from).to_u64() * 35 / 1000).to_i32() }
+
+test "tics" {
+    assert tics_between(5, 5) == 0 && tics_between(5, 33) == 0 && tics_between(5, 34) == 1 && tics_between(5, 1005) == 35
+    assert tics_between(0, 122713352) == 4294967 && tics_between(0xffffff00, 0x2f0) == 35
+}

@@ -1,0 +1,75 @@
+/// The words on the command line, and the numbers in them. Once `m_argv.c`.
+namespace doom
+
+/// Word `i` of the command line.
+pub fn argument(i: i32) -> str needs { Engine, std.Unsafe } { text_at(Engine.argument(i)) }
+
+/// Where an option is on the command line, if at least `n` words follow it, or 0.
+pub fn option(name: str, n: i32) -> i32 needs { Engine, std.Unsafe } {
+    for i in 1i32..Engine.argument_count() - n { if alike(argument(i), name) { return i } }
+    0
+}
+
+/// Whether two words are equal but for capitals.
+pub fn alike(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() { if capital(a.byte(i).to_i32()) != capital(b.byte(i).to_i32()) { return false } }
+    true
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+
+/// The number that `text` starts with, or 0, as C's `atoi` has it.
+pub fn to_number(text: str) -> i32 {
+    let i: u64 = 0
+    while i < text.len() && is_space(text.byte(i)) { i += 1 }
+    let minus: bool = i < text.len() && text.byte(i) == '-'
+    if i < text.len() && (text.byte(i) == '-' || text.byte(i) == '+') { i += 1 }
+    let n: i64 = 0
+    while i < text.len() && text.byte(i) >= '0' && text.byte(i) <= '9' {
+        n = std.num.min(n * 10 + (text.byte(i) - '0').to_i64(), 0x7fffffff)
+        i += 1
+    }
+    if minus { (-n).to_i32() } else { n.to_i32() }
+}
+
+/// What the digit `c` is worth, or 99.
+priv fn digit_value(c: u8) -> u32 {
+    if c >= '0' && c <= '9' { return (c - '0').to_u32() }
+    let letter: i32 = capital(c.to_i32())
+    if letter >= 'A' && letter <= 'F' { (letter - 55).to_u32() } else { 99 }
+}
+
+priv fn digit_at(text: str, at: u64, base: u32) -> bool { at < text.len() && digit_value(text.byte(at)) < base }
+
+/// The number that `text` starts with, which is hexadecimal after 0x and octal after 0. None if it isn't one.
+@overflow(wrap)
+pub fn any_number(text: str) -> Option<i32> {
+    let i: u64 = 0
+    while i < text.len() && is_space(text.byte(i)) { i += 1 }
+    let base: u32 = 10
+    let minus: bool = false
+    if i + 1 < text.len() && text.byte(i) == '0' && (text.byte(i + 1) == 'x' || text.byte(i + 1) == 'X') && digit_at(text, i + 2, 16) {
+        base = 16
+        i += 2
+    } else if i < text.len() && text.byte(i) == '0' && digit_at(text, i + 1, 8) {
+        base = 8
+        i += 1
+    } else if i < text.len() && (text.byte(i) == '-' || text.byte(i) == '+') {
+        minus = text.byte(i) == '-'
+        i += 1
+    }
+    if !digit_at(text, i, base) { return .None }
+    let n: u32 = 0
+    while digit_at(text, i, base) { n = n * base + digit_value(text.byte(i)); i += 1 }
+    .Some(if minus { 0 - n.to_i32() } else { n.to_i32() })
+}
+
+test "numbers" {
+    assert to_number("12") == 12 && to_number(" -3x") == -3 && to_number("+4") == 4 && to_number("x") == 0 && to_number("") == 0
+    assert any_number("12") == .Some(12) && any_number("-17") == .Some(-17) && any_number("+4") == .Some(4) && any_number("0") == .Some(0)
+    assert any_number("0x1F") == .Some(31) && any_number("0X1f") == .Some(31) && any_number("0xffffffff") == .Some(-1) && any_number("0xg") == .Some(0)
+    assert to_number("\t7") == 7 && to_number("\r7") == 7 && any_number("0xAf") == .Some(175) && any_number("0x1G") == .Some(1) && any_number("019") == .Some(1)
+    assert any_number("010") == .Some(8) && any_number("08") == .Some(8) && any_number("0177z") == .Some(127)
+    assert any_number("x") == .None && any_number("") == .None && any_number("-") == .None && any_number(" 7") == .Some(7)
+}

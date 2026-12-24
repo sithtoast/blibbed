@@ -158,6 +158,23 @@ priv fn next_step(s: SectorRef, pic: i32, step: i32, mut height: i32) -> SectorR
     NO_SECTORREF
 }
 
+/// The height and flat of a sector that isn't there, which the original read from low memory: 0 and flat 22, or
+/// what the option `-donut` says.
+priv fn beyond_memory() -> (i32, i32) needs { Engine, Vars, std.Unsafe } {
+    let p: i32 = option("-donut", 2)
+    if p == 0 { return (0, 22) }
+    let height: i32 = any_number(argument(p + 1)) ?? 0
+    let flat: i32 = any_number(argument(p + 2)) ?? 22
+    if flat >= numflats() {
+        if !donut_told() {
+            Engine.warn("DonutOverrun: The second parameter for \"-donut\" switch should be greater than 0 and less than number of flats (${numflats()}). Using default value (22) instead. \n")
+        }
+        set_donut_told(true)
+        flat = 22
+    }
+    (height, flat.to_i16().to_i32())
+}
+
 /// Lowers a pillar and raises the pool around it. True when any moved.
 pub fn move_donut(tag: i32) -> bool needs { Play } {
     let moved: bool = false
@@ -177,8 +194,8 @@ pub fn move_donut(tag: i32) -> bool needs { Play } {
             if outside == pillar { continue }
             // With nothing there, the original read whatever was at address 0.
             if !outside.some() { Engine.warn("EV_DoDonut: WARNING: emulating buffer overrun due to NULL back sector. Unexpected behavior may occur in Vanilla Doom.\n") }
-            let height: i32 = if outside.some() { outside.floorheight() } else { Engine.donut_height() }
-            let pic: i32 = if outside.some() { outside.floorpic() } else { Engine.donut_pic() }
+            let height: i32 = if outside.some() { outside.floorheight() } else { beyond_memory().0 }
+            let pic: i32 = if outside.some() { outside.floorpic() } else { beyond_memory().1 }
             let up: Floor = new_floor(pool, FLOOR_DONUT, 1, FLOOR_SPEED / 2)
             up.set_texture(pic)
             up.set_floordestheight(height)

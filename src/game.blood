@@ -30,10 +30,6 @@ pub extern service Parts {
     fn end_demo() = "G_CheckDemoStatus"
     /// The next letter the player typed for the others, or 0.
     fn typed() -> u8 = "HU_dequeueChatChar"
-
-    fn temp_save_path() -> std.ffi.Ptr<u8> = "P_TempSaveGameFile"
-    /// The path of a file in the system's folder for temporary ones.
-    fn temp_file(name: std.ffi.CStr) -> std.ffi.Ptr<u8> = "M_TempFile"
 }
 
 /// Saved games of the original can't be bigger, so neither can these.
@@ -131,7 +127,7 @@ pub fn start_level() needs { Play } {
     load_level(gameepisode(), gamemap(), 0, gameskill())
     set_displayplayer(consoleplayer())
     set_gameaction(GA_NOTHING)
-    Game.check_memory()
+    check_zone()
     set_paused(0)
     plans().set_saving(false)
     plans().set_started(true)
@@ -262,7 +258,7 @@ priv fn next_map() needs { Play } {
 /// Loads the game `plan_load` asked for. If it isn't there, or is from another version, nothing happens.
 priv fn load_game() needs { Draws, Flow, Play } {
     set_gameaction(GA_NOTHING)
-    let file: u64 = Libc.fopen(std.ffi.Ptr.from_raw<u8>(Flow.save_path(plans().load_slot())), c"rb")
+    let file: u64 = Libc.fopen(save_path(plans().load_slot()), c"rb")
     if file == 0 { return }
     set_save_stream(file)
     set_savegame_error(false)
@@ -284,12 +280,12 @@ priv fn load_game() needs { Draws, Flow, Play } {
 /// Saves the game as `plan_save` asked, or another player did.
 priv fn save_game() needs { Draws, Flow, Parts, Play } {
     // To another file first, so that an old one is only lost once there's a new one.
-    let temp = Parts.temp_save_path()
+    let temp = new_save()
     let file: u64 = Libc.fopen(temp, c"wb")
     let recovered: bool = file == 0
     let rescue = temp
     if recovered {
-        rescue = Parts.temp_file(c"recovery.dsg")
+        rescue = temporary_path("recovery.dsg")
         file = Libc.fopen(rescue, c"wb")
         if file == 0 { Engine.error("Failed to open either '${text_at(temp)}' or '${text_at(rescue)}' to write savegame.") }
     }
@@ -306,7 +302,7 @@ priv fn save_game() needs { Draws, Flow, Parts, Play } {
     if recovered {
         Engine.error("Failed to open savegame file '${text_at(temp)}' for writing.\nBut your game has been saved to '${text_at(rescue)}' for recovery.")
     }
-    let path = std.ffi.Ptr.from_raw<u8>(Flow.save_path(plans().save_slot()))
+    let path = save_path(plans().save_slot())
     let _ = Libc.remove(path)
     let _ = Libc.rename(temp, path)
     set_gameaction(GA_NOTHING)

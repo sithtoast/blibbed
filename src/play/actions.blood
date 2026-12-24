@@ -1,5 +1,5 @@
-/// What each state of a thing or a weapon does as it starts. The table of states is still C's, in
-/// `info.c`; there each action is one of these numbers, which `tools/layout` gives out.
+/// What each state of a thing or a weapon does as it starts. The table of states is in
+/// `states.blood`. There each action is one of these numbers, which `tools/layout` gives out.
 namespace doom
 
 /// Does a thing's action.
@@ -77,7 +77,7 @@ pub fn act_weapon(n: i32, p: Player, w: Psp) needs { Play } {
         ACT_CHECKRELOAD => { let _ = check_ammo(p) },
         ACT_GUNFLASH => {
             let _ = start_state(p.mo(), S_PLAY_ATK2)
-            set_sprite_state(p, FLASH, weapon_info(p.readyweapon()).flashstate())
+            set_sprite_state(p, FLASH, WEAPONS[p.readyweapon().to_u64()].flash)
         },
         ACT_PUNCH => punch(p),
         ACT_SAW => saw(p),

@@ -1,0 +1,37 @@
+/// How the program ends, when told to or because something is wrong. Once part of `i_system.c`.
+namespace doom
+
+pub extern service Leaving {
+    fn close_sound() = "host_sound_close"
+    /// Finishes a demo that is being recorded or timed, which reports it and ends the program itself.
+    fn end_demo() = "G_CheckDemoStatus"
+    fn exit(code: i32) = "exit"
+}
+
+/// Ends the program.
+@c_fn("I_Quit")
+pub fn quit_game() {
+    provide { Leaving } {
+        Leaving.close_sound()
+        Leaving.end_demo()
+        Leaving.exit(0)
+    }
+}
+
+/// Reports `text` and ends the program: `Engine.error`.
+@c_fn("glue_error")
+pub fn stop_with(text: [u8]) {
+    provide { Engine, Host, Leaving, Vars, std.Unsafe } {
+        if stopping() {
+            Engine.warn("Warning: recursive call to I_Error detected.\n")
+            Leaving.exit(-1)
+        }
+        set_stopping(true)
+        Engine.warn(text)
+        Engine.warn("\n\n")
+        Leaving.close_sound()
+        Leaving.end_demo()
+        Host.alert(text)
+        Leaving.exit(-1)
+    }
+}

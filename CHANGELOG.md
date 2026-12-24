@@ -4,6 +4,14 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.14.0 - 2026-12-24
+
+The bottom layer of the engine is now Blood: its memory, drawing pictures on the screen, the tables of monsters, weapons, sounds and angles, the clock, the options, files and quitting. All of Doom's own code now runs as Blood. What is left in C is the memory its parts share, what joins them, and the SDL2 layer. It plays as it did in C, on Linux and on Windows.
+
+- The clock no longer starts again from 0 after the game has been running for 34 hours.
+- The option `-gfxmode` is gone, as its only other choice garbled the window. `-scaling` takes 1 or 2, and anything else stops with a message, instead of writing over other memory. `-mb` takes 1 to 2047.
+- `tools/compare` has 27 more runs. They start the game with little memory, spoil pictures in a WAD, walk into places that aren't there, go past the limits that the original broke, with the options that say what it found there, and fail to save a demo. It now compares with the tag `c-core`.
+
 ## 0.13.0 - 2026-12-24
 
 The game itself is now Blood: starting, saving and loading games, the keys and the mouse, dying and coming back, and the loop that runs it all 35 times a second. It plays as it did in C, on Linux and on Windows.

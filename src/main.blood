@@ -5,6 +5,8 @@ namespace doom
 pub extern service Host {
     fn begin() = "host_begin"
     fn complain(text: [u8]) = "host_complain"
+    /// Shows `text` in a box, on Windows, if there is no console to read.
+    fn alert(text: [u8]) = "host_alert"
     fn data_dir(path: [u8]) -> i32 = "host_data_dir"
     fn resolve(path: [u8], mut out: [u8]) -> i32 = "host_resolve"
     fn arg(text: [u8]) = "host_arg"
@@ -32,7 +34,7 @@ pub struct Cli {
 /// Where Steam keeps Doom II, inside a Steam library.
 priv const STEAM_WAD: str = "steamapps/common/Ultimate Doom/base/doom2/DOOM2.WAD"
 
-priv fn on_windows() -> bool { std.os.target() is .Windows }
+pub fn on_windows() -> bool { std.os.target() is .Windows }
 
 /// Where saved games and settings go.
 priv fn data_dir() -> str needs { std.sys.Env } {
@@ -68,14 +70,12 @@ pub fn main() -> u8 {
             return 2
         }
         let data: str = data_dir()
-        try { std.sys.Fs.make_dir_all(data)? } catch { std.sys.IoError { .. } => () }
+        try { std.sys.Fs.make_dir_all("$data/$SAVE_FOLDER")? } catch { std.sys.IoError { .. } => () }
         if Host.data_dir(data) == 0 {
             Host.complain("can't use $data")
             return 2
         }
         Host.arg("doom-blood")
-        // The engine's own error box is one only Linux and macOS have.
-        if !on_windows() { Host.arg("-nogui") }
         Host.arg("-iwad")
         Host.arg(full[0..n.to_u64()])
         if c.warp.len() > 0 { Host.arg("-warp"); for part in c.warp.split(" ") { Host.arg(part) } }

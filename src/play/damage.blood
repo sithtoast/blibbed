@@ -30,7 +30,7 @@ pub fn give_ammo(p: Player, kind: i32, clips: i32) -> bool needs { Play } {
 /// Gives a player a weapon, and some ammunition for it. True when it should then disappear.
 @overflow(wrap)
 priv fn give_weapon(p: Player, weapon: i32, dropped: bool) -> bool needs { Play } {
-    let ammo: i32 = weapon_info(weapon).ammo()
+    let ammo: i32 = WEAPONS[weapon.to_u64()].ammo
     if netgame() && deathmatch() != 2 && !dropped {
         // Weapons stay, so that everyone can have one.
         if p.owns(weapon) { return false }
@@ -265,7 +265,6 @@ priv fn hurt_player(p: Player, m: Mobj, source: Mobj, amount: i32) -> i32 needs 
     p.set_health(std.num.max(p.health() - damage, 0))
     p.set_attacker(source)
     p.set_damagecount(std.num.min(p.damagecount() + damage, 100))
-    if p == player_at(consoleplayer()) { Game.rumble(40, 10, 40 + std.num.min(damage, 100) * 2) }
     damage
 }
 

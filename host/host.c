@@ -18,16 +18,15 @@
 #else
 #include <unistd.h>
 #endif
-#include "../engine/doomgeneric.h"
 
 void I_Quit(void);
 uint32_t D_GrabMouseCallback(void);
-void engine_start(int count, char **arguments);
+void engine_start(void);
 void engine_frame(void);
 extern int32_t blood_mouse(int32_t x, int32_t y, int32_t down, int32_t wheel, int32_t edge,
     int32_t *event, size_t len);
 
-enum { MAX_ARGS = 64, QUEUE = 256, SOUND_AHEAD = 2048 };
+enum { WIDTH = 640, HEIGHT = 400, MAX_ARGS = 64, QUEUE = 256, SOUND_AHEAD = 2048 };
 
 static char *args[MAX_ARGS + 1];
 static int arg_count;
@@ -71,18 +70,21 @@ void host_begin(void) {
     find_stream(stderr, STD_ERROR_HANDLE);
 }
 
-void host_alert(const char *text) {
-    if (no_console && !replay_active()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Doom Blood", text, window);
+void host_alert(const uint8_t *text, size_t len) {
+    if (!no_console || replay_active()) return;
+    char *s = copy(text, len);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Doom Blood", s, window);
+    free(s);
 }
 #else
 void host_begin(void) {}
-void host_alert(const char *text) { (void)text; }
+void host_alert(const uint8_t *text, size_t len) { (void)text; (void)len; }
 #endif
 
 void host_complain(const uint8_t *text, size_t len) {
     char *s = copy(text, len);
     fprintf(stderr, "doom-blood: %s\n", s);
-    host_alert(s);
+    host_alert(text, len);
     free(s);
 }
 
@@ -108,6 +110,9 @@ void host_arg(const uint8_t *text, size_t len) {
     if (arg_count < MAX_ARGS) args[arg_count++] = copy(text, len);
 }
 
+int32_t host_argument_count(void) { return arg_count; }
+const char *host_argument(int32_t i) { return args[i]; }
+
 int32_t host_open(int32_t fullscreen) {
     if (replay_hidden()) return 1;
     // As sharp as the screen, and as big as other programs.
@@ -124,7 +129,7 @@ int32_t host_open(int32_t fullscreen) {
     if (!renderer) goto fail;
     SDL_RenderSetLogicalSize(renderer, 640, 480);
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING,
-        DOOMGENERIC_RESX, DOOMGENERIC_RESY);
+        WIDTH, HEIGHT);
     if (!texture) goto fail;
 #ifndef _WIN32
     follow.on = access("/mnt/wslg", F_OK) == 0;
@@ -137,7 +142,7 @@ fail:
 }
 
 void host_set_keys(key_fn f) { doom_key = f; }
-void host_start(void) { engine_start(arg_count, args); }
+void host_start(void) { engine_start(); }
 void host_tick(void) { engine_frame(); }
 
 void host_title(const uint8_t *text, size_t len) {
@@ -188,9 +193,9 @@ static void follow_pointer(void) {
     follow.started = 1;
 }
 
-int host_mouse(int32_t *event) {
+int32_t host_mouse(int32_t *event, size_t len) {
     int wheel = mouse.wheel, any = blood_mouse(mouse.x, mouse.y, mouse.down | mouse.clicked, wheel,
-        follow.edge, event, 3);
+        follow.edge, event, len);
     mouse.x = mouse.y = mouse.clicked = mouse.wheel = 0;
     return any;
 }
@@ -255,13 +260,10 @@ static void feed(void) {
     SDL_QueueAudio(speakers, out, (Uint32)need * 4);
 }
 
-// What the engine calls.
-void DG_Init(void) {}
-
-void DG_DrawFrame(void) {
-    replay_frame(DG_ScreenBuffer, DOOMGENERIC_RESX, DOOMGENERIC_RESY);
+void host_show(const uint32_t *pixels) {
+    replay_frame(pixels, WIDTH, HEIGHT);
     if (replay_hidden()) { feed(); pump(); return; }
-    SDL_UpdateTexture(texture, NULL, DG_ScreenBuffer, DOOMGENERIC_RESX * 4);
+    SDL_UpdateTexture(texture, NULL, pixels, WIDTH * 4);
     SDL_RenderClear(renderer);
     SDL_RenderCopy(renderer, texture, NULL, NULL);
     SDL_RenderPresent(renderer);
@@ -269,7 +271,7 @@ void DG_DrawFrame(void) {
     pump();
 }
 
-void DG_SleepMs(uint32_t ms) {
+void host_sleep(int32_t ms) {
     if (replay_active()) { replay_sleep(ms); feed(); return; }
     for (; ms > 10; ms -= 10) { SDL_Delay(10); feed(); }
     SDL_Delay(ms);
@@ -278,12 +280,6 @@ void DG_SleepMs(uint32_t ms) {
     pump();
 }
 
-uint32_t DG_GetTicksMs(void) { return replay_active() ? replay_ms() : SDL_GetTicks(); }
+uint32_t host_ticks(void) { return replay_active() ? replay_ms() : SDL_GetTicks(); }
 
-int DG_GetKey(int *pressed, unsigned char *key) {
-    if (queue_in == queue_out) return 0;
-    uint16_t k = queue[queue_out++ % QUEUE];
-    *pressed = k >> 8;
-    *key = k & 0xff;
-    return 1;
-}
+int32_t host_key(void) { return queue_in == queue_out ? -1 : queue[queue_out++ % QUEUE]; }

@@ -2,9 +2,10 @@
 #include <stdio.h>
 #include "doomdef.h"
 #include "doomstat.h"
+#include "info.h"
+#include "tables.h"
 #include "dstrings.h"
-#include "i_system.h"
-#include "m_misc.h"
+#include "d_event.h"
 #include "p_local.h"
 #include "b_play.h"
 
@@ -31,10 +32,30 @@ mobj_t *bodyque[32];
 int bodyqueslot;
 plans_t plans;
 
-// d_loop.c
+// doomstat.c
+GameMode_t gamemode = indetermined;
+GameMission_t gamemission = doom;
+GameVersion_t gameversion = exe_final2;
+boolean modifiedgame; // it has WADs added
+
+// d_loop.c and the system's part
 int gametic;
+unsigned basetime; // host_ticks when it started, or 0
+boolean stopping; // because of an error
+event_t event_now; // what a key or the mouse did
+int mouse_walk = 1;
+int usegamma; // F11: from 0 to 4
 boolean singletics; // one tic to a frame, for timing demos
 ticcmd_t commands[COMMANDS][MAXPLAYERS];
+
+// tables.c. src/angles.blood fills these.
+fixed_t finesine[5 * FINEANGLES / 4], finetangent[FINEANGLES / 2];
+const fixed_t *finecosine = &finesine[FINEANGLES / 4];
+angle_t tantoangle[SLOPERANGE + 1];
+
+// info.c. src/play/states.blood and src/play/kinds.blood fill these.
+state_t states[NUMSTATES];
+mobjinfo_t mobjinfo[NUMMOBJTYPES];
 
 // p_tick.c
 int leveltime;
@@ -86,6 +107,7 @@ mapthing_t itemrespawnque[ITEMQUESIZE];
 int itemrespawntime[ITEMQUESIZE];
 int iquehead, iquetail;
 mobj_t nobody;
+boolean donut_told; // that an option was wrong
 int maxammo[NUMAMMO] = { 200, 50, 300, 50 };
 int clipammo[NUMAMMO] = { 10, 4, 20, 1 };
 
@@ -105,38 +127,14 @@ mobj_t **blocklinks;
 byte *rejectmatrix;
 mapthing_t deathmatchstarts[10], *deathmatch_p, playerstarts[MAXPLAYERS];
 
-sector_t *glue_null_sector(void)
-{
-    static sector_t sector;
-    static boolean done;
-    if (!done) {
-        done = true;
-        I_GetMemoryValue(0, &sector.floorheight, 4);
-        I_GetMemoryValue(4, &sector.ceilingheight, 4);
-    }
-    return &sector;
-}
+// The sector at address 0 in the original, for lines with nothing behind them.
+sector_t null_sector;
 
-// d_main.c. The program is already in the folder that src/main.blood chooses.
-char *savegamedir = "./.savegame/";
+// Room for the path of a saved game (src/files.blood).
+char path_text[64];
 
-// p_saveg.c
 FILE *save_stream;
 boolean savegame_error;
-
-char *P_TempSaveGameFile(void)
-{
-    static char *name;
-    if (!name) name = M_StringJoin(savegamedir, "temp.dsg", NULL);
-    return name;
-}
-
-char *P_SaveGameFile(int slot)
-{
-    static char name[4096];
-    M_snprintf(name, sizeof name, "%s" SAVEGAMENAME "%d.dsg", savegamedir, slot);
-    return name;
-}
 
 // p_enemy.c
 mobj_t *soundtarget, *braintargets[32];

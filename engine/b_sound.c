@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "i_sound.h"
-#include "i_system.h"
+#include "b_glue.h"
 #include "s_sound.h"
 #include "../host/host.h"
 
@@ -39,16 +39,11 @@ void sound_mix(int16_t *out, int count)
 void I_InitSound(boolean prefix)
 {
     if (!host_sound_open()) return;
-    sound = calloc(1, blood_sound_size());
-    if (!sound) I_Error("I_InitSound: out of memory");
+    sound = glue_make(blood_sound_size());
     blood_sound_open(sound);
 }
 
-void S_Init(int volume, int music_volume)
-{
-    if (sound) blood_sound_prepare(sound, volume, music_volume);
-    I_AtExit(host_sound_close, true);
-}
+void S_Init(int volume, int music_volume) { if (sound) blood_sound_prepare(sound, volume, music_volume); }
 
 void S_Start(void) { if (sound) blood_begin_level(sound); }
 void S_StartSound(void *from, int id) { if (sound) blood_make_sound(sound, from, id); }

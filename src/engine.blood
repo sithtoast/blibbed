@@ -14,24 +14,25 @@ pub extern service Engine {
     fn print(text: [u8]) = "glue_print"
     /// Prints to standard error.
     fn warn(text: [u8]) = "glue_warn"
-    /// What the overruns the original suffered read from memory. Options on the command line set them.
-    fn donut_height() -> i32 = "glue_donut_height"
-    fn donut_pic() -> i32 = "glue_donut_pic"
-    fn touched_base() -> i32 = "glue_spechit_base"
 
+    /// The words on the command line.
+    fn argument_count() -> i32 = "host_argument_count"
+    fn argument(i: i32) -> std.ffi.Ptr<u8> = "host_argument"
 
-    /// Zone memory. `user` is the address of a pointer the zone clears when it drops the block.
-    fn alloc(size: i32, tag: i32, user: u64) -> std.ffi.MutPtr<u8> = "Z_Malloc"
-    fn free(p: std.ffi.MutPtr<u8>) = "Z_Free"
-    fn change_tag(p: std.ffi.MutPtr<u8>, tag: i32) = "glue_change_tag"
-    fn change_user(p: std.ffi.MutPtr<u8>, user: u64) = "Z_ChangeUser"
-
-    /// Draws a patch into the screen, or into the memory given to `use_buffer`.
-    fn draw_patch(x: i32, y: i32, patch: std.ffi.MutPtr<u8>) = "V_DrawPatch"
-    fn use_buffer(address: u64) = "V_UseBuffer"
-    fn restore_buffer() = "V_RestoreBuffer"
-
-    fn file_base(path: std.ffi.Ptr<u8>, dest: std.ffi.MutPtr<u8>) = "M_ExtractFileBase"
+    /// Where the zone starts, for `zone.blood`.
+    fn zone() -> u64 = "glue_zone"
+    fn set_zone(at: u64) = "glue_set_zone"
+    /// The screen, a byte for each pixel, and what `patches.blood` draws on.
+    fn screen() -> u64 = "glue_screen"
+    fn set_screen(at: u64) = "glue_set_screen"
+    fn canvas() -> u64 = "glue_canvas"
+    fn set_canvas(at: u64) = "glue_set_canvas"
+    /// For `video.blood`: the colour of each byte, the picture for the window, and how many times bigger that is.
+    fn colours() -> u64 = "glue_colours"
+    fn pixels() -> u64 = "glue_pixels"
+    fn scale() -> i32 = "glue_scale"
+    fn set_scale(n: i32) = "glue_set_scale"
+    fn show(pixels: u64) = "host_show"
 }
 
 /// The parts of the C library the WAD code uses.
@@ -43,6 +44,8 @@ pub extern service Libc {
     fn fseek(file: u64, offset: std.ffi.CLong, whence: i32) -> i32 = "fseek"
     fn ftell(file: u64) -> std.ffi.CLong = "ftell"
     fn fread(into: std.ffi.MutPtr<u8>, size: std.ffi.CSize, count: std.ffi.CSize, file: u64) -> std.ffi.CSize = "fread"
+    fn fwrite(from: std.ffi.Ptr<u8>, size: std.ffi.CSize, count: std.ffi.CSize, file: u64) -> std.ffi.CSize = "fwrite"
+    fn getenv(name: std.ffi.CStr) -> u64 = "getenv"
     fn calloc(count: std.ffi.CSize, size: std.ffi.CSize) -> u64 = "calloc"
     fn free(p: u64) = "free"
 }
