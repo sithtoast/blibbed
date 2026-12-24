@@ -1,0 +1,190 @@
+/// Floors that move, stairs that build themselves, and the donut. Once `p_floor.c`.
+namespace doom
+
+/// What a floor does. The numbers go into saved games.
+pub const FLOOR_LOWER: i32 = 0
+pub const FLOOR_TO_LOWEST: i32 = 1
+pub const FLOOR_LOWER_FAST: i32 = 2
+pub const FLOOR_RAISE: i32 = 3
+pub const FLOOR_TO_NEAREST: i32 = 4
+pub const FLOOR_TO_TEXTURE: i32 = 5
+pub const FLOOR_LOWER_AND_CHANGE: i32 = 6
+pub const FLOOR_RAISE_24: i32 = 7
+pub const FLOOR_RAISE_24_AND_CHANGE: i32 = 8
+pub const FLOOR_CRUSH: i32 = 9
+pub const FLOOR_RAISE_FAST: i32 = 10
+pub const FLOOR_DONUT: i32 = 11
+pub const FLOOR_RAISE_512: i32 = 12
+
+priv const FLOOR_SPEED: i32 = FRACUNIT
+
+pub fn floor_think(f: Floor) needs { Play } {
+    let s: SectorRef = f.sector()
+    let arrived: bool = match move_floor_plane(s, f.speed(), f.floordestheight(), f.crush(), f.direction()) { .Arrived => true, _ => false }
+    if (leveltime() & 7) == 0 { s.sound(SFX_STNMOV) }
+    if !arrived { return }
+    s.set_specialdata(0)
+    if (f.direction() == 1 && f.kind() == FLOOR_DONUT) || (f.direction() == -1 && f.kind() == FLOOR_LOWER_AND_CHANGE) {
+        s.set_special(f.newspecial())
+        s.set_floorpic(f.texture())
+    }
+    remove_thinker(Thinker { at: f.at })
+    s.sound(SFX_PSTOP)
+}
+
+priv fn new_floor(s: SectorRef, kind: i32, direction: i32, speed: i32) -> Floor needs { Play } {
+    let f: Floor = Floor { at: new_thinker(FLOOR_SIZE, Kinds.floor()).at }
+    s.set_specialdata(f.at)
+    f.set_sector(s)
+    f.set_kind(kind)
+    f.set_direction(direction)
+    f.set_speed(speed)
+    f
+}
+
+/// The height of the shortest lower texture around a sector.
+priv fn shortest_texture(s: SectorRef) -> i32 needs { Vars, std.Unsafe } {
+    let best: i32 = std.i32.MAX
+    for i in 0i32..s.linecount() {
+        let line: LineRef = s.line(i)
+        if !line.two_sided() { continue }
+        for side in 0i32..2 {
+            let n: i32 = line.side(side).bottomtexture()
+            if n >= 0 { best = std.num.min(best, textureheight(n)) }
+        }
+    }
+    best
+}
+
+/// Finds the floor a lowered one will come to match, for its look and what it does.
+@overflow(wrap)
+priv fn match_neighbour(f: Floor, home: SectorRef) needs { Vars, std.Unsafe } {
+    f.set_texture(home.floorpic())
+    // Like the original, this counts the lines of the last sector looked at, not of `home`.
+    let s: SectorRef = home
+    let i: i32 = 0
+    while i < s.linecount() {
+        let line: LineRef = home.line(i)
+        i += 1
+        if !line.two_sided() { continue }
+        let front: SectorRef = line.side(0).sector()
+        s = if front == home { line.side(1).sector() } else { front }
+        if s.floorheight() == f.floordestheight() {
+            f.set_texture(s.floorpic())
+            f.set_newspecial(s.special())
+            return
+        }
+    }
+}
+
+/// Moves the floors tagged like a line. True when any moved.
+pub fn move_floors(line: LineRef, kind: i32) -> bool needs { Play } { move_tagged_floors(line.tag(), kind, line.frontsector()) }
+
+/// Moves the floors with a tag. `like` is a sector to copy, for `FLOOR_RAISE_24_AND_CHANGE`.
+@overflow(wrap)
+pub fn move_tagged_floors(tag: i32, kind: i32, like: SectorRef) -> bool needs { Play } {
+    let moved: bool = false
+    let n: i32 = next_tagged(tag, -1)
+    while n >= 0 {
+        let s: SectorRef = sector_at(n)
+        n = next_tagged(tag, n)
+        if s.specialdata() != 0 { continue }
+        moved = true
+        let lowers: bool = kind == FLOOR_LOWER || kind == FLOOR_TO_LOWEST || kind == FLOOR_LOWER_FAST || kind == FLOOR_LOWER_AND_CHANGE
+        let fast: bool = kind == FLOOR_LOWER_FAST || kind == FLOOR_RAISE_FAST
+        let f: Floor = new_floor(s, kind, if lowers { -1 } else { 1 }, if fast { FLOOR_SPEED * 4 } else { FLOOR_SPEED })
+        let own: i32 = s.floorheight()
+        let dest: i32 = match kind {
+            FLOOR_LOWER => highest_floor(s),
+            FLOOR_TO_LOWEST | FLOOR_LOWER_AND_CHANGE => lowest_floor(s),
+            FLOOR_LOWER_FAST => { let h: i32 = highest_floor(s); if h != own { h + 8 * FRACUNIT } else { h } },
+            FLOOR_RAISE => std.num.min(lowest_ceiling(s), s.ceilingheight()),
+            FLOOR_CRUSH => std.num.min(lowest_ceiling(s), s.ceilingheight()) - 8 * FRACUNIT,
+            FLOOR_RAISE_FAST | FLOOR_TO_NEAREST => next_floor(s),
+            FLOOR_RAISE_24 | FLOOR_RAISE_24_AND_CHANGE => own + 24 * FRACUNIT,
+            FLOOR_RAISE_512 => own + 512 * FRACUNIT,
+            _ => own + shortest_texture(s),
+        }
+        f.set_floordestheight(dest)
+        if kind == FLOOR_CRUSH { f.set_crush(true) }
+        if kind == FLOOR_RAISE_24_AND_CHANGE {
+            s.set_floorpic(like.floorpic())
+            s.set_special(like.special())
+        }
+        if kind == FLOOR_LOWER_AND_CHANGE { match_neighbour(f, s) }
+    }
+    moved
+}
+
+/// Raises stairs from the sectors tagged like a line, each step reaching the next with the same
+/// floor. True when any moved.
+@overflow(wrap)
+pub fn build_stairs(line: LineRef, fast: bool) -> bool needs { Play } {
+    let tag: i32 = line.tag()
+    let speed: i32 = if fast { FLOOR_SPEED * 4 } else { FLOOR_SPEED / 4 }
+    let step: i32 = if fast { 16 * FRACUNIT } else { 8 * FRACUNIT }
+    let moved: bool = false
+    let n: i32 = next_tagged(tag, -1)
+    while n >= 0 {
+        let s: SectorRef = sector_at(n)
+        if s.specialdata() == 0 {
+            moved = true
+            let height: i32 = s.floorheight() + step
+            let pic: i32 = s.floorpic()
+            while s.some() {
+                new_floor(s, 0, 1, speed).set_floordestheight(height)
+                // The search for tags goes on from the last step, as in the original.
+                n = s.index()
+                s = next_step(s, pic, step, mut height)
+            }
+        }
+        n = next_tagged(tag, n)
+    }
+    moved
+}
+
+/// The step after `s`, or none.
+@overflow(wrap)
+priv fn next_step(s: SectorRef, pic: i32, step: i32, mut height: i32) -> SectorRef needs { std.Unsafe } {
+    for i in 0i32..s.linecount() {
+        let line: LineRef = s.line(i)
+        if !line.two_sided() || line.frontsector() != s { continue }
+        let next: SectorRef = line.backsector()
+        if next.floorpic() != pic { continue }
+        // The height grows even when that one is already moving.
+        height += step
+        if next.specialdata() == 0 { return next }
+    }
+    NO_SECTORREF
+}
+
+/// Lowers a pillar and raises the pool around it. True when any moved.
+pub fn move_donut(tag: i32) -> bool needs { Play } {
+    let moved: bool = false
+    let n: i32 = next_tagged(tag, -1)
+    while n >= 0 {
+        let pillar: SectorRef = sector_at(n)
+        n = next_tagged(tag, n)
+        if pillar.specialdata() != 0 { continue }
+        moved = true
+        let pool: SectorRef = pillar.line(0).beyond(pillar)
+        if !pool.some() {
+            Engine.warn("EV_DoDonut: linedef had no second sidedef! Unexpected behavior may occur in Vanilla Doom. \n")
+            break
+        }
+        for i in 0i32..pool.linecount() {
+            let outside: SectorRef = pool.line(i).backsector()
+            if outside == pillar { continue }
+            // With nothing there, the original read whatever was at address 0.
+            if !outside.some() { Engine.warn("EV_DoDonut: WARNING: emulating buffer overrun due to NULL back sector. Unexpected behavior may occur in Vanilla Doom.\n") }
+            let height: i32 = if outside.some() { outside.floorheight() } else { Engine.donut_height() }
+            let pic: i32 = if outside.some() { outside.floorpic() } else { Engine.donut_pic() }
+            let up: Floor = new_floor(pool, FLOOR_DONUT, 1, FLOOR_SPEED / 2)
+            up.set_texture(pic)
+            up.set_floordestheight(height)
+            new_floor(pillar, FLOOR_LOWER, -1, FLOOR_SPEED / 2).set_floordestheight(height)
+            break
+        }
+    }
+    moved
+}

@@ -1,0 +1,127 @@
+/// Lights that flicker, flash and glow. Once `p_lights.c`.
+namespace doom
+
+/// The tics a blinking light is dark.
+pub const FAST_DARK: i32 = 15
+pub const SLOW_DARK: i32 = 35
+priv const BRIGHT_TICS: i32 = 5
+priv const GLOW_SPEED: i32 = 8
+
+@overflow(wrap)
+pub fn flicker_think(f: Flicker) needs { Vars, std.Unsafe } {
+    f.set_count(f.count() - 1)
+    if f.count() != 0 { return }
+    let s: SectorRef = f.sector()
+    let amount: i32 = (random() & 3) * 16
+    s.set_lightlevel(if s.lightlevel() - amount < f.minlight() { f.minlight() } else { f.maxlight() - amount })
+    f.set_count(4)
+}
+
+@overflow(wrap)
+pub fn spawn_flicker(s: SectorRef) needs { Play } {
+    let f: Flicker = Flicker { at: new_thinker(FLICKER_SIZE, Kinds.flicker()).at }
+    s.set_special(0)
+    f.set_sector(s)
+    f.set_maxlight(s.lightlevel())
+    f.set_minlight(darkest(s, s.lightlevel()) + 16)
+    f.set_count(4)
+}
+
+@overflow(wrap)
+pub fn flash_think(f: Flash) needs { Vars, std.Unsafe } {
+    f.set_count(f.count() - 1)
+    if f.count() != 0 { return }
+    let bright: bool = f.sector().lightlevel() == f.maxlight()
+    f.sector().set_lightlevel(if bright { f.minlight() } else { f.maxlight() })
+    f.set_count((random() & if bright { f.mintime() } else { f.maxtime() }) + 1)
+}
+
+@overflow(wrap)
+pub fn spawn_flash(s: SectorRef) needs { Play } {
+    let f: Flash = Flash { at: new_thinker(FLASH_SIZE, Kinds.flash()).at }
+    s.set_special(0)
+    f.set_sector(s)
+    f.set_maxlight(s.lightlevel())
+    f.set_minlight(darkest(s, s.lightlevel()))
+    f.set_maxtime(64)
+    f.set_mintime(7)
+    f.set_count((random() & 64) + 1)
+}
+
+@overflow(wrap)
+pub fn strobe_think(f: Strobe) needs { std.Unsafe } {
+    f.set_count(f.count() - 1)
+    if f.count() != 0 { return }
+    let dark: bool = f.sector().lightlevel() == f.minlight()
+    f.sector().set_lightlevel(if dark { f.maxlight() } else { f.minlight() })
+    f.set_count(if dark { f.brighttime() } else { f.darktime() })
+}
+
+/// A light that blinks, `dark` tics at a time. Those `in_step` all blink together.
+@overflow(wrap)
+pub fn spawn_strobe(s: SectorRef, dark: i32, in_step: bool) needs { Play } {
+    let f: Strobe = Strobe { at: new_thinker(STROBE_SIZE, Kinds.strobe()).at }
+    f.set_sector(s)
+    f.set_darktime(dark)
+    f.set_brighttime(BRIGHT_TICS)
+    f.set_maxlight(s.lightlevel())
+    let least: i32 = darkest(s, s.lightlevel())
+    f.set_minlight(if least == s.lightlevel() { 0 } else { least })
+    s.set_special(0)
+    f.set_count(if in_step { 1 } else { (random() & 7) + 1 })
+}
+
+@overflow(wrap)
+pub fn glow_think(g: Glow) needs { std.Unsafe } {
+    let s: SectorRef = g.sector()
+    let was: i32 = s.lightlevel()
+    if g.direction() == -1 {
+        s.set_lightlevel(was - GLOW_SPEED)
+        if s.lightlevel() <= g.minlight() { s.set_lightlevel(was); g.set_direction(1) }
+    } else if g.direction() == 1 {
+        s.set_lightlevel(was + GLOW_SPEED)
+        if s.lightlevel() >= g.maxlight() { s.set_lightlevel(was); g.set_direction(-1) }
+    }
+}
+
+pub fn spawn_glow(s: SectorRef) needs { Play } {
+    let g: Glow = Glow { at: new_thinker(GLOW_SIZE, Kinds.glow()).at }
+    g.set_sector(s)
+    g.set_minlight(darkest(s, s.lightlevel()))
+    g.set_maxlight(s.lightlevel())
+    g.set_direction(-1)
+    s.set_special(0)
+}
+
+pub fn start_strobes(tag: i32) needs { Play } {
+    let n: i32 = next_tagged(tag, -1)
+    while n >= 0 {
+        if sector_at(n).specialdata() == 0 { spawn_strobe(sector_at(n), SLOW_DARK, false) }
+        n = next_tagged(tag, n)
+    }
+}
+
+/// Sets each sector with a tag to the darkest light around it.
+pub fn lights_off(tag: i32) needs { Vars, std.Unsafe } {
+    for i in 0i32..numsectors() {
+        let s: SectorRef = sector_at(i)
+        if s.tag() == tag { s.set_lightlevel(darkest(s, s.lightlevel())) }
+    }
+}
+
+/// Sets the light of each sector with a tag, or with a `level` of 0, to the brightest around the
+/// first. The original then keeps that for the rest.
+pub fn lights_on(tag: i32, level: i32) needs { Vars, std.Unsafe } {
+    let bright: i32 = level
+    for i in 0i32..numsectors() {
+        let s: SectorRef = sector_at(i)
+        if s.tag() != tag { continue }
+        if bright == 0 {
+            for j in 0i32..s.linecount() {
+                let other: SectorRef = s.line(j).beyond(s)
+                if other.some() { bright = std.num.max(bright, other.lightlevel()) }
+            }
+        }
+        s.set_lightlevel(bright)
+    }
+}

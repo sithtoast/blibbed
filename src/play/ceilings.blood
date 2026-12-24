@@ -1,0 +1,113 @@
+/// Ceilings that move, and crushers. Once `p_ceilng.c`.
+namespace doom
+
+/// What a ceiling does. The numbers go into saved games.
+pub const CEILING_TO_FLOOR: i32 = 0
+pub const CEILING_RAISE: i32 = 1
+pub const CEILING_LOWER: i32 = 2
+pub const CEILING_CRUSH: i32 = 3
+pub const CEILING_FAST_CRUSH: i32 = 4
+pub const CEILING_SILENT_CRUSH: i32 = 5
+
+priv const CEILING_SPEED: i32 = FRACUNIT
+priv const MAX_CEILINGS: i32 = 30
+
+@overflow(wrap)
+pub fn ceiling_think(c: Ceiling) needs { Play } {
+    let direction: i32 = c.direction()
+    if direction == 0 { return }
+    let s: SectorRef = c.sector()
+    let kind: i32 = c.kind()
+    let up: bool = direction == 1
+    let went: Moved = if up { move_ceiling_plane(s, c.speed(), c.topheight(), false, 1) }
+        else { move_ceiling_plane(s, c.speed(), c.bottomheight(), c.crush(), -1) }
+    if (leveltime() & 7) == 0 && kind != CEILING_SILENT_CRUSH { s.sound(SFX_STNMOV) }
+    match went {
+        .Fine => {},
+        .Arrived => {
+            if kind == CEILING_SILENT_CRUSH { s.sound(SFX_PSTOP) }
+            match kind {
+                CEILING_SILENT_CRUSH | CEILING_CRUSH | CEILING_FAST_CRUSH => {
+                    if !up && kind != CEILING_FAST_CRUSH { c.set_speed(CEILING_SPEED) }
+                    c.set_direction(-direction)
+                },
+                CEILING_RAISE => if up { remove_ceiling(c) },
+                _ => if !up { remove_ceiling(c) },
+            }
+        },
+        // Crush slowly.
+        .Stopped => if kind == CEILING_SILENT_CRUSH || kind == CEILING_CRUSH || kind == CEILING_LOWER { c.set_speed(CEILING_SPEED / 8) },
+    }
+}
+
+/// Moves the ceilings with a tag. True when any moved.
+@overflow(wrap)
+pub fn move_ceilings(tag: i32, kind: i32) -> bool needs { Play } {
+    let moved: bool = false
+    let crusher: bool = kind == CEILING_FAST_CRUSH || kind == CEILING_SILENT_CRUSH || kind == CEILING_CRUSH
+    if crusher { restart_ceilings(tag) }
+    let n: i32 = next_tagged(tag, -1)
+    while n >= 0 {
+        let s: SectorRef = sector_at(n)
+        n = next_tagged(tag, n)
+        if s.specialdata() != 0 { continue }
+        moved = true
+        let c: Ceiling = Ceiling { at: new_thinker(CEILING_SIZE, Kinds.ceiling()).at }
+        s.set_specialdata(c.at)
+        c.set_sector(s)
+        c.set_crush(crusher)
+        c.set_speed(if kind == CEILING_FAST_CRUSH { CEILING_SPEED * 2 } else { CEILING_SPEED })
+        if kind == CEILING_RAISE {
+            c.set_topheight(highest_ceiling(s))
+            c.set_direction(1)
+        } else {
+            if crusher { c.set_topheight(s.ceilingheight()) }
+            c.set_bottomheight(s.floorheight() + if kind == CEILING_TO_FLOOR { 0 } else { 8 * FRACUNIT })
+            c.set_direction(-1)
+        }
+        c.set_tag(s.tag())
+        c.set_kind(kind)
+        add_ceiling(c)
+    }
+    moved
+}
+
+/// Lists a ceiling, so it can be stopped and started. One too many just isn't listed.
+pub fn add_ceiling(c: Ceiling) needs { Vars, std.Unsafe } {
+    for i in 0i32..MAX_CEILINGS {
+        if !active_ceiling(i).some() { set_active_ceiling(i, c); return }
+    }
+}
+
+priv fn remove_ceiling(c: Ceiling) needs { Vars, std.Unsafe } {
+    for i in 0i32..MAX_CEILINGS {
+        if active_ceiling(i) == c {
+            c.sector().set_specialdata(0)
+            remove_thinker(Thinker { at: c.at })
+            set_active_ceiling(i, NO_CEILING)
+            return
+        }
+    }
+}
+
+/// Starts crushers again that `stop_crushers` stopped.
+priv fn restart_ceilings(tag: i32) needs { Vars, Kinds, std.Unsafe } {
+    for i in 0i32..MAX_CEILINGS {
+        let c: Ceiling = active_ceiling(i)
+        if c.some() && c.tag() == tag && c.direction() == 0 {
+            c.set_direction(c.olddirection())
+            Thinker { at: c.at }.set_run(Kinds.ceiling().raw())
+        }
+    }
+}
+
+pub fn stop_crushers(tag: i32) needs { Vars, std.Unsafe } {
+    for i in 0i32..MAX_CEILINGS {
+        let c: Ceiling = active_ceiling(i)
+        if c.some() && c.tag() == tag && c.direction() != 0 {
+            c.set_olddirection(c.direction())
+            Thinker { at: c.at }.set_run(0)
+            c.set_direction(0)
+        }
+    }
+}

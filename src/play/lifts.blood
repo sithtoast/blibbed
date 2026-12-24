@@ -1,0 +1,153 @@
+/// Lifts, and floors that rise on their own. Once `p_plats.c`.
+namespace doom
+
+/// What a lift does. The numbers go into saved games.
+pub const LIFT_FOREVER: i32 = 0
+pub const LIFT_DOWN_AND_UP: i32 = 1
+pub const LIFT_RAISE: i32 = 2
+pub const LIFT_RAISE_TO_NEAREST: i32 = 3
+pub const LIFT_FAST: i32 = 4
+
+/// `Plat.status`.
+priv const UP: i32 = 0
+priv const DOWN: i32 = 1
+priv const WAITING: i32 = 2
+priv const STOPPED: i32 = 3
+
+priv const LIFT_SPEED: i32 = FRACUNIT
+/// The tics a lift waits at the bottom.
+priv const LIFT_WAIT: i32 = 3 * TICRATE
+priv const MAX_LIFTS: i32 = 30
+
+@overflow(wrap)
+pub fn lift_think(lift: Plat) needs { Play } {
+    let s: SectorRef = lift.sector()
+    let raises: bool = lift.kind() == LIFT_RAISE || lift.kind() == LIFT_RAISE_TO_NEAREST
+    if lift.status() == UP {
+        let went: Moved = move_floor_plane(s, lift.speed(), lift.high(), lift.crush(), 1)
+        if raises && (leveltime() & 7) == 0 { s.sound(SFX_STNMOV) }
+        match went {
+            .Fine => {},
+            .Stopped => if !lift.crush() {
+                lift.set_count(lift.wait())
+                lift.set_status(DOWN)
+                s.sound(SFX_PSTART)
+            },
+            .Arrived => {
+                lift.set_count(lift.wait())
+                lift.set_status(WAITING)
+                s.sound(SFX_PSTOP)
+                if lift.kind() != LIFT_FOREVER { remove_lift(lift) }
+            },
+        }
+    } else if lift.status() == DOWN {
+        let arrived: bool = match move_floor_plane(s, lift.speed(), lift.low(), false, -1) { .Arrived => true, _ => false }
+        if arrived {
+            lift.set_count(lift.wait())
+            lift.set_status(WAITING)
+            s.sound(SFX_PSTOP)
+        }
+    } else if lift.status() == WAITING {
+        lift.set_count(lift.count() - 1)
+        if lift.count() == 0 {
+            lift.set_status(if s.floorheight() == lift.low() { UP } else { DOWN })
+            s.sound(SFX_PSTART)
+        }
+    }
+}
+
+/// Starts the lifts tagged like a line. True when any moved. `rise` is how far `LIFT_RAISE` goes.
+@overflow(wrap)
+pub fn move_lifts(line: LineRef, kind: i32, rise: i32) -> bool needs { Play } {
+    let tag: i32 = line.tag()
+    let moved: bool = false
+    if kind == LIFT_FOREVER { restart_lifts(tag) }
+    let n: i32 = next_tagged(tag, -1)
+    while n >= 0 {
+        let s: SectorRef = sector_at(n)
+        n = next_tagged(tag, n)
+        if s.specialdata() != 0 { continue }
+        moved = true
+        let lift: Plat = Plat { at: new_thinker(PLAT_SIZE, Kinds.lift()).at }
+        lift.set_kind(kind)
+        lift.set_sector(s)
+        s.set_specialdata(lift.at)
+        lift.set_crush(false)
+        lift.set_tag(tag)
+        if kind == LIFT_RAISE || kind == LIFT_RAISE_TO_NEAREST {
+            lift.set_speed(LIFT_SPEED / 2)
+            s.set_floorpic(line.side(0).sector().floorpic())
+            lift.set_wait(0)
+            lift.set_status(UP)
+            if kind == LIFT_RAISE {
+                lift.set_high(s.floorheight() + rise * FRACUNIT)
+            } else {
+                lift.set_high(next_floor(s))
+                s.set_special(0)
+            }
+            s.sound(SFX_STNMOV)
+        } else {
+            let own: i32 = s.floorheight()
+            lift.set_low(std.num.min(lowest_floor(s), own))
+            lift.set_high(own)
+            lift.set_wait(LIFT_WAIT)
+            lift.set_status(DOWN)
+            lift.set_speed(match kind { LIFT_DOWN_AND_UP => LIFT_SPEED * 4, LIFT_FAST => LIFT_SPEED * 8, _ => LIFT_SPEED })
+            if kind == LIFT_FOREVER {
+                lift.set_high(std.num.max(highest_floor(s), own))
+                lift.set_status(random() & 1)
+            }
+            s.sound(SFX_PSTART)
+        }
+        add_lift(lift)
+    }
+    moved
+}
+
+/// Starts lifts again that `stop_lifts` stopped.
+priv fn restart_lifts(tag: i32) needs { Play } {
+    for i in 0i32..MAX_LIFTS {
+        let lift: Plat = active_plat(i)
+        if lift.some() && lift.tag() == tag && lift.status() == STOPPED {
+            lift.set_status(lift.oldstatus())
+            Thinker { at: lift.at }.set_run(Kinds.lift().raw())
+        }
+    }
+}
+
+pub fn stop_lifts(tag: i32) needs { Play } {
+    for i in 0i32..MAX_LIFTS {
+        let lift: Plat = active_plat(i)
+        if lift.some() && lift.status() != STOPPED && lift.tag() == tag {
+            lift.set_oldstatus(lift.status())
+            lift.set_status(STOPPED)
+            Thinker { at: lift.at }.set_run(0)
+        }
+    }
+}
+
+/// Lists a lift, so it can be stopped and started.
+pub fn add_lift(lift: Plat) needs { Play } {
+    for i in 0i32..MAX_LIFTS {
+        if !active_plat(i).some() { set_active_plat(i, lift); return }
+    }
+    Engine.error("P_AddActivePlat: no more plats!")
+}
+
+priv fn remove_lift(lift: Plat) needs { Play } {
+    for i in 0i32..MAX_LIFTS {
+        if active_plat(i) == lift {
+            lift.sector().set_specialdata(0)
+            remove_thinker(Thinker { at: lift.at })
+            set_active_plat(i, NO_PLAT)
+            return
+        }
+    }
+    Engine.error("P_RemoveActivePlat: can't find plat!")
+}
+
+/// Forgets the last level's lifts and ceilings.
+pub fn clear_moving() needs { Vars, std.Unsafe } {
+    for i in 0i32..MAX_LIFTS { set_active_plat(i, NO_PLAT) }
+    for i in 0i32..30 { set_active_ceiling(i, NO_CEILING) }
+}

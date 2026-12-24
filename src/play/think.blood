@@ -19,6 +19,19 @@ pub fn add_thinker(t: Thinker) needs { Vars, std.Unsafe } {
 /// Marks a thinker to be dropped. Its memory lasts until its next turn, as others may still look at it.
 pub fn remove_thinker(t: Thinker) needs { std.Unsafe } { t.set_run(GONE) }
 
+/// Gives a thinker its turn. `run` is its function's address in C, which says what it is.
+priv fn think(t: Thinker, run: u64) needs { Play } {
+    if run == Kinds.mobj().raw() { Engine.call(run, t.at) }
+    else if run == Kinds.door().raw() { door_think(Door { at: t.at }) }
+    else if run == Kinds.lift().raw() { lift_think(Plat { at: t.at }) }
+    else if run == Kinds.floor().raw() { floor_think(Floor { at: t.at }) }
+    else if run == Kinds.ceiling().raw() { ceiling_think(Ceiling { at: t.at }) }
+    else if run == Kinds.strobe().raw() { strobe_think(Strobe { at: t.at }) }
+    else if run == Kinds.flash().raw() { flash_think(Flash { at: t.at }) }
+    else if run == Kinds.glow().raw() { glow_think(Glow { at: t.at }) }
+    else if run == Kinds.flicker().raw() { flicker_think(Flicker { at: t.at }) }
+}
+
 priv fn run_thinkers() needs { Play } {
     let cap: Thinker = thinkercap()
     let t: Thinker = cap.next()
@@ -30,7 +43,7 @@ priv fn run_thinkers() needs { Play } {
             // The zone leaves the memory as it was, so `next` can still be read.
             Engine.free(std.ffi.MutPtr.from_raw<u8>(t.at))
         } else if run != 0 {
-            Engine.call(run, t.at)
+            think(t, run)
         }
         t = t.next()
     }

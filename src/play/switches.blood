@@ -1,0 +1,241 @@
+/// Switches, and the walls and floors that change on their own. From `p_switch.c` and `p_spec.c`.
+namespace doom
+
+/// The two pictures of each switch, and the first game that has it: 1 is shareware, 2 the full
+/// Doom, and 3 is Doom II.
+priv const SWITCHES: [(std.ffi.CStr, std.ffi.CStr, i32); 40] = [
+    (c"SW1BRCOM", c"SW2BRCOM", 1),
+    (c"SW1BRN1", c"SW2BRN1", 1),
+    (c"SW1BRN2", c"SW2BRN2", 1),
+    (c"SW1BRNGN", c"SW2BRNGN", 1),
+    (c"SW1BROWN", c"SW2BROWN", 1),
+    (c"SW1COMM", c"SW2COMM", 1),
+    (c"SW1COMP", c"SW2COMP", 1),
+    (c"SW1DIRT", c"SW2DIRT", 1),
+    (c"SW1EXIT", c"SW2EXIT", 1),
+    (c"SW1GRAY", c"SW2GRAY", 1),
+    (c"SW1GRAY1", c"SW2GRAY1", 1),
+    (c"SW1METAL", c"SW2METAL", 1),
+    (c"SW1PIPE", c"SW2PIPE", 1),
+    (c"SW1SLAD", c"SW2SLAD", 1),
+    (c"SW1STARG", c"SW2STARG", 1),
+    (c"SW1STON1", c"SW2STON1", 1),
+    (c"SW1STON2", c"SW2STON2", 1),
+    (c"SW1STONE", c"SW2STONE", 1),
+    (c"SW1STRTN", c"SW2STRTN", 1),
+    (c"SW1BLUE", c"SW2BLUE", 2),
+    (c"SW1CMT", c"SW2CMT", 2),
+    (c"SW1GARG", c"SW2GARG", 2),
+    (c"SW1GSTON", c"SW2GSTON", 2),
+    (c"SW1HOT", c"SW2HOT", 2),
+    (c"SW1LION", c"SW2LION", 2),
+    (c"SW1SATYR", c"SW2SATYR", 2),
+    (c"SW1SKIN", c"SW2SKIN", 2),
+    (c"SW1VINE", c"SW2VINE", 2),
+    (c"SW1WOOD", c"SW2WOOD", 2),
+    (c"SW1PANEL", c"SW2PANEL", 3),
+    (c"SW1ROCK", c"SW2ROCK", 3),
+    (c"SW1MET2", c"SW2MET2", 3),
+    (c"SW1WDMET", c"SW2WDMET", 3),
+    (c"SW1BRIK", c"SW2BRIK", 3),
+    (c"SW1MOD1", c"SW2MOD1", 3),
+    (c"SW1ZIM", c"SW2ZIM", 3),
+    (c"SW1STON6", c"SW2STON6", 3),
+    (c"SW1TEK", c"SW2TEK", 3),
+    (c"SW1MARB", c"SW2MARB", 3),
+    (c"SW1SKULL", c"SW2SKULL", 3),
+]
+
+/// The first and last pictures of each animation, and whether they're on walls or on floors.
+priv const ANIMATIONS: [(bool, std.ffi.CStr, std.ffi.CStr); 22] = [
+    (false, c"NUKAGE1", c"NUKAGE3"),
+    (false, c"FWATER1", c"FWATER4"),
+    (false, c"SWATER1", c"SWATER4"),
+    (false, c"LAVA1", c"LAVA4"),
+    (false, c"BLOOD1", c"BLOOD3"),
+    (false, c"RROCK05", c"RROCK08"),
+    (false, c"SLIME01", c"SLIME04"),
+    (false, c"SLIME05", c"SLIME08"),
+    (false, c"SLIME09", c"SLIME12"),
+    (true, c"BLODGR1", c"BLODGR4"),
+    (true, c"SLADRIP1", c"SLADRIP3"),
+    (true, c"BLODRIP1", c"BLODRIP4"),
+    (true, c"FIREWALA", c"FIREWALL"),
+    (true, c"GSTFONT1", c"GSTFONT3"),
+    (true, c"FIRELAV3", c"FIRELAVA"),
+    (true, c"FIREMAG1", c"FIREMAG3"),
+    (true, c"FIREBLU1", c"FIREBLU2"),
+    (true, c"ROCKRED1", c"ROCKRED3"),
+    (true, c"BFALL1", c"BFALL4"),
+    (true, c"SFALL1", c"SFALL4"),
+    (true, c"WFALL1", c"WFALL4"),
+    (true, c"DBRAIN1", c"DBRAIN4"),
+]
+
+/// The tics each picture of an animation shows.
+priv const ANIMATION_SPEED: i32 = 8
+priv const MAX_BUTTONS: i32 = 16
+/// The tics a switch stays pressed.
+priv const BUTTON_TIME: i32 = 35
+priv const MAX_SCROLLERS: i32 = 64
+
+/// `Button.part`.
+priv const TOP: i32 = 0
+priv const MIDDLE: i32 = 1
+priv const BOTTOM: i32 = 2
+
+/// Finds the pictures of the switches this game has.
+@overflow(wrap)
+pub fn init_switches() needs { Play } {
+    let mode: i32 = gamemode()
+    let newest: i32 = match mode { 2 => 3, 1 | 3 => 2, _ => 1 }
+    let n: i32 = 0
+    for (off, on, since) in SWITCHES {
+        if since > newest { continue }
+        set_switchlist(n, Game.texture(off))
+        set_switchlist(n + 1, Game.texture(on))
+        n += 2
+    }
+    set_numswitches(n / 2)
+    set_switchlist(n, -1)
+}
+
+/// Finds the pictures of the animations this game has.
+@overflow(wrap)
+pub fn init_animations() needs { Play } {
+    let n: i32 = 0
+    for (on_walls, first, last) in ANIMATIONS {
+        let known: bool = if on_walls { Game.has_texture(first) != -1 } else { Game.has_lump(first) != -1 }
+        if !known { continue }
+        let a: Anim = anim_at(n)
+        a.set_picnum(if on_walls { Game.texture(last) } else { Game.flat(last) })
+        a.set_basepic(if on_walls { Game.texture(first) } else { Game.flat(first) })
+        a.set_istexture(on_walls)
+        a.set_numpics(a.picnum() - a.basepic() + 1)
+        if a.numpics() < 2 { Engine.error("P_InitPicAnims: bad cycle from ${a.basepic()} to ${a.picnum()}") }
+        a.set_speed(ANIMATION_SPEED)
+        n += 1
+    }
+    set_lastanim(anim_at(n).at)
+}
+
+/// Pops a switch back in a while, unless it's going to already.
+priv fn start_button(line: LineRef, part: i32, texture: i32) needs { Play } {
+    for i in 0i32..MAX_BUTTONS {
+        if button_at(i).timer() != 0 && button_at(i).line() == line { return }
+    }
+    for i in 0i32..MAX_BUTTONS {
+        let b: Button = button_at(i)
+        if b.timer() == 0 {
+            b.set_line(line)
+            b.set_part(part)
+            b.set_texture(texture)
+            b.set_timer(BUTTON_TIME)
+            b.set_soundorg(line.frontsector().soundorg().at)
+            return
+        }
+    }
+    Engine.error("P_StartButton: no button slots left!")
+}
+
+priv fn set_part(side: SideRef, part: i32, texture: i32) needs { std.Unsafe } {
+    match part {
+        TOP => side.set_toptexture(texture),
+        MIDDLE => side.set_midtexture(texture),
+        _ => side.set_bottomtexture(texture),
+    }
+}
+
+/// Changes a switch to its other picture. Unless it works `again`, it never will after this.
+@overflow(wrap)
+pub fn flip_switch(line: LineRef, again: bool) needs { Play } {
+    if !again { line.set_special(0) }
+    let side: SideRef = line.side(0)
+    for i in 0i32..numswitches() * 2 {
+        let n: i32 = switchlist(i)
+        let part: i32 = if n == side.toptexture() { TOP } else if n == side.midtexture() { MIDDLE } else if n == side.bottomtexture() { BOTTOM } else { continue }
+        // The original plays it where the first button is, not this one.
+        Game.start_sound(button_at(0).soundorg(), SFX_SWTCHN)
+        set_part(side, part, switchlist(i ^ 1))
+        if again { start_button(line, part, n) }
+        return
+    }
+}
+
+priv fn clear_button(b: Button) needs { std.Unsafe } {
+    b.set_line(NO_LINEREF)
+    b.set_part(0)
+    b.set_texture(0)
+    b.set_timer(0)
+    b.set_soundorg(0)
+}
+
+/// Does what the level does by itself on every tic.
+@overflow(wrap)
+pub fn update_specials() needs { Play } {
+    if level_timer() {
+        set_level_time_count(level_time_count() - 1)
+        if level_time_count() == 0 { Game.exit_level() }
+    }
+    let a: Anim = anim_at(0)
+    while a.at != lastanim() {
+        let first: i32 = a.basepic()
+        let count: i32 = a.numpics()
+        let now: i32 = leveltime() / a.speed()
+        for i in first..first + count {
+            let pic: i32 = first + (now + i) % count
+            if a.istexture() { set_texture_now(i, pic) } else { set_flat_now(i, pic) }
+        }
+        a = Anim { at: a.at + ANIM_SIZE.to_u64() }
+    }
+    for i in 0i32..numlinespecials() {
+        let line: LineRef = linespecial(i)
+        if line.special() == 48 { line.side(0).set_textureoffset(line.side(0).textureoffset() + FRACUNIT) }
+    }
+    for i in 0i32..MAX_BUTTONS {
+        let b: Button = button_at(i)
+        if b.timer() == 0 { continue }
+        b.set_timer(b.timer() - 1)
+        if b.timer() != 0 { continue }
+        set_part(b.line().side(0), b.part(), b.texture())
+        // The original gives the address of the button's own memory as the place.
+        Game.start_sound(b.at + BUTTON_ORIGIN_AT, SFX_SWTCHN)
+        clear_button(b)
+    }
+}
+
+priv const BUTTON_ORIGIN_AT: u64 = 24
+
+/// Starts what a new level does by itself.
+@overflow(wrap)
+pub fn spawn_specials() needs { Play } {
+    set_level_timer(timelimit() > 0 && deathmatch() != 0)
+    if level_timer() { set_level_time_count(timelimit() * 60 * TICRATE) }
+    for i in 0i32..numsectors() {
+        let s: SectorRef = sector_at(i)
+        match s.special() {
+            1 => spawn_flash(s),
+            2 => spawn_strobe(s, FAST_DARK, false),
+            3 => spawn_strobe(s, SLOW_DARK, false),
+            4 => { spawn_strobe(s, FAST_DARK, false); s.set_special(4) },
+            8 => spawn_glow(s),
+            9 => set_totalsecret(totalsecret() + 1),
+            10 => spawn_closing_door(s),
+            12 => spawn_strobe(s, SLOW_DARK, true),
+            13 => spawn_strobe(s, FAST_DARK, true),
+            14 => spawn_late_door(s),
+            17 => spawn_flicker(s),
+            _ => {},
+        }
+    }
+    set_numlinespecials(0)
+    for i in 0i32..numlines() {
+        if line_at(i).special() != 48 { continue }
+        let n: i32 = numlinespecials()
+        if n >= MAX_SCROLLERS { Engine.error("Too many scrolling wall linedefs! (Vanilla limit is 64)") }
+        set_linespecial(n, line_at(i))
+        set_numlinespecials(n + 1)
+    }
+    clear_moving()
+    for i in 0i32..MAX_BUTTONS { clear_button(button_at(i)) }
+}

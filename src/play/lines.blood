@@ -1,0 +1,195 @@
+/// What crossing, shooting, using or standing on the level's special parts does. From `p_spec.c`,
+/// `p_switch.c` and `p_telept.c`. The numbers are the level format's own.
+namespace doom
+
+/// Does what a line does when `m` crosses it, from the front (`side` 0) or the back (1).
+pub fn cross_line(n: i32, side: i32, m: Mobj) needs { Play } {
+    let line: LineRef = line_at(n)
+    let special: i32 = line.special()
+    let tag: i32 = line.tag()
+    let player: bool = m.player().some()
+    if !player {
+        let kind: i32 = m.kind()
+        if kind == MT_ROCKET || kind == MT_PLASMA || kind == MT_BFG || kind == MT_TROOPSHOT || kind == MT_HEADSHOT || kind == MT_BRUISERSHOT { return }
+        let works: bool = match special { 39 | 97 | 125 | 126 | 4 | 10 | 88 => true, _ => false }
+        if !works { return }
+    }
+    match special {
+        2 | 86 => { let _ = move_doors(tag, DOOR_OPEN) },
+        3 | 75 => { let _ = move_doors(tag, DOOR_CLOSE) },
+        4 | 90 => { let _ = move_doors(tag, DOOR_NORMAL) },
+        16 | 76 => { let _ = move_doors(tag, DOOR_CLOSE_THEN_OPEN) },
+        108 | 105 => { let _ = move_doors(tag, DOOR_FAST) },
+        109 | 106 => { let _ = move_doors(tag, DOOR_FAST_OPEN) },
+        110 | 107 => { let _ = move_doors(tag, DOOR_FAST_CLOSE) },
+        5 | 91 => { let _ = move_floors(line, FLOOR_RAISE) },
+        19 | 83 => { let _ = move_floors(line, FLOOR_LOWER) },
+        30 | 96 => { let _ = move_floors(line, FLOOR_TO_TEXTURE) },
+        36 | 98 => { let _ = move_floors(line, FLOOR_LOWER_FAST) },
+        37 | 84 => { let _ = move_floors(line, FLOOR_LOWER_AND_CHANGE) },
+        38 | 82 => { let _ = move_floors(line, FLOOR_TO_LOWEST) },
+        56 | 94 => { let _ = move_floors(line, FLOOR_CRUSH) },
+        58 | 92 => { let _ = move_floors(line, FLOOR_RAISE_24) },
+        59 | 93 => { let _ = move_floors(line, FLOOR_RAISE_24_AND_CHANGE) },
+        119 | 128 => { let _ = move_floors(line, FLOOR_TO_NEAREST) },
+        130 | 129 => { let _ = move_floors(line, FLOOR_RAISE_FAST) },
+        8 => { let _ = build_stairs(line, false) },
+        100 => { let _ = build_stairs(line, true) },
+        6 | 77 => { let _ = move_ceilings(tag, CEILING_FAST_CRUSH) },
+        25 | 73 => { let _ = move_ceilings(tag, CEILING_CRUSH) },
+        44 | 72 => { let _ = move_ceilings(tag, CEILING_LOWER) },
+        141 => { let _ = move_ceilings(tag, CEILING_SILENT_CRUSH) },
+        40 => { let _ = move_ceilings(tag, CEILING_RAISE); let _ = move_floors(line, FLOOR_TO_LOWEST) },
+        57 | 74 => stop_crushers(tag),
+        10 | 88 => { let _ = move_lifts(line, LIFT_DOWN_AND_UP, 0) },
+        22 | 95 => { let _ = move_lifts(line, LIFT_RAISE_TO_NEAREST, 0) },
+        53 | 87 => { let _ = move_lifts(line, LIFT_FOREVER, 0) },
+        121 | 120 => { let _ = move_lifts(line, LIFT_FAST, 0) },
+        54 | 89 => stop_lifts(tag),
+        12 | 80 => lights_on(tag, 0),
+        13 | 81 => lights_on(tag, 255),
+        35 | 79 => lights_on(tag, 35),
+        17 => start_strobes(tag),
+        104 => lights_off(tag),
+        39 | 97 => teleport(tag, side, m),
+        125 | 126 => if !player { teleport(tag, side, m) },
+        52 => Game.exit_level(),
+        124 => Game.exit_secret(),
+        _ => {},
+    }
+    let once: bool = match special {
+        2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 13 | 16 | 17 | 19 | 22 | 25 | 30 | 35 | 36 | 37 | 38 | 39 | 40 | 44 | 53 | 54 | 56 | 57 | 58 | 59
+            | 100 | 104 | 108 | 109 | 110 | 119 | 121 | 130 | 141 => true,
+        125 => !player,
+        _ => false,
+    }
+    if once { line.set_special(0) }
+}
+
+/// Does what a line does when `m` shoots it.
+pub fn shoot_line(m: Mobj, line: LineRef) needs { Play } {
+    let special: i32 = line.special()
+    if !m.player().some() && special != 46 { return }
+    match special {
+        24 => { let _ = move_floors(line, FLOOR_RAISE); flip_switch(line, false) },
+        46 => { let _ = move_doors(line.tag(), DOOR_OPEN); flip_switch(line, true) },
+        47 => { let _ = move_lifts(line, LIFT_RAISE_TO_NEAREST, 0); flip_switch(line, false) },
+        _ => {},
+    }
+}
+
+/// Uses a door or a switch from the given side. False when there's nothing `m` can use.
+pub fn use_line(m: Mobj, line: LineRef, side: i32) -> bool needs { Play } {
+    let special: i32 = line.special()
+    let tag: i32 = line.tag()
+    if side != 0 && special != 124 { return false }
+    if !m.player().some() {
+        if (line.flags() & ML_SECRET) != 0 { return false }
+        if special != 1 && special != 32 && special != 33 && special != 34 { return false }
+    }
+    let worked: bool = match special {
+        1 | 26 | 27 | 28 | 31 | 32 | 33 | 34 | 117 | 118 => { use_door(line, m); false },
+        7 => build_stairs(line, false),
+        127 => build_stairs(line, true),
+        9 => move_donut(tag),
+        11 | 51 => true,
+        14 | 67 => move_lifts(line, LIFT_RAISE, 32),
+        15 | 66 => move_lifts(line, LIFT_RAISE, 24),
+        20 | 68 => move_lifts(line, LIFT_RAISE_TO_NEAREST, 0),
+        21 | 62 => move_lifts(line, LIFT_DOWN_AND_UP, 0),
+        122 | 123 => move_lifts(line, LIFT_FAST, 0),
+        18 | 69 => move_floors(line, FLOOR_TO_NEAREST),
+        23 | 60 => move_floors(line, FLOOR_TO_LOWEST),
+        71 | 70 => move_floors(line, FLOOR_LOWER_FAST),
+        55 | 65 => move_floors(line, FLOOR_CRUSH),
+        101 | 64 => move_floors(line, FLOOR_RAISE),
+        102 | 45 => move_floors(line, FLOOR_LOWER),
+        131 | 132 => move_floors(line, FLOOR_RAISE_FAST),
+        140 => move_floors(line, FLOOR_RAISE_512),
+        41 | 43 => move_ceilings(tag, CEILING_TO_FLOOR),
+        49 => move_ceilings(tag, CEILING_CRUSH),
+        29 | 63 => move_doors(tag, DOOR_NORMAL),
+        50 | 42 => move_doors(tag, DOOR_CLOSE),
+        103 | 61 => move_doors(tag, DOOR_OPEN),
+        111 | 114 => move_doors(tag, DOOR_FAST),
+        112 | 115 => move_doors(tag, DOOR_FAST_OPEN),
+        113 | 116 => move_doors(tag, DOOR_FAST_CLOSE),
+        133 | 135 | 137 | 99 | 134 | 136 => use_locked(line, DOOR_FAST_OPEN, m),
+        138 => { lights_on(tag, 255); true },
+        139 => { lights_on(tag, 35); true },
+        _ => false,
+    }
+    if worked {
+        let again: bool = match special {
+            42 | 43 | 45 | 60 | 61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 | 99 | 114 | 115 | 116 | 123 | 132 | 134 | 136 | 138 | 139 => true,
+            _ => false,
+        }
+        flip_switch(line, again)
+        if special == 11 { Game.exit_level() }
+        if special == 51 { Game.exit_secret() }
+    }
+    true
+}
+
+/// Sends `m` to the marker in the first sector with a tag that has one. Only works from the front.
+@overflow(wrap)
+priv fn teleport(tag: i32, side: i32, m: Mobj) needs { Play } {
+    if m.has(MF_MISSILE) || side == 1 { return }
+    let n: i32 = next_tagged(tag, -1)
+    while n >= 0 {
+        let marker: Mobj = find_marker(sector_at(n))
+        n = next_tagged(tag, n)
+        if !marker.some() { continue }
+        let x: i32 = m.x()
+        let y: i32 = m.y()
+        let z: i32 = m.z()
+        if !teleport_move(m, marker.x(), marker.y()) { return }
+        // Final Doom's first release forgot this.
+        if gameversion() != EXE_FINAL { m.set_z(m.floorz()) }
+        let p: Player = m.player()
+        if p.some() { p.set_viewz(m.z() + p.viewheight()) }
+        spawn_mobj(x, y, z, MT_TFOG).sound(SFX_TELEPT)
+        let angle: i32 = fine(marker.angle())
+        spawn_mobj(marker.x() + 20 * cos_at(angle), marker.y() + 20 * sin_at(angle), m.z(), MT_TFOG).sound(SFX_TELEPT)
+        // Don't move for a bit.
+        if p.some() { m.set_reactiontime(18) }
+        m.set_angle(marker.angle())
+        m.stop()
+        return
+    }
+}
+
+priv fn find_marker(s: SectorRef) -> Mobj needs { Vars, Kinds, std.Unsafe } {
+    let cap: Thinker = thinkercap()
+    let t: Thinker = cap.next()
+    while t != cap {
+        let m: Mobj = Mobj { at: t.at }
+        if t.run() == Kinds.mobj().raw() && m.kind() == MT_TELEPORTMAN && m.sector() == s { return m }
+        t = t.next()
+    }
+    NO_MOBJ
+}
+
+/// Hurts a player standing in something nasty, and counts secrets.
+@overflow(wrap)
+pub fn stand_in_special(p: Player) needs { Play } {
+    let m: Mobj = p.mo()
+    let s: SectorRef = m.sector()
+    if m.z() != s.floorheight() { return }
+    let now: bool = (leveltime() & 31) == 0
+    let suit: bool = p.power(PW_IRONFEET) != 0
+    match s.special() {
+        5 => if !suit && now { damage_mobj(m, NO_MOBJ, NO_MOBJ, 10) },
+        7 => if !suit && now { damage_mobj(m, NO_MOBJ, NO_MOBJ, 5) },
+        // The suit sometimes leaks here.
+        16 | 4 => if (!suit || random() < 5) && now { damage_mobj(m, NO_MOBJ, NO_MOBJ, 20) },
+        9 => { p.set_secretcount(p.secretcount() + 1); s.set_special(0) },
+        // The end of the first episode.
+        11 => {
+            p.set_cheats(p.cheats() & (CF_GODMODE ^ -1))
+            if now { damage_mobj(m, NO_MOBJ, NO_MOBJ, 20) }
+            if p.health() <= 10 { Game.exit_level() }
+        },
+        n => Engine.error("P_PlayerInSpecialSector: unknown special $n"),
+    }
+}

@@ -64,17 +64,88 @@ pub fn c_explode(a0: u64, a1: u64, a2: i32) { provide { Engine, Libc, Vars, Game
 @c_fn("P_ChangeSector")
 pub fn c_change_sector(a0: u64, a1: u32) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { change_sector(SectorRef { at: a0 }, a1 != 0) } }
 
+@c_fn("T_VerticalDoor")
+pub fn c_door_think(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { door_think(Door { at: a0 }) } }
+
+@c_fn("T_PlatRaise")
+pub fn c_lift_think(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { lift_think(Plat { at: a0 }) } }
+
+@c_fn("T_MoveCeiling")
+pub fn c_ceiling_think(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { ceiling_think(Ceiling { at: a0 }) } }
+
+@c_fn("T_MoveFloor")
+pub fn c_floor_think(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { floor_think(Floor { at: a0 }) } }
+
+@c_fn("T_FireFlicker")
+pub fn c_flicker_think(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { flicker_think(Flicker { at: a0 }) } }
+
+@c_fn("T_LightFlash")
+pub fn c_flash_think(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { flash_think(Flash { at: a0 }) } }
+
+@c_fn("T_StrobeFlash")
+pub fn c_strobe_think(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { strobe_think(Strobe { at: a0 }) } }
+
+@c_fn("T_Glow")
+pub fn c_glow_think(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { glow_think(Glow { at: a0 }) } }
+
+@c_fn("P_AddActivePlat")
+pub fn c_add_lift(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { add_lift(Plat { at: a0 }) } }
+
+@c_fn("P_AddActiveCeiling")
+pub fn c_add_ceiling(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { add_ceiling(Ceiling { at: a0 }) } }
+
+@c_fn("P_SpawnFireFlicker")
+pub fn c_spawn_flicker(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_flicker(SectorRef { at: a0 }) } }
+
+@c_fn("P_SpawnLightFlash")
+pub fn c_spawn_flash(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_flash(SectorRef { at: a0 }) } }
+
+@c_fn("P_SpawnStrobeFlash")
+pub fn c_spawn_strobe(a0: u64, a1: i32, a2: u32) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_strobe(SectorRef { at: a0 }, a1, a2 != 0) } }
+
+@c_fn("P_SpawnGlowingLight")
+pub fn c_spawn_glow(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_glow(SectorRef { at: a0 }) } }
+
+@c_fn("P_SpawnDoorCloseIn30")
+pub fn c_spawn_closing_door(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_closing_door(SectorRef { at: a0 }) } }
+
+@c_fn("P_SpawnDoorRaiseIn5Mins")
+pub fn c_spawn_late_door(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_late_door(SectorRef { at: a0 }) } }
+
+@c_fn("P_CrossSpecialLine")
+pub fn c_cross_line(a0: i32, a1: i32, a2: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { cross_line(a0, a1, Mobj { at: a2 }) } }
+
+@c_fn("P_ShootSpecialLine")
+pub fn c_shoot_line(a0: u64, a1: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { shoot_line(Mobj { at: a0 }, LineRef { at: a1 }) } }
+
+@c_fn("P_UseSpecialLine")
+pub fn c_use_line(a0: u64, a1: u64, a2: i32) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if use_line(Mobj { at: a0 }, LineRef { at: a1 }, a2) { 1 } else { 0 } } }
+
+@c_fn("P_PlayerInSpecialSector")
+pub fn c_stand_in_special(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { stand_in_special(Player { at: a0 }) } }
+
+@c_fn("P_InitSwitchList")
+pub fn c_init_switches() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { init_switches() } }
+
+@c_fn("P_InitPicAnims")
+pub fn c_init_animations() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { init_animations() } }
+
+@c_fn("P_SpawnSpecials")
+pub fn c_spawn_specials() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_specials() } }
+
+@c_fn("EV_DoFloor")
+pub fn c_move_floors(a0: u64, a1: i32) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if move_floors(LineRef { at: a0 }, a1) { 1 } else { 0 } } }
+
+@c_fn("EV_DoDoor")
+pub fn c_work_doors(a0: u64, a1: i32) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if work_doors(LineRef { at: a0 }, a1) { 1 } else { 0 } } }
+
 pub extern service Old {
     @c_symbol("P_Ticker") fn none() -> std.ffi.CFn<Kept>
     fn player_think(a0: u64) = "P_PlayerThink"
-    fn update_specials() = "P_UpdateSpecials"
     fn respawn_items() = "P_RespawnSpecials"
     fn damage_mobj(a0: u64, a1: u64, a2: u64, a3: i32) = "P_DamageMobj"
     fn start_state(a0: u64, a1: i32) -> u32 = "P_SetMobjState"
     fn touch_special(a0: u64, a1: u64) = "P_TouchSpecialThing"
-    fn cross_line(a0: i32, a1: i32, a2: u64) = "P_CrossSpecialLine"
-    fn shoot_line(a0: u64, a1: u64) = "P_ShootSpecialLine"
-    fn use_line(a0: u64, a1: u64, a2: i32) -> u32 = "P_UseSpecialLine"
     fn spawn_puff(a0: i32, a1: i32, a2: i32) = "P_SpawnPuff"
     fn spawn_blood(a0: i32, a1: i32, a2: i32, a3: i32) = "P_SpawnBlood"
     fn spawn_mobj(a0: i32, a1: i32, a2: i32, a3: i32) -> u64 = "P_SpawnMobj"
@@ -83,14 +154,10 @@ pub extern service Old {
 }
 
 pub fn player_think(a0: Player) needs { Old } { Old.player_think(a0.at) }
-pub fn update_specials() needs { Old } { Old.update_specials() }
 pub fn respawn_items() needs { Old } { Old.respawn_items() }
 pub fn damage_mobj(a0: Mobj, a1: Mobj, a2: Mobj, a3: i32) needs { Old } { Old.damage_mobj(a0.at, a1.at, a2.at, a3) }
 pub fn start_state(a0: Mobj, a1: i32) -> bool needs { Old } { Old.start_state(a0.at, a1) != 0 }
 pub fn touch_special(a0: Mobj, a1: Mobj) needs { Old } { Old.touch_special(a0.at, a1.at) }
-pub fn cross_line(a0: i32, a1: i32, a2: Mobj) needs { Old } { Old.cross_line(a0, a1, a2.at) }
-pub fn shoot_line(a0: Mobj, a1: LineRef) needs { Old } { Old.shoot_line(a0.at, a1.at) }
-pub fn use_line(a0: Mobj, a1: LineRef, a2: i32) -> bool needs { Old } { Old.use_line(a0.at, a1.at, a2) != 0 }
 pub fn spawn_puff(a0: i32, a1: i32, a2: i32) needs { Old } { Old.spawn_puff(a0, a1, a2) }
 pub fn spawn_blood(a0: i32, a1: i32, a2: i32, a3: i32) needs { Old } { Old.spawn_blood(a0, a1, a2, a3) }
 pub fn spawn_mobj(a0: i32, a1: i32, a2: i32, a3: i32) -> Mobj needs { Old } { Mobj { at: Old.spawn_mobj(a0, a1, a2, a3) } }

@@ -1,0 +1,152 @@
+/// Areas of the level: what's next to them, and moving their floors and ceilings. From `p_spec.c`
+/// and `p_floor.c`.
+namespace doom
+
+@overflow(wrap)
+pub fn SectorRef.line(s: SectorRef, i: i32) -> LineRef needs { std.Unsafe } {
+    LineRef { at: load<u64>(s.lines() + i.to_u64() * 8) }
+}
+
+/// The side of a line: 0 is the front.
+pub fn LineRef.side(line: LineRef, i: i32) -> SideRef needs { Vars, std.Unsafe } { side_at(line.sidenum(i)) }
+
+pub fn LineRef.two_sided(line: LineRef) -> bool needs { std.Unsafe } { (line.flags() & ML_TWOSIDED) != 0 }
+
+/// The sector across `line` from `s`, or none.
+pub fn LineRef.beyond(line: LineRef, s: SectorRef) -> SectorRef needs { std.Unsafe } {
+    if !line.two_sided() { NO_SECTORREF }
+    else if line.frontsector() == s { line.backsector() }
+    else { line.frontsector() }
+}
+
+/// The lowest floor around a sector, its own included.
+pub fn lowest_floor(s: SectorRef) -> i32 needs { std.Unsafe } {
+    let best: i32 = s.floorheight()
+    for i in 0i32..s.linecount() {
+        let other: SectorRef = s.line(i).beyond(s)
+        if other.some() { best = std.num.min(best, other.floorheight()) }
+    }
+    best
+}
+
+/// The highest floor around a sector, not counting its own or any below -500.
+@overflow(wrap)
+pub fn highest_floor(s: SectorRef) -> i32 needs { std.Unsafe } {
+    let best: i32 = -500 * FRACUNIT
+    for i in 0i32..s.linecount() {
+        let other: SectorRef = s.line(i).beyond(s)
+        if other.some() { best = std.num.max(best, other.floorheight()) }
+    }
+    best
+}
+
+/// The lowest ceiling around a sector.
+pub fn lowest_ceiling(s: SectorRef) -> i32 needs { std.Unsafe } {
+    let best: i32 = std.i32.MAX
+    for i in 0i32..s.linecount() {
+        let other: SectorRef = s.line(i).beyond(s)
+        if other.some() { best = std.num.min(best, other.ceilingheight()) }
+    }
+    best
+}
+
+/// The highest ceiling around a sector.
+pub fn highest_ceiling(s: SectorRef) -> i32 needs { std.Unsafe } {
+    let best: i32 = 0
+    for i in 0i32..s.linecount() {
+        let other: SectorRef = s.line(i).beyond(s)
+        if other.some() { best = std.num.max(best, other.ceilingheight()) }
+    }
+    best
+}
+
+/// The lowest floor around a sector that is above it, or its own.
+@overflow(wrap)
+pub fn next_floor(s: SectorRef) -> i32 needs { Engine, std.Unsafe } {
+    let own: i32 = s.floorheight()
+    let above: i32 = own
+    let best: i32 = own
+    let count: i32 = 0
+    for i in 0i32..s.linecount() {
+        let other: SectorRef = s.line(i).beyond(s)
+        if !other.some() || other.floorheight() <= above { continue }
+        // The original kept a list of 20, and the 22nd wrote over the height it compared with.
+        if count == 21 { above = other.floorheight() }
+        else if count == 22 { Engine.error("Sector with more than 22 adjoining sectors. Vanilla will crash here") }
+        if count == 0 || other.floorheight() < best { best = other.floorheight() }
+        count += 1
+    }
+    best
+}
+
+/// The darkest light around a sector, if darker than `most`.
+pub fn darkest(s: SectorRef, most: i32) -> i32 needs { std.Unsafe } {
+    let best: i32 = most
+    for i in 0i32..s.linecount() {
+        let other: SectorRef = s.line(i).beyond(s)
+        if other.some() { best = std.num.min(best, other.lightlevel()) }
+    }
+    best
+}
+
+/// The next sector after number `n` with a tag, or -1. Lines work the sectors that have their tag.
+@overflow(wrap)
+pub fn next_tagged(tag: i32, n: i32) -> i32 needs { Vars, std.Unsafe } {
+    for i in n + 1..numsectors() {
+        if sector_at(i).tag() == tag { return i }
+    }
+    -1
+}
+
+/// Makes a thinker for a level's moving part. `run` is what it does on every tic.
+pub fn new_thinker(size: i32, run: std.ffi.CFn<Kept>) -> Thinker needs { Engine, Vars, std.Unsafe } {
+    let t: Thinker = Thinker { at: Engine.alloc(size, LEVEL_PART, 0).raw() }
+    add_thinker(t)
+    t.set_run(run.raw())
+    t
+}
+
+/// The zone's tag for memory that goes with the level.
+priv const LEVEL_PART: i32 = 6
+
+/// How a floor's or a ceiling's move went.
+pub enum Moved { Fine, Stopped, Arrived }
+
+/// Moves a floor towards `dest`. `direction` is 1 for up and -1 for down.
+@overflow(wrap)
+pub fn move_floor_plane(s: SectorRef, speed: i32, dest: i32, crush: bool, direction: i32) -> Moved needs { Play } {
+    let was: i32 = s.floorheight()
+    let next: i32 = was + speed * direction
+    let arrives: bool = if direction == -1 { next < dest } else { next > dest }
+    s.set_floorheight(if arrives { dest } else { next })
+    let stuck: bool = change_sector(s, crush) == 1
+    if arrives {
+        if stuck { s.set_floorheight(was); let _ = change_sector(s, crush) }
+        return .Arrived
+    }
+    if !stuck { return .Fine }
+    if direction == 1 && crush { return .Stopped }
+    s.set_floorheight(was)
+    let _ = change_sector(s, crush)
+    .Stopped
+}
+
+/// Moves a ceiling towards `dest`.
+@overflow(wrap)
+pub fn move_ceiling_plane(s: SectorRef, speed: i32, dest: i32, crush: bool, direction: i32) -> Moved needs { Play } {
+    let was: i32 = s.ceilingheight()
+    let next: i32 = was + speed * direction
+    let arrives: bool = if direction == -1 { next < dest } else { next > dest }
+    s.set_ceilingheight(if arrives { dest } else { next })
+    let stuck: bool = change_sector(s, crush) == 1
+    if arrives {
+        if stuck { s.set_ceilingheight(was); let _ = change_sector(s, crush) }
+        return .Arrived
+    }
+    // Nothing stops a ceiling on its way up.
+    if !stuck || direction == 1 { return .Fine }
+    if crush { return .Stopped }
+    s.set_ceilingheight(was)
+    let _ = change_sector(s, crush)
+    .Stopped
+}

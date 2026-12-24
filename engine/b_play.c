@@ -37,6 +37,17 @@ mobj_t *usething, *bombsource, *bombspot;
 int bombdamage;
 boolean crushchange, nofit;
 
+// p_spec.c, p_switch.c, p_plats.c and p_ceilng.c
+anim_t anims[32], *lastanim;
+short numlinespecials;
+line_t *linespeciallist[64];
+boolean levelTimer;
+int levelTimeCount;
+int switchlist[MAXSWITCHES * 2], numswitches;
+button_t buttonlist[MAXBUTTONS];
+plat_t *activeplats[MAXPLATS];
+ceiling_t *activeceilings[MAXCEILINGS];
+
 // p_enemy.c still looks for bodies with this.
 boolean P_BlockThingsIterator(int x, int y, boolean (*func)(mobj_t *))
 {

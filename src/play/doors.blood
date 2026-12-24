@@ -1,0 +1,184 @@
+/// Doors. Once `p_doors.c`.
+namespace doom
+
+/// What a door does. The numbers go into saved games.
+pub const DOOR_NORMAL: i32 = 0
+pub const DOOR_CLOSE_THEN_OPEN: i32 = 1
+pub const DOOR_CLOSE: i32 = 2
+pub const DOOR_OPEN: i32 = 3
+pub const DOOR_RAISE_LATER: i32 = 4
+pub const DOOR_FAST: i32 = 5
+pub const DOOR_FAST_OPEN: i32 = 6
+pub const DOOR_FAST_CLOSE: i32 = 7
+
+priv const DOOR_SPEED: i32 = 2 * FRACUNIT
+/// The tics a door stays open.
+priv const DOOR_WAIT: i32 = 150
+
+// `Door.direction`: 1 is up, -1 is down, 0 is waiting at the top, and 2 is waiting to start.
+
+priv fn finish_door(door: Door) needs { std.Unsafe } {
+    door.sector().set_specialdata(0)
+    remove_thinker(Thinker { at: door.at })
+}
+
+@overflow(wrap)
+pub fn door_think(door: Door) needs { Play } {
+    let kind: i32 = door.kind()
+    let s: SectorRef = door.sector()
+    let direction: i32 = door.direction()
+    if direction == 0 || direction == 2 {
+        door.set_topcountdown(door.topcountdown() - 1)
+        if door.topcountdown() != 0 { return }
+        if direction == 2 {
+            if kind == DOOR_RAISE_LATER {
+                door.set_direction(1)
+                door.set_kind(DOOR_NORMAL)
+                s.sound(SFX_DOROPN)
+            }
+            return
+        }
+        match kind {
+            DOOR_FAST => { door.set_direction(-1); s.sound(SFX_BDCLS) },
+            DOOR_NORMAL => { door.set_direction(-1); s.sound(SFX_DORCLS) },
+            DOOR_CLOSE_THEN_OPEN => { door.set_direction(1); s.sound(SFX_DOROPN) },
+            _ => {},
+        }
+    } else if direction == -1 {
+        match move_ceiling_plane(s, door.speed(), s.floorheight(), false, -1) {
+            .Fine => {},
+            .Arrived => match kind {
+                DOOR_FAST | DOOR_FAST_CLOSE => { finish_door(door); s.sound(SFX_BDCLS) },
+                DOOR_NORMAL | DOOR_CLOSE => finish_door(door),
+                DOOR_CLOSE_THEN_OPEN => { door.set_direction(0); door.set_topcountdown(TICRATE * 30) },
+                _ => {},
+            },
+            // Something's in the way: open again.
+            .Stopped => if kind != DOOR_FAST_CLOSE && kind != DOOR_CLOSE { door.set_direction(1); s.sound(SFX_DOROPN) },
+        }
+    } else if direction == 1 {
+        let arrived: bool = match move_ceiling_plane(s, door.speed(), door.topheight(), false, 1) { .Arrived => true, _ => false }
+        if !arrived { return }
+        match kind {
+            DOOR_FAST | DOOR_NORMAL => { door.set_direction(0); door.set_topcountdown(door.topwait()) },
+            DOOR_CLOSE_THEN_OPEN | DOOR_FAST_OPEN | DOOR_OPEN => finish_door(door),
+            _ => {},
+        }
+    }
+}
+
+/// Whether the player has the key a locked door needs. If not, says so.
+priv fn has_key(p: Player, card: i32, skull: i32, refusal: std.ffi.CStr) -> bool needs { Game, std.Unsafe } {
+    if p.card(card) || p.card(skull) { return true }
+    p.say(refusal)
+    Game.start_sound(0, SFX_OOF)
+    false
+}
+
+/// Works the doors tagged like a switch, if the player has its key. True when any moved.
+pub fn use_locked(line: LineRef, kind: i32, m: Mobj) -> bool needs { Play } {
+    let p: Player = m.player()
+    if !p.some() { return false }
+    let opened: bool = match line.special() {
+        99 | 133 => has_key(p, IT_BLUECARD, IT_BLUESKULL, c"You need a blue key to activate this object"),
+        134 | 135 => has_key(p, IT_REDCARD, IT_REDSKULL, c"You need a red key to activate this object"),
+        136 | 137 => has_key(p, IT_YELLOWCARD, IT_YELLOWSKULL, c"You need a yellow key to activate this object"),
+        _ => true,
+    }
+    opened && move_doors(line.tag(), kind)
+}
+
+priv fn new_door(s: SectorRef, kind: i32, direction: i32) -> Door needs { Play } {
+    let door: Door = Door { at: new_thinker(DOOR_SIZE, Kinds.door()).at }
+    s.set_specialdata(door.at)
+    door.set_sector(s)
+    door.set_kind(kind)
+    door.set_direction(direction)
+    door.set_speed(DOOR_SPEED)
+    door.set_topwait(DOOR_WAIT)
+    door
+}
+
+/// How high a sector's door opens: a little under the ceilings around it.
+@overflow(wrap)
+priv fn door_top(s: SectorRef) -> i32 needs { std.Unsafe } { lowest_ceiling(s) - 4 * FRACUNIT }
+
+/// Works all the doors with a tag. True when any moved.
+@overflow(wrap)
+pub fn move_doors(tag: i32, kind: i32) -> bool needs { Play } {
+    let moved: bool = false
+    let n: i32 = next_tagged(tag, -1)
+    while n >= 0 {
+        let s: SectorRef = sector_at(n)
+        n = next_tagged(tag, n)
+        if s.specialdata() != 0 { continue }
+        moved = true
+        let closes: bool = kind == DOOR_FAST_CLOSE || kind == DOOR_CLOSE || kind == DOOR_CLOSE_THEN_OPEN
+        let fast: bool = kind == DOOR_FAST_CLOSE || kind == DOOR_FAST || kind == DOOR_FAST_OPEN
+        let door: Door = new_door(s, kind, if closes { -1 } else { 1 })
+        if fast { door.set_speed(DOOR_SPEED * 4) }
+        door.set_topheight(if kind == DOOR_CLOSE_THEN_OPEN { s.ceilingheight() } else { door_top(s) })
+        if closes { s.sound(if fast { SFX_BDCLS } else { SFX_DORCLS }) }
+        else if door.topheight() != s.ceilingheight() { s.sound(if fast { SFX_BDOPN } else { SFX_DOROPN }) }
+    }
+    moved
+}
+
+/// Opens the door behind a line, or closes it again. Some need a key.
+@overflow(wrap)
+pub fn use_door(line: LineRef, m: Mobj) needs { Play } {
+    let p: Player = m.player()
+    let special: i32 = line.special()
+    let locked: bool = match special { 26 | 32 | 27 | 34 | 28 | 33 => true, _ => false }
+    if locked {
+        if !p.some() { return }
+        let opened: bool = match special {
+            26 | 32 => has_key(p, IT_BLUECARD, IT_BLUESKULL, c"You need a blue key to open this door"),
+            27 | 34 => has_key(p, IT_YELLOWCARD, IT_YELLOWSKULL, c"You need a yellow key to open this door"),
+            _ => has_key(p, IT_REDCARD, IT_REDSKULL, c"You need a red key to open this door"),
+        }
+        if !opened { return }
+    }
+    let s: SectorRef = line.side(1).sector()
+    let again: bool = match special { 1 | 26 | 27 | 28 | 117 => true, _ => false }
+    if s.specialdata() != 0 && again {
+        // It's moving already. It may be a lift, whose memory has other things in the same places.
+        let door: Door = Door { at: s.specialdata() }
+        if door.direction() == -1 { door.set_direction(1); return }
+        // Monsters never close doors.
+        if !p.some() { return }
+        let run: u64 = Thinker { at: door.at }.run()
+        if run == Kinds.lift().raw() { Plat { at: door.at }.set_wait(-1); return }
+        if run != Kinds.door().raw() { Engine.warn("EV_VerticalDoor: Tried to close something that wasn't a door.\n") }
+        door.set_direction(-1)
+        return
+    }
+    let fast: bool = special == 117 || special == 118
+    s.sound(if fast { SFX_BDOPN } else { SFX_DOROPN })
+    let kind: i32 = match special { 31 | 32 | 33 | 34 => DOOR_OPEN, 117 => DOOR_FAST, 118 => DOOR_FAST_OPEN, _ => DOOR_NORMAL }
+    let door: Door = new_door(s, kind, 1)
+    if fast { door.set_speed(DOOR_SPEED * 4) }
+    // These work once.
+    if kind == DOOR_OPEN || kind == DOOR_FAST_OPEN { line.set_special(0) }
+    door.set_topheight(door_top(s))
+}
+
+/// A door that closes after half a minute.
+@overflow(wrap)
+pub fn spawn_closing_door(s: SectorRef) needs { Play } {
+    let door: Door = new_door(s, DOOR_NORMAL, 0)
+    door.set_topwait(0)
+    door.set_topcountdown(30 * TICRATE)
+    s.set_special(0)
+}
+
+/// A door that opens after five minutes.
+@overflow(wrap)
+pub fn spawn_late_door(s: SectorRef) needs { Play } {
+    let door: Door = new_door(s, DOOR_RAISE_LATER, 2)
+    door.set_topheight(door_top(s))
+    door.set_topcountdown(5 * 60 * TICRATE)
+    s.set_special(0)
+}
+
+pub fn work_doors(line: LineRef, kind: i32) -> bool needs { Play } { move_doors(line.tag(), kind) }

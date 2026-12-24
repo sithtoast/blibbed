@@ -12,11 +12,27 @@ pub bundle Play = { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe }
 pub extern service Game {
     /// `origin` is a thing's or a sector's sound address, or 0 to hear it everywhere.
     fn start_sound(origin: u64, sound: i32) = "S_StartSound"
+    fn exit_level() = "G_ExitLevel"
+    fn exit_secret() = "G_SecretExitLevel"
+    /// The number of a texture or a flat, which must exist.
+    fn texture(name: std.ffi.CStr) -> i32 = "R_TextureNumForName"
+    fn flat(name: std.ffi.CStr) -> i32 = "R_FlatNumForName"
+    /// The number of a texture or a lump, or -1.
+    fn has_texture(name: std.ffi.CStr) -> i32 = "R_CheckTextureNumForName"
+    fn has_lump(name: std.ffi.CStr) -> i32 = "W_CheckNumForName"
 }
 
 /// The functions a `Thinker` can run, which also tell what it is.
 pub extern service Kinds {
     @c_symbol("P_MobjThinker") fn mobj() -> std.ffi.CFn<Kept>
+    @c_symbol("T_VerticalDoor") fn door() -> std.ffi.CFn<Kept>
+    @c_symbol("T_PlatRaise") fn lift() -> std.ffi.CFn<Kept>
+    @c_symbol("T_MoveCeiling") fn ceiling() -> std.ffi.CFn<Kept>
+    @c_symbol("T_MoveFloor") fn floor() -> std.ffi.CFn<Kept>
+    @c_symbol("T_FireFlicker") fn flicker() -> std.ffi.CFn<Kept>
+    @c_symbol("T_LightFlash") fn flash() -> std.ffi.CFn<Kept>
+    @c_symbol("T_StrobeFlash") fn strobe() -> std.ffi.CFn<Kept>
+    @c_symbol("T_Glow") fn glow() -> std.ffi.CFn<Kept>
 }
 
 /// One tic is 1/35 of a second.
@@ -58,6 +74,9 @@ pub fn Mobj.stop(m: Mobj) needs { std.Unsafe } { m.set_momx(0); m.set_momy(0); m
 pub fn Mobj.sound(m: Mobj, sound: i32) needs { Game } { Game.start_sound(m.at, sound) }
 
 pub fn SectorRef.sound(s: SectorRef, sound: i32) needs { Game } { Game.start_sound(s.soundorg().at, sound) }
+
+/// Shows a message at the top of the player's screen.
+pub fn Player.say(p: Player, message: std.ffi.CStr) needs { std.Unsafe } { p.set_message(message.as_ptr()) }
 
 /// The sine and cosine of angle `i` of 8192.
 @inline(always)
