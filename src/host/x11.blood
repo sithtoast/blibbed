@@ -1,0 +1,579 @@
+/// The window on Linux, by speaking the X protocol to the display over its socket. A Wayland desktop answers through
+/// Xwayland.
+///
+/// The display itself makes the picture as big as the window, so only the game's own pixels go to it, and it works with
+/// any window. The mouse comes from its XInput extension while the game keeps the pointer.
+namespace doom
+
+/// Keys, buttons, the pointer, the window's size and focus, and when it has to be drawn again.
+priv const TELLS: u32 = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x8000 | 0x20000 | 0x200000
+priv const ATOM: u32 = 4
+priv const SENT_W: u32 = 640
+priv const SENT_H: u32 = 400
+/// Rows of the picture in one request, which can be 262140 bytes long.
+priv const ROWS: u32 = 100
+priv const ODD: str = "the display sent something unexpected"
+
+/// Sends a request: its number, a byte that belongs to it, and the rest, filled up to whole words.
+priv fn ask(op: u8, extra: u8, body: [u8]) needs { Host, Vars, std.Unsafe } { ask_more(op, extra, body, 0) }
+
+/// The same, when `more` bytes follow that the caller sends.
+priv fn ask_more(op: u8, extra: u8, body: [u8], more: u64) needs { Host, Vars, std.Unsafe } {
+    let words: u64 = (body.len() + 3) / 4 + 1
+    let out = std.bytes.Bytes.new()
+    out.push_byte(op)
+    out.push_byte(extra)
+    out.push_u16_le((words + more / 4).to_u16())
+    out.push_bytes(body)
+    while out.len() < words * 4 { out.push_byte(0) }
+    set_x_requests(x_requests() + 1)
+    send_x(out)
+}
+
+priv fn send_x(data: [u8]) needs { Host, Vars, std.Unsafe } {
+    if x_file() < 0 { return }
+    let have: u64 = x_have()
+    let good: bool = send_all(x_file(), data, x_inbox(), mut have)
+    set_x_have(have)
+    if !good { lose_x() }
+}
+
+/// The display is gone, and so is the window.
+priv fn lose_x() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Linux) { return }
+    if x_file() >= 0 { let _ = Host.close(x_file()); set_x_file(-1); happen(CLOSED, 0, 0) }
+}
+
+priv fn words(list: [u32]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for v in list { out.push_u32_le(v) }
+    out
+}
+
+priv fn x_u16(at: u64) -> i32 needs { std.Unsafe } { load<u16>(at).to_i32() }
+priv fn x_i16(at: u64) -> i32 needs { std.Unsafe } { load<i16>(at).to_i32() }
+
+/// Takes the messages that have arrived. Returns where the answer to request `want` is once that is here: it's good
+/// until the next call. 0 if it isn't here yet.
+priv fn take_x(want: u64) -> u64 needs { Host, Vars, std.Unsafe } {
+    if x_file() < 0 { return 0 }
+    let have: u64 = x_have()
+    if x_read() > 0 { take_out(x_inbox(), mut have, x_read()); set_x_read(0) }
+    let good: bool = take_in(x_file(), x_inbox(), mut have)
+    set_x_have(have)
+    while have - x_read() >= 32 {
+        let p: u64 = x_inbox() + x_read()
+        let kind: u8 = load<u8>(p)
+        // Answers, and events of kind 35, say how much follows their first 32 bytes.
+        let size: u64 = 32 + (if kind == 1 || (kind & 127) == 35 { load<u32>(p + 4).to_u64() * 4 } else { 0 })
+        if size > INBOX { lose_x(); return 0 }
+        if have - x_read() < size { break }
+        set_x_read(x_read() + size)
+        if kind > 1 { x_event(p) } else if want > 0 && x_u16(p + 2).to_u64() == (want & 0xffff) { return p }
+    }
+    if !good { lose_x() }
+    0
+}
+
+/// Waits for the answer to the last request. 0 if there is none, or the display refused.
+priv fn answer_x() -> u64 needs { Host, Vars, std.Unsafe } {
+    let want: u64 = x_requests()
+    for _ in 0i32..50 {
+        let p: u64 = take_x(want)
+        if p != 0 { return if load<u8>(p) == 1 { p } else { 0 } }
+        if x_file() < 0 { return 0 }
+        let _ = ready(x_file(), CAN_READ, 100)
+    }
+    0
+}
+
+priv fn new_id() -> u32 needs { Vars, std.Unsafe } { set_x_ids(x_ids() + 1); x_ids() }
+
+/// The number the display has for a name.
+priv fn atom(name: str) -> u32 needs { Host, Vars, std.Unsafe } {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(name.len().to_u32())
+    b.push_str(name)
+    ask(16, 0, b)
+    let p: u64 = answer_x()
+    if p == 0 { 0 } else { load<u32>(p + 8) }
+}
+
+/// The number that requests to an extension start with, or 0 if the display hasn't got it.
+priv fn extension(name: str) -> u8 needs { Host, Vars, std.Unsafe } {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(name.len().to_u32())
+    b.push_str(name)
+    ask(98, 0, b)
+    let p: u64 = answer_x()
+    if p == 0 || load<u8>(p + 8) == 0 { 0 } else { load<u8>(p + 9) }
+}
+
+/// Sets a property of the window. `size` is the bits in each of its items.
+priv fn property(name: u32, kind: u32, size: u8, data: [u8]) needs { Host, Vars, std.Unsafe } {
+    let b: std.bytes.Bytes = words([window_id().to_u32(), name, kind, size.to_u32(), (data.len() / (size.to_u64() / 8)).to_u32()])
+    b.push_bytes(data)
+    ask(18, 0, b)
+}
+
+/// ":0", "unix:0.0" or ":0.1", as a number. Other machines aren't supported.
+priv fn display_number(name: str) -> Option<u64> {
+    let rest: str = if name.starts_with("unix:") { name[5..].clone() } else if name.starts_with(":") { name[1..].clone() } else { "" }
+    let end: u64 = rest.find(".") ?? rest.len()
+    try { .Some(std.num.parse_u64(rest[..end])?) } catch { _ => .None }
+}
+
+/// The key for display `n` out of an Xauthority file, or nothing.
+priv fn display_key(d: [u8], n: str) -> Vec<u8> {
+    let best: Vec<u8> = []
+    let at: u64 = 0
+    while true {
+        // A family, then four fields that each say how long they are: address, display, kind, key.
+        let spans: Vec<(u64, u64)> = []
+        let p: u64 = at + 2
+        for _ in 0u64..4 {
+            if p + 2 > d.len() { return best }
+            let len: u64 = std.bytes.load_u16_be(d, p).to_u64()
+            if p + 2 + len > d.len() { return best }
+            spans.push((p + 2, p + 2 + len))
+            p += 2 + len
+        }
+        let family: u16 = std.bytes.load_u16_be(d, at)
+        let ours: bool = spans[1].0 == spans[1].1 || d[spans[1].0..spans[1].1].eq(std.bytes.of_str(n))
+        if ours && (family == 256 || family == 65535) && d[spans[2].0..spans[2].1].eq(b"MIT-MAGIC-COOKIE-1") {
+            let key: Vec<u8> = d[spans[3].0..spans[3].1].to_vec()
+            // One for this machine beats one for any.
+            if family == 256 { return key }
+            best = key
+        }
+        at = p
+    }
+    best
+}
+
+/// Opens the window, or says why it can't.
+pub fn open_x(full: bool) -> str needs { Engine, Host, Libc, Vars, std.Unsafe, std.sys.Env, std.sys.Fs } {
+    let name: str = std.sys.Env.var("DISPLAY") ?? ""
+    if name.is_empty() { return "there is no display to open a window on, as DISPLAY isn't set. On a Wayland desktop, this needs Xwayland" }
+    let .Some(n) = display_number(name) else { return "DISPLAY is $name, which isn't a display on this machine" }
+    let home: str = std.sys.Env.var("HOME") ?? ""
+    let list: Vec<u8> = std.sys.Fs.read(std.sys.Env.var_non_empty("XAUTHORITY") ?? "$home/.Xauthority") ?? []
+    let key: Vec<u8> = display_key(list, "$n")
+    let file: i32 = reach(std.bytes.of_str("/tmp/.X11-unix/X$n"))
+    if file < 0 {
+        // Some only have a socket without a place among the files.
+        let path = std.bytes.Bytes.new()
+        path.push_byte(0)
+        path.push_str("/tmp/.X11-unix/X$n")
+        file = reach(path)
+    }
+    if file < 0 { return "can't reach the display $name" }
+    set_x_file(file)
+    set_x_inbox(make_room(INBOX))
+
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(b"l\x00\x0b\x00\x00\x00")
+    b.push_u16_le(if key.is_empty() { 0 } else { 18 })
+    b.push_u16_le(key.len().to_u16())
+    b.push_u16_le(0)
+    if !key.is_empty() {
+        b.push_str("MIT-MAGIC-COOKIE-1")
+        b.push_u16_le(0)
+        b.push_bytes(key)
+        while b.len() % 4 != 0 { b.push_byte(0) }
+    }
+    send_x(b)
+    let trouble: str = welcome_x()
+    if !trouble.is_empty() { return trouble }
+    let render: u8 = extension("RENDER")
+    if render == 0 { return "the display has no RENDER extension, which Blibbed needs" }
+    set_x_render(render.to_i32())
+    ask(render, 0, words([0, 11]))
+    let _ = answer_x()
+
+    set_window_wide(960)
+    set_window_high(720)
+    set_window_id(new_id().to_u64())
+    let window: u32 = window_id().to_u32()
+    let (gc, pixmap) = (new_id(), new_id())
+    set_x_gc(gc)
+    set_x_pixmap(pixmap)
+    // No background, so resizing doesn't flash.
+    ask(1, 0, words([window, x_root(), 0, 960 | 720 << 16, 1 << 16, 0, 0x800, TELLS]))
+    ask(53, 24, words([pixmap, window, SENT_W | SENT_H << 16]))
+    ask(55, 0, words([gc, pixmap, 0]))
+    let trouble: str = make_pictures(window, pixmap)
+    if !trouble.is_empty() { return trouble }
+    // The bars beside the picture are drawn with another, as this one is only for what is as deep as the picture.
+    set_x_black(new_id())
+    ask(55, 0, words([x_black(), window, 4, x_black_pixel()]))
+    make_blank(window)
+    learn_input()
+    learn_keys()
+
+    set_x_protocols(atom("WM_PROTOCOLS"))
+    set_x_delete(atom("WM_DELETE_WINDOW"))
+    set_x_name(atom("_NET_WM_NAME"))
+    set_x_utf8(atom("UTF8_STRING"))
+    set_x_state(atom("_NET_WM_STATE"))
+    set_x_full(atom("_NET_WM_STATE_FULLSCREEN"))
+    property(x_protocols(), ATOM, 32, words([x_delete()]))
+    property(67, 31, 8, b"blibbed\x00Blibbed\x00")
+    // It wants the keyboard.
+    property(35, 35, 32, words([1, 1, 0, 0, 0, 0, 0, 0, 0]))
+    if full { property(x_state(), ATOM, 32, words([x_full()])) }
+    name_x("Blibbed")
+    // Demos play for a long time with nobody touching a key.
+    let saver: u8 = extension("MIT-SCREEN-SAVER")
+    if saver != 0 { ask(saver, 5, words([1])) }
+    ask(8, 0, words([window]))
+    if x_file() < 0 { "the display closed the connection" } else { "" }
+}
+
+/// Reads the display's first words: who we are to it, and what its screen is like.
+priv fn welcome_x() -> str needs { Host, Vars, std.Unsafe } {
+    let have: u64 = 0
+    let size: u64 = 8
+    for _ in 0i32..50 {
+        if !take_in(x_file(), x_inbox(), mut have) && have < 8 { return "the display closed the connection" }
+        if have >= 8 { size = 8 + x_u16(x_inbox() + 6).to_u64() * 4 }
+        if have >= 8 && have >= size { break }
+        let _ = ready(x_file(), CAN_READ, 100)
+    }
+    if have < 8 || have < size { return "the display doesn't answer" }
+    let p: u64 = x_inbox()
+    if load<u8>(p) != 1 { return "the display refused access" }
+    if size < 40 { return ODD }
+    set_x_ids(load<u32>(p + 12))
+    let formats: u64 = p + 40 + (x_u16(p + 24).to_u64() + 3) / 4 * 4
+    let screen: u64 = formats + load<u8>(p + 29).to_u64() * 8
+    if screen + 40 > p + size { return ODD }
+    set_x_root(load<u32>(screen))
+    set_x_visual(load<u32>(screen + 32))
+    set_x_black_pixel(load<u32>(screen + 12))
+    set_x_first_key(load<u8>(p + 34).to_i32())
+    set_x_last_key(load<u8>(p + 35).to_i32())
+    // The picture goes to it as numbers of 32 bits, the lowest byte first.
+    let fits: bool = false
+    let f: u64 = formats
+    while f < screen { if load<u8>(f) == 24 && load<u8>(f + 1) == 32 { fits = true }; f += 8 }
+    if !fits || load<u8>(p + 30) != 0 { return "the display doesn't show 24-bit colour in the usual way, which Blibbed needs" }
+    take_out(p, mut have, size)
+    set_x_have(have)
+    ""
+}
+
+/// Tells the display how the picture's pixels and the window's are made, so that it can turn one into the other.
+priv fn make_pictures(window: u32, pixmap: u32) -> str needs { Host, Vars, std.Unsafe } {
+    ask(x_render().to_u8(), 1, [])
+    let p: u64 = answer_x()
+    if p == 0 { return ODD }
+    let end: u64 = p + 32 + load<u32>(p + 4).to_u64() * 4
+    let (ours, theirs) = (0u32, 0u32)
+    let f: u64 = p + 32
+    for _ in 0u32..load<u32>(p + 8) {
+        if f + 28 > end { return ODD }
+        // 24 bits deep, with red, green and blue where the game puts them, and nothing to see through.
+        if load<u8>(f + 5) == 24 && x_u16(f + 8) == 16 && x_u16(f + 12) == 8 && x_u16(f + 16) == 0 && x_u16(f + 10) == 255 && x_u16(f + 22) == 0 && ours == 0 { ours = load<u32>(f) }
+        f += 28
+    }
+    for _ in 0u32..load<u32>(p + 12) {
+        if f + 8 > end { return ODD }
+        let depths: u32 = load<u32>(f)
+        f += 8
+        for _ in 0u32..depths {
+            if f + 8 > end { return ODD }
+            let visuals: i32 = x_u16(f + 2)
+            f += 8
+            for _ in 0i32..visuals {
+                if f + 8 > end { return ODD }
+                if load<u32>(f) == x_visual() { theirs = load<u32>(f + 4) }
+                f += 8
+            }
+        }
+    }
+    if ours == 0 || theirs == 0 { return "the display doesn't show colour in a way that Blibbed knows" }
+    let (from, to) = (new_id(), new_id())
+    set_x_from(from)
+    set_x_to(to)
+    ask(x_render().to_u8(), 4, words([from, pixmap, ours, 0]))
+    ask(x_render().to_u8(), 4, words([to, window, theirs, 0]))
+    let b: std.bytes.Bytes = words([from, 7])
+    b.push_str("nearest")
+    ask(x_render().to_u8(), 30, b)
+    ""
+}
+
+/// Makes a pointer out of a picture of one dot that isn't there.
+priv fn make_blank(window: u32) needs { Host, Vars, std.Unsafe } {
+    let (dot, gc) = (new_id(), new_id())
+    set_x_blank(new_id())
+    ask(53, 1, words([dot, window, 0x1_0001]))
+    ask(55, 0, words([gc, dot, 4, 0]))
+    ask(70, 0, words([dot, gc, 0, 0x1_0001]))
+    ask(93, 0, words([x_blank(), dot, dot, 0, 0, 0, 0]))
+    ask(60, 0, words([gc]))
+    ask(54, 0, words([dot]))
+}
+
+/// Asks what every key is called. Where the display can, a key that is held down no longer looks as if it was let go
+/// each time it repeats.
+priv fn learn_keys() needs { Host, Vars, std.Unsafe } {
+    let xkb: u8 = extension("XKEYBOARD")
+    if xkb != 0 {
+        ask(xkb, 0, words([1]))
+        let _ = answer_x()
+        ask(xkb, 21, words([0x100, 1, 1, 0, 0, 0]))
+        let _ = answer_x()
+    }
+    read_keys()
+}
+
+priv fn read_keys() needs { Host, Vars, std.Unsafe } {
+    let count: i32 = x_last_key() - x_first_key() + 1
+    ask(101, 0, words([(x_first_key() | count << 8).to_u32()]))
+    let p: u64 = answer_x()
+    if p == 0 { return }
+    let each: i32 = load<u8>(p + 1).to_i32()
+    for i in 0i32..std.num.min(count, 256) {
+        for level in 0i32..4 { set_x_sym(i * 4 + level, if level < each { load_at<u32>(p + 32, i * each + level) } else { 0 }) }
+    }
+}
+
+/// The number for the key with the code `code`, when the keyboard is in its second layout or not.
+priv fn key_at(code: i32, second: bool) -> i32 needs { Vars, std.Unsafe } {
+    let i: i32 = code - x_first_key()
+    if i < 0 || i >= 256 { return 0 }
+    let first: i32 = if second { 2 } else { 0 }
+    // Where digits need Shift, as on French keyboards, they still choose weapons.
+    let shifted: u32 = x_sym(i * 4 + first + 1)
+    if shifted >= 48 && shifted <= 57 { return shifted.to_i32() }
+    let key: i32 = key_named(x_sym(i * 4 + first))
+    // With other alphabets, the Latin letters are often in the other layout.
+    if key != 0 { key } else { key_named(x_sym(i * 4 + 2 - first)) }
+}
+
+/// The number for the key that X calls `sym`, or 0 if the game has no use for it.
+priv fn key_named(sym: u32) -> i32 {
+    let s: i32 = sym.to_i32()
+    if s >= 0xffbe && s <= 0xffc9 { return F1 + s - 0xffbe }
+    match s {
+        0xff08 => 8, 0xff09 => 9, 0xff0d => 13, 0xff1b => 27, 0xffff => 127,
+        0xff13 => 0x40000048,
+        0xff63 => 0x40000049, 0xff50 => 0x4000004a, 0xff55 => 0x4000004b, 0xff57 => 0x4000004d, 0xff56 => 0x4000004e,
+        0xff53 => 0x4000004f, 0xff51 => 0x40000050, 0xff54 => 0x40000051, 0xff52 => 0x40000052, 0xff8d => 0x40000058,
+        0xffe3 => LEFT_CTRL, 0xffe4 => RIGHT_CTRL, 0xffe1 => LEFT_SHIFT, 0xffe2 => RIGHT_SHIFT,
+        0xffe9 | 0xffe7 => LEFT_ALT, 0xffea | 0xffe8 | 0xfe03 => RIGHT_ALT,
+        _ => if s >= 65 && s <= 90 { s + 32 } else if s >= 32 && s < 127 { s } else { 0 },
+    }
+}
+
+/// Finds the extension that says how far the mouse itself moved, and which mice only say where they are.
+priv fn learn_input() needs { Host, Vars, std.Unsafe } {
+    let xi: u8 = extension("XInputExtension")
+    if xi == 0 { return }
+    ask(xi, 47, words([2 | 2 << 16]))
+    let p: u64 = answer_x()
+    if p == 0 || x_u16(p + 8) < 2 { return }
+    ask(xi, 48, words([0]))
+    let p: u64 = answer_x()
+    if p == 0 { return }
+    let end: u64 = p + 32 + load<u32>(p + 4).to_u64() * 4
+    let d: u64 = p + 32
+    for _ in 0i32..x_u16(p + 8) {
+        if d + 12 > end { return }
+        let id: i32 = x_u16(d)
+        let classes: i32 = x_u16(d + 6)
+        d += 12 + (x_u16(d + 8).to_u64() + 3) / 4 * 4
+        for _ in 0i32..classes {
+            if d + 8 > end { return }
+            // The first number of a pointer is how far right it is. Those of a tablet or a virtual machine are places.
+            if x_u16(d) == 2 && x_u16(d + 6) == 0 && d + 44 <= end && load<u8>(d + 40) == 1 && id < 256 { set_x_places(id, 1) }
+            if x_u16(d + 2) == 0 { return }
+            d += x_u16(d + 2).to_u64() * 4
+        }
+    }
+    // Its movements, from every mouse, whichever window the pointer is over.
+    ask(xi, 46, words([x_root(), 1, 1 | 1 << 16, 1 << 17]))
+    set_x_input(xi.to_i32())
+}
+
+pub fn name_x(text: str) needs { Host, Vars, std.Unsafe } {
+    property(x_name(), x_utf8(), 8, std.bytes.of_str(text))
+    property(39, x_utf8(), 8, std.bytes.of_str(text))
+}
+
+/// Asks the desktop to give the window all of the screen, or to take it back.
+pub fn switch_x() needs { Host, Vars, std.Unsafe } {
+    let b: std.bytes.Bytes = words([x_root(), 0x18_0000])
+    b.push_bytes(b"\x21\x20\x00\x00")
+    b.push_bytes(words([window_id().to_u32(), x_state(), 2, x_full(), 0, 1, 0]))
+    ask(25, 0, b)
+}
+
+/// Gives the display the picture, and has it drawn.
+pub fn show_x() needs { Host, Vars, std.Unsafe } {
+    let size: u64 = (SENT_W * ROWS * 4).to_u64()
+    for strip in 0u32..SENT_H / ROWS {
+        if x_file() < 0 { return }
+        ask_more(72, 2, words([x_pixmap(), x_gc(), SENT_W | ROWS << 16, strip * ROWS << 16, 24 << 8]), size)
+        let have: u64 = x_have()
+        let good: bool = send_memory(x_file(), pixel_at_address() + strip.to_u64() * size, size, x_inbox(), mut have)
+        set_x_have(have)
+        if !good { lose_x() }
+    }
+    draw_x()
+}
+
+/// Has the display draw the picture that it was given last, as big as fits.
+priv fn draw_x() needs { Host, Vars, std.Unsafe } {
+    let (w, h) = (window_wide(), window_high())
+    let (x, y, across, down) = picture_place(w, h)
+    let render: u8 = x_render().to_u8()
+    if x_stale() {
+        // Where each of the window's pixels comes from, in parts of 65536. Rounded down, none is past the edge.
+        ask(render, 28, words([x_from(), SENT_W * 65536 / across.to_u32(), 0, 0, 0, SENT_H * 65536 / down.to_u32(), 0, 0, 0, 65536]))
+        for (bx, by, bw, bh) in bars(w, h) {
+            if bw > 0 && bh > 0 { ask(70, 0, words([window_id().to_u32(), x_black(), bx.to_u32() | by.to_u32() << 16, bw.to_u32() | bh.to_u32() << 16])) }
+        }
+        set_x_stale(false)
+    }
+    ask(render, 8, words([1, x_from(), 0, x_to(), 0, 0, x.to_u32() | y.to_u32() << 16, across.to_u32() | down.to_u32() << 16]))
+}
+
+/// Sees what has happened in the window.
+pub fn look_x() needs { Host, Vars, std.Unsafe } {
+    let _ = take_x(0)
+    if x_new_keys() { set_x_new_keys(false); read_keys() }
+    if x_stale() { draw_x() }
+    // The window may have won or lost the keyboard. And the desktop may have had the pointer for itself for a moment,
+    // as while a menu of its own closes, so this tries again.
+    keep_x()
+}
+
+@overflow(wrap)
+priv fn x_event(p: u64) needs { Host, Vars, std.Unsafe } {
+    let which: i32 = load<u8>(p + 1).to_i32()
+    match (load<u8>(p) & 127).to_i32() {
+        2 | 3 => key_changed(key_at(which, ((x_u16(p + 28) >> 13) & 3) == 1), (load<u8>(p) & 127) == 2),
+        4 | 5 => {
+            let down: bool = (load<u8>(p) & 127) == 4
+            pointer_at(x_i16(p + 24), x_i16(p + 26), false)
+            if which <= 3 { happen(BUTTON, which, if down { 1 } else { 0 }) }
+            else if down && which <= 5 { happen(WHEEL, if which == 4 { 1 } else { -1 }, 0) }
+        },
+        6 => pointer_at(x_i16(p + 24), x_i16(p + 26), true),
+        // The keyboard comes and goes. A shortcut of the desktop's takes it for a moment, which isn't that, and
+        // neither is the pointer coming over the window when nothing has the keyboard.
+        9 | 10 => {
+            let how: u8 = load<u8>(p + 8)
+            if how == 1 || how == 2 || which == 5 { return }
+            focus_changed((load<u8>(p) & 127) == 9)
+        },
+        12 => set_x_stale(true),
+        22 => if x_u16(p + 20) != window_wide() || x_u16(p + 22) != window_high() {
+            set_window_wide(std.num.max(x_u16(p + 20), 1))
+            set_window_high(std.num.max(x_u16(p + 22), 1))
+            set_x_stale(true)
+        },
+        33 => if load<u32>(p + 8) == x_protocols() && load<u32>(p + 12) == x_delete() { happen(CLOSED, 0, 0) },
+        34 => if load<u8>(p + 4) != 2 { set_x_new_keys(true) },
+        35 => if which == x_input() && x_u16(p + 8) == 17 { moved_raw(p) },
+        _ => (),
+    }
+}
+
+/// The pointer is at (`x`, `y`) in the window. That only counts as movement if nothing better says how far the mouse went.
+priv fn pointer_at(x: i32, y: i32, moving: bool) needs { Host, Vars, std.Unsafe } {
+    let (dx, dy) = (x - last_x(), y - last_y())
+    set_last_x(x)
+    set_last_y(y)
+    if !moving || !keeps_pointer() || (x_input() != 0 && !x_places_used()) { return }
+    // It was put in the middle by `keep_x`, or by this.
+    let (mx, my) = (window_wide() / 2, window_high() / 2)
+    if x == mx && y == my { return }
+    happen(MOVED, dx, dy)
+    if x_input() == 0 && ((x - mx).abs() > mx / 2 || (y - my).abs() > my / 2) { to_middle() }
+}
+
+/// How far the mouse itself went, in parts of 2 to the 32nd, before the desktop makes fast movements longer.
+@overflow(wrap)
+priv fn moved_raw(p: u64) needs { Host, Vars, std.Unsafe } {
+    let from: i32 = x_u16(p + 20)
+    let places: bool = from < 256 && x_places(from) != 0
+    set_x_places_used(places)
+    if !keeps_pointer() || places { return }
+    // Bits say which numbers there are. All of them come twice, and the second are the mouse's own.
+    let mask: u64 = p + 32
+    let bytes: i32 = x_u16(p + 22) * 4
+    let count: i32 = 0
+    for i in 0i32..bytes { count += load_at<u8>(mask, i).popcount().to_i32() }
+    let at: u64 = mask + bytes.to_u64() + count.to_u64() * 8
+    let way: [i64; 2] = [x_rest(0), x_rest(1)]
+    for i in 0i32..2 {
+        if bytes == 0 || (load<u8>(mask) & (1 << i).to_u8()) == 0 { continue }
+        way[i.to_u64()] += (load<i32>(at).to_i64() << 32) + load<u32>(at + 4).to_i64()
+        at += 8
+    }
+    let one: i64 = 1 << 32
+    for i in 0i32..2 { set_x_rest(i, way[i.to_u64()] % one) }
+    let (dx, dy) = ((way[0] / one).to_i32(), (way[1] / one).to_i32())
+    if dx != 0 || dy != 0 { happen(MOVED, dx, dy) }
+}
+
+priv fn to_middle() needs { Host, Vars, std.Unsafe } {
+    let (x, y) = (window_wide() / 2, window_high() / 2)
+    ask(41, 0, words([0, window_id().to_u32(), 0, 0, x.to_u32() | y.to_u32() << 16]))
+    set_last_x(x)
+    set_last_y(y)
+}
+
+/// Keeps the pointer in the window or lets go of it, as `wants_pointer` says, while the window has the keyboard.
+pub fn keep_x() needs { Host, Vars, std.Unsafe } {
+    let want: bool = wants_pointer() && window_focused()
+    if want == keeps_pointer() || x_file() < 0 { return }
+    if !want {
+        ask(27, 0, words([0]))
+        set_keeps_pointer(false)
+        return
+    }
+    // The buttons and where it is, in this window and not beyond it, with nothing to see.
+    ask(26, 0, words([window_id().to_u32(), 0x4c | 0x101_0000, window_id().to_u32(), x_blank(), 0]))
+    let p: u64 = answer_x()
+    if p == 0 || load<u8>(p + 1) != 0 { return }
+    set_keeps_pointer(true)
+    set_x_rest(0, 0)
+    set_x_rest(1, 0)
+    // Xwayland only holds on to a pointer that can't be seen and is put somewhere.
+    to_middle()
+}
+
+pub fn hide_x(on: bool) needs { Host, Vars, std.Unsafe } { ask(2, 0, words([window_id().to_u32(), 0x4000, if on { x_blank() } else { 0 }])) }
+
+test "displays" {
+    assert display_number(":0") == .Some(0u64) && display_number("unix:12.0") == .Some(12u64) && display_number(":1.2") == .Some(1u64)
+    assert display_number("far:0") is .None && display_number("") is .None && display_number(":") is .None
+}
+
+test "keys to a display" {
+    let file = std.bytes.Bytes.new()
+    for (family, number, key) in [(65535u16, "", "any."), (0u16, "0", "far."), (256u16, "1", "one."), (256u16, "0", "ours")] {
+        file.push_u16_be(family)
+        for part in ["host", number.clone(), "MIT-MAGIC-COOKIE-1", key.clone()] { file.push_u16_be(part.len().to_u16()); file.push_str(part) }
+    }
+    assert display_key(file, "0").eq(std.bytes.of_str("ours")) && display_key(file, "1").eq(std.bytes.of_str("one."))
+    assert display_key(file, "7").eq(std.bytes.of_str("any.")) && display_key(file.view_range(0, 20), "0").is_empty()
+}
+
+test "keys on Linux" {
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        set_x_first_key(8)
+        // A French 1, a Russian A with the Latin layout second, and one with neither.
+        let i: i32 = 0
+        for sym in [0x26u32, 0x31, 0, 0, 0x6c6, 0x6e6, 0x66, 0x46, 0x6c6, 0, 0, 0] { set_x_sym(i, sym); i += 1 }
+        assert key_at(8, false) == 49 && key_at(9, false) == 102 && key_at(9, true) == 102 && key_at(10, false) == 0 && key_at(7, false) == 0
+    }
+    assert key_named(0x41) == 97 && key_named(0x61) == 97 && key_named(0xffbe) == F1 && key_named(0xffc9) == 0x40000045 && key_named(0xff95) == 0
+    assert doom_key(key_named(0xff52)) == 0xad && doom_key(key_named(0xffe3)) == 0x9d && doom_key(key_named(0xff8d)) == 13
+}

@@ -11,7 +11,9 @@ tools/build
 ./blibbed
 ```
 
-For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\blibbed\app` in your Windows home, with `blibbed.exe` and the `SDL2.dll` it needs beside it. The top of the script says what has to be installed.
+For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\blibbed\app` in your Windows home, with `blibbed.exe`, which needs no other files. The top of the script says what has to be installed.
+
+On Linux it needs an X11 desktop, or a Wayland one with Xwayland, as nearly all have, and PulseAudio or PipeWire for sound. It uses no libraries but the C library.
 
 It finds the games you have from Steam, on Windows and on Linux (also Steam from Flatpak or Snap, and other library folders), and lets you pick one. `./blibbed --help` lists the options, and `--list` the WADs it finds.
 
@@ -73,7 +75,7 @@ Saved games are in `~/.local/share/blibbed`, or in `%APPDATA%\Blibbed` on Window
 ## Stages
 
 1. **Done:** Blood finds the WAD, runs the main loop and translates the keys.
-2. **Done:** move the engine to Blood, checking each piece against the C version. Only the SDL2 layer (`host/host.c`) is C.
+2. **Done:** move the engine to Blood, checking each piece against the C version.
    - [x] Fixed-point maths (`src/fixed.blood`)
    - [x] WAD files and lumps (`src/wad.blood`)
    - [x] Renderer (`src/view.blood` and the files it names)
@@ -86,8 +88,9 @@ Saved games are in `~/.local/share/blibbed`, or in `%APPDATA%\Blibbed` on Window
    - [x] The game itself: new games, input, loading and saving, and the loop that runs the tics (`src/game.blood`, `src/input.blood`, `src/play/rebirth.blood`, `src/loop.blood`)
    - [x] Memory, drawing pictures on the screen, the tables of monsters, weapons, sounds and angles, and the clock, options, files and quitting (`src/zone.blood`, `src/patches.blood`, `src/video.blood`, `src/play/states.blood`, `src/play/kinds.blood`, `src/sound/names.blood`, `src/angles.blood`, `src/clock.blood`, `src/options.blood`, `src/files.blood`, `src/leaving.blood`)
    - [x] The variables and structures that the pieces share, what joins the pieces, and the scripted runs that test it all (`src/play/layout.blood`, `src/links.blood`, `src/memory.blood`, `src/events.blood`, `src/replay.blood`, `src/tour.blood`)
-3. **Done:** sound and music, all in Blood (`src/sound/`): the mixer, the music player, and a copy of the FM chip in a Sound Blaster, so the music sounds as it did in 1994. SDL2 only sends the result to the speakers.
+3. **Done:** sound and music, all in Blood (`src/sound/`): the mixer, the music player, and a copy of the FM chip in a Sound Blaster, so the music sounds as it did in 1994.
 4. **Done:** a Windows version (`tools/build-windows`).
+5. **Done:** the window, the keys, the mouse and the speakers, in place of SDL2 (`src/host/`). There is no C left in this repository. On Linux it speaks to the X server and the sound server itself, and on Windows it calls the functions that come with Windows.
 
 ## Check a change
 
@@ -104,13 +107,13 @@ The FM chip and the music player were also checked against their C originals, ou
 
 ## Versions
 
-`./blibbed --version` shows the version and build, such as `0.18.0 (build 29, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.18.0`.
+`./blibbed --version` shows the version and build, such as `0.19.0 (build 30, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.19.0`.
 
 ## Layout
 
 - `src/`: the Blood program, with the game's rules in `src/play/` and its sound in `src/sound/`. For tests, `src/replay.blood` runs scripted keys and saves or hashes frames and records sound, and `src/tour.blood` sets things off.
 - `src/finder.blood` finds the WADs, and `src/picker.blood` shows the picker, with the letters in `src/letters.blood`. `src/change.blood` goes from one game to another.
-- `host/`: the SDL2 layer, in C: the window, the keys and the mouse, the speakers, and the one block of memory that holds the game's variables, as Blood has none outside functions
+- `src/host/`: what it asks of the system. `window.blood` is the window, with `x11.blood` for Linux and `windows.blood` for Windows; `speakers.blood` is the sound for both; `system.blood` has the clock, printing, and the one block of memory that holds the game's variables, as Blood has none outside functions; `calls.blood` lists the system's functions.
 - `tools/build`: builds the game
 - `tools/build-windows`: tests and builds the Windows version, from WSL
 - `tools/layout`: writes `src/play/layout.blood`, which says where each variable and each part of a structure is in that memory, and `src/links.blood`, through which one part of the game asks another to do something. Its lists say what there is.

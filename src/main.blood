@@ -34,29 +34,22 @@ priv fn rename_data() needs { Engine, Host, std.sys.Env, std.sys.Fs, std.sys.Std
     if data_dir() != before { return }
     let was: str = whole_path(before) ?? before
     try { std.sys.Fs.rename(before, dir)? } catch { std.sys.IoError { .. } => {
-        Engine.warn("blibbed: can't rename $before to $dir now, so using it as it is\n")
+        warn("blibbed: can't rename $before to $dir now, so using it as it is\n")
         return
     } }
     move_picked(dir, was, whole_path(dir) ?? dir)
-    Engine.warn("blibbed: your saved games and settings are now in ${shown_path(dir)}\n")
+    warn("blibbed: your saved games and settings are now in ${shown_path(dir)}\n")
 }
 
 /// Prints what `find_wads` found.
 priv fn list_wads(own: str) needs { Engine, std.sys.Env, std.sys.Fs } {
     let found: Vec<Found> = find_wads(own)
-    if found.is_empty() { Engine.print("No WADs found.\n") }
+    if found.is_empty() { print_text("No WADs found.\n") }
     for w in found {
         let about: str = if !w.trouble.is_empty() { "  (${w.trouble})" } else if w.levels.is_empty() { "" } else { "  ${w.levels}" }
-        Engine.print("${if w.whole { "game  " } else { "add-on" }}  ${w.title}$about\n        ${shown_path(w.path)}\n")
+        print_text("${if w.whole { "game  " } else { "add-on" }}  ${w.title}$about\n        ${shown_path(w.path)}\n")
     }
-    Engine.print("Your own WADs go in ${shown_path(own)}\n")
-}
-
-/// The full path of `path`, before `Host.data_dir` changes what a relative one means.
-priv fn whole_path(path: str) -> Option<str> needs { Host } {
-    let full: Vec<u8> = std.Vec.filled(4096, 0u8)
-    let n: i32 = Host.resolve(path, mut full)
-    if n <= 0 { .None } else { .Some(std.text.from_utf8_lossy(full[0..n.to_u64()])) }
+    print_text("Your own WADs go in ${shown_path(own)}\n")
 }
 
 /// What a WAD given by name is. The game itself says so if it isn't one.
@@ -77,23 +70,24 @@ priv fn change_game(own: str, data: str, now: Found, add_ons: Vec<Found>) -> Cho
 }
 
 /// Moves to where a game's saves go: Doom II's stay where they always were, and others have a folder each.
-priv fn enter_folder(data: str, folder: str) -> bool needs { Engine, Host, std.sys.Fs } {
+priv fn enter_folder(data: str, folder: str) -> bool needs { Engine, Host, Vars, std.Unsafe, std.sys.Fs } {
     let to: str = if folder.is_empty() { data.clone() } else { "$data/$folder" }
     try { std.sys.Fs.make_dir_all("$to/$SAVE_FOLDER")? } catch { std.sys.IoError { .. } => () }
-    if Host.data_dir(to) != 0 { return true }
+    if go_to_folder(to) { return true }
     complain("can't use $to")
     false
 }
 
 /// Says why the game can't start.
-priv fn complain(text: str) needs { Engine, Host } {
-    Engine.warn("blibbed: $text\n")
-    Host.alert(text)
+priv fn complain(text: str) needs { Engine, Host, Vars, std.Unsafe } {
+    warn("blibbed: $text\n")
+    alert(text)
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, Engine, Host, Libc, Parts, Vars, std.Unsafe } {
-        Host.begin()
+        if !make_memory() { warn("blibbed: there is no room for the game's memory\n"); return 2 }
+        begin_system()
         open_memory()
         let c: Cli = try { cli.parse_versioned<Cli>("blibbed", full_version(), std.os.args())? } catch { u => return cli.report(u) }
         if c.list { list_wads("${data_dir()}/wads"); return 0 }
@@ -125,12 +119,12 @@ pub fn main() -> u8 {
         }
 
         try { std.sys.Fs.make_dir_all("$data/$SAVE_FOLDER")?; std.sys.Fs.make_dir_all(own)? } catch { std.sys.IoError { .. } => () }
-        if Host.data_dir(data) == 0 {
+        if !go_to_folder(data) {
             complain("can't use $data")
             return 2
         }
         if !hidden() {
-            if Host.open(if c.fullscreen { 1 } else { 0 }) == 0 { return 2 }
+            if !open_window(c.fullscreen) { return 2 }
             // There, the window is on Windows' screen.
             set_follows(!on_windows() && (std.sys.Fs.exists("/mnt/wslg") ?? false))
         }

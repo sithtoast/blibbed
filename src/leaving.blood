@@ -3,7 +3,7 @@ namespace doom
 
 /// Ends the program.
 pub fn quit_game() needs { Host, Libc, Parts, Vars, std.Unsafe } {
-    Host.close_sound()
+    close_speakers()
     // When it's being recorded or timed, this reports it and ends the program itself.
     end_demo()
     end_with(0)
@@ -21,15 +21,15 @@ pub fn stop_with(text: [u8]) needs { Engine } {
 pub fn part_stop(text: [u8]) {
     provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } {
         if stopping() {
-            Engine.warn("Warning: recursive call to I_Error detected.\n")
+            warn("Warning: recursive call to I_Error detected.\n")
             end_with(-1)
         }
         set_stopping(true)
-        Engine.warn(text)
-        Engine.warn("\n\n")
-        Host.close_sound()
+        warn(text)
+        warn("\n\n")
+        close_speakers()
         end_demo()
-        Host.alert(text)
+        alert(text)
         end_with(-1)
     }
 }

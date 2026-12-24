@@ -1,46 +1,14 @@
-/// What the game asks of the system: the SDL2 layer in `host/host.c`, and the C library.
+/// What the game asks of the system: printing, two calls to itself, and the C library. `src/host/` has the rest.
 namespace doom
 
-/// The window, the speakers, the keyboard and mouse, and some help with the system's paths and consoles.
-pub extern service Host {
-    fn begin() = "host_begin"
-    /// How much memory `Vars` has.
-    fn memory_size() -> u64 = "host_memory_size"
-    /// Shows `text` in a box, on Windows, if there is no console to read.
-    fn alert(text: [u8]) = "host_alert"
-    fn data_dir(path: [u8]) -> i32 = "host_data_dir"
-    fn resolve(path: [u8], mut out: [u8]) -> i32 = "host_resolve"
-
-    /// Opens the window, or says why it can't and returns 0.
-    fn open(fullscreen: i32) -> i32 = "host_open"
-    /// Names the window.
-    fn title(text: [u8]) = "host_title"
-    /// Shows a picture of 640 by 400 pixels, each 0xRRGGBB.
-    fn show(pixels: u64) = "host_show"
-    /// Goes up by 1000 in a second.
-    fn ticks() -> u32 = "host_ticks"
-    fn sleep(ms: i32) = "host_sleep"
-
-    /// What happened next, as `events.blood` has it: its kind, and up to two numbers in `what`. 0 when nothing did.
-    fn event(mut what: [i32]) -> i32 = "host_event"
-    /// Keeps the pointer in the window, or lets go of it.
-    fn keep_pointer(yes: i32) = "host_keep_pointer"
-    fn hide_pointer(yes: i32) = "host_hide_pointer"
-    /// Where the pointer is, and the window's width and height. Returns 0 if the keyboard is another window's.
-    fn pointer(mut at: [i32]) -> i32 = "host_pointer"
-
-    /// Opens the speakers, or says why it can't and returns 0.
-    fn open_sound() -> i32 = "host_sound_open"
-    fn close_sound() = "host_sound_close"
-    /// How many samples for each side they need now, and `count` of those.
-    fn sound_wanted() -> i32 = "host_sound_wanted"
-    fn play_sound(samples: u64, count: i32) = "host_sound_play"
-}
-
 pub extern service Engine {
-    fn print(text: [u8]) = "host_print"
-    /// Prints to standard error.
-    fn warn(text: [u8]) = "host_warn"
+    // For `print_text` and `warn`.
+    @target(os: "linux")
+    fn write(file: i32, text: [u8]) -> i64 = "write"
+    @target(os: "windows")
+    fn stream(which: u32) -> u64 = "GetStdHandle"
+    @target(os: "windows")
+    fn write_file(file: u64, text: [u8], @ptr mut done: [u32], later: u64) -> i32 = "WriteFile"
 
     /// For `stop_with`.
     fn stop(text: [u8]) = "part_stop"

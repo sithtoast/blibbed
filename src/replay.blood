@@ -42,7 +42,7 @@ priv fn open_named(name: u64) -> u64 needs { Engine, Libc, std.Unsafe } {
     if name == 0 { return 0 }
     let path = std.ffi.Ptr.from_raw<u8>(name)
     let file: u64 = Libc.fopen(path, c"wb")
-    if file == 0 { Engine.warn("blibbed: can't write ${text_at(path)}\n"); Libc.exit(2) }
+    if file == 0 { warn("blibbed: can't write ${text_at(path)}\n"); Libc.exit(2) }
     file
 }
 
@@ -251,6 +251,7 @@ priv fn save_picture(name: str) needs { Engine, Libc, Vars, std.Unsafe } {
 
 test "a replay's orders" {
     provide { Vars, std.Unsafe } {
+        let _ = make_memory()
         set_replay_next(c" 3 down 0x40000052, 3 move 4 -5,9 wheel -1, 9 quit".as_ptr())
         assert replay_input() is .Nothing
         set_replay_frame(3)

@@ -4,6 +4,14 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.19.0 - 2026-12-24
+
+SDL2 is gone, and with it the last of the C. The window, the keys, the mouse and the speakers are now Blood too.
+
+- There is nothing to install or to keep beside the program: no `SDL2.dll` on Windows, and no SDL2 package on Linux. There it needs an X11 desktop, or Xwayland on a Wayland one, and PulseAudio or PipeWire for sound.
+- On Windows, what the program prints now reaches a file or another program when you send it there from a command prompt, as in `blibbed --list > wads.txt`. Before, the file stayed empty.
+- If there is no display or no sound, it says why.
+
 ## 0.18.0 - 2026-12-24
 
 Doom Blood is now called Blibbed: blood and gibbed.

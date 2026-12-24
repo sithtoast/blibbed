@@ -1,0 +1,262 @@
+/// The window on Windows, by calling the system's own functions.
+namespace doom
+
+/// A window with a title and edges to drag, and one that is neither.
+priv const FRAMED: i64 = 0x00cf_0000
+priv const SCREEN_ARROW: u64 = 32512
+/// The number for how to fill with black, and to copy.
+priv const FILL_BLACK: u32 = 0x42
+priv const COPY: u32 = 0xcc_0020
+
+/// Opens the window, or says why it can't.
+pub fn open_windows(full: bool) -> str needs { Engine, Host, Libc, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return "" }
+    // As sharp as each screen.
+    let _ = Host.sharp(-4)
+    let program: u64 = Host.program(0)
+    let name: u64 = make_room(16)
+    let i: i32 = 0
+    for c in wide("Blibbed") { store_at<u16>(name, i, c); i += 1 }
+    // The size of this, how it's drawn, what it calls, the program, a pointer that is set when it moves, and the name.
+    let _ = Host.register([80 | 0x20 << 32, Host.window_told().raw(), 0, program, 0, 0, 0, 0, name, 0])
+    let any: i32 = -2147483648
+    let window: u64 = Host.create(0, name, wide("Blibbed"), FRAMED.to_u32(), any, any, 640, 480, 0, 0, program, 0)
+    if window == 0 { return "Windows didn't open a window" }
+    set_window_id(window)
+    // As big as other programs, but no bigger than the screen has room for, and in its middle.
+    let dpi: u32 = Host.density(window)
+    let (_, free) = screen_of(window)
+    let high: i32 = std.num.min(720 * dpi.to_i32() / 96, std.num.min((free.3 - free.1) * 9 / 10, (free.2 - free.0) * 27 / 40))
+    let r: [i32; 4] = [0, 0, high * 4 / 3, high]
+    let _ = Host.around(mut r, FRAMED.to_u32(), 0, 0, dpi)
+    let (w, h) = (r[2] - r[0], r[3] - r[1])
+    let _ = Host.place(window, 0, free.0 + (free.2 - free.0 - w) / 2, free.1 + (free.3 - free.1 - h) / 2, w, h, 0x14)
+    // Letters are keys here, and aren't for writing Chinese or Japanese.
+    let _ = Host.no_typing(window, 0)
+    measure_window()
+    if full { switch_windows() }
+    let _ = Host.show(window, 5)
+    let _ = Host.to_front(window)
+    // Demos play for a long time with nobody touching a key.
+    let _ = Host.stay_awake(0x8000_0003)
+    ""
+}
+
+/// The screen a window is on: all of it, and the part that the task bar leaves free. Each is left, top, right, bottom.
+priv fn screen_of(window: u64) -> ((i32, i32, i32, i32), (i32, i32, i32, i32)) needs { Host } {
+    let m: [i32; 10] = [40, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    if std.os.target() is .Windows { let _ = Host.monitor(Host.monitor_of(window, 2), mut m) }
+    ((m[1], m[2], m[3], m[4]), (m[5], m[6], m[7], m[8]))
+}
+
+priv fn measure_window() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    let r: [i32; 4] = [0; 4]
+    let _ = Host.inner(window_id(), mut r)
+    // It has no size while it's minimized.
+    if r[2] > 0 && r[3] > 0 { set_window_wide(r[2]); set_window_high(r[3]) }
+}
+
+pub fn name_windows(text: str) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    let _ = Host.set_title(window_id(), wide(text))
+}
+
+/// Draws the picture as big as fits in the window.
+pub fn draw_windows() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    let (w, h) = (window_wide(), window_high())
+    let (x, y, across, down) = picture_place(w, h)
+    let canvas: u64 = Host.canvas(window_id())
+    // Each pixel becomes a block, with nothing mixed.
+    let _ = Host.stretching(canvas, 3)
+    // The size of this, 640 wide, 400 high from the top down, and 32 bits a pixel.
+    let info: [u32; 10] = [40, 640, 0xffff_fe70, 1 | 32 << 16, 0, 0, 0, 0, 0, 0]
+    let _ = Host.stretch(canvas, x, y, across, down, 0, 0, 640, 400, pixel_at_address(), info, 0, COPY)
+    for (bx, by, bw, bh) in bars(w, h) { if bw > 0 && bh > 0 { let _ = Host.fill(canvas, bx, by, bw, bh, FILL_BLACK) } }
+    let _ = Host.end_canvas(window_id(), canvas)
+}
+
+/// Sees what has happened in the window. Windows calls `window_told` for each thing while this runs.
+pub fn look_windows() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    let m: [u64; 6] = [0; 6]
+    while Host.peek(mut m, 0, 0, 0, 1) != 0 { let _ = Host.dispatch(m) }
+    // Of two Shift keys that are let go one after the other, it only tells of one.
+    for (key, number) in [(LEFT_SHIFT, 0xa0i32), (RIGHT_SHIFT, 0xa1i32)] { if holds(key) && Host.key_state(number) >= 0 { key_changed(key, false) } }
+}
+
+/// Windows calls this for all that happens to the window, also while it's being dragged.
+@target(os: "windows")
+@c_fn("blibbed_window")
+pub fn window_told(window: u64, kind: u32, w: u64, l: i64) -> i64 {
+    provide { Host, Vars, std.Unsafe } {
+        // It starts before the window has a number.
+        if window_id() == window && take_told(kind, w, l) { return if kind == 0x20 || kind == 0x14 { 1 } else if kind == 0x21 { 2 } else { 0 } }
+        Host.usual(window, kind, w, l)
+    }
+}
+
+/// Acts on what Windows tells. False if it should do what it usually does.
+priv fn take_told(kind: u32, w: u64, l: i64) -> bool needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return false }
+    match kind {
+        // Its size and place, and that dragging it is over.
+        0x05 => { measure_window(); hold_pointer(); return false },
+        0x03 | 0x232 => { hold_pointer(); return false },
+        0x07 => { focus_changed(true); keep_windows(); return false },
+        0x08 => { focus_changed(false); keep_windows(); return false },
+        0x0f => { let _ = Host.valid(window_id(), 0); draw_windows() },
+        0x10 => happen(CLOSED, 0, 0),
+        // It needs no other background.
+        0x14 => (),
+        // The pointer over the picture. Elsewhere it shows what dragging does.
+        0x20 => { if (l & 0xffff) != 1 { return false }; let _ = Host.set_cursor(if keeps_pointer() { 0 } else { Host.load_cursor(0, SCREEN_ARROW) }) },
+        // A click that only brings the window to the front does nothing else.
+        0x21 => return !window_focused() && (l & 0xffff) == 1,
+        0x100 | 0x104 => {
+            // Alt and F4 close it.
+            if kind == 0x104 && w == 0x73 && (l & 0x2000_0000) != 0 { happen(CLOSED, 0, 0) }
+            else if !fake_ctrl(w, l) { key_changed(windows_key(w.to_i32(), l), true) }
+        },
+        0x101 | 0x105 => key_changed(windows_key(w.to_i32(), l), false),
+        // Letters, which the keys have told already.
+        0x102 | 0x103 | 0x106 | 0x107 => (),
+        // Alt alone would open the window's menu, and a screen saver would start.
+        0x112 => { let what: u64 = w & 0xfff0; return what == 0xf100 || what == 0xf140 || what == 0xf170 },
+        0x200 => { set_last_x(low(l)); set_last_y(low(l >> 16)) },
+        0x201 | 0x202 => button(1, kind == 0x201, w),
+        0x204 | 0x205 => button(3, kind == 0x204, w),
+        0x207 | 0x208 => button(2, kind == 0x207, w),
+        0x20a => {
+            // Some wheels turn by less than a notch at a time.
+            let turned: i32 = wheel_rest() + low((w >> 16).to_i64())
+            set_wheel_rest(turned % 120)
+            if turned / 120 != 0 { happen(WHEEL, turned / 120, 0) }
+        },
+        0xff => { moved_mouse(l); return false },
+        // On a screen of another density it gets the size that Windows suggests.
+        0x2e0 => {
+            let at: u64 = l.to_u64()
+            let (x, y) = (load<i32>(at), load<i32>(at + 4))
+            let _ = Host.place(window_id(), 0, x, y, load<i32>(at + 8) - x, load<i32>(at + 12) - y, 0x14)
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// The lower half of a number, which can be below 0.
+priv fn low(l: i64) -> i32 { let v: i32 = (l & 0xffff).to_i32(); if v >= 0x8000 { v - 0x10000 } else { v } }
+
+/// While a button is down, the window hears of the mouse wherever it goes.
+priv fn button(number: i32, down: bool, all: u64) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    if down { let _ = Host.capture(window_id()) } else if (all & 0x13) == 0 { let _ = Host.release() }
+    happen(BUTTON, number, if down { 1 } else { 0 })
+}
+
+/// The right Alt of many keyboards comes with a left Ctrl that nobody pressed, at the same moment.
+priv fn fake_ctrl(key: u64, l: i64) -> bool needs { Host } {
+    if !(std.os.target() is .Windows) { return false }
+    if key != 0x11 || (l & 0x100_0000) != 0 { return false }
+    let m: [u64; 6] = [0; 6]
+    if Host.peek(mut m, 0, 0x100, 0x109, 0) == 0 { return false }
+    m[2] == 0x12 && (m[3] & 0x100_0000) != 0 && (m[4] & 0xffff_ffff) == (Host.message_time().to_i64() & 0xffff_ffff).to_u64()
+}
+
+/// The number for the key that Windows calls `key`, or 0 if the game has no use for it.
+priv fn windows_key(key: i32, l: i64) -> i32 needs { Host } {
+    let more: bool = (l & 0x100_0000) != 0
+    if key >= 0x70 && key <= 0x7b { return F1 + key - 0x70 }
+    if (key >= 0x30 && key <= 0x39) || key == 8 || key == 9 || key == 27 || key == 32 { return key }
+    if key >= 0x41 && key <= 0x5a { return key + 32 }
+    match key {
+        0x0d => return if more { 0x40000058 } else { 13 },
+        0x10 => return if ((l >> 16) & 0xff) == 0x36 { RIGHT_SHIFT } else { LEFT_SHIFT },
+        0x11 => return if more { RIGHT_CTRL } else { LEFT_CTRL },
+        0x12 => return if more { RIGHT_ALT } else { LEFT_ALT },
+        0x13 => return 0x40000048,
+        _ => (),
+    }
+    // The same without the mark are on the number pad.
+    let place: i32 = match key {
+        0x2e => 127, 0x2d => 0x40000049, 0x24 => 0x4000004a, 0x21 => 0x4000004b, 0x23 => 0x4000004d, 0x22 => 0x4000004e,
+        0x27 => 0x4000004f, 0x25 => 0x40000050, 0x28 => 0x40000051, 0x26 => 0x40000052, _ => 0,
+    }
+    if place != 0 { return if more { place } else { 0 } }
+    if key >= 0x60 && key <= 0x6f { return 0 }
+    let letter: i32 = 0
+    if std.os.target() is .Windows { letter = (Host.letter_of(key.to_u32(), 2) & 0x7fff).to_i32() }
+    if letter > 32 && letter < 127 { letter } else { 0 }
+}
+
+/// Gives the window all of the screen, or takes it back.
+pub fn switch_windows() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    let window: u64 = window_id()
+    let style: i64 = Host.get_long(window, -16)
+    if !window_full() {
+        store<u32>(before_full_address(), 44)
+        let _ = Host.get_placement(window, before_full_address())
+        let (all, _) = screen_of(window)
+        set_window_full(true)
+        let _ = Host.set_long(window, -16, style - (style & FRAMED))
+        let _ = Host.place(window, 0, all.0, all.1, all.2 - all.0, all.3 - all.1, 0x220)
+    } else {
+        set_window_full(false)
+        let _ = Host.set_long(window, -16, style | FRAMED)
+        let _ = Host.set_placement(window, before_full_address())
+        let _ = Host.place(window, 0, 0, 0, 0, 0, 0x237)
+    }
+}
+
+/// Keeps the pointer in the window or lets go of it, as `wants_pointer` says, while the window has the keyboard.
+pub fn keep_windows() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    let want: bool = wants_pointer() && window_focused()
+    if want == keeps_pointer() { return }
+    set_keeps_pointer(want)
+    // How far the mouse itself moves: of all desktop devices, the second kind, told to this window or to none.
+    let _ = Host.follow_mouse([1 | 2 << 16 | (if want { 0 } else { 1 << 32 }), if want { window_id() } else { 0 }], 1, 16)
+    if want { hold_pointer() } else { let _ = Host.free_cursor(0) }
+    let _ = Host.set_cursor(if want { 0 } else { Host.load_cursor(0, SCREEN_ARROW) })
+    set_raw_known(false)
+}
+
+/// Holds the pointer to the middle of the window, so that clicks stay there.
+priv fn hold_pointer() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    if !keeps_pointer() { return }
+    let middle: [i32; 2] = [window_wide() / 2, window_high() / 2]
+    let _ = Host.to_screen(window_id(), mut middle)
+    let _ = Host.put_cursor(middle[0], middle[1])
+    let _ = Host.clip_cursor([middle[0], middle[1], middle[0] + 1, middle[1] + 1])
+}
+
+/// How far the mouse itself went.
+priv fn moved_mouse(input: i64) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    let data: [i32; 12] = [0; 12]
+    let size: [u32; 1] = [48]
+    if Host.raw_input(input, 0x1000_0003, mut data, mut size, 24) > 48 || data[0] != 0 || !keeps_pointer() { return }
+    let (x, y) = (data[9], data[10])
+    if (data[6] & 1) == 0 { if x != 0 || y != 0 { happen(MOVED, x, y) }; return }
+    // From afar or in a virtual machine it says where it is instead, in parts of 65536 of the screen, or of all of them.
+    let all: i32 = if (data[6] & 2) != 0 { 78 } else { 0 }
+    let to: (i32, i32) = ((x.to_i64() * Host.measure(all).to_i64() / 65536).to_i32(), (y.to_i64() * Host.measure(all + 1).to_i64() / 65536).to_i32())
+    if raw_known() { happen(MOVED, to.0 - raw_x(), to.1 - raw_y()) }
+    set_raw_known(true)
+    set_raw_x(to.0)
+    set_raw_y(to.1)
+}
+
+test "keys on Windows" {
+    provide { Host } {
+        assert windows_key(0x41, 0) == 97 && windows_key(0x31, 0) == 49 && windows_key(0x70, 0) == F1 && windows_key(0x0d, 0) == 13
+        assert windows_key(0x26, 0x148_0001) == 0x40000052 && windows_key(0x26, 0x48_0001) == 0 && windows_key(0x67, 0) == 0
+        assert windows_key(0x10, 0x36_0001) == RIGHT_SHIFT && windows_key(0x10, 0x2a_0001) == LEFT_SHIFT && windows_key(0x11, 0x11d_0001) == RIGHT_CTRL
+        assert windows_key(0x5b, 0x100_0000) == 0
+    }
+    assert low(0xffff) == -1 && low(0x12_0005) == 5
+}

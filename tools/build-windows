@@ -1,33 +1,26 @@
 #!/bin/sh
-# Tests and builds blibbed.exe from WSL with Blood's Windows compiler, and puts it with SDL2.dll in DIR/app.
+# Tests and builds blibbed.exe from WSL with Blood's Windows compiler, and puts it in DIR/app.
 # Usage: tools/build-windows [DIR, on a Windows drive]     (default: src\blibbed in your Windows home)
 # It downloads nothing. It needs, on the Windows side:
 #   Visual Studio's C++ Build Tools with a Windows SDK
 #   BLIBBED_TOOLS  a folder with Blood 0.0.21 in blood/ and Clang in llvm/, as palscape-blood's
 #                  tools/build-windows.sh makes (default: src\palscape-blood\tools)
-#   BLIBBED_SDL2   SDL2's development files for Visual C++, with include/ and lib/x64/
-#                  (default: the copy in src\RaceWave46)
 set -eu
 cd "$(dirname "$0")/.."
 src=$(wslpath "$(cd /mnt/c && cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')")/src
 dir=${1:-$src/blibbed}
 tools=${BLIBBED_TOOLS:-$src/palscape-blood/tools}
-sdl=${BLIBBED_SDL2:-$src/RaceWave46/lib/rt64/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3}
-for f in "$tools/blood/bin/blood.exe" "$tools/llvm/bin/clang.exe" "$sdl/include/SDL.h" "$sdl/lib/x64/SDL2.dll"; do
+for f in "$tools/blood/bin/blood.exe" "$tools/llvm/bin/clang.exe"; do
     [ -e "$f" ] || { echo "build-windows: there is no $f; see the top of this script" >&2; exit 1; }
 done
 tools/env true # writes src/build.blood
 
 work=$dir/build
-mkdir -p "$work/sdl2/include/SDL2" "$work/sdl2/lib" "$dir/app"
-rsync -rt --delete src host "$work/"
+mkdir -p "$work" "$dir/app"
+rsync -rt --delete src "$work/"
 cp package.blood "$work/"
-cp "$sdl"/include/*.h "$work/sdl2/include/SDL2/"
-cp "$sdl/lib/x64/SDL2.lib" "$work/sdl2/lib/"
 export BLOOD_CC="$tools/llvm/bin/clang.exe" WSLENV="${WSLENV:-}:BLOOD_CC/p"
-# Blood runs its tests from a temporary folder, where Windows wouldn't find SDL2.dll. No test uses SDL,
-# so they are linked to load it only if they do.
-(cd "$work" && export LINK="/delayload:SDL2.dll delayimp.lib" WSLENV="$WSLENV:LINK" && "$tools/blood/bin/blood.exe" test)
+(cd "$work" && "$tools/blood/bin/blood.exe" test)
 (cd "$work" && "$tools/blood/bin/blood.exe" build doom.main -o blibbed.exe)
 
 # Blood only makes console programs, and Windows opens a console beside those. The header's
@@ -39,7 +32,6 @@ with open(sys.argv[1], "r+b") as f:
     f.seek(at); assert f.read(2) == b"\3\0", "not a console program"
     f.seek(at); f.write(b"\2\0")
 PY
-cp "$work/blibbed.exe" "$sdl/lib/x64/SDL2.dll" "$dir/app/"
+cp "$work/blibbed.exe" "$dir/app/"
 cp LICENSE "$dir/app/LICENSE.txt"
-cp "$sdl/COPYING.txt" "$dir/app/SDL2-LICENSE.txt"
 echo "Built $dir/app/blibbed.exe"

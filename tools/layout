@@ -5,8 +5,8 @@ src/play/layout.blood   the game's memory: its structures and variables, and the
 src/links.blood         how one part of the game asks another to do something
 
 Run it after changing the lists below, or after using a state, thing, picture, sound, song or action that
-the Blood code didn't use before. Blood has no variables outside functions, so host/host.c sets aside one
-block of memory, and this gives each variable its place there."""
+the Blood code didn't use before. Blood has no variables outside functions, so `make_memory` in
+src/host/system.blood sets aside one block of memory, and this gives each variable its place there."""
 import os, re, sys
 
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -164,14 +164,38 @@ screen_at:u64 canvas_at:u64 pixel_scale:i32 colour_at:u32[256] pixel_at:u32[2560
 # Keys and the mouse, as src/events.blood keeps them until the next tic.
 waiting_key:i32[256] keys_in:i32 keys_out:i32
 mouse_x:i32 mouse_y:i32 mouse_down:i32 mouse_clicked:i32 mouse_wheel:i32 mouse_edge:i32 grabbed:bool
-follows:bool following:bool pointer_x:i32 pointer_y:i32
+following:bool pointer_x:i32 pointer_y:i32
 sound_room:i16[4096]
 
 # Tests (src/replay.blood and src/tour.blood).
-replay_next:u64 replay_frame:i32 replay_ms:u32 replay_late:i32 replay_late_reads:i32
-in_replay:bool hash_file:u64 note_file:u64 wav_file:u64 wav_played:u64
+replay_ms:u32 replay_late:i32 replay_late_reads:i32 wav_played:u64
 tour_modes:i32 tour_started:i32 tour_seed:i32 tour_last:i32 said:i32[8192] said_in:i32 said_out:i32 said_last:i32
 state_hash:u64 hashed_tic:i32
+"""
+
+# What stays when the program goes from one game to another: a second list like that.
+LASTING = """
+# The replay that is running, if one is, and whether the game follows the pointer (src/events.blood).
+replay_next:u64 replay_frame:i32 in_replay:bool hash_file:u64 note_file:u64 wav_file:u64 follows:bool
+
+# The window (src/host/window.blood): its number, size and state, what happened there, the keys that are down, and the pointer.
+clock_started:bool clock_start:u32 no_console:bool
+window_id:u64 window_wide:i32 window_high:i32 window_focused:bool window_full:bool
+happened:i32[3072] happened_in:i32 happened_out:i32 held_key:i32[32]
+wants_pointer:bool keeps_pointer:bool last_x:i32 last_y:i32
+
+# On Linux (src/host/x11.blood): the connection and what has arrived there, and the display's numbers for things.
+x_file:i32 x_inbox:u64 x_have:u64 x_read:u64 x_requests:u64 x_ids:u32 x_root:u32 x_visual:u32 x_black_pixel:u32
+x_render:i32 x_input:i32 x_gc:u32 x_black:u32 x_pixmap:u32 x_from:u32 x_to:u32 x_blank:u32
+x_protocols:u32 x_delete:u32 x_name:u32 x_utf8:u32 x_state:u32 x_full:u32 x_stale:bool
+x_first_key:i32 x_last_key:i32 x_sym:u32[1024] x_new_keys:bool x_places:u8[256] x_places_used:bool x_rest:i64[2]
+
+# On Windows (src/host/windows.blood).
+wheel_rest:i32 raw_known:bool raw_x:i32 raw_y:i32 before_full:u32[12]
+
+# The speakers (src/host/speakers.blood).
+pulse_file:i32 pulse_inbox:u64 pulse_have:u64 pulse_channel:u32 pulse_wanted:i32
+wave_id:u64 wave_room:u64 wave_next:i32 wave_given:u32
 """
 
 # Parts of the game that remember something, each a Blood structure in memory of its own, and what the rest
@@ -250,7 +274,7 @@ give_back_sound = Sound?.give_back()
 """
 
 SMALL = {"i8": "to_i8", "u8": "to_u8", "i16": "to_i16", "u16": "to_u16"}
-SIZES = {"i8": 1, "u8": 1, "i16": 2, "u16": 2, "i32": 4, "u32": 4, "bool": 4, "u64": 8}
+SIZES = {"i8": 1, "u8": 1, "i16": 2, "u16": 2, "i32": 4, "u32": 4, "bool": 4, "u64": 8, "i64": 8}
 names = {s[0] for s in STRUCTS}
 
 # All the Blood code but what this writes, to see what it uses.
@@ -340,10 +364,12 @@ for line in filter(None, PARTS.splitlines()):
     called.append(re.fullmatch(r"(\w+) = (\w+)(\??)\.(\w+)\((.*?)\) ?(\w*)", line).groups())
 parts = list(dict.fromkeys(c[1] for c in called))
 globals_ = [w for line in GLOBALS.splitlines() if not line.startswith("#") for w in line.split()]
-globals_ += [f"{p.lower()}_part:u64" for p in parts]
+globals_ += [f"{p.lower()}_part:u64" for p in parts] + ["|:"]
+globals_ += [w for line in LASTING.splitlines() if not line.startswith("#") for w in line.split()]
 
 body, end = [], 0
 for name, kind in (g.split(":") for g in globals_):
+    if name == "|": forgotten = end = up(end, 8); continue
     needs = "needs { Vars, std.Unsafe }"
     slots = kind.endswith("@")          # an array of pointers to Names, not of Names
     kind = kind.rstrip("@")
@@ -356,7 +382,7 @@ for name, kind in (g.split(":") for g in globals_):
     align = 8 if pointer or whole else size
     at = up(end, align)
     end = at + (8 if pointer else size * int(count or 1))
-    base = f"Vars.memory().raw() + {at}"
+    base = f"MEMORY_AT + {at}"
     if pointer:
         body.append(f"/// Says where they are.\npub fn set_{name}_array(at: u64) {needs} {{ store<u64>({base}, at) }}")
         base = f"load<u64>({base})"
@@ -404,13 +430,10 @@ with open(WRITTEN[0], "w") as f:
 /// whole level away at once, so they are in memory of their own. Each type here is the address of one.
 namespace doom
 
-/// The block that holds the game's variables.
-pub extern service Vars {
-    @c_symbol("host_memory") fn memory() -> std.ffi.CFn<Kept>
-}
-
+/// Where the block is that holds the game's variables. `make_memory` puts it there.
+pub const MEMORY_AT: u64 = 0x3000_0000_0000
 """)
-    f.write(f"/// How much of it is used.\npub const MEMORY_SIZE: u64 = {end}\n")
+    f.write(f"/// How much of it is one game's, and how much there is with what stays when that is over.\npub const MEMORY_SIZE: u64 = {forgotten}\npub const WHOLE_MEMORY: u64 = {end}\n\n")
     f.write("\n".join(out) + "\n\n" + "\n".join(body) + "\n\n")
     for name in fields:
         for field, _, _, at in fields[name]:

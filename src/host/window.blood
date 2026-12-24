@@ -1,0 +1,165 @@
+/// The window, whichever system it's on: what happened in it, its keys, and where the picture goes.
+///
+/// `x11.blood` has the window on Linux, and `windows.blood` on Windows.
+namespace doom
+
+/// What `next_event` returns.
+pub const CLOSED: i32 = 1
+/// A key: 1 if it was pressed and 0 if it was let go, and its number, which `doom_key` knows.
+pub const KEY: i32 = 2
+/// How far the mouse went, right and down.
+pub const MOVED: i32 = 3
+/// A button: which, from 1, and 1 if it was pressed.
+pub const BUTTON: i32 = 4
+/// The wheel, above 0 for up.
+pub const WHEEL: i32 = 5
+/// Another window has the keyboard now.
+pub const LEFT_FOR: i32 = 6
+
+/// How many things that happened can wait. Each is three numbers.
+priv const MOST_HAPPENED: i32 = 1024
+priv const MOST_HELD: i32 = 32
+
+/// Opens the window, or says why it can't and returns false.
+pub fn open_window(full: bool) -> bool needs { Engine, Host, Libc, Vars, std.Unsafe, std.sys.Env, std.sys.Fs } {
+    let trouble: str = if on_windows() { open_windows(full) } else { open_x(full) }
+    if trouble.is_empty() { return true }
+    warn("blibbed: $trouble\n")
+    alert(trouble)
+    false
+}
+
+/// Names the window.
+pub fn set_title(text: str) needs { Host, Vars, std.Unsafe } {
+    if window_id() == 0 { return }
+    if on_windows() { name_windows(text) } else { name_x(text) }
+}
+
+/// Shows the picture for the window: 640 by 400 pixels, each 0xRRGGBB.
+pub fn show_pixels() needs { Host, Vars, std.Unsafe } { if on_windows() { draw_windows() } else { show_x() } }
+
+/// What happened next: its kind, and up to two numbers in `what`. 0 when nothing did.
+pub fn next_event(mut what: [i32]) -> i32 needs { Host, Vars, std.Unsafe } {
+    if happened_in() == happened_out() { if on_windows() { look_windows() } else { look_x() } }
+    if happened_in() == happened_out() { return 0 }
+    let at: i32 = happened_out() % MOST_HAPPENED * 3
+    set_happened_out(happened_out() + 1)
+    what[0] = happened(at + 1)
+    what[1] = happened(at + 2)
+    happened(at)
+}
+
+/// Puts something in the queue for `next_event`. Movements that follow each other become one.
+pub fn happen(kind: i32, a: i32, b: i32) needs { Vars, std.Unsafe } {
+    if kind == MOVED && happened_in() != happened_out() {
+        let last: i32 = (happened_in() - 1) % MOST_HAPPENED * 3
+        if happened(last) == MOVED { set_happened(last + 1, happened(last + 1) + a); set_happened(last + 2, happened(last + 2) + b); return }
+    }
+    if happened_in() - happened_out() == MOST_HAPPENED { return }
+    let at: i32 = happened_in() % MOST_HAPPENED * 3
+    set_happened(at, kind)
+    set_happened(at + 1, a)
+    set_happened(at + 2, b)
+    set_happened_in(happened_in() + 1)
+}
+
+priv fn holder(key: i32) -> i32 needs { Vars, std.Unsafe } {
+    for i in 0i32..MOST_HELD { if held_key(i) == key { return i } }
+    -1
+}
+
+/// Whether `key` is down.
+pub fn holds(key: i32) -> bool needs { Vars, std.Unsafe } { holder(key) >= 0 }
+
+/// Takes note of a key. Alt and Enter together switch to the whole screen and back.
+pub fn key_changed(key: i32, down: bool) needs { Host, Vars, std.Unsafe } {
+    let at: i32 = holder(key)
+    if key == 0 || (!down && at < 0) { return }
+    if down && key == 13 && (holds(LEFT_ALT) || holds(RIGHT_ALT)) {
+        if at < 0 { hold(key); if on_windows() { switch_windows() } else { switch_x() } }
+        return
+    }
+    if down { if at < 0 { hold(key) } } else { set_held_key(at, 0) }
+    happen(KEY, if down { 1 } else { 0 }, key)
+}
+
+priv fn hold(key: i32) needs { Vars, std.Unsafe } { let free: i32 = holder(0); if free >= 0 { set_held_key(free, key) } }
+
+/// The window has the keyboard now, or has lost it. Nothing says which keys are let go after that, so all of them are.
+pub fn focus_changed(on: bool) needs { Vars, std.Unsafe } {
+    if on == window_focused() { return }
+    set_window_focused(on)
+    if on { return }
+    for i in 0i32..MOST_HELD { if held_key(i) != 0 { happen(KEY, 0, held_key(i)); set_held_key(i, 0) } }
+    happen(LEFT_FOR, 0, 0)
+}
+
+/// Keeps the pointer in the window, unseen, so that only how far the mouse moves counts, or lets go of it.
+pub fn keep_pointer(on: bool) needs { Host, Vars, std.Unsafe } {
+    set_wants_pointer(on)
+    if window_id() != 0 { if on_windows() { keep_windows() } else { keep_x() } }
+}
+
+/// Hides the pointer over the window, or shows it again.
+pub fn hide_pointer(on: bool) needs { Host, Vars, std.Unsafe } { if window_id() != 0 && !on_windows() { hide_x(on) } }
+
+/// Where the pointer is, and the window's width and height. False if the keyboard is another window's.
+pub fn pointer_place(mut at: [i32]) -> bool needs { Vars, std.Unsafe } {
+    if !window_focused() { return false }
+    at[0] = last_x()
+    at[1] = last_y()
+    at[2] = window_wide()
+    at[3] = window_high()
+    true
+}
+
+/// Where the picture goes in a window: its left, top, width and height. It was made for a 4:3 screen, so its pixels
+/// are taller than wide.
+pub fn picture_place(w: i32, h: i32) -> (i32, i32, i32, i32) {
+    let (across, down) = if w * 3 > h * 4 { (std.num.max(h * 4 / 3, 1), std.num.max(h, 1)) } else { (std.num.max(w, 1), std.num.max(w * 3 / 4, 1)) }
+    ((w - across) / 2, (h - down) / 2, across, down)
+}
+
+/// The parts of a window that the picture leaves black, each as left, top, width and height.
+pub fn bars(w: i32, h: i32) -> [(i32, i32, i32, i32); 2] {
+    let (x, y, across, down) = picture_place(w, h)
+    if x > 0 { [(0, 0, x, h), (x + across, 0, w - x - across, h)] } else { [(0, 0, w, y), (0, y + down, w, h - y - down)] }
+}
+
+// Numbers of keys that have no letter: those of USB keyboards, and a bit that says so.
+pub const LEFT_CTRL: i32 = 0x400000e0
+pub const LEFT_SHIFT: i32 = 0x400000e1
+pub const LEFT_ALT: i32 = 0x400000e2
+pub const RIGHT_CTRL: i32 = 0x400000e4
+pub const RIGHT_SHIFT: i32 = 0x400000e5
+pub const RIGHT_ALT: i32 = 0x400000e6
+pub const F1: i32 = 0x4000003a
+
+test "what happened waits in order" {
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        happen(KEY, 1, 97)
+        happen(MOVED, 3, -1)
+        happen(MOVED, 4, 2)
+        happen(WHEEL, 1, 0)
+        assert happened_in() == 3 && happened(3) == MOVED && happened(4) == 7 && happened(5) == 1 && happened(6) == WHEEL
+        for _ in 0i32..2000 { happen(BUTTON, 1, 1) }
+        assert happened_in() - happened_out() == MOST_HAPPENED
+        set_happened_out(happened_in())
+        set_window_focused(true)
+        hold(97)
+        hold(LEFT_ALT)
+        assert holds(97) && holds(LEFT_ALT) && !holds(98)
+        focus_changed(false)
+        assert !holds(97) && happened_in() - happened_out() == 3 && happened((happened_in() - 1) % MOST_HAPPENED * 3) == LEFT_FOR
+    }
+}
+
+test "where the picture goes" {
+    assert picture_place(960, 720) == (0i32, 0i32, 960i32, 720i32)
+    assert picture_place(1920, 1080) == (240i32, 0i32, 1440i32, 1080i32)
+    assert picture_place(600, 900) == (0i32, 225i32, 600i32, 450i32)
+    assert picture_place(1, 1) == (0i32, 0i32, 1i32, 1i32)
+    assert bars(1920, 1080) == [(0i32, 0i32, 240i32, 1080i32), (1680i32, 0i32, 240i32, 1080i32)]
+    assert bars(600, 900) == [(0i32, 0i32, 600i32, 225i32), (0i32, 675i32, 600i32, 225i32)]
+}

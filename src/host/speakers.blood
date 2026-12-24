@@ -1,0 +1,315 @@
+/// The speakers, whichever system they're on. Sound is 44100 pairs of samples a second, left and right.
+namespace doom
+
+/// How many samples for each side to keep waiting for the speakers: enough to last until the next frame and one more.
+priv const QUEUE: i32 = 3072
+
+/// Opens the speakers, or says why it can't and returns false.
+pub fn open_speakers() -> bool needs { Engine, Host, Libc, Vars, std.Unsafe } {
+    let trouble: str = if on_windows() { open_wave() } else { open_pulse() }
+    if trouble.is_empty() { return true }
+    warn("blibbed: no sound: $trouble\n")
+    false
+}
+
+pub fn close_speakers() needs { Host, Libc, Vars, std.Unsafe } { if on_windows() { close_wave() } else { close_pulse() } }
+
+/// How many samples for each side they need now, up to `SOUND_AHEAD`.
+pub fn speakers_want() -> i32 needs { Host, Vars, std.Unsafe } {
+    std.num.clamp(if on_windows() { wave_wants() } else { pulse_wants() }, 0, SOUND_AHEAD)
+}
+
+/// Gives them `count` samples for each side from `samples` on.
+pub fn play_samples(samples: u64, count: i32) needs { Host, Vars, std.Unsafe } {
+    if on_windows() { play_wave(samples, count) } else { play_pulse(samples, count) }
+}
+
+// Linux: a PulseAudio server, or PipeWire's stand-in for one, reached by speaking its own protocol over its socket.
+// Version 14 of that is old enough to be simple, and every server still takes it.
+
+priv const PULSE_VERSION: u32 = 14
+priv const CONTROL: u32 = 0xffff_ffff
+priv const NONE: u32 = 0xffff_ffff
+priv const CMD_REPLY: u32 = 2
+priv const CMD_CREATE: u32 = 3
+priv const CMD_AUTH: u32 = 8
+priv const CMD_CLIENT_NAME: u32 = 9
+priv const CMD_REQUEST: u32 = 61
+priv const CMD_KILLED: u32 = 64
+/// Before each packet: how long it is, what it's for, and three numbers that sound sent in order doesn't need.
+priv const HEAD: u64 = 20
+
+priv fn put_u32(mut b: std.bytes.Bytes, v: u32) { b.push_str("L"); b.push_u32_be(v) }
+priv fn put_choice(mut b: std.bytes.Bytes, v: bool) { b.push_str(if v { "1" } else { "0" }) }
+
+/// What the server can show about the program.
+priv fn put_about(mut b: std.bytes.Bytes, about: [(str, str)]) {
+    b.push_str("P")
+    for (name, value) in about {
+        b.push_str("t")
+        b.push_str(name)
+        b.push_byte(0)
+        put_u32(mut b, value.len().to_u32() + 1)
+        b.push_str("x")
+        b.push_u32_be(value.len().to_u32() + 1)
+        b.push_str(value)
+        b.push_byte(0)
+    }
+    b.push_str("N")
+}
+
+priv fn order(command: u32) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    put_u32(mut b, command)
+    // An answer has the number of its question. Only one waits at a time, so its command will do.
+    put_u32(mut b, command)
+    b
+}
+
+priv fn send_pulse(channel: u32, data: [u8], more: u64) needs { Host, Vars, std.Unsafe } {
+    if pulse_file() < 0 { return }
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be((data.len() + more).to_u32())
+    b.push_u32_be(channel)
+    for _ in 0i32..3 { b.push_u32_be(0) }
+    b.push_bytes(data)
+    let have: u64 = pulse_have()
+    let good: bool = send_all(pulse_file(), b, pulse_inbox(), mut have)
+    set_pulse_have(have)
+    if !good { lose_pulse() }
+}
+
+/// The server is gone, or doesn't want this any more. The game goes on without sound.
+priv fn lose_pulse() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Linux) { return }
+    if pulse_file() >= 0 { let _ = Host.close(pulse_file()); set_pulse_file(-1) }
+}
+
+/// The number at `at` in a packet, where there has to be one.
+priv fn packet_u32(at: u64) -> u32 needs { std.Unsafe } {
+    let v: u32 = 0
+    for i in 1i32..5 { v = v << 8 | load_at<u8>(at, i).to_u32() }
+    v
+}
+
+/// Takes the packets that have arrived. Returns how the server answered `command`: 0 if it hasn't yet, 1 if it did
+/// that, and otherwise 256 more than what was wrong.
+priv fn take_pulse(command: u32) -> u32 needs { Host, Vars, std.Unsafe } {
+    if pulse_file() < 0 { return 0 }
+    let have: u64 = pulse_have()
+    let good: bool = take_in(pulse_file(), pulse_inbox(), mut have)
+    let got: u32 = 0
+    while have >= HEAD && got == 0 {
+        let head: u64 = pulse_inbox()
+        let size: u64 = 0
+        for i in 0i32..4 { size = size << 8 | load_at<u8>(head, i).to_u64() }
+        if HEAD + size > INBOX { good = false; break }
+        if have < HEAD + size { break }
+        let p: u64 = head + HEAD
+        if load<u32>(head + 4) == CONTROL && size >= 10 {
+            let (what, tag) = (packet_u32(p), packet_u32(p + 5))
+            if what == CMD_REQUEST && size >= 20 && packet_u32(p + 10) == pulse_channel() { set_pulse_wanted(pulse_wanted() + packet_u32(p + 15).to_i32()) }
+            else if what == CMD_KILLED { good = false }
+            else if what <= CMD_REPLY && tag == command {
+                got = if what == CMD_REPLY { 1 } else if size >= 15 { 256 + packet_u32(p + 10) } else { 256 }
+                // The answer to `CMD_CREATE`: the stream's number, the one for its volume, and how much it wants.
+                if got == 1 && command == CMD_CREATE && size >= 25 { set_pulse_channel(packet_u32(p + 10)); set_pulse_wanted(packet_u32(p + 20).to_i32()) }
+            }
+        }
+        take_out(pulse_inbox(), mut have, HEAD + size)
+    }
+    set_pulse_have(have)
+    if !good { lose_pulse() }
+    got
+}
+
+/// Sends an order and waits for the answer. Returns what is wrong, or nothing.
+priv fn order_pulse(command: u32, b: std.bytes.Bytes) -> str needs { Host, Vars, std.Unsafe } {
+    send_pulse(CONTROL, b, 0)
+    for _ in 0i32..50 {
+        let got: u32 = take_pulse(command)
+        if got == 1 { return "" }
+        if got > 1 { return if got == 257 { "the sound server refused access" } else if got == 261 { "the sound server has no such output" } else { "the sound server refused (error ${got - 256})" } }
+        if pulse_file() < 0 { return "the sound server closed the connection" }
+        let _ = ready(pulse_file(), CAN_READ, 100)
+    }
+    "the sound server doesn't answer"
+}
+
+/// Where the server's socket is.
+priv fn pulse_path() -> str needs { Libc, std.Unsafe } {
+    let set: str = variable(c"PULSE_SERVER")
+    if set.starts_with("unix:") { return set[5..].clone() }
+    if set.starts_with("/") { return set }
+    let run: str = variable(c"XDG_RUNTIME_DIR")
+    if run.is_empty() { "" } else { "$run/pulse/native" }
+}
+
+priv fn open_pulse() -> str needs { Engine, Host, Libc, Vars, std.Unsafe } {
+    let path: str = pulse_path()
+    let file: i32 = if path.is_empty() { -1 } else { reach(std.bytes.of_str(path)) }
+    if file < 0 { return "can't reach a PulseAudio or PipeWire server" }
+    set_pulse_file(file)
+    set_pulse_have(0)
+    if pulse_inbox() == 0 { set_pulse_inbox(make_room(INBOX)) }
+    let trouble: str = start_pulse()
+    if !trouble.is_empty() { lose_pulse() }
+    trouble
+}
+
+priv fn variable(name: std.ffi.CStr) -> str needs { Libc, std.Unsafe } {
+    let at: u64 = Libc.getenv(name)
+    if at == 0 { "" } else { text_at(std.ffi.Ptr.from_raw<u8>(at)) }
+}
+
+/// The key that some servers want to see, from a file. Zeros do for one of your own.
+priv fn pulse_key(path: str) -> Vec<u8> needs { Host, Libc } {
+    let key: Vec<u8> = std.Vec.filled(256, 0u8)
+    if !(std.os.target() is .Linux) { return key }
+    let file: u64 = Host.open_to_read(ended(std.bytes.of_str(path)), c"rb")
+    if file == 0 { return key }
+    for i in 0u64..256 { let c: i32 = Libc.fgetc(file); if c >= 0 { key[i] = c.to_u8() } }
+    let _ = Libc.fclose(file)
+    key
+}
+
+priv fn start_pulse() -> str needs { Host, Libc, Vars, std.Unsafe } {
+    let own: str = variable(c"PULSE_COOKIE")
+    let key: Vec<u8> = pulse_key(if own.is_empty() { "${variable(c"HOME")}/.config/pulse/cookie" } else { own })
+    let b: std.bytes.Bytes = order(CMD_AUTH)
+    put_u32(mut b, PULSE_VERSION)
+    b.push_str("x")
+    b.push_u32_be(256)
+    b.push_bytes(key)
+    let trouble: str = order_pulse(CMD_AUTH, b)
+    if !trouble.is_empty() { return trouble }
+    let b: std.bytes.Bytes = order(CMD_CLIENT_NAME)
+    put_about(mut b, [("application.name", "Blibbed"), ("application.process.binary", "blibbed")])
+    let trouble: str = order_pulse(CMD_CLIENT_NAME, b)
+    if !trouble.is_empty() { return trouble }
+
+    let b: std.bytes.Bytes = order(CMD_CREATE)
+    // 16-bit numbers, the lowest byte first, for two sides: left and right.
+    b.push_str("a")
+    b.push_byte(3)
+    b.push_byte(2)
+    b.push_u32_be(SOUND_RATE.to_u32())
+    b.push_str("m")
+    b.push_bytes([2u8, 1, 2])
+    // The usual output, unless told another.
+    put_u32(mut b, NONE)
+    let output: str = variable(c"PULSE_SINK")
+    if output.is_empty() { b.push_str("N") } else { b.push_str("t"); b.push_str(output); b.push_byte(0) }
+    put_u32(mut b, NONE)
+    put_choice(mut b, false)
+    let queue: u32 = QUEUE.to_u32() * 4
+    put_u32(mut b, queue)
+    // It starts, and starts again after a gap, once a third of that is there. It asks in small helpings: some servers,
+    // WSL's for one, otherwise take far too much at a time.
+    put_u32(mut b, queue / 3)
+    put_u32(mut b, queue / 6)
+    put_u32(mut b, 0)
+    b.push_str("v")
+    b.push_byte(2)
+    b.push_u32_be(0x10000)
+    b.push_u32_be(0x10000)
+    // Nine choices about changing the format, following the output's own and starting silent: none wanted.
+    for _ in 0i32..9 { put_choice(mut b, false) }
+    put_about(mut b, [("media.name", "Doom"), ("media.role", "game")])
+    // The volume above doesn't count, so that the one set on the desktop does. Helpings are to be as small as asked.
+    put_choice(mut b, false)
+    put_choice(mut b, true)
+    order_pulse(CMD_CREATE, b)
+}
+
+priv fn close_pulse() needs { Host, Libc, Vars, std.Unsafe } {
+    lose_pulse()
+    Libc.free(pulse_inbox())
+    set_pulse_inbox(0)
+}
+
+priv fn pulse_wants() -> i32 needs { Host, Vars, std.Unsafe } {
+    if pulse_file() < 0 { return 0 }
+    let _ = take_pulse(0)
+    pulse_wanted() / 4
+}
+
+priv fn play_pulse(samples: u64, count: i32) needs { Host, Vars, std.Unsafe } {
+    let size: u64 = count.to_u64() * 4
+    send_pulse(pulse_channel(), [], size)
+    if pulse_file() < 0 { return }
+    let have: u64 = pulse_have()
+    let good: bool = send_memory(pulse_file(), samples, size, pulse_inbox(), mut have)
+    set_pulse_have(have)
+    set_pulse_wanted(pulse_wanted() - size.to_i32())
+    if !good { lose_pulse() }
+}
+
+// Windows: the functions it has had for sound since it was young. They follow the usual output when that changes.
+
+/// Blocks that can wait, how long the sound in one can be, and how long the note about each is.
+priv const BLOCKS: i32 = 16
+priv const BLOCK: u64 = 8192
+priv const NOTE: u64 = 48
+/// The fewest samples worth a block, 10 ms. With less in each, all blocks could wait and the queue still be short.
+priv const LEAST: i32 = 441
+
+priv fn note_at(i: i32) -> u64 needs { Vars, std.Unsafe } { wave_room() + i.to_u64() * NOTE }
+
+priv fn open_wave() -> str needs { Engine, Host, Libc, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return "" }
+    // Plain numbers, two sides, the rate, bytes in a second, bytes for both sides, bits in a number, and nothing more.
+    let bytes: u32 = SOUND_RATE.to_u32() * 4
+    let format: [u16; 9] = [1, 2, SOUND_RATE.to_u16(), 0, (bytes & 0xffff).to_u16(), (bytes >> 16).to_u16(), 4, 16, 0]
+    let wave: [u64; 1] = [0]
+    let error: u32 = Host.wave_open(mut wave, 0xffff_ffff, format, 0, 0, 0)
+    if error != 0 { return if error == 2 || error == 6 { "there is nothing to play it on" } else { "Windows can't play it (error $error)" } }
+    let room: u64 = make_room(BLOCKS.to_u64() * (NOTE + BLOCK))
+    set_wave_id(wave[0])
+    set_wave_room(room)
+    for i in 0i32..BLOCKS {
+        store<u64>(note_at(i), room + BLOCKS.to_u64() * NOTE + i.to_u64() * BLOCK)
+        store<u32>(note_at(i) + 8, BLOCK.to_u32())
+        let _ = Host.wave_ready(wave[0], note_at(i), NOTE.to_u32())
+    }
+    set_wave_next(0)
+    set_wave_given(0)
+    ""
+}
+
+priv fn close_wave() needs { Host, Libc, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    if wave_id() == 0 { return }
+    let _ = Host.wave_reset(wave_id())
+    for i in 0i32..BLOCKS { let _ = Host.wave_done(wave_id(), note_at(i), NOTE.to_u32()) }
+    let _ = Host.wave_close(wave_id())
+    set_wave_id(0)
+    Libc.free(wave_room())
+}
+
+/// A block that waits to be played says so.
+priv fn waits(i: i32) -> bool needs { Vars, std.Unsafe } { (load<u32>(note_at(i) + 24) & 0x10) != 0 }
+
+@overflow(wrap)
+priv fn wave_wants() -> i32 needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return 0 }
+    if wave_id() == 0 || waits(wave_next()) { return 0 }
+    // Counted in samples, if it can.
+    let place: [u32; 3] = [2, 0, 0]
+    if Host.wave_place(wave_id(), mut place, 12) != 0 { return 0 }
+    let heard: u32 = if place[0] == 4 { place[1] / 4 } else { place[1] }
+    let room: i32 = QUEUE - (wave_given() - heard).to_i32()
+    if room < LEAST { 0 } else { room }
+}
+
+@overflow(wrap)
+priv fn play_wave(samples: u64, count: i32) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    let note: u64 = note_at(wave_next())
+    let to: u64 = load<u64>(note)
+    for i in 0i32..count { store_at<u32>(to, i, load_at<u32>(samples, i)) }
+    store<u32>(note + 8, count.to_u32() * 4)
+    if Host.wave_write(wave_id(), note, NOTE.to_u32()) != 0 { return }
+    set_wave_given(wave_given() + count.to_u32())
+    set_wave_next((wave_next() + 1) % BLOCKS)
+}

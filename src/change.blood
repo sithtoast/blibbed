@@ -1,6 +1,7 @@
 /// Goes from one game to another without closing the window.
 ///
-/// All that a game remembers is in the block of memory that `Vars` has, or in what that points to. So the program can
+/// All that a game remembers is in the first part of the block of memory that `Vars` has, or in what that points to. What
+/// `tools/layout` lists as lasting is in the rest. So the program can
 /// start another by giving all of it back.
 namespace doom
 
@@ -9,7 +10,7 @@ pub fn forget_game() needs { Engine, Host, Libc, Parts, Vars, std.Unsafe } {
     // This writes the demo and ends the program.
     if demorecording() { end_demo() }
     release_pointer()
-    Host.close_sound()
+    close_speakers()
     give_back_sound()
     give_back_menu()
     free_parts()
@@ -17,18 +18,8 @@ pub fn forget_game() needs { Engine, Host, Libc, Parts, Vars, std.Unsafe } {
     Libc.free(zone_at())
     for i in 0i32..word_count() { Libc.free(word_at(i)) }
 
-    let (next, frame, replay) = (replay_next(), replay_frame(), in_replay())
-    let (hashes, notes, wav) = (hash_file(), note_file(), wav_file())
-    let follow: bool = follows()
-    clear(Vars.memory().raw(), (MEMORY_SIZE + 7).to_i32())
+    clear(MEMORY_AT, MEMORY_SIZE.to_i32())
     open_memory()
-    set_replay_next(next)
-    set_replay_frame(frame)
-    set_in_replay(replay)
-    set_hash_file(hashes)
-    set_note_file(notes)
-    set_wav_file(wav)
-    set_follows(follow)
 }
 
 /// Has the main loop change the game to the one a replay asks for: paths with `;` between them, the game's first.

@@ -167,7 +167,7 @@ priv fn beyond_memory() -> (i32, i32) needs { Engine, Vars, std.Unsafe } {
     let flat: i32 = any_number(argument(p + 2)) ?? 22
     if flat >= numflats() {
         if !donut_told() {
-            Engine.warn("DonutOverrun: The second parameter for \"-donut\" switch should be greater than 0 and less than number of flats (${numflats()}). Using default value (22) instead. \n")
+            warn("DonutOverrun: The second parameter for \"-donut\" switch should be greater than 0 and less than number of flats (${numflats()}). Using default value (22) instead. \n")
         }
         set_donut_told(true)
         flat = 22
@@ -186,14 +186,14 @@ pub fn move_donut(tag: i32) -> bool needs { Play } {
         moved = true
         let pool: SectorRef = pillar.line(0).beyond(pillar)
         if !pool.some() {
-            Engine.warn("EV_DoDonut: linedef had no second sidedef! Unexpected behavior may occur in Vanilla Doom. \n")
+            warn("EV_DoDonut: linedef had no second sidedef! Unexpected behavior may occur in Vanilla Doom. \n")
             break
         }
         for i in 0i32..pool.linecount() {
             let outside: SectorRef = pool.line(i).backsector()
             if outside == pillar { continue }
             // With nothing there, the original read whatever was at address 0.
-            if !outside.some() { Engine.warn("EV_DoDonut: WARNING: emulating buffer overrun due to NULL back sector. Unexpected behavior may occur in Vanilla Doom.\n") }
+            if !outside.some() { warn("EV_DoDonut: WARNING: emulating buffer overrun due to NULL back sector. Unexpected behavior may occur in Vanilla Doom.\n") }
             let height: i32 = if outside.some() { outside.floorheight() } else { beyond_memory().0 }
             let pic: i32 = if outside.some() { outside.floorpic() } else { beyond_memory().1 }
             let up: Floor = new_floor(pool, FLOOR_DONUT, 1, FLOOR_SPEED / 2)

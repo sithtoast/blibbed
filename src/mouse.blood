@@ -1,10 +1,10 @@
 /// Turns the mouse's movement and buttons into the engine's mouse event.
 namespace doom
 
-/// The buttons as SDL counts them, one bit each.
-priv const SDL_LEFT: i32 = 1
-priv const SDL_MIDDLE: i32 = 2
-priv const SDL_RIGHT: i32 = 4
+/// The buttons as the window tells of them, one bit each.
+priv const LEFT_DOWN: i32 = 1
+priv const MIDDLE_DOWN: i32 = 2
+priv const RIGHT_DOWN: i32 = 4
 
 /// And as the engine does: fire, strafe, forward, next weapon, last weapon.
 pub const FIRE: i32 = 1
@@ -22,12 +22,12 @@ priv fn quicken(v: i32) -> i32 {
 /// How much further to turn in a tic when the pointer is past an edge: as fast as the arrow keys do.
 priv const EDGE_TURN: i32 = 80
 
-/// The engine's buttons for `down`, SDL's, and `wheel`, which is above 0 for up and below for down.
+/// The engine's buttons for `down`, the window's, and `wheel`, which is above 0 for up and below for down.
 priv fn buttons_for(down: i32, wheel: i32) -> i32 {
     let b: i32 = 0
-    if (down & SDL_LEFT) != 0 { b |= FIRE }
-    if (down & SDL_RIGHT) != 0 { b |= STRAFE }
-    if (down & SDL_MIDDLE) != 0 { b |= FORWARD }
+    if (down & LEFT_DOWN) != 0 { b |= FIRE }
+    if (down & RIGHT_DOWN) != 0 { b |= STRAFE }
+    if (down & MIDDLE_DOWN) != 0 { b |= FORWARD }
     if wheel > 0 { b |= WHEEL_UP }
     if wheel < 0 { b |= WHEEL_DOWN }
     b
@@ -53,7 +53,7 @@ test "mouse" {
     assert quicken(10) == 10
     assert quicken(11) == 12
     assert quicken(-30) == -50
-    assert buttons_for(SDL_LEFT | SDL_RIGHT, 0) == FIRE | STRAFE
-    assert buttons_for(SDL_MIDDLE, 3) == FORWARD | WHEEL_UP
+    assert buttons_for(LEFT_DOWN | RIGHT_DOWN, 0) == FIRE | STRAFE
+    assert buttons_for(MIDDLE_DOWN, 3) == FORWARD | WHEEL_UP
     assert buttons_for(0, -1) == WHEEL_DOWN
 }

@@ -85,7 +85,7 @@ pub fn init_textures(mut w: World) needs { Raw } {
         let base: u64 = cache_lump(n, PU_STATIC).raw()
         let size: i32 = lump_at(n.to_u64()).read().size
         for d in 0i32..lump_i32(base) {
-            if (i & 63) == 0 { Engine.print(".") }
+            if (i & 63) == 0 { print_text(".") }
             let offset: i32 = lump_i32(base + 4 + d.to_u64() * 4)
             if offset > size { stop_with("R_InitTextures: bad texture directory") }
             store_at<Texture>(w.textures, i, read_texture(base + offset.to_u64(), patches))
@@ -152,7 +152,7 @@ priv fn plan_columns(w: World, n: i32) needs { Raw } {
     let size: i32 = 0
     for x in 0i32..t.width {
         if covers[x.to_u64()] == 0 {
-            Engine.print("R_GenerateLookup: column without a patch (${lump_name(std.ffi.Ptr.from_raw<u8>(w.textures).raw() + n.to_u64() * std.mem.size_of<Texture>())})\n")
+            print_text("R_GenerateLookup: column without a patch (${lump_name(std.ffi.Ptr.from_raw<u8>(w.textures).raw() + n.to_u64() * std.mem.size_of<Texture>())})\n")
             break
         }
         if covers[x.to_u64()] > 1 {
@@ -223,7 +223,7 @@ pub fn init_sprite_sizes(mut w: World) needs { Raw } {
     w.sprite_lumps = must_find_named("S_END") - w.first_sprite
     w.sprite_sizes = keep(w.sprite_lumps * std.mem.size_of<SpriteSize>().to_i32())
     for i in 0i32..w.sprite_lumps {
-        if (i & 63) == 0 { Engine.print(".") }
+        if (i & 63) == 0 { print_text(".") }
         let patch: u64 = cache_lump(w.first_sprite + i, PU_CACHE).raw()
         store_at<SpriteSize>(w.sprite_sizes, i, SpriteSize {
             width: lump_i16(patch) << 16, left: lump_i16(patch + 4) << 16, top: lump_i16(patch + 6) << 16,

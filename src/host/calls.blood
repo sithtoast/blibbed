@@ -1,0 +1,170 @@
+/// What the program asks of the system itself. Nothing is in between: no C of its own, and no library for windows
+/// or sound. On Linux those are programs that it talks to over sockets, and on Windows functions of the system.
+///
+/// Each of these is only there on one system, so a function that calls one first leaves if it isn't on that.
+namespace doom
+
+pub extern service Host {
+    // Sockets, files' places and the clock, on Linux.
+    @target(os: "linux")
+    fn socket(family: i32, kind: i32, protocol: i32) -> i32 = "socket"
+    @target(os: "linux")
+    fn connect(file: i32, @ptr address: [u8], size: u32) -> i32 = "connect"
+    @target(os: "linux")
+    fn send(file: i32, data: [u8], flags: i32) -> i64 = "send"
+    @target(os: "linux")
+    fn send_from(file: i32, from: u64, size: u64, flags: i32) -> i64 = "send"
+    @target(os: "linux")
+    fn receive(file: i32, to: u64, size: u64, flags: i32) -> i64 = "recv"
+    /// Waits up to `ms` until something can be done with a file: its number, and what (see `ready`).
+    @target(os: "linux")
+    fn poll(@ptr mut what: [i32], count: u64, ms: i32) -> i32 = "poll"
+    @target(os: "linux")
+    fn close(file: i32) -> i32 = "close"
+    @target(os: "linux")
+    fn clock(which: i32, @ptr mut now: [i64]) -> i32 = "clock_gettime"
+    @target(os: "linux")
+    fn go_to(@ptr path: [u8]) -> i32 = "chdir"
+    @target(os: "linux")
+    fn open_to_read(@ptr path: [u8], how: std.ffi.CStr) -> u64 = "fopen"
+    @target(os: "linux")
+    fn real_path(@ptr path: [u8], @ptr mut whole: [u8]) -> u64 = "realpath"
+
+    // Windows: text, paths, time and the console.
+    @target(os: "windows")
+    fn set_locale(what: i32, @ptr name: [u8]) -> u64 = "setlocale"
+    @target(os: "windows")
+    fn set_folder(@ptr path: [u16]) -> i32 = "SetCurrentDirectoryW"
+    @target(os: "windows")
+    fn full_path(@ptr path: [u16], room: u32, @ptr mut whole: [u16], last: u64) -> u32 = "GetFullPathNameW"
+    @target(os: "windows")
+    fn file_kind(@ptr path: [u16]) -> u32 = "GetFileAttributesW"
+    @target(os: "windows")
+    fn time() -> u32 = "timeGetTime"
+    @target(os: "windows")
+    fn finer_time(ms: u32) -> u32 = "timeBeginPeriod"
+    @target(os: "windows")
+    fn sleep(ms: u32) = "Sleep"
+    @target(os: "windows")
+    fn attach_console(program: u32) -> i32 = "AttachConsole"
+    @target(os: "windows")
+    fn stream(which: u32) -> u64 = "GetStdHandle"
+    @target(os: "windows")
+    fn set_stream(which: u32, file: u64) -> i32 = "SetStdHandle"
+    @target(os: "windows")
+    fn stream_kind(file: u64) -> u32 = "GetFileType"
+    @target(os: "windows")
+    fn open_file(@ptr path: [u16], access: u32, share: u32, safety: u64, how: u32, flags: u32, like: u64) -> u64 = "CreateFileW"
+    @target(os: "windows")
+    fn stay_awake(what: u32) -> u32 = "SetThreadExecutionState"
+
+    // Windows: the window. Structures are arrays here, each with the places of its parts beside it.
+    @target(os: "windows")
+    fn sharp(context: i64) -> i32 = "SetProcessDpiAwarenessContext"
+    @target(os: "windows")
+    fn program(name: u64) -> u64 = "GetModuleHandleW"
+    @target(os: "windows")
+    fn register(@ptr class: [u64]) -> u16 = "RegisterClassExW"
+    @target(os: "windows")
+    fn create(extra: u32, class: u64, @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, program: u64, data: u64) -> u64 = "CreateWindowExW"
+    @target(os: "windows")
+    fn show(window: u64, how: i32) -> i32 = "ShowWindow"
+    @target(os: "windows")
+    fn to_front(window: u64) -> i32 = "SetForegroundWindow"
+    @target(os: "windows")
+    fn usual(window: u64, kind: u32, w: u64, l: i64) -> i64 = "DefWindowProcW"
+    @target(os: "windows")
+    fn peek(@ptr mut message: [u64], window: u64, from: u32, to: u32, take: u32) -> i32 = "PeekMessageW"
+    @target(os: "windows")
+    fn dispatch(@ptr message: [u64]) -> i64 = "DispatchMessageW"
+    @target(os: "windows")
+    fn message_time() -> i32 = "GetMessageTime"
+    @target(os: "windows")
+    fn set_title(window: u64, @ptr title: [u16]) -> i32 = "SetWindowTextW"
+    @target(os: "windows")
+    fn set_long(window: u64, index: i32, v: i64) -> i64 = "SetWindowLongPtrW"
+    @target(os: "windows")
+    fn get_long(window: u64, index: i32) -> i64 = "GetWindowLongPtrW"
+    @target(os: "windows")
+    fn density(window: u64) -> u32 = "GetDpiForWindow"
+    @target(os: "windows")
+    fn around(@ptr mut rect: [i32], style: u32, menu: i32, extra: u32, dpi: u32) -> i32 = "AdjustWindowRectExForDpi"
+    @target(os: "windows")
+    fn place(window: u64, after: i64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    @target(os: "windows")
+    fn inner(window: u64, @ptr mut rect: [i32]) -> i32 = "GetClientRect"
+    @target(os: "windows")
+    fn get_placement(window: u64, placement: u64) -> i32 = "GetWindowPlacement"
+    @target(os: "windows")
+    fn set_placement(window: u64, placement: u64) -> i32 = "SetWindowPlacement"
+    @target(os: "windows")
+    fn monitor_of(window: u64, nearest: u32) -> u64 = "MonitorFromWindow"
+    @target(os: "windows")
+    fn monitor(monitor: u64, @ptr mut info: [i32]) -> i32 = "GetMonitorInfoW"
+    @target(os: "windows")
+    fn valid(window: u64, all: u64) -> i32 = "ValidateRect"
+    @target(os: "windows")
+    fn say(window: u64, @ptr text: [u16], @ptr title: [u16], kind: u32) -> i32 = "MessageBoxW"
+    @target(os: "windows")
+    fn no_typing(window: u64, how: u64) -> u64 = "ImmAssociateContext"
+
+    // Windows: keys and the mouse.
+    @target(os: "windows")
+    fn letter_of(key: u32, how: u32) -> u32 = "MapVirtualKeyW"
+    @target(os: "windows")
+    fn key_state(key: i32) -> i16 = "GetKeyState"
+    @target(os: "windows")
+    fn load_cursor(program: u64, name: u64) -> u64 = "LoadCursorW"
+    @target(os: "windows")
+    fn set_cursor(cursor: u64) -> u64 = "SetCursor"
+    @target(os: "windows")
+    fn put_cursor(x: i32, y: i32) -> i32 = "SetCursorPos"
+    @target(os: "windows")
+    fn clip_cursor(@ptr rect: [i32]) -> i32 = "ClipCursor"
+    @target(os: "windows")
+    fn free_cursor(none: u64) -> i32 = "ClipCursor"
+    @target(os: "windows")
+    fn to_screen(window: u64, @ptr mut point: [i32]) -> i32 = "ClientToScreen"
+    @target(os: "windows")
+    fn capture(window: u64) -> u64 = "SetCapture"
+    @target(os: "windows")
+    fn release() -> i32 = "ReleaseCapture"
+    @target(os: "windows")
+    fn follow_mouse(@ptr devices: [u64], count: u32, size: u32) -> i32 = "RegisterRawInputDevices"
+    @target(os: "windows")
+    fn raw_input(input: i64, what: u32, @ptr mut data: [i32], @ptr mut size: [u32], header: u32) -> u32 = "GetRawInputData"
+    @target(os: "windows")
+    fn measure(what: i32) -> i32 = "GetSystemMetrics"
+
+    // Windows: drawing.
+    @target(os: "windows")
+    fn canvas(window: u64) -> u64 = "GetDC"
+    @target(os: "windows")
+    fn end_canvas(window: u64, canvas: u64) -> i32 = "ReleaseDC"
+    @target(os: "windows")
+    fn stretching(canvas: u64, how: i32) -> i32 = "SetStretchBltMode"
+    @target(os: "windows")
+    fn stretch(canvas: u64, x: i32, y: i32, w: i32, h: i32, from_x: i32, from_y: i32, from_w: i32, from_h: i32, pixels: u64, @ptr info: [u32], colours: u32, how: u32) -> i32 = "StretchDIBits"
+    @target(os: "windows")
+    fn fill(canvas: u64, x: i32, y: i32, w: i32, h: i32, how: u32) -> i32 = "PatBlt"
+
+    // Windows: sound.
+    @target(os: "windows")
+    fn wave_open(@ptr mut wave: [u64], device: u32, @ptr format: [u16], back: u64, data: u64, flags: u32) -> u32 = "waveOutOpen"
+    @target(os: "windows")
+    fn wave_ready(wave: u64, header: u64, size: u32) -> u32 = "waveOutPrepareHeader"
+    @target(os: "windows")
+    fn wave_done(wave: u64, header: u64, size: u32) -> u32 = "waveOutUnprepareHeader"
+    @target(os: "windows")
+    fn wave_write(wave: u64, header: u64, size: u32) -> u32 = "waveOutWrite"
+    @target(os: "windows")
+    fn wave_place(wave: u64, @ptr mut place: [u32], size: u32) -> u32 = "waveOutGetPosition"
+    @target(os: "windows")
+    fn wave_reset(wave: u64) -> u32 = "waveOutReset"
+    @target(os: "windows")
+    fn wave_close(wave: u64) -> u32 = "waveOutClose"
+
+    /// `window_told` in `windows.blood`, which Windows calls for all that happens to the window.
+    @target(os: "windows") @c_symbol("blibbed_window")
+    fn window_told() -> std.ffi.CFn<Kept>
+}

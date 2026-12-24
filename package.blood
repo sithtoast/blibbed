@@ -1,23 +1,26 @@
-/// `doom`: the Doom engine, in Blood. `host/` is the SDL2 layer, in C.
+/// `doom`: the Doom engine, in Blood. There is no C: what it asks of the system is in `src/host/`.
 Package {
     name: "doom"
-    version: "0.18.0"
+    version: "0.19.0"
     entry: "doom.main"
     ffi: Ffi {
         symbols: [
-            "host_*", "part_*",
+            "part_*",
             "fopen", "fwrite", "fputc", "fgetc", "fread", "fclose", "fseek", "ftell", "remove", "rename", "getenv", "calloc", "free", "exit",
+            "AdjustWindowRectExForDpi", "AttachConsole", "ClientToScreen", "ClipCursor", "CreateFileW",
+            "CreateWindowExW", "DefWindowProcW", "DispatchMessageW", "GetClientRect", "GetDC", "GetDpiForWindow",
+            "GetFileAttributesW", "GetFileType", "GetFullPathNameW", "GetKeyState", "GetMessageTime",
+            "GetModuleHandleW", "GetMonitorInfoW", "GetRawInputData", "GetStdHandle", "GetSystemMetrics",
+            "GetWindowLongPtrW", "GetWindowPlacement", "ImmAssociateContext", "LoadCursorW", "MapVirtualKeyW",
+            "MessageBoxW", "MonitorFromWindow", "PatBlt", "PeekMessageW", "RegisterClassExW",
+            "RegisterRawInputDevices", "ReleaseCapture", "ReleaseDC", "SetCapture", "SetCurrentDirectoryW",
+            "SetCursor", "SetCursorPos", "SetForegroundWindow", "SetProcessDpiAwarenessContext", "SetStdHandle",
+            "SetStretchBltMode", "SetThreadExecutionState", "SetWindowLongPtrW", "SetWindowPlacement", "SetWindowPos",
+            "SetWindowTextW", "ShowWindow", "Sleep", "StretchDIBits", "ValidateRect", "VirtualAlloc", "WriteFile",
+            "blibbed_window", "chdir", "clock_gettime", "close", "connect", "mmap", "poll", "realpath", "recv",
+            "send", "setlocale", "socket", "timeBeginPeriod", "timeGetTime", "waveOutClose", "waveOutGetPosition",
+            "waveOutOpen", "waveOutPrepareHeader", "waveOutReset", "waveOutUnprepareHeader", "waveOutWrite", "write",
         ]
-        common: Link {
-            c_flags: ["-std=gnu11", "-w", "-O2", "-fno-strict-aliasing"]
-            c_sources: ["host/host.c"]
-        }
-        linux: Link { libs: ["SDL2", "m"] }
-        windows: Link {
-            // tools/build-windows puts SDL2 here.
-            include_dirs: ["sdl2/include"]
-            lib_dirs: ["sdl2/lib"]
-            libs: ["SDL2"]
-        }
+        windows: Link { libs: ["user32", "gdi32", "winmm", "imm32"] }
     }
 }

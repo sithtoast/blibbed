@@ -295,7 +295,7 @@ priv fn load_reject(lump: i32, total_lines: i32) needs { Play } {
     read_lump(lump.to_u32(), std.ffi.MutPtr.from_raw<u8>(at))
     let after: [u32; 4] = [(((total_lines * 4 + 3) & -4) + 24).to_u32(), 0, 50, 0x1d4a11]
     let missing: i32 = need - have
-    if missing > 16 { Engine.warn("PadRejectArray: REJECT lump too short to pad! ($missing > 16)\n") }
+    if missing > 16 { warn("PadRejectArray: REJECT lump too short to pad! ($missing > 16)\n") }
     let rest: u8 = if option("-reject_pad_with_ff", 0) != 0 { 0xff } else { 0 }
     for i in 0i32..missing {
         let byte: u8 = if i < 16 { (after[(i / 4).to_u64()] >> (i % 4 * 8).to_u32()).to_u8() } else { rest }

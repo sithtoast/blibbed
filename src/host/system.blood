@@ -1,0 +1,242 @@
+/// Memory, paths, the clock and printing.
+namespace doom
+
+/// What gives the block of memory that holds the game's variables.
+pub extern service Vars {
+    @target(os: "linux")
+    fn map(at: u64, size: u64, access: i32, how: i32, file: i32, from: i64) -> u64 = "mmap"
+    @target(os: "windows")
+    fn reserve(at: u64, size: u64, how: u32, access: u32) -> u64 = "VirtualAlloc"
+}
+
+/// Sets aside the block, all zeros. Blood has no variables outside functions, so this is always at the same address,
+/// which is far from where either system puts anything else. False if that is taken.
+pub fn make_memory() -> bool needs { Vars } {
+    // To read and write, private, in no file, and not on top of something else.
+    if std.os.target() is .Linux { return Vars.map(MEMORY_AT, WHOLE_MEMORY, 3, 0x10_0022, -1, 0) == MEMORY_AT }
+    if std.os.target() is .Windows { return Vars.reserve(MEMORY_AT, WHOLE_MEMORY, 0x3000, 4) == MEMORY_AT }
+    false
+}
+
+/// `text` with a 0 at its end, as the system wants it.
+pub fn ended(text: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(text)
+    out.push_byte(0)
+    out
+}
+
+/// The way Windows wants it: in UTF-16, with a 0 at the end.
+pub fn wide(text: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for c in text.chars() {
+        if c == 0 { break }
+        if c < 0x10000 { out.push(c.to_u16()) } else { out.push((0xd800 + ((c - 0x10000) >> 10)).to_u16()); out.push((0xdc00 + (c & 0x3ff)).to_u16()) }
+    }
+    out.push(0)
+    out
+}
+
+/// And back.
+pub fn narrow(text: [u16]) -> str {
+    let out = std.bytes.Bytes.new()
+    let high: u32 = 0
+    for x in text {
+        let c: u32 = x.to_u32()
+        if c >= 0xd800 && c < 0xdc00 { high = c - 0xd800; continue }
+        let _ = out.push_scalar(if c >= 0xdc00 && c < 0xe000 { 0x10000 + (high << 10) + c - 0xdc00 } else { c })
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Gets the program ready for paths in any language, and finds its console on Windows.
+pub fn begin_system() needs { Host, Vars, std.Unsafe } {
+    // No connections yet. 0 would be the keyboard of a terminal.
+    set_x_file(-1)
+    set_pulse_file(-1)
+    if !(std.os.target() is .Windows) { return }
+    // For the names of files that the C library opens.
+    let _ = Host.set_locale(2, ended(std.bytes.of_str(".UTF8")))
+    // Otherwise a short sleep takes up to a sixty-fourth of a second.
+    let _ = Host.finer_time(1)
+    // The program is a windowed one, so Windows opens no console for it. Started from one, it prints there.
+    // That forgets where the output was sent, as to a file, so this remembers it.
+    let before: [u64; 2] = [Host.stream(0xffff_fff5), Host.stream(0xffff_fff4)]
+    let sent: [bool; 2] = [Host.stream_kind(before[0]) != 0, Host.stream_kind(before[1]) != 0]
+    set_no_console(Host.attach_console(0xffff_ffff) == 0)
+    for (i, which) in [(0u64, 0xffff_fff5u32), (1, 0xffff_fff4)] {
+        if sent[i] { let _ = Host.set_stream(which, before[i]); set_no_console(false); continue }
+        let file: u64 = Host.open_file(wide("CONOUT$"), 0xc000_0000, 3, 0, 3, 0, 0)
+        if file == std.u64.MAX { file = Host.open_file(wide("NUL"), 0xc000_0000, 3, 0, 3, 0, 0) }
+        let _ = Host.set_stream(which, file)
+    }
+}
+
+/// Prints to standard output.
+pub fn print_text(text: [u8]) needs { Engine } { write_text(1, text) }
+/// Prints to standard error.
+pub fn warn(text: [u8]) needs { Engine } { write_text(2, text) }
+
+priv fn write_text(file: i32, text: [u8]) needs { Engine } {
+    let at: u64 = 0
+    while at < text.len() {
+        let done: i64 = 0
+        if std.os.target() is .Linux { done = Engine.write(file, text[at..]) }
+        if std.os.target() is .Windows {
+            let some: [u32; 1] = [0]
+            if Engine.write_file(Engine.stream(if file == 1 { 0xffff_fff5 } else { 0xffff_fff4 }), text[at..], mut some, 0) != 0 { done = some[0].to_i64() }
+        }
+        if done <= 0 { return }
+        at += done.to_u64()
+    }
+}
+
+/// Shows `text` in a box, on Windows, if there is no console to read.
+pub fn alert(text: [u8]) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    if no_console() { let _ = Host.say(window_id(), wide(std.text.from_utf8_lossy(text)), wide("Blibbed"), 0x10) }
+}
+
+/// Saves and settings go in the current folder, so the program moves to its own.
+pub fn go_to_folder(path: str) -> bool needs { Host } {
+    if std.os.target() is .Linux { return Host.go_to(ended(std.bytes.of_str(path))) == 0 }
+    if std.os.target() is .Windows { return Host.set_folder(wide(path)) != 0 }
+    false
+}
+
+/// The full path of a file or folder, or nothing if there is none.
+pub fn whole_path(path: str) -> Option<str> needs { Host } {
+    if std.os.target() is .Linux {
+        let whole: Vec<u8> = std.Vec.filled(4096, 0u8)
+        if Host.real_path(ended(std.bytes.of_str(path)), mut whole) == 0 { return .None }
+        let n: u64 = 0
+        while n < whole.len() && whole[n] != 0 { n += 1 }
+        return .Some(std.text.from_utf8_lossy(whole[0..n]))
+    }
+    if std.os.target() is .Windows {
+        let name: Vec<u16> = wide(path)
+        if Host.file_kind(name) == 0xffff_ffff { return .None }
+        let whole: Vec<u16> = std.Vec.filled(4096, 0u16)
+        let n: u64 = Host.full_path(name, 4096, mut whole, 0).to_u64()
+        if n > 0 && n < whole.len() { return .Some(narrow(whole[0..n])) }
+    }
+    .None
+}
+
+/// Goes up by 1000 in a second, from 0 when it's first asked.
+@overflow(wrap)
+pub fn milliseconds() -> u32 needs { Host, Vars, std.Unsafe } {
+    let now: u32 = system_time()
+    if !clock_started() { set_clock_started(true); set_clock_start(now) }
+    now - clock_start()
+}
+
+@overflow(wrap)
+priv fn system_time() -> u32 needs { Host } {
+    if std.os.target() is .Linux {
+        let now: [i64; 2] = [0; 2]
+        let _ = Host.clock(1, mut now)
+        return ((now[0] * 1000 + now[1] / 1_000_000) & 0xffff_ffff).to_u32()
+    }
+    if std.os.target() is .Windows { return Host.time() }
+    0
+}
+
+pub fn wait_for(ms: i32) needs { Host } {
+    if ms <= 0 { return }
+    if std.os.target() is .Linux { let none: [i32; 2] = [-1, 0]; let _ = Host.poll(mut none, 1, ms) }
+    if std.os.target() is .Windows { Host.sleep(ms.to_u32()) }
+}
+
+/// What `ready` is asked and answers: there is something to read, there is room to write, and the other end is gone.
+pub const CAN_READ: i32 = 1
+pub const CAN_WRITE: i32 = 4
+pub const IS_GONE: i32 = 0x38
+
+/// Waits up to `ms` until one of `what` can be done with `file`, and answers which can.
+pub fn ready(file: i32, what: i32, ms: i32) -> i32 needs { Host } {
+    if !(std.os.target() is .Linux) { return IS_GONE }
+    let asked: [i32; 2] = [file, what]
+    if Host.poll(mut asked, 1, ms) <= 0 { 0 } else { (asked[1] >> 16) & 0xffff }
+}
+
+/// Connects to a program's socket: its path, or its name after a 0. -1 if it isn't there.
+pub fn reach(path: [u8]) -> i32 needs { Host } {
+    if !(std.os.target() is .Linux) { return -1 }
+    if path.len() > 107 { return -1 }
+    let address = std.bytes.Bytes.new()
+    address.push_u16_le(1)
+    address.push_bytes(path)
+    // A name ends where the size says, and a path at a 0.
+    if path.len() > 0 && path[0] != 0 { address.push_byte(0) }
+    let file: i32 = Host.socket(1, 0x8_0001, 0)
+    if file < 0 { return -1 }
+    if Host.connect(file, address, address.len().to_u32()) != 0 { let _ = Host.close(file); return -1 }
+    file
+}
+
+/// A place where what arrives from a socket waits until all of a message is there.
+pub const INBOX: u64 = 1 << 20
+
+/// Sends all of `data`, taking in what arrives meanwhile, so that neither end waits for the other. False if it can't.
+pub fn send_all(file: i32, data: [u8], inbox: u64, mut have: u64) -> bool needs { Host, std.Unsafe } {
+    if !(std.os.target() is .Linux) { return false }
+    let at: u64 = 0
+    while at < data.len() {
+        // At once, and without the signal that would end the program if nobody is there.
+        let n: i64 = Host.send(file, data[at..], 0x4040)
+        if n > 0 { at += n.to_u64() } else if !room_to_send(file, inbox, mut have) { return false }
+    }
+    true
+}
+
+/// Sends `size` bytes of memory, from `from` on, in the same way.
+pub fn send_memory(file: i32, from: u64, size: u64, inbox: u64, mut have: u64) -> bool needs { Host, std.Unsafe } {
+    if !(std.os.target() is .Linux) { return false }
+    let at: u64 = 0
+    while at < size {
+        let n: i64 = Host.send_from(file, from + at, size - at, 0x4040)
+        if n > 0 { at += n.to_u64() } else if !room_to_send(file, inbox, mut have) { return false }
+    }
+    true
+}
+
+priv fn room_to_send(file: i32, inbox: u64, mut have: u64) -> bool needs { Host, std.Unsafe } {
+    let can: i32 = ready(file, CAN_WRITE | (if have < INBOX { CAN_READ } else { 0 }), 5000)
+    if (can & CAN_READ) != 0 { return take_in(file, inbox, mut have) }
+    can != 0 && (can & IS_GONE) == 0
+}
+
+/// Adds what has arrived to the `have` bytes at `inbox`. False if the other end is gone.
+pub fn take_in(file: i32, inbox: u64, mut have: u64) -> bool needs { Host, std.Unsafe } {
+    if !(std.os.target() is .Linux) { return false }
+    while have < INBOX {
+        let can: i32 = ready(file, CAN_READ, 0)
+        if (can & CAN_READ) == 0 { return (can & IS_GONE) == 0 }
+        let n: i64 = Host.receive(file, inbox + have, INBOX - have, 0x40)
+        if n <= 0 { return false }
+        have += n.to_u64()
+    }
+    true
+}
+
+/// Takes the first `size` of the `have` bytes at `inbox` away.
+pub fn take_out(inbox: u64, mut have: u64, size: u64) needs { std.Unsafe } {
+    have -= size
+    for i in 0u64..have { store<u8>(inbox + i, load<u8>(inbox + size + i)) }
+}
+
+test "text for Windows" {
+    assert wide("aé€") == [97u16, 0xe9, 0x20ac, 0] && wide("😀") == [0xd83du16, 0xde00, 0]
+    assert narrow([97u16, 0xe9, 0x20ac, 0xd83d, 0xde00]) == "aé€😀"
+}
+
+test "the program's memory" {
+    provide { Vars, std.Unsafe } {
+        assert make_memory()
+        assert keys_in() == 0
+        set_keys_in(3)
+        // It is only there once.
+        assert !make_memory() && keys_in() == 3
+    }
+}

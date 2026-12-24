@@ -82,7 +82,7 @@ pub fn open_zone() needs { Engine, Libc, Vars, std.Unsafe } {
     let mb: i32 = if p > 0 { to_number(argument(p + 1)) } else { USUAL_MB }
     let at: u64 = if mb < 1 || mb > MOST_MB { 0 } else { Libc.calloc(std.ffi.CSize.from_u64(mb.to_u64()), std.ffi.CSize.from_u64(1 << 20)) }
     if at == 0 { stop_with("Unable to allocate $mb MiB of RAM for zone") }
-    Engine.print("zone memory: $mb MiB allocated for zone\n")
+    print_text("zone memory: $mb MiB allocated for zone\n")
     use_memory(at, mb << 20)
 }
 
@@ -224,6 +224,7 @@ test "zone sizes" {
 
 test "blocks come, go and are dropped" {
     provide { Engine, Libc, Vars, std.Unsafe } {
+        let _ = make_memory()
         let was: u64 = zone_at()
         let size: i32 = 100000
         let memory: u64 = Libc.calloc(std.ffi.CSize.from_u64(size.to_u64()), std.ffi.CSize.from_u64(1))

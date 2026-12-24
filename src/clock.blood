@@ -2,7 +2,7 @@
 namespace doom
 
 /// Goes up by 1000 in a second. In a replay it only moves with the game.
-priv fn ticks() -> u32 needs { Host, Vars, std.Unsafe } { if replaying() { replay_ticks() } else { Host.ticks() } }
+priv fn ticks() -> u32 needs { Host, Vars, std.Unsafe } { if replaying() { replay_ticks() } else { milliseconds() } }
 
 /// Waits, in thousandths of a second, while the sound goes on.
 pub fn sleep(ms: i32) needs { Host, Libc, Parts, Vars, std.Unsafe } {
@@ -13,11 +13,11 @@ pub fn sleep(ms: i32) needs { Host, Libc, Parts, Vars, std.Unsafe } {
     }
     let left: i32 = ms
     while left > 10 {
-        Host.sleep(10)
+        wait_for(10)
         feed_sound()
         left -= 10
     }
-    Host.sleep(left)
+    wait_for(left)
     feed_sound()
     // The game sleeps until the next tic, so this is the latest it can hear of a move.
     collect_events()

@@ -1,19 +1,6 @@
 /// Collects what the keys and the mouse do until the next tic asks, and keeps the window and the speakers going.
 namespace doom
 
-/// What `Host.event` returns.
-pub const CLOSED: i32 = 1
-/// A key: 1 if it was pressed and 0 if it was let go, and SDL's number for it.
-pub const KEY: i32 = 2
-/// How far the mouse went, right and down.
-pub const MOVED: i32 = 3
-/// A button: which, from 1, and 1 if it was pressed.
-pub const BUTTON: i32 = 4
-/// The wheel, above 0 for up.
-pub const WHEEL: i32 = 5
-/// Another window has the keyboard now.
-pub const LEFT_FOR: i32 = 6
-
 /// How many keys can wait.
 priv const KEYS_KEPT: i32 = 256
 /// How many samples to keep waiting for the speakers: enough to last until the next frame. Each is for both sides.
@@ -22,7 +9,7 @@ pub const SOUND_AHEAD: i32 = 2048
 /// Shows the picture for the window.
 pub fn show_picture() needs { Play } {
     replay_show()
-    if !hidden() { Host.show(pixel_at_address()) }
+    if !hidden() { show_pixels() }
     feed_sound()
     collect_events()
 }
@@ -30,10 +17,10 @@ pub fn show_picture() needs { Play } {
 /// Gives the speakers what they need.
 pub fn feed_sound() needs { Host, Libc, Parts, Vars, std.Unsafe } {
     if replaying() { replay_sound(); return }
-    let count: i32 = Host.sound_wanted()
+    let count: i32 = speakers_want()
     if count <= 0 { return }
     mix_sound(sound_room_address(), count.to_u64() * 2)
-    Host.play_sound(sound_room_address(), count)
+    play_samples(sound_room_address(), count)
 }
 
 /// The next key pressed or let go: its number, and 256 more if it was pressed. -1 if there is none.
@@ -84,8 +71,8 @@ priv fn grab() needs { Host, Vars, std.Unsafe } {
     let want: bool = wants_mouse()
     if want == grabbed() { return }
     set_grabbed(want)
-    if follows() { Host.hide_pointer(if want { 1 } else { 0 }) }
-    else if !replaying() { Host.keep_pointer(if want { 1 } else { 0 }) }
+    if follows() { hide_pointer(want) }
+    else if !replaying() { keep_pointer(want) }
     set_mouse_x(0)
     set_mouse_y(0)
     set_following(false)
@@ -96,14 +83,14 @@ priv fn grab() needs { Host, Vars, std.Unsafe } {
 pub fn release_pointer() needs { Host, Vars, std.Unsafe } {
     if !grabbed() { return }
     set_grabbed(false)
-    if follows() { Host.hide_pointer(0) } else if !replaying() { Host.keep_pointer(0) }
+    if follows() { hide_pointer(false) } else if !replaying() { keep_pointer(false) }
 }
 
 /// Windows doesn't let a Linux window keep the pointer, so there the game follows it instead, and turns for as
 /// long as it's past the left or right edge.
 priv fn follow_pointer() needs { Host, Vars, std.Unsafe } {
     let at: [i32; 4] = [0; 4]
-    if !grabbed() || Host.pointer(mut at) == 0 {
+    if !grabbed() || !pointer_place(mut at) {
         set_following(false)
         set_mouse_edge(0)
         return
@@ -131,7 +118,7 @@ pub fn collect_events() needs { Host, Libc, Parts, Vars, std.Unsafe } {
     grab()
     let what: [i32; 2] = [0; 2]
     while !hidden() {
-        match Host.event(mut what) {
+        match next_event(mut what) {
             CLOSED => quit_game(),
             KEY => take_key(what[0] != 0, what[1]),
             MOVED => if grabbed() && !follows() { move_mouse(what[0], what[1]) },
@@ -155,6 +142,7 @@ pub fn collect_events() needs { Host, Libc, Parts, Vars, std.Unsafe } {
 
 test "keys and clicks wait for a tic" {
     provide { Vars, std.Unsafe } {
+        let _ = make_memory()
         assert next_key() == -1
         take_key(true, 97)
         take_key(false, 97)

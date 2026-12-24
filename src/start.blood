@@ -65,7 +65,7 @@ pub fn has_lump(name: str) -> bool needs { Engine, Vars, std.Unsafe } { find_lum
 priv fn print_title(text: str) needs { Engine } {
     let out = std.bytes.Bytes.new()
     for _ in 0i32..35 - text.len().to_i32() / 2 { out.push_byte(' ') }
-    Engine.print("${std.text.from_utf8_lossy(out.view_of())}$text\n")
+    print_text("${std.text.from_utf8_lossy(out.view_of())}$text\n")
 }
 
 /// Which game a WAD called `name` is.
@@ -95,8 +95,8 @@ priv fn identify(wad: str) needs { Play } {
     if p == 0 { return }
     let asked: str = argument(p + 1)
     for (name, pack) in PACKS { if alike(asked, name) { set_gamemission(pack); return } }
-    Engine.print("Valid mission packs are:\n")
-    for (name, _) in PACKS { Engine.print("\t$name\n") }
+    print_text("Valid mission packs are:\n")
+    for (name, _) in PACKS { print_text("\t$name\n") }
     stop_with("Unknown mission pack name: $asked")
 }
 
@@ -108,8 +108,8 @@ priv fn choose_program() needs { Play } {
         let found: bool = false
         for (_, word, program) in PROGRAMS { if asked == word { set_gameversion(program); found = true } }
         if !found {
-            Engine.print("Supported game versions:\n")
-            for (name, word, _) in PROGRAMS { Engine.print("\t$word ($name)\n") }
+            print_text("Supported game versions:\n")
+            for (name, word, _) in PROGRAMS { print_text("\t$word ($name)\n") }
             stop_with("Unknown game version '$asked'")
         }
     } else {
@@ -137,7 +137,7 @@ priv fn game_name() -> str needs { Engine, Vars, std.Unsafe } {
 }
 
 /// Has the window say which game it is.
-pub fn name_window() needs { Engine, Host, Vars, std.Unsafe } { Host.title(game_name()) }
+pub fn name_window() needs { Engine, Host, Vars, std.Unsafe } { set_title(game_name()) }
 
 /// Adds the WADs after `name`, merging each with what's there if `merge`; says whether there were any.
 priv fn add_files(name: str, merge: bool) -> bool needs { Play } {
@@ -146,7 +146,7 @@ priv fn add_files(name: str, merge: bool) -> bool needs { Play } {
     p += 1
     while p != word_count() && word(p).read_at(0) != '-' {
         let first: u32 = lump_count()
-        Engine.print(" ${if merge { "merging" } else { "adding" }} ${argument(p)}\n")
+        print_text(" ${if merge { "merging" } else { "adding" }} ${argument(p)}\n")
         if add_file(word(p)) != 0 && merge { merge_lumps(first) }
         p += 1
     }
@@ -178,9 +178,9 @@ priv fn add_demo() -> Option<[u8; 8]> needs { Play } {
     if p == 0 { return .None }
     let name: str = argument(p + 1)
     let file: str = if ends_with(name, ".lmp") { name.clone() } else { "$name.lmp" }
-    Engine.print(" adding $file\n")
+    print_text(" adding $file\n")
     let lump: [u8; 8] = if add_file(c_text(file)) != 0 { lump_at(lump_count().to_u64() - 1).read().name } else { short_name(name) }
-    Engine.print("Playing demo $file.\n")
+    print_text("Playing demo $file.\n")
     .Some(lump)
 }
 
@@ -202,7 +202,7 @@ priv fn read_rules() needs { Play } {
     let p: i32 = option("-turbo", 0)
     if p != 0 {
         let scale: i32 = std.num.clamp(if p < word_count() - 1 { to_number(argument(p + 1)) } else { 200 }, 10, 400)
-        Engine.print("turbo scale: $scale%\n")
+        print_text("turbo scale: $scale%\n")
         for i in 0i32..2 {
             set_forwardmove(i, forwardmove(i) * scale / 100)
             set_sidemove(i, sidemove(i) * scale / 100)
@@ -241,17 +241,17 @@ priv fn join(to: Place) needs { Play } {
     // While recording, the mouse must turn in the same steps as the demo has.
     set_lowres_turn(option("-record", 0) > 0 && option("-longtics", 0) == 0)
     if lowres_turn() {
-        Engine.print("NOTE: Turning resolution is reduced; this is probably because there is a client recording a Vanilla demo.\n")
+        print_text("NOTE: Turning resolution is reduced; this is probably because there is a client recording a Vanilla demo.\n")
     }
     set_consoleplayer(0)
     for i in 0i32..4 { set_playing(i, i == 0) }
-    Engine.print("startskill ${to.skill}  deathmatch: ${deathmatch()}  startmap: ${to.map}  startepisode: ${to.episode}\n")
-    Engine.print("player 1 of 1 (1 nodes)\n")
+    print_text("startskill ${to.skill}  deathmatch: ${deathmatch()}  startmap: ${to.map}  startepisode: ${to.episode}\n")
+    print_text("player 1 of 1 (1 nodes)\n")
     if timelimit() > 0 && deathmatch() != 0 {
         if timelimit() == 20 && option("-avg", 0) != 0 {
-            Engine.print("Austin Virtual Gaming: Levels will end after 20 minutes\n")
+            print_text("Austin Virtual Gaming: Levels will end after 20 minutes\n")
         } else {
-            Engine.print("Levels will end after ${timelimit()} minute${if timelimit() > 1 { "s" } else { "" }}.\n")
+            print_text("Levels will end after ${timelimit()} minute${if timelimit() > 1 { "s" } else { "" }}.\n")
         }
     }
 }
@@ -259,24 +259,24 @@ priv fn join(to: Place) needs { Play } {
 /// Everything up to the first tic. Says whether nothing should be drawn.
 pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     print_title("Doom Generic 0.1")
-    Engine.print("Z_Init: Init zone memory allocation daemon. \n")
+    print_text("Z_Init: Init zone memory allocation daemon. \n")
     open_zone()
     open_angles()
     open_states()
     open_kinds()
     read_rules()
-    Engine.print("V_Init: allocate screens.\n")
+    print_text("V_Init: allocate screens.\n")
 
     let p: i32 = option("-iwad", 1)
     if p == 0 { stop_with("Game mode indeterminate.  No IWAD file was found.  Try\nspecifying one with the '-iwad' command line parameter.\n") }
     let wad: str = argument(p + 1)
-    Engine.print("W_Init: Init WADfiles.\n adding $wad\n")
+    print_text("W_Init: Init WADfiles.\n adding $wad\n")
     let _ = add_file(word(p + 1))
     check_iwad()
     identify(wad)
     choose_program()
     if has_lump("dmenupic") {
-        Engine.print("BFG Edition: Using workarounds as needed.\n")
+        print_text("BFG Edition: Using workarounds as needed.\n")
         t.bfg = true
     }
     let added: bool = add_files("-file", false)
@@ -287,20 +287,20 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     make_hash()
     if modifiedgame() { check_added() }
     if has_lump("SS_START") || has_lump("FF_END") {
-        Engine.print("$LINE WARNING: The loaded WAD file contains modified sprites or\n floor textures.  You may want to use the '-merge' command\n line option instead of '-file'.\n")
+        print_text("$LINE WARNING: The loaded WAD file contains modified sprites or\n floor textures.  You may want to use the '-merge' command\n line option instead of '-file'.\n")
     }
     let game: str = game_name()
     name_window()
-    Engine.print(LINE)
+    print_text(LINE)
     print_title(game)
-    Engine.print("$LINE Doom Generic is free software, covered by the GNU General Public\n License.  There is NO warranty; not even for MERCHANTABILITY or FITNESS\n FOR A PARTICULAR PURPOSE. You are welcome to change and distribute\n copies under certain conditions. See the source for more information.\n$LINE")
+    print_text("$LINE Doom Generic is free software, covered by the GNU General Public\n License.  There is NO warranty; not even for MERCHANTABILITY or FITNESS\n FOR A PARTICULAR PURPOSE. You are welcome to change and distribute\n copies under certain conditions. See the source for more information.\n$LINE")
     if has_lump("FREEDOOM") && !has_lump("FREEDM") {
-        Engine.print(" WARNING: You are playing using one of the Freedoom IWAD\n files, which might not work in this port. See this page\n for more information on how to play using Freedoom:\n   http://www.chocolate-doom.org/wiki/index.php/Freedoom\n$LINE")
+        print_text(" WARNING: You are playing using one of the Freedoom IWAD\n files, which might not work in this port. See this page\n for more information on how to play using Freedoom:\n   http://www.chocolate-doom.org/wiki/index.php/Freedoom\n$LINE")
     }
 
-    Engine.print("I_Init: Setting up machine state.\n")
+    print_text("I_Init: Setting up machine state.\n")
     // A replay plays nothing aloud, but it does work out what would play.
-    if replaying() || Host.open_sound() != 0 {
+    if replaying() || open_speakers() {
         set_sound_part(make_room(std.mem.size_of<Sound>()))
         open_sound()
     }
@@ -313,23 +313,23 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     if netgame() { to.at_once = true }
     let slot: i32 = option("-loadgame", 1)
 
-    Engine.print("M_Init: Init miscellaneous info.\n")
+    print_text("M_Init: Init miscellaneous info.\n")
     open_menu()
-    Engine.print("R_Init: Init DOOM refresh daemon - ")
+    print_text("R_Init: Init DOOM refresh daemon - ")
     open_renderer()
-    Engine.print("\nP_Init: Init Playloop state.\n")
+    print_text("\nP_Init: Init Playloop state.\n")
     init_play()
-    Engine.print("S_Init: Setting up sound.\n")
+    print_text("S_Init: Setting up sound.\n")
     prepare_sound(sfx_volume() * 8, music_volume() * 8)
-    Engine.print("D_CheckNetGame: Checking network game status.\n")
+    print_text("D_CheckNetGame: Checking network game status.\n")
     join(to)
     for (name, _, program) in PROGRAMS {
-        if program == gameversion() { Engine.print("Emulating the behavior of the '$name' executable.\n") }
+        if program == gameversion() { print_text("Emulating the behavior of the '$name' executable.\n") }
     }
-    Engine.print("HU_Init: Setting up heads up display.\n")
+    print_text("HU_Init: Setting up heads up display.\n")
     open_messages()
     open_map()
-    Engine.print("ST_Init: Init status bar.\n")
+    print_text("ST_Init: Init status bar.\n")
     open_bar()
     set_storedemo(gamemode() == COMMERCIAL && !has_lump("map01"))
 
@@ -357,7 +357,7 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
         t.restart()
     }
     if t.bfg && (demorecording() || gameaction() == GA_PLAYDEMO || netgame()) {
-        Engine.print(" WARNING: You are playing using one of the Doom Classic\n IWAD files shipped with the Doom 3: BFG Edition. These are\n known to be incompatible with the regular IWAD files and\n may cause demos and network games to get out of sync.\n")
+        print_text(" WARNING: You are playing using one of the Doom Classic\n IWAD files shipped with the Doom 3: BFG Edition. These are\n known to be incompatible with the regular IWAD files and\n may cause demos and network games to get out of sync.\n")
     }
     if demorecording() { d.begin() }
     hidden
