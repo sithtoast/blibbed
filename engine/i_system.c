@@ -406,13 +406,9 @@ void I_Error (char *error, ...)
     if (exit_gui_popup && !I_ConsoleStdout())
 #ifdef _WIN32
     {
-        wchar_t wmsgbuf[512];
-
-        MultiByteToWideChar(CP_ACP, 0,
-                            msgbuf, strlen(msgbuf) + 1,
-                            wmsgbuf, sizeof(wmsgbuf));
-
-        MessageBoxW(NULL, wmsgbuf, L"", MB_OK);
+        // doom-blood: this shows a box only when there is no console to read.
+        extern void host_alert(const char *text);
+        host_alert(msgbuf);
     }
 #elif defined(__MACOSX__)
     {

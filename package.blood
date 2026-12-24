@@ -2,7 +2,7 @@
 /// `host/` is the SDL2 layer; `engine/` is what is still C.
 Package {
     name: "doom"
-    version: "0.7.0"
+    version: "0.8.0"
     entry: "doom.main"
     ffi: Ffi {
         symbols: [
@@ -71,7 +71,13 @@ Package {
             "engine/wi_stuff.c",
             "engine/z_zone.c",
             ]
-            libs: ["SDL2", "m"]
+        }
+        linux: Link { libs: ["SDL2", "m"] }
+        windows: Link {
+            // tools/build-windows puts SDL2 here.
+            include_dirs: ["sdl2/include"]
+            lib_dirs: ["sdl2/lib"]
+            libs: ["SDL2"]
         }
     }
 }

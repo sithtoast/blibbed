@@ -4,6 +4,17 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-23
+
+Doom Blood runs on Windows, without WSL.
+
+- `tools/build-windows` makes `doom-blood.exe`. It plays the same as the Linux version: every frame, sound and saved game matches.
+- The game keeps the pointer there, so you can turn as far as you like.
+- Its saved games and settings are in `%APPDATA%\Doom Blood`.
+- Started without a console, it shows errors in a box.
+- `tools/compare windows EXE` compares the Windows and Linux versions.
+- The window is as sharp as the screen allows.
+
 ## 0.7.0 - 2026-12-23
 
 You can play with the mouse.

@@ -232,7 +232,10 @@ static void rare(player_t *p, int n) {
     for (int i = 0; i < MAXPLAYERS; i++)
         if (n % 9 == i && playeringame[i] && i != consoleplayer && players[i].mo) P_DamageMobj(players[i].mo, me, pick(3) ? me : 0, 10000);
     if (n % 16 == 15 && known(MT_KEEN)) P_DamageMobj(bring(me, MT_KEEN, 90), me, me, 10000);
-    if (n % 16 == 9 && known(MT_BOSSBRAIN)) P_SetMobjState(bring(me, MT_BOSSBRAIN, 200), pick(2) ? S_BRAIN_PAIN : S_BRAIN_DIE1);
+    if (n % 16 == 9 && known(MT_BOSSBRAIN)) {
+        mobj_t *brain = bring(me, MT_BOSSBRAIN, 200);
+        P_SetMobjState(brain, pick(2) ? S_BRAIN_PAIN : S_BRAIN_DIE1);
+    }
 }
 
 static void leave(player_t *p, int n) {
@@ -296,7 +299,10 @@ void tour_step(void) {
         for (thinker_t *th = thinkercap.next, *next; th != &thinkercap; th = next) {
             mobj_t *m = (mobj_t *)th;
             next = th->next;
-            if (kind(th) == 1 && m->type == type && m->health > 0) P_DamageMobj(m, pick(2) ? me : 0, me, pick(2) ? 10000 : m->health + 1);
+            if (kind(th) != 1 || m->type != type || m->health <= 0) continue;
+            // One pick to a line: the order inside a call differs between Linux and Windows.
+            mobj_t *by = pick(2) ? me : 0;
+            P_DamageMobj(m, by, me, pick(2) ? 10000 : m->health + 1);
         }
     }
     if ((modes & 8) && t % 25 == 0) {

@@ -9,6 +9,8 @@ tools/build
 ./doom-blood
 ```
 
+For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\doom-blood\app` in your Windows home, with `doom-blood.exe` and the `SDL2.dll` it needs beside it. The top of the script says what has to be installed.
+
 It uses Steam's `DOOM2.WAD` if it finds one. Otherwise pass `--wad FILE` or set `DOOM2_WAD`. `./doom-blood --help` lists the other options.
 
 | Key | Does |
@@ -33,11 +35,11 @@ It uses Steam's `DOOM2.WAD` if it finds one. Otherwise pass `--wad FILE` or set 
 
 The game keeps the pointer while you play and lets go of it in the menu, when paused and between levels. The menu works by keyboard. If you'd rather the mouse only turned, set `mouse_walk` to `false` in `settings.json` (below) while the game is closed. If there is no such file yet, `{"mouse_walk": false}` is enough.
 
-Windows doesn't let a Linux window keep the pointer. So under WSL the game follows it, and goes on turning while it's at or past the left or right edge. Play in full screen there, or clicks outside the window go to whatever is under them.
+Windows doesn't let a Linux window keep the pointer, so on Windows the Windows version is the one to play. The Linux version under WSL follows the pointer, and goes on turning while it's at or past the left or right edge. Play in full screen there, or clicks outside the window go to whatever is under them.
 
 Esc, then Options and Sound Volume, sets the volume of sounds and music.
 
-Saved games are in `~/.local/share/doom-blood`. So is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed) and the brightness you set with F11. Delete it to go back to the usual settings.
+Saved games are in `~/.local/share/doom-blood`, or in `%APPDATA%\Doom Blood` on Windows. So is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed) and the brightness you set with F11. Delete it to go back to the usual settings.
 
 ## Stages
 
@@ -50,7 +52,7 @@ Saved games are in `~/.local/share/doom-blood`. So is `settings.json`, which kee
    - [x] Settings (`src/settings.blood`)
    - [ ] Menus, status bar, map, the screens between levels, demos and start-up
 3. **Done:** sound and music, all in Blood (`src/sound/`): the mixer, the music player, and a copy of the FM chip in a Sound Blaster, so the music sounds as it did in 1994. SDL2 only sends the result to the speakers.
-4. A Windows build.
+4. **Done:** a Windows version (`tools/build-windows`).
 
 ## Check a change
 
@@ -61,11 +63,13 @@ tools/compare
 
 `tools/compare` plays the same input through this tree and through an earlier version, and compares every frame (the picture, and the state of every monster, door, player and so on) and every sound that starts, changes or stops. The earlier version is the last with the sound rules in C, the tag `c-sound`. `tools/compare c-logic` uses the last with the game logic in C, which has no sound. It uses the demos in each game WAD you have, plus scripted runs that save and load, go through every view size and detail, and play four players at once. In others, `host/tour.c` sets off every kind of switch, monster, item and weapon. Saved games must match too, and in two of the runs, everything the speakers would play. Replays use a clock that only moves with the game, so they are exact and run faster than real time. They play nothing aloud.
 
+`tools/compare windows EXE` plays the same games through the Windows program and this tree's Linux one. Run it straight after `tools/build-windows`.
+
 The FM chip and the music player were also checked against their C originals, outside this repository: four minutes of each of the 137 songs in Doom, Doom II, TNT and Plutonia, with volume changes and pauses, came out the same to the last sample.
 
 ## Versions
 
-`./doom-blood --version` shows the version and build, such as `0.7.0 (build 16, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.7.0`.
+`./doom-blood --version` shows the version and build, such as `0.8.0 (build 17, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.8.0`.
 
 ## Layout
 
@@ -73,6 +77,7 @@ The FM chip and the music player were also checked against their C originals, ou
 - `host/`: the SDL2 layer. For tests, `replay.c` runs scripted keys and saves or hashes frames and records sound, and `tour.c` sets things off.
 - `engine/`: what is still C (the files starting with `b_` join it to the Blood code), from [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`
 - `tools/build`: builds the game
+- `tools/build-windows`: tests and builds the Windows version, from WSL
 - `tools/layout`: writes the files that let Blood and C share the game's data and call each other: `src/play/layout.blood`, `src/play/bridge.blood`, `src/exports.blood`, `engine/b_layout.c`, `engine/b_actions.h`, and the list of symbols in `package.blood`. Its lists say what is shared. The C compiler checks that the layouts match.
 - `tools/env`: runs a command with the Clang that Blood needs
 
@@ -82,6 +87,7 @@ Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c`, the ren
 
 - `i_system.c`: choosing Quit ends the program.
 - `i_system.c`: an error while quitting ends the program instead of repeating forever.
+- `i_system.c`: on Windows, an error shows in a box only if there is no console to print it in.
 - `d_main.c`: a demo's name is kept, so the game no longer crashes when the demo ends.
 - `i_video.c`: the screen starts black instead of with whatever was in memory.
 - `z_zone.c`: a gap of zeros after each block, so textures that read past their end don't flicker.

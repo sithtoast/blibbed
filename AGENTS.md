@@ -2,6 +2,8 @@ The Doom engine, being moved from C to Blood. GPL-2.0. See README.md for the lay
 
 - Build with `tools/build`. Run other Blood commands through `tools/env`, as in `tools/env blood check`.
 - After a change to `src/`, `engine/` or `host/`, run `tools/env blood test` and `tools/compare`. Every frame and sound must match the C engine.
+- After a change to `host/`, `src/main.blood` or `package.blood`, also run `tools/build-windows` and `tools/compare windows` with the program it makes. Give that program a scratch `APPDATA` in tests. Stopping it from WSL with `timeout` leaves it running on Windows.
+- Never call `random()` or `pick()` twice in one C expression: Linux and Windows work them out in a different order.
 - To share another C variable, structure or function with `src/play/`, add it to the lists in `tools/layout` and run that. Never edit the files it writes. Run it too after using a new C constant, such as `MT_TROOP`.
 - C arithmetic wraps, so functions that do game arithmetic have `@overflow(wrap)`.
 - The order of calls to `random()` is part of the game: demos depend on it.

@@ -3,6 +3,8 @@ namespace doom
 
 /// The C side: `host/host.c`.
 pub extern service Host {
+    fn begin() = "host_begin"
+    fn complain(text: [u8]) = "host_complain"
     fn data_dir(path: [u8]) -> i32 = "host_data_dir"
     fn resolve(path: [u8], mut out: [u8]) -> i32 = "host_resolve"
     fn arg(text: [u8]) = "host_arg"
@@ -28,13 +30,21 @@ pub struct Cli {
 /// Where Steam keeps Doom II, inside a Steam library.
 priv const STEAM_WAD: str = "steamapps/common/Ultimate Doom/base/doom2/DOOM2.WAD"
 
+priv fn on_windows() -> bool { std.os.target() is .Windows }
+
+/// Where saved games and settings go.
+priv fn data_dir() -> str needs { std.sys.Env } {
+    if on_windows() { return "${std.sys.Env.var("APPDATA") ?? "."}/Doom Blood" }
+    "${std.sys.Env.var("HOME") ?? "."}/.local/share/doom-blood"
+}
+
 /// The WAD to play: the one asked for, else `DOOM2_WAD`, else the first Steam copy.
 priv fn find_wad(asked: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     if asked.len() > 0 { return .Some(asked.clone()) }
     if std.sys.Env.var_non_empty("DOOM2_WAD") is .Some(w) { return .Some(w.clone()) }
     for drive in ["c", "d", "e", "f", "g", "h", "i"] {
         for library in ["Program Files (x86)/Steam", "SteamLibrary"] {
-            let path: str = "/mnt/$drive/$library/$STEAM_WAD"
+            let path: str = if on_windows() { "$drive:/$library/$STEAM_WAD" } else { "/mnt/$drive/$library/$STEAM_WAD" }
             if std.sys.Fs.exists(path) ?? false { return .Some(path) }
         }
     }
@@ -43,26 +53,27 @@ priv fn find_wad(asked: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
 
 pub fn main() -> u8 {
     provide { std.sys.Host, Host, Exports, Vars, std.Unsafe } {
+        Host.begin()
         let c: Cli = try { cli.parse_versioned<Cli>("doom-blood", full_version(), std.os.args())? } catch { u => return cli.report(u) }
         let .Some(wad) = find_wad(c.wad) else {
-            std.sys.Stdio.eprintln("doom-blood: no DOOM2.WAD found; give one with --wad FILE")
+            Host.complain("no DOOM2.WAD found; give one with --wad FILE")
             return 2
         }
         let full: Vec<u8> = std.Vec.filled(4096, 0u8)
         let n: i32 = Host.resolve(wad, mut full)
         if n <= 0 {
-            std.sys.Stdio.eprintln("doom-blood: can't open $wad")
+            Host.complain("can't open $wad")
             return 2
         }
-        let home: str = std.sys.Env.var("HOME") ?? "."
-        let data: str = "$home/.local/share/doom-blood"
+        let data: str = data_dir()
         try { std.sys.Fs.make_dir_all(data)? } catch { std.sys.IoError { .. } => () }
         if Host.data_dir(data) == 0 {
-            std.sys.Stdio.eprintln("doom-blood: can't use $data")
+            Host.complain("can't use $data")
             return 2
         }
         Host.arg("doom-blood")
-        Host.arg("-nogui")
+        // The engine's own error box is one only Linux and macOS have.
+        if !on_windows() { Host.arg("-nogui") }
         Host.arg("-iwad")
         Host.arg(full[0..n.to_u64()])
         if c.warp.len() > 0 { Host.arg("-warp"); for part in c.warp.split(" ") { Host.arg(part) } }

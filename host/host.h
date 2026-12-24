@@ -6,6 +6,11 @@
 
 enum { SOUND_RATE = 44100 };
 
+// Gets the program ready for paths and messages in any language, and finds its console on Windows.
+void host_begin(void);
+// Says why the game can't go on. On Windows, without a console, that's in a box.
+void host_alert(const char *text);
+void host_complain(const uint8_t *text, size_t len);
 int32_t host_data_dir(const uint8_t *path, size_t len);
 int32_t host_resolve(const uint8_t *path, size_t len, uint8_t *out, size_t cap);
 void host_arg(const uint8_t *text, size_t len);

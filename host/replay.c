@@ -43,9 +43,9 @@ static void begin(void) {
     ready = 1;
     next = getenv("DOOM_BLOOD_REPLAY");
     const char *path = getenv("DOOM_BLOOD_HASHES");
-    if (path && !(hashes = fopen(path, "w"))) { perror(path); exit(2); }
+    if (path && !(hashes = fopen(path, "wb"))) { perror(path); exit(2); }
     path = getenv("DOOM_BLOOD_SOUNDS");
-    if (path && !(sounds = fopen(path, "w"))) { perror(path); exit(2); }
+    if (path && !(sounds = fopen(path, "wb"))) { perror(path); exit(2); }
     path = getenv("DOOM_BLOOD_WAV");
     if (path && !(wav = fopen(path, "wb"))) { perror(path); exit(2); }
     if (wav) { wav_header(0); atexit(wav_end); }

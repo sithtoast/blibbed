@@ -4,7 +4,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <fcntl.h>
+#include <io.h>
+#include <locale.h>
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#define chdir _chdir
+#define realpath(path, full) (_access(path, 4) == 0 ? _fullpath(full, path, sizeof full) : NULL)
+#undef PATH_MAX
+#define PATH_MAX 4096
+#else
 #include <unistd.h>
+#endif
 #include "../engine/doomgeneric.h"
 
 void I_Quit(void);
@@ -39,6 +52,38 @@ static char *copy(const uint8_t *text, size_t len) {
     return s;
 }
 
+#ifdef _WIN32
+static int no_console;
+
+// The program is a windowed one, so Windows opens no console for it. Started from one, it prints there.
+static void find_stream(FILE *stream, DWORD which) {
+    if (GetFileType(GetStdHandle(which)) != FILE_TYPE_UNKNOWN) { no_console = 0; return; }
+    if (freopen("CONOUT$", "w", stream)) SetStdHandle(which, (HANDLE)_get_osfhandle(_fileno(stream)));
+    else freopen("NUL", "w", stream);
+}
+
+void host_begin(void) {
+    setlocale(LC_CTYPE, ".UTF8");
+    no_console = !AttachConsole(ATTACH_PARENT_PROCESS);
+    find_stream(stdout, STD_OUTPUT_HANDLE);
+    find_stream(stderr, STD_ERROR_HANDLE);
+}
+
+void host_alert(const char *text) {
+    if (no_console && !replay_active()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Doom Blood", text, window);
+}
+#else
+void host_begin(void) {}
+void host_alert(const char *text) { (void)text; }
+#endif
+
+void host_complain(const uint8_t *text, size_t len) {
+    char *s = copy(text, len);
+    fprintf(stderr, "doom-blood: %s\n", s);
+    host_alert(s);
+    free(s);
+}
+
 // Saves and settings go in the current folder, so the program moves to its own.
 int32_t host_data_dir(const uint8_t *path, size_t len) {
     char *s = copy(path, len);
@@ -63,25 +108,29 @@ void host_arg(const uint8_t *text, size_t len) {
 
 int32_t host_open(int32_t fullscreen) {
     if (replay_hidden()) return 1;
+    // As sharp as the screen, and as big as other programs.
+    SDL_SetHint(SDL_HINT_WINDOWS_DPI_SCALING, "1");
     if (SDL_Init(SDL_INIT_VIDEO) != 0) goto fail;
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
     // Doom's 320x200 picture was made for a 4:3 screen, so its pixels are taller than wide.
     window = SDL_CreateWindow("Doom Blood", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 720,
-        SDL_WINDOW_RESIZABLE | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     if (!window) goto fail;
+    // As far as the mouse moved, whatever the size of the window. The renderer reads this as it starts.
+    SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SCALING, "0");
     renderer = SDL_CreateRenderer(window, -1, 0);
     if (!renderer) goto fail;
     SDL_RenderSetLogicalSize(renderer, 640, 480);
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING,
         DOOMGENERIC_RESX, DOOMGENERIC_RESY);
     if (!texture) goto fail;
+#ifndef _WIN32
     follow.on = access("/mnt/wslg", F_OK) == 0;
-    // As far as the mouse moved, whatever the size of the window.
-    SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SCALING, "0");
+#endif
     atexit(SDL_Quit);
     return 1;
 fail:
-    fprintf(stderr, "doom-blood: %s\n", SDL_GetError());
+    host_complain((const uint8_t *)SDL_GetError(), strlen(SDL_GetError()));
     return 0;
 }
 
