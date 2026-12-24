@@ -8,6 +8,9 @@
 #include "../engine/doomgeneric.h"
 
 void I_Quit(void);
+int D_GrabMouseCallback(void);
+extern int32_t blood_mouse(int32_t x, int32_t y, int32_t down, int32_t wheel, int32_t edge,
+    int32_t *event, size_t len);
 
 enum { MAX_ARGS = 64, QUEUE = 256, SOUND_AHEAD = 2048 };
 
@@ -20,6 +23,13 @@ static uint16_t queue[QUEUE];
 static unsigned queue_in, queue_out;
 static key_fn doom_key;
 static SDL_AudioDeviceID speakers;
+// What the mouse did since the engine last asked. `clicked` has every button pressed since then, so
+// that a click between two tics still counts.
+static struct { int32_t x, y, down, clicked, wheel; } mouse;
+static int grabbed;
+// Windows doesn't let a Linux window keep the pointer, so there the game follows it instead, and turns
+// for as long as it's past the left (-1) or right (1) edge.
+static struct { int on, started, x, y, edge; } follow;
 
 static char *copy(const uint8_t *text, size_t len) {
     char *s = malloc(len + 1);
@@ -65,6 +75,9 @@ int32_t host_open(int32_t fullscreen) {
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING,
         DOOMGENERIC_RESX, DOOMGENERIC_RESY);
     if (!texture) goto fail;
+    follow.on = access("/mnt/wslg", F_OK) == 0;
+    // As far as the mouse moved, whatever the size of the window.
+    SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SCALING, "0");
     atexit(SDL_Quit);
     return 1;
 fail:
@@ -82,10 +95,53 @@ static void push(int pressed, int32_t sym) {
     queue[queue_in++ % QUEUE] = (uint16_t)(pressed << 8 | key);
 }
 
+static void button(int number, int pressed) {
+    if (number < 1 || number > 3) return;
+    int32_t bit = 1 << (number - 1);
+    if (pressed) { mouse.down |= bit; mouse.clicked |= bit; } else mouse.down &= ~bit;
+}
+
+// Keeps the pointer while you play, and lets go of it in the menu, when paused and between levels.
+static void grab(void) {
+    int want = D_GrabMouseCallback() != 0;
+    if (want == grabbed) return;
+    grabbed = want;
+    if (follow.on) SDL_ShowCursor(want ? SDL_DISABLE : SDL_ENABLE);
+    else if (!replay_active()) SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE);
+    mouse.x = mouse.y = 0;
+    follow.started = follow.edge = 0;
+}
+
+static void follow_pointer(void) {
+    if (!grabbed || SDL_GetKeyboardFocus() != window) { follow.started = follow.edge = 0; return; }
+    int x, y, w;
+    SDL_GetWindowSize(window, &w, NULL);
+    SDL_GetMouseState(&x, &y);
+    int dx = x - follow.x, dy = y - follow.y;
+    if (follow.started && (dx || dy)) {
+        mouse.x += dx;
+        mouse.y += dy;
+        // Nothing says when the pointer leaves, so it has if it was at the edge or about to pass it.
+        int next = x + dx, margin = w / 50;
+        follow.edge = next < margin ? -1 : next >= w - margin ? 1 : 0;
+    }
+    follow.x = x;
+    follow.y = y;
+    follow.started = 1;
+}
+
+int host_mouse(int32_t *event) {
+    int wheel = mouse.wheel, any = blood_mouse(mouse.x, mouse.y, mouse.down | mouse.clicked, wheel,
+        follow.edge, event, 3);
+    mouse.x = mouse.y = mouse.clicked = mouse.wheel = 0;
+    return any;
+}
+
 static void pump(void) {
     SDL_Event e;
     int pressed;
     int32_t sym;
+    grab();
     while (!replay_hidden() && SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT) {
             I_Quit();
@@ -96,9 +152,24 @@ static void pump(void) {
             }
         } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
             push(e.type == SDL_KEYDOWN, e.key.keysym.sym);
+        } else if (e.type == SDL_MOUSEMOTION && grabbed && !follow.on) {
+            mouse.x += e.motion.xrel;
+            mouse.y += e.motion.yrel;
+        } else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
+            button(e.button.button, e.type == SDL_MOUSEBUTTONDOWN);
+        } else if (e.type == SDL_MOUSEWHEEL) {
+            mouse.wheel += e.wheel.y;
+        } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+            mouse.down = 0;
         }
     }
-    while (replay_key(&pressed, &sym)) push(pressed, sym);
+    if (follow.on) follow_pointer();
+    for (int what = 1, x, y; what;) {
+        if (replay_key(&pressed, &sym)) push(pressed, sym);
+        else if ((what = replay_mouse(&x, &y)) == 'm') { if (grabbed) { mouse.x += x; mouse.y += y; } }
+        else if (what == 'w') mouse.wheel += x;
+        else if (what) button(x, what == 'p');
+    }
 }
 
 int host_sound_open(void) {
@@ -145,6 +216,8 @@ void DG_SleepMs(uint32_t ms) {
     for (; ms > 10; ms -= 10) { SDL_Delay(10); feed(); }
     SDL_Delay(ms);
     feed();
+    // The engine sleeps until the next tic, so this is the latest it can hear of a move.
+    pump();
 }
 
 uint32_t DG_GetTicksMs(void) { return replay_active() ? replay_ms() : SDL_GetTicks(); }

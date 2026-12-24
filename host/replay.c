@@ -1,6 +1,7 @@
 // Scripted input for tests, timed in drawn frames. Does nothing unless DOOM_BLOOD_REPLAY is set:
 //   "60 down 13, 63 up 13, 70 tour 15, 200 shot /tmp/a.ppm, 210 quit"
-// Key numbers are SDL key codes, in decimal or 0x form.
+// Key numbers are SDL key codes, in decimal or 0x form. For the mouse there are "60 move 40 -3" (right
+// and down), "60 press 1", "62 release 1" (2 is the middle button and 3 the right) and "60 wheel 1" (up).
 //
 // "tour" is in tour.c. DOOM_BLOOD_HASHES=FILE writes two hashes for each frame there, of the picture
 // and of the state of the game, and opens no window. DOOM_BLOOD_SOUNDS=FILE writes a line for each
@@ -90,6 +91,16 @@ int replay_key(int *pressed, int32_t *sym) {
     *sym = (int32_t)strtol(arg, NULL, 0);
     step();
     return 1;
+}
+
+int replay_mouse(int *x, int *y) {
+    long at; char verb[16], arg[256]; int used;
+    if (!peek(&at, verb, arg, &used) || at > frame) return 0;
+    if (strcmp(verb, "move") && strcmp(verb, "press") && strcmp(verb, "release") && strcmp(verb, "wheel")) return 0;
+    *x = *y = 0;
+    sscanf(arg, "%d %d", x, y);
+    step();
+    return verb[0];
 }
 
 void replay_frame(const uint32_t *pixels, int w, int h) {

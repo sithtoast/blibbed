@@ -24,7 +24,10 @@ void sound_mix(int16_t *out, int count);
 typedef uint8_t (*key_fn)(int32_t sym);
 void host_set_keys(key_fn f);
 
-// host/replay.c: scripted keys, frame dumps and frame hashes, for tests.
+// The mouse since the last call, as an engine event (engine/i_input.c). Returns 0 when there's none.
+int host_mouse(int32_t *event);
+
+// host/replay.c: scripted keys and mouse, frame dumps and frame hashes, for tests.
 int replay_active(void);
 int replay_hidden(void);
 uint32_t replay_ms(void);
@@ -32,4 +35,6 @@ void replay_sleep(uint32_t ms);
 void replay_frame(const uint32_t *pixels, int w, int h);
 int replay_key(int *pressed, int32_t *sym);
 void replay_sound(void);
+// What the mouse did: 'm' moved by x and y, 'p' pressed or 'r' released button x, 'w' turned its wheel by x.
+int replay_mouse(int *x, int *y);
 #endif

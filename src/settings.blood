@@ -13,6 +13,9 @@ pub struct Settings {
     screen_size: i64 = 10,
     /// From 0 to 9.
     mouse_speed: i64 = 5,
+    /// Whether moving the mouse forward and back walks, as it does in the original. The menu has no
+    /// place for this one.
+    mouse_walk: bool = true,
     /// From 0 to 4.
     brightness: i64 = 0,
 }
@@ -59,6 +62,7 @@ pub fn Settings.apply(s: Settings) needs { Vars, std.Unsafe } {
     set_detail_level(if s.low_detail { 1 } else { 0 })
     set_screenblocks(s.screen_size.to_i32())
     set_mouse_sensitivity(s.mouse_speed.to_i32())
+    set_mouse_walk(if s.mouse_walk { 1 } else { 0 })
     set_usegamma(s.brightness.to_i32())
 }
 
@@ -71,6 +75,7 @@ pub fn current_settings() -> Settings needs { Vars, std.Unsafe } {
         low_detail: detail_level() != 0,
         screen_size: screenblocks().to_i64(),
         mouse_speed: mouse_sensitivity().to_i64(),
+        mouse_walk: mouse_walk() != 0,
         brightness: usegamma().to_i64(),
     }
 }

@@ -103,8 +103,9 @@ int mousebstraferight = -1;
 int mousebbackward = -1;
 int mousebuse = -1;
 
-int mousebprevweapon = -1;
-int mousebnextweapon = -1;
+// doom-blood: the wheel changes weapons.
+int mousebprevweapon = 4;
+int mousebnextweapon = 3;
 
 
 int key_message_refresh = KEY_ENTER;

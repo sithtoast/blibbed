@@ -39,6 +39,10 @@
 #include "z_zone.h"
 
 #include "doomgeneric.h"
+#include "../host/host.h"
+
+// doom-blood: whether moving the mouse forward and back walks.
+int mouse_walk = 1;
 
 int vanilla_keyboard_mapping = 1;
 
@@ -323,15 +327,17 @@ void I_GetEvent(void)
     }
 
 
-                /*
-            case SDL_MOUSEMOTION:
-                event.type = ev_mouse;
-                event.data1 = mouse_button_state;
-                event.data2 = AccelerateMouse(sdlevent.motion.xrel);
-                event.data3 = -AccelerateMouse(sdlevent.motion.yrel);
-                D_PostEvent(&event);
-                break;
-                */
+    // doom-blood: one mouse event for each tic, made in src/mouse.blood.
+    static int32_t mouse[3];
+    if (host_mouse(mouse))
+    {
+        event.type = ev_mouse;
+        event.data1 = mouse[0];
+        event.data2 = mouse[1];
+        event.data3 = mouse[2];
+        event.data4 = 0;
+        D_PostEvent(&event);
+    }
 }
 
 void I_InitInput(void)

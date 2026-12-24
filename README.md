@@ -23,6 +23,18 @@ It uses Steam's `DOOM2.WAD` if it finds one. Otherwise pass `--wad FILE` or set 
 | Esc | menu |
 | Alt+Enter | full screen |
 
+| Mouse | Does |
+|---|---|
+| Move | turn, and walk forward and back |
+| Left button | fire |
+| Right button | strafe while held; double-click to open doors and use switches |
+| Middle button | walk forward |
+| Wheel | next and last weapon |
+
+The game keeps the pointer while you play and lets go of it in the menu, when paused and between levels. The menu works by keyboard. If you'd rather the mouse only turned, set `mouse_walk` to `false` in `settings.json` (below) while the game is closed. If there is no such file yet, `{"mouse_walk": false}` is enough.
+
+Windows doesn't let a Linux window keep the pointer. So under WSL the game follows it, and goes on turning while it's at or past the left or right edge. Play in full screen there, or clicks outside the window go to whatever is under them.
+
 Esc, then Options and Sound Volume, sets the volume of sounds and music.
 
 Saved games are in `~/.local/share/doom-blood`. So is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed) and the brightness you set with F11. Delete it to go back to the usual settings.
@@ -40,8 +52,6 @@ Saved games are in `~/.local/share/doom-blood`. So is `settings.json`, which kee
 3. **Done:** sound and music, all in Blood (`src/sound/`): the mixer, the music player, and a copy of the FM chip in a Sound Blaster, so the music sounds as it did in 1994. SDL2 only sends the result to the speakers.
 4. A Windows build.
 
-There is no mouse support yet.
-
 ## Check a change
 
 ```sh
@@ -55,7 +65,7 @@ The FM chip and the music player were also checked against their C originals, ou
 
 ## Versions
 
-`./doom-blood --version` shows the version and build, such as `0.6.0 (build 15, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.6.0`.
+`./doom-blood --version` shows the version and build, such as `0.7.0 (build 16, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.7.0`.
 
 ## Layout
 
@@ -82,6 +92,9 @@ Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c`, the ren
 - `p_enemy.c`, before it became `src/play/monsters.blood`: the last boss of Doom II no longer crashes on a map with nowhere to send its monsters.
 - `i_timer.c`: quitting waits for the last sound, as in the original.
 - `s_sound.c`, before it became `src/sound/sounds.blood`: the number of sounds at once isn't a setting. It is always eight, as in the original.
+- `i_input.c`, `g_game.c`: the mouse works, one event for each tic, with none of its movement lost. `src/mouse.blood` makes the events.
+- `m_menu.c`: the mouse doesn't work the menu.
+- `m_controls.c`: the mouse wheel changes weapons.
 - `m_controls.c`: fire, use and strafe have their original keys again.
 
 ## Licence

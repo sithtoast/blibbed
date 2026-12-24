@@ -4,6 +4,17 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-23
+
+You can play with the mouse.
+
+- It turns, walks, fires, strafes and changes weapons. The menu's mouse speed works.
+- The game keeps the pointer while you play, and lets go of it in the menu.
+- Under WSL, where Windows won't let it keep the pointer, the game goes on turning at the edge of the window.
+- `mouse_walk` in `settings.json` stops the mouse from walking.
+- Keys act up to one frame sooner.
+- Replays can move the mouse.
+
 ## 0.6.0 - 2026-12-23
 
 The game keeps your settings, with Blood reading and writing them.
