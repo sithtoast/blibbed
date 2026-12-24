@@ -1,8 +1,9 @@
 // Scripted input for tests, timed in drawn frames. Does nothing unless DOOM_BLOOD_REPLAY is set:
-//   "60 down 13, 63 up 13, 200 shot /tmp/a.ppm, 210 quit"
+//   "60 down 13, 63 up 13, 70 tour 15, 200 shot /tmp/a.ppm, 210 quit"
 // Key numbers are SDL key codes, in decimal or 0x form.
 //
-// DOOM_BLOOD_HASHES=FILE writes a hash of every frame there and opens no window.
+// "tour" is in tour.c. DOOM_BLOOD_HASHES=FILE writes two hashes for each frame there, of the picture
+// and of the state of the game, and opens no window.
 // Either one replaces the clock with one that only moves when the engine sleeps or draws, so two
 // runs of the same input give the same frames however fast the machine is.
 #include "host.h"
@@ -11,6 +12,9 @@
 #include <string.h>
 
 void I_Quit(void);
+void tour_start(int what);
+void tour_step(void);
+uint64_t tour_hash(void);
 static const char *next;
 static long frame;
 static int ready;
@@ -57,9 +61,11 @@ void replay_frame(const uint32_t *pixels, int w, int h) {
     if (hashes) {
         uint64_t hash = 0xcbf29ce484222325u;
         for (int i = 0; i < w * h; i++) hash = (hash ^ pixels[i]) * 0x100000001b3u;
-        fprintf(hashes, "%ld %016llx\n", frame, (unsigned long long)hash);
+        fprintf(hashes, "%ld %016llx %016llx\n", frame, (unsigned long long)hash, (unsigned long long)tour_hash());
     }
+    tour_step();
     while (peek(&at, verb, arg, &used) && at <= frame) {
+        if (!strcmp(verb, "tour")) { tour_start(atoi(arg)); step(); continue; }
         if (!strcmp(verb, "quit")) { step(); I_Quit(); return; }
         if (strcmp(verb, "shot")) return;
         FILE *f = fopen(arg, "wb");

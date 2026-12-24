@@ -293,6 +293,8 @@ Z_Malloc
     mainzone->rover = base->next;	
 	
     base->id = ZONEID;
+    // doom-blood: doors, lifts and stairs don't set all their fields.
+    if (tag == PU_LEVSPEC) memset(result, 0, used);
     memset((byte *) result + used, 0, base->size - sizeof(memblock_t) - used);
     
     return result;

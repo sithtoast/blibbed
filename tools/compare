@@ -1,15 +1,17 @@
 #!/bin/sh
-# Plays the same input through this tree and through the commit REF, and compares every frame.
-# Usage: tools/compare [REF]     (default: the tag c-renderer, the last with the renderer in C)
+# Plays the same input through this tree and through the commit REF, and compares every frame: the
+# picture, and the state of the game (every monster, door, player and so on).
+# Usage: tools/compare [REF]     (default: the tag c-logic, the last with the game logic in C)
 # It uses the demos in each game WAD found in DOOM_WADS (default: Steam's), and scripted runs:
 #   keys   walks, shoots, saves and loads
 #   views  goes through every view size in high and low detail, nearly invisible, invulnerable and
 #          with light goggles
 #   coop   four players, each in their own colour
+#   tour   sets off every kind of switch, monster, item and weapon; see host/tour.c
 # It leaves its files in .compare/ when something differs.
 set -eu
 cd "$(dirname "$0")/.."
-ref=$(git rev-parse --verify "${1:-c-renderer}^{commit}")
+ref=$(git rev-parse --verify "${1:-c-logic}^{commit}")
 wads=${DOOM_WADS:-"/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base"}
 out=$PWD/.compare
 mkdir -p "$out"
@@ -41,45 +43,68 @@ for power in 105 118 108; do                                                    
 done
 views="${script}$t quit"
 
-# A demo of four players who walk in circles, each at their own pace.
-{
-    printf '\155\003\001\001\000\000\000\000\000\001\001\001\001'
+# Writes a demo of four players who walk in circles, each at their own pace, some shooting.
+# Arguments: name, then as octal digits the map, deathmatch and no-monsters settings, then its length.
+demo() {
+    printf "\\155\\003\\001\\00$2\\00$3\\000\\000\\00$4\\000\\001\\001\\001\\001"
     i=0
-    while [ $i -lt 700 ]; do
+    while [ $i -lt "$5" ]; do
         printf '\000\000\002\000\031\000\003\000\031\010\375\000\350\000\004\001'
         i=$((i + 1))
     done
     printf '\200'
-} >"$run/coop.lmp"
+}
+demo coop 1 0 0 700 >"$run/coop.lmp"
+demo dm1 1 1 0 2000 >"$run/dm1.lmp"
+demo dm2 7 2 1 2000 >"$run/dm2.lmp"
 
-# One line for each game to play: name, WAD, then a demo, or a script and its map.
+# What the player does during a tour.
+walk="100 down $up, 160 down $ctrl, 300 down 32, 302 up 32, 400 down $left, 440 up $left, 700 down $left, 730 up $left, 900 up $ctrl, 1000 down $ctrl, 1300 up $up, 1400 down $up, 1900 down 32, 1902 up 32, 2200 down $left, 2240 up $left"
+# Adds a tour to the list. Arguments: name, kind (see host/tour.c), map, skill, frames.
+tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "$walk" "$5" "$3" "$4"; }
+
+# One line for each game to play: name, WAD, then a demo, a script or both, and a map and skill.
 {
     find "$wads" -iname '*.wad' -size +1M | while read -r wad; do
         base=$(basename "$wad" | tr 'A-Z' 'a-z'); base=${base%.wad}
-        for d in 1 2 3; do printf '%s|%s|demo%s\n' "$base-demo$d" "$wad" $d; done
-        [ "$base" != doom ] || continue
-        printf 'coop-%s|%s|%s\n' "$base" "$wad" "$run/coop"
-        for m in 1 7 15 28; do printf 'views-%s-%s|%s||views|%s\n' "$base" $m "$wad" $m; done
-        [ "$base" != doom2 ] || printf 'keys|%s||keys|1\n' "$wad"
+        for d in 1 2 3; do printf '%s|%s|demo%s|||\n' "$base-demo$d" "$wad" $d; done
+        if [ "$base" = doom ]; then
+            tour guns 10 '1 1' 3 3600; tour e1m8 127 '1 8' 4 3600; tour e2m8 127 '2 8' 4 3600
+            tour e4m6 127 '4 6' 4 3600
+            continue
+        fi
+        printf 'coop-%s|%s|%s|||\n' "$base" "$wad" "$run/coop"
+        for m in 1 7 15 28; do printf 'views-%s-%s|%s||%s|%s|4\n' "$base" $m "$wad" "$views" $m; done
+        [ "$base" = doom2 ] || continue
+        printf 'keys|%s||%s|1|4\n' "$wad" "$keys"
+        tour lines1 33 1 4 2700; tour lines7 33 7 4 4500; tour lines15 33 15 4 4500; tour lines28 33 28 4 3000
+        tour monsters7 50 7 4 4400; tour monsters15 18 15 5 3600; tour monsters2 98 2 1 3600
+        tour items 4 1 3 3600; tour weapons 10 1 3 3600; tour rare30 255 30 4 3600; tour rare4 194 4 4 3600
+        tour exits 256 1 4 3600
+        printf 'tour-dm1|%s|%s|60 tour 142||\ntour-dm2|%s|%s|60 tour 6||\n' "$wad" "$run/dm1" "$wad" "$run/dm2"
     done
 } >"$run/list"
 [ -s "$run/list" ] || { echo "compare: no WADs in $wads"; exit 2; }
 
-export run keys views
+export run
 # Two thirds of the cores, so the computer stays usable.
 jobs=$(( ($(nproc) * 2 + 2) / 3 ))
 { sed "s#^#old|$out/$ref/doom-blood|#" "$run/list"; sed "s#^#new|$out/new|#" "$run/list"; } |
     tr '\n' '\0' | xargs -0 -P "$jobs" -n 1 sh -c '
-        IFS="|" read -r side program name wad demo script map <<L
+        IFS="|" read -r side program name wad demo script map skill <<L
 $1
 L
         home=$run/$name.$side.home; mkdir -p "$home"
         if [ -n "$demo" ]; then set -- --demo "$demo"
-        else set -- --warp "$map" --skill 4; eval "DOOM_BLOOD_REPLAY=\$$script"; export DOOM_BLOOD_REPLAY; fi
+        else set -- --warp "$map" --skill "$skill"; fi
         code=0
-        HOME=$home DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>&1 || code=$?
+        HOME=$home DOOM_BLOOD_REPLAY=$script DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>&1 || code=$?
         echo "exit $code" >>"$run/$name.$side"' sh
-find "$run" -name '*.dsg' | sort | while read -r f; do echo "save $(stat -c %s "$f")" >>"$run/keys.$(case $f in *.old.*) echo old;; *) echo new;; esac)"; sha256sum <"$f" >>"$run/keys.$(case $f in *.old.*) echo old;; *) echo new;; esac)"; done
+# Saved games must match too.
+find "$run" -name '*.dsg' | sort | while read -r f; do
+    side=${f#"$run/"}; side=${side%%.home/*}
+    { echo "save $(stat -c %s "$f")"; sha256sum <"$f"; } >>"$run/$side"
+done
 
 bad=0
 for old in "$run"/*.old; do
