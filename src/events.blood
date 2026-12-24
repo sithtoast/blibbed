@@ -1,0 +1,179 @@
+/// Collects what the keys and the mouse do until the next tic asks, and keeps the window and the speakers going.
+namespace doom
+
+/// What `Host.event` returns.
+priv const CLOSED: i32 = 1
+/// A key: 1 if it was pressed and 0 if it was let go, and SDL's number for it.
+priv const KEY: i32 = 2
+/// How far the mouse went, right and down.
+priv const MOVED: i32 = 3
+/// A button: which, from 1, and 1 if it was pressed.
+priv const BUTTON: i32 = 4
+/// The wheel, above 0 for up.
+priv const WHEEL: i32 = 5
+/// Another window has the keyboard now.
+priv const LEFT_FOR: i32 = 6
+
+/// How many keys can wait.
+priv const KEYS_KEPT: i32 = 256
+/// How many samples to keep waiting for the speakers: enough to last until the next frame. Each is for both sides.
+pub const SOUND_AHEAD: i32 = 2048
+
+/// Shows the picture for the window.
+pub fn show_picture() needs { Play } {
+    replay_show()
+    if !hidden() { Host.show(pixel_at_address()) }
+    feed_sound()
+    collect_events()
+}
+
+/// Gives the speakers what they need.
+pub fn feed_sound() needs { Host, Libc, Parts, Vars, std.Unsafe } {
+    if replaying() { replay_sound(); return }
+    let count: i32 = Host.sound_wanted()
+    if count <= 0 { return }
+    mix_sound(sound_room_address(), count.to_u64() * 2)
+    Host.play_sound(sound_room_address(), count)
+}
+
+/// The next key pressed or let go: its number, and 256 more if it was pressed. -1 if there is none.
+pub fn next_key() -> i32 needs { Vars, std.Unsafe } {
+    if keys_in() == keys_out() { return -1 }
+    let key: i32 = waiting_key(keys_out() % KEYS_KEPT)
+    set_keys_out(keys_out() + 1)
+    key
+}
+
+priv fn take_key(pressed: bool, sym: i32) needs { Vars, std.Unsafe } {
+    let key: i32 = doom_key(sym).to_i32()
+    if key == 0 || keys_in() - keys_out() == KEYS_KEPT { return }
+    set_waiting_key(keys_in() % KEYS_KEPT, if pressed { key + 256 } else { key })
+    set_keys_in(keys_in() + 1)
+}
+
+/// What the mouse did since this was last asked, in `did`, which must hold the last answer. False if nothing.
+pub fn next_mouse(mut did: [i32]) -> bool needs { Vars, std.Unsafe } {
+    let any: bool = mouse_event(mouse_x(), mouse_y(), mouse_down() | mouse_clicked(), mouse_wheel(), mouse_edge(), mut did)
+    set_mouse_x(0)
+    set_mouse_y(0)
+    set_mouse_clicked(0)
+    set_mouse_wheel(0)
+    any
+}
+
+@overflow(wrap)
+priv fn move_mouse(x: i32, y: i32) needs { Vars, std.Unsafe } {
+    set_mouse_x(mouse_x() + x)
+    set_mouse_y(mouse_y() + y)
+}
+
+/// Every button pressed since the last tic counts, so that a click between two tics does too.
+priv fn press_button(number: i32, pressed: bool) needs { Vars, std.Unsafe } {
+    if number < 1 || number > 3 { return }
+    let bit: i32 = 1 << (number - 1)
+    if pressed {
+        set_mouse_down(mouse_down() | bit)
+        set_mouse_clicked(mouse_clicked() | bit)
+    } else {
+        set_mouse_down(mouse_down() & (bit ^ -1))
+    }
+}
+
+/// Keeps the pointer while you play, and lets go of it in the menu, when paused and between levels.
+priv fn grab() needs { Host, Vars, std.Unsafe } {
+    let want: bool = wants_mouse()
+    if want == grabbed() { return }
+    set_grabbed(want)
+    if follows() { Host.hide_pointer(if want { 1 } else { 0 }) }
+    else if !replaying() { Host.keep_pointer(if want { 1 } else { 0 }) }
+    set_mouse_x(0)
+    set_mouse_y(0)
+    set_following(false)
+    set_mouse_edge(0)
+}
+
+/// Windows doesn't let a Linux window keep the pointer, so there the game follows it instead, and turns for as
+/// long as it's past the left or right edge.
+priv fn follow_pointer() needs { Host, Vars, std.Unsafe } {
+    let at: [i32; 3] = [0; 3]
+    if !grabbed() || Host.pointer(mut at) == 0 {
+        set_following(false)
+        set_mouse_edge(0)
+        return
+    }
+    let dx: i32 = at[0] - pointer_x()
+    let dy: i32 = at[1] - pointer_y()
+    if following() && (dx != 0 || dy != 0) {
+        move_mouse(dx, dy)
+        set_mouse_edge(edge_at(at[0] + dx, at[2]))
+    }
+    set_pointer_x(at[0])
+    set_pointer_y(at[1])
+    set_following(true)
+}
+
+/// Nothing says when the pointer leaves, so it has if it was at the edge or about to pass it: -1 for the left edge of
+/// a window `width` wide, 1 for the right, and 0 for neither. `next` is where it will be if it goes on.
+priv fn edge_at(next: i32, width: i32) -> i32 {
+    let margin: i32 = width / 50
+    if next < margin { -1 } else if next >= width - margin { 1 } else { 0 }
+}
+
+/// Collects what happened in the window, and what a replay says to do.
+pub fn collect_events() needs { Host, Libc, Parts, Vars, std.Unsafe } {
+    grab()
+    let what: [i32; 2] = [0; 2]
+    while !hidden() {
+        match Host.event(mut what) {
+            CLOSED => quit_game(),
+            KEY => take_key(what[0] != 0, what[1]),
+            MOVED => if grabbed() && !follows() { move_mouse(what[0], what[1]) },
+            BUTTON => press_button(what[0], what[1] != 0),
+            WHEEL => set_mouse_wheel(mouse_wheel() + what[0]),
+            LEFT_FOR => set_mouse_down(0),
+            _ => break,
+        }
+    }
+    if follows() { follow_pointer() }
+    while true {
+        match replay_input() {
+            .Key(pressed, sym) => take_key(pressed, sym),
+            .Move(x, y) => if grabbed() { move_mouse(x, y) },
+            .Button(number, pressed) => press_button(number, pressed),
+            .Wheel(by) => set_mouse_wheel(mouse_wheel() + by),
+            .Nothing => return,
+        }
+    }
+}
+
+test "keys and clicks wait for a tic" {
+    provide { Vars, std.Unsafe } {
+        assert next_key() == -1
+        take_key(true, 97)
+        take_key(false, 97)
+        take_key(true, 233)
+        assert next_key() == 97 + 256 && next_key() == 97 && next_key() == -1
+        for _ in 0i32..300 { take_key(true, 98) }
+        for _ in 0i32..256 { assert next_key() == 98 + 256 }
+        assert next_key() == -1
+
+        let did: [i32; 3] = [0; 3]
+        press_button(1, true)
+        press_button(1, false)
+        press_button(4, true)
+        assert next_mouse(mut did) && did[0] == FIRE
+        assert next_mouse(mut did) && did[0] == 0
+        assert !next_mouse(mut did)
+        press_button(3, true)
+        assert next_mouse(mut did) && did[0] == STRAFE && !next_mouse(mut did)
+        press_button(3, false)
+        move_mouse(4, 2)
+        move_mouse(4, 1)
+        assert next_mouse(mut did) && did == [0i32, 8i32, 0i32]
+        assert !next_mouse(mut did)
+    }
+}
+
+test "the edges of a window" {
+    assert edge_at(18, 960) == -1 && edge_at(19, 960) == 0 && edge_at(940, 960) == 0 && edge_at(941, 960) == 1 && edge_at(-5, 960) == -1
+}

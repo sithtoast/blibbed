@@ -2,10 +2,11 @@
 # Plays the same input through this tree and through the commit REF, and compares every frame: the
 # picture, the state of the game (every monster, door, player and so on) and every sound. Two of them
 # also record what would come out of the speakers.
-# Usage: tools/compare [REF]     (default: the tag c-core, the last with memory, drawing, the tables of
-#        monsters and what talks to the system in C. c-game is the last with new games, input, loading,
-#        saving and the loop in C, c-screens is the last with the sound rules, menus, status bar, map, messages, scores
-#        and endings in C, and c-logic the last with the rules of the game. Those lack some of what the scripts ask for)
+# Usage: tools/compare [REF]     (default: the tag c-data, the last with the variables and structures that the parts
+#        share, and what joins the parts, in C. c-core is the last with memory, drawing, the tables of monsters and what
+#        talks to the system in C, c-game is the last with new games, input, loading, saving and the loop in C, c-screens
+#        is the last with the sound rules, menus, status bar, map, messages, scores and endings in C, and c-logic the last
+#        with the rules of the game. The older ones lack some of what the scripts ask for)
 # Or: tools/compare windows EXE     (this tree against the program tools/build-windows made from it)
 # It uses the demos in each game WAD found in DOOM_WADS (default: Steam's), and scripted runs:
 #   keys   walks, shoots, saves and loads
@@ -40,12 +41,12 @@
 #   over   what else it overran, with the options that change it
 #   bad    pictures too big for where they go
 #   typed  every letter there is, with shift and without. bright goes through F11's settings
-#   tour   sets off every kind of switch, monster, item and weapon; see host/tour.c
+#   tour   sets off every kind of switch, monster, item and weapon; see src/tour.blood
 # It leaves its files in .compare/ when something differs.
 set -eu
 cd "$(dirname "$0")/.."
 windows=
-if [ "${1:-}" = windows ]; then windows=$2; else ref=$(git rev-parse --verify "${1:-c-core}^{commit}"); fi
+if [ "${1:-}" = windows ]; then windows=$2; else ref=$(git rev-parse --verify "${1:-c-data}^{commit}"); fi
 wads=${DOOM_WADS:-"/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base"}
 out=$PWD/.compare
 mkdir -p "$out"
@@ -523,7 +524,7 @@ recorded="60 down $up, 120 down $left, 180 up $left, 200 down $ctrl, 260 up $ctr
 
 # What the player does during a tour.
 walk="100 down $up, 160 down $ctrl, 300 down 32, 302 up 32, 400 down $left, 440 up $left, 700 down $left, 730 up $left, 900 up $ctrl, 1000 down $ctrl, 1300 up $up, 1400 down $up, 1900 down 32, 1902 up 32, 2200 down $left, 2240 up $left"
-# Adds a tour to the list. Arguments: name, kind (see host/tour.c), map, skill, frames.
+# Adds a tour to the list. Arguments: name, kind (see src/tour.blood), map, skill, frames.
 tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "$walk" "$5" "$3" "$4"; }
 
 # One line for each game to play: name, WAD, then a demo, a script or both, and a map and skill.

@@ -127,7 +127,7 @@ pub struct Menu {
     saved: [bool; 6],
     /// The slot F6 and F9 use, or one of these.
     quick: i32,
-    /// C's memory: each slot's name, the name before you changed it, then the question.
+    /// The address of each slot's name, the name before you changed it, then the question.
     names: u64,
 }
 
@@ -140,8 +140,7 @@ priv fn Menu.old_name(m: Menu) -> u64 { m.name(SLOTS) }
 priv fn Menu.question(m: Menu) -> u64 { m.name(SLOTS + 1) }
 
 pub fn Menu.open(mut m: Menu) needs { Engine, Libc, Vars, std.Unsafe } {
-    m.names = Libc.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(m.question() - m.names + QUESTION_SIZE.to_u64()))
-    if m.names == 0 { Engine.error("Menu.open: out of memory") }
+    m.names = make_room(m.question() - m.names + QUESTION_SIZE.to_u64())
     m.last[SKILLS.to_u64()] = 2
     m.skull_tics = 10
     m.quick = NO_SLOT
@@ -166,7 +165,7 @@ priv fn Menu.go(mut m: Menu, page: i32) { m.page = page; m.line = m.last[page.to
 
 priv fn close() needs { Vars, std.Unsafe } { set_menuactive(false) }
 
-priv fn play(sound: i32) needs { Game } { Game.start_sound(0, sound) }
+priv fn play(sound: i32) needs { Parts, Vars, std.Unsafe } { start_sound(0, sound) }
 
 /// How many lines a menu has.
 priv fn lines_of(page: i32) -> i32 needs { Vars, std.Unsafe } {
@@ -227,7 +226,7 @@ priv fn place_of(page: i32) -> (i32, i32) needs { Vars, std.Unsafe } {
 }
 
 /// Does what the line under the skull is for. `right` is which way a slider goes.
-priv fn Menu.use_line(mut m: Menu, right: bool) needs { Screens } {
+priv fn Menu.use_line(mut m: Menu, right: bool) needs { Play } {
     let line: i32 = m.line
     match m.page {
         MAIN => match main_item(line) {
@@ -263,10 +262,10 @@ priv fn Menu.use_line(mut m: Menu, right: bool) needs { Screens } {
         VOLUMES => {
             if line == 0 {
                 set_sfx_volume(slide(sfx_volume(), right, 15))
-                Flow.sound_volume(sfx_volume() * 8)
+                set_sound_volume(sfx_volume() * 8)
             } else {
                 set_music_volume(slide(music_volume(), right, 15))
-                Flow.song_volume(music_volume() * 8)
+                set_song_volume(music_volume() * 8)
             }
         },
         LOADING => load_slot(line),
@@ -285,7 +284,7 @@ priv fn Menu.start_new(mut m: Menu) needs { Vars, std.Unsafe } {
     m.go(if gamemode() == COMMERCIAL || gameversion() == EXE_CHEX { SKILLS } else { EPISODES })
 }
 
-priv fn Menu.ask_to_end(mut m: Menu) needs { Game, Vars, std.Unsafe } {
+priv fn Menu.ask_to_end(mut m: Menu) needs { Parts, Vars, std.Unsafe } {
     if !usergame() { play(SFX_OOF) }
     else if netgame() { m.tell("you can't end a netgame!") }
     else { m.ask(.EndGame, "are you sure you want to end the game?$YES_OR_NO", QUESTION_SIZE) }
@@ -305,19 +304,19 @@ priv fn change_messages() needs { Vars, std.Unsafe } {
     set_message_dontfuckwithme(true)
 }
 
-priv fn change_detail() needs { Flow, Vars, std.Unsafe } {
+priv fn change_detail() needs { Parts, Vars, std.Unsafe } {
     set_detail_level(1 - detail_level())
-    Flow.set_view(screenblocks(), detail_level())
+    set_view(screenblocks(), detail_level())
     say(if detail_level() == 0 { c"High detail" } else { c"Low detail" })
 }
 
 /// The size of the view goes from 3 to 11.
-priv fn change_size(bigger: bool) needs { Flow, Vars, std.Unsafe } {
+priv fn change_size(bigger: bool) needs { Parts, Vars, std.Unsafe } {
     set_screenblocks(slide(screenblocks() - 3, bigger, 8) + 3)
-    Flow.set_view(screenblocks(), detail_level())
+    set_view(screenblocks(), detail_level())
 }
 
-priv fn change_brightness() needs { Screens } {
+priv fn change_brightness() needs { Play } {
     set_usegamma(if usegamma() >= 4 { 0 } else { usegamma() + 1 })
     say(match usegamma() {
         0 => c"Gamma correction OFF",
@@ -342,28 +341,28 @@ priv fn Menu.read_names(mut m: Menu) needs { Libc, Vars, std.Unsafe } {
     }
 }
 
-priv fn load_slot(slot: i32) needs { Flow, Vars, std.Unsafe } { plan_load(slot); close() }
+priv fn load_slot(slot: i32) needs { Parts, Vars, std.Unsafe } { plan_load(slot); close() }
 
-priv fn Menu.save_slot(mut m: Menu, slot: i32) needs { Flow, Vars, std.Unsafe } {
+priv fn Menu.save_slot(mut m: Menu, slot: i32) needs { Parts, Vars, std.Unsafe } {
     plan_save(slot, m.name(slot))
     close()
     if m.quick == NEXT_SLOT { m.quick = slot }
 }
 
-priv fn Menu.start_loading(mut m: Menu) needs { Flow, Libc, Vars, std.Unsafe } {
+priv fn Menu.start_loading(mut m: Menu) needs { Libc, Parts, Vars, std.Unsafe } {
     if netgame() { m.tell("you can't do load while in a net game!"); return }
     m.go(LOADING)
     m.read_names()
 }
 
-priv fn Menu.start_saving(mut m: Menu) needs { Flow, Libc, Vars, std.Unsafe } {
+priv fn Menu.start_saving(mut m: Menu) needs { Libc, Parts, Vars, std.Unsafe } {
     if !usergame() { m.tell("you can't save if you aren't playing!"); return }
     if gamestate() != GS_LEVEL { return }
     m.go(SAVING)
     m.read_names()
 }
 
-priv fn Menu.quick_save(mut m: Menu) needs { Flow, Game, Libc, Vars, std.Unsafe } {
+priv fn Menu.quick_save(mut m: Menu) needs { Libc, Parts, Vars, std.Unsafe } {
     if !usergame() { play(SFX_OOF); return }
     if gamestate() != GS_LEVEL { return }
     if m.quick >= 0 { m.ask(.QuickSave, "quicksave over your game named\n\n'${m.name_text(m.quick)}'?$YES_OR_NO", QUICK_SIZE); return }
@@ -394,7 +393,7 @@ priv fn Menu.start_typing(mut m: Menu, slot: i32) needs { std.Unsafe } {
 }
 
 /// Takes a key while you type a saved game's name.
-priv fn Menu.type_name(mut m: Menu, key: i32) needs { Flow, Vars, std.Unsafe } {
+priv fn Menu.type_name(mut m: Menu, key: i32) needs { Parts, Vars, std.Unsafe } {
     let name: u64 = m.name(m.slot)
     match key {
         KEY_BACKSPACE => if m.length > 0 { m.length -= 1; store_at<u8>(name, m.length, 0) },
@@ -430,7 +429,7 @@ priv fn Menu.ask(mut m: Menu, about: About, text: str, size: i32) needs { Vars, 
 priv fn Menu.tell(mut m: Menu, text: str) needs { Vars, std.Unsafe } { m.ask(.Telling, "$text$ANY_KEY", QUESTION_SIZE) }
 
 /// Takes a key while a question shows. Says whether that answers it.
-priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { Screens } {
+priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { Play } {
     if m.about != .Telling && key != 32 && key != KEY_ESCAPE && key != YES && key != NO { return false }
     set_menuactive(m.was_open)
     m.asking = false
@@ -438,7 +437,7 @@ priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { Screens } {
         match m.about {
             .Telling => (),
             .Nightmare => plan_game(SK_NIGHTMARE, m.episode, 1),
-            .EndGame => { m.last[m.page.to_u64()] = m.line; Flow.show_title() },
+            .EndGame => { m.last[m.page.to_u64()] = m.line; start_title() },
             .Quit => say_goodbye(),
             .QuickSave => { m.save_slot(m.quick); play(SFX_SWTCHX) },
             .QuickLoad => { load_slot(m.quick); play(SFX_SWTCHX) },
@@ -449,19 +448,19 @@ priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { Screens } {
     true
 }
 
-priv fn say_goodbye() needs { Flow, Game, Vars, std.Unsafe } {
+priv fn say_goodbye() needs { Host, Libc, Parts, Vars, std.Unsafe } {
     if !netgame() {
         let i: u64 = ((gametic() >> 2) & 7).to_u64()
         play(if gamemode() == COMMERCIAL { DOOM2_LAST_SOUNDS[i] } else { DOOM_LAST_SOUNDS[i] })
-        Flow.wait(1500)
+        sleep(1500)
     }
-    Flow.quit()
+    quit_game()
 }
 
 // Keys.
 
 /// Takes a key. `typed` is the letter it makes. Says whether the menus used it.
-pub fn Menu.take(mut m: Menu, key: i32, typed: i32) -> bool needs { Screens } {
+pub fn Menu.take(mut m: Menu, key: i32, typed: i32) -> bool needs { Play } {
     if m.typing { m.type_name(key); return true }
     if m.asking { return m.answer(key) }
     if !menuactive() { return m.take_shortcut(key) }
@@ -488,7 +487,7 @@ pub fn Menu.take(mut m: Menu, key: i32, typed: i32) -> bool needs { Screens } {
 }
 
 /// Moves the skull up or down, past any gaps and round the ends.
-priv fn Menu.step(mut m: Menu, by: i32) needs { Game, Vars, std.Unsafe } {
+priv fn Menu.step(mut m: Menu, by: i32) needs { Parts, Vars, std.Unsafe } {
     let count: i32 = lines_of(m.page)
     while true {
         m.line = (m.line + by + count) % count
@@ -498,7 +497,7 @@ priv fn Menu.step(mut m: Menu, by: i32) needs { Game, Vars, std.Unsafe } {
 }
 
 /// Moves the skull to the next line with this letter, if there is one.
-priv fn Menu.jump(mut m: Menu, letter: i32) -> bool needs { Game, Vars, std.Unsafe } {
+priv fn Menu.jump(mut m: Menu, letter: i32) -> bool needs { Parts, Vars, std.Unsafe } {
     let count: i32 = lines_of(m.page)
     for i in 1i32..count + 1 {
         let line: i32 = (m.line + i) % count
@@ -508,7 +507,7 @@ priv fn Menu.jump(mut m: Menu, letter: i32) -> bool needs { Game, Vars, std.Unsa
 }
 
 /// Opens a menu from the game.
-priv fn Menu.jump_to(mut m: Menu, page: i32) needs { Game, Vars, std.Unsafe } {
+priv fn Menu.jump_to(mut m: Menu, page: i32) needs { Parts, Vars, std.Unsafe } {
     m.show()
     m.page = page
     m.line = 0
@@ -516,7 +515,7 @@ priv fn Menu.jump_to(mut m: Menu, page: i32) needs { Game, Vars, std.Unsafe } {
 }
 
 /// Takes a key while no menu is open: Esc and the function keys.
-priv fn Menu.take_shortcut(mut m: Menu, key: i32) -> bool needs { Screens } {
+priv fn Menu.take_shortcut(mut m: Menu, key: i32) -> bool needs { Play } {
     match key {
         KEY_MINUS | KEY_EQUALS => {
             // These are for the map and for messages to other players too.

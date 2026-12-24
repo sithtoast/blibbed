@@ -21,7 +21,7 @@ pub struct Slot {
     left: i32, right: i32,
 }
 
-/// Everything the sound code remembers. C allocates it, zeroed, and never looks inside.
+/// Everything the sound code remembers. It starts as all zeros.
 @repr(C)
 pub struct Sound {
     music: MusicPlayer,
@@ -36,22 +36,28 @@ pub struct Sound {
     playing_song: i32, paused: i32,
 }
 
+/// Reads the instruments that the music is played on.
+pub fn Sound.open(mut s: Sound) needs { Raw } {
+    let genmidi: i32 = find_lump(key_of("genmidi"))
+    if genmidi >= 0 { s.music.start(read_copy(genmidi)) }
+}
+
 /// Before a sound's samples: 3 as 16 bits, the rate as 16 bits and the length as 32.
 priv const SOUND_HEADER: u64 = 8
 /// The first and last samples of every sound aren't meant to be heard.
 priv const SOUND_PAD: u32 = 16
 
 /// Reads lump `n` into memory of its own, so that the zone holds the same as without sound.
-pub fn read_copy(n: i32) -> u64 needs { Engine, Libc, std.Unsafe } {
+pub fn read_copy(n: i32) -> u64 needs { Engine, Libc, Vars, std.Unsafe } {
     let size: i32 = lump_at(n.to_u64()).read().size
     let at: u64 = Libc.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(size.to_u64() + 1))
-    if at == 0 { Engine.error("read_copy: out of memory") }
+    if at == 0 { stop_with("read_copy: out of memory") }
     read_lump(n.to_u32(), std.ffi.MutPtr.from_raw<u8>(at))
     at
 }
 
 /// Loads sound `id` from lump `n`, unless it is already.
-pub fn Sound.add(mut s: Sound, id: i32, n: i32) needs { Engine, Libc, std.Unsafe } {
+pub fn Sound.add(mut s: Sound, id: i32, n: i32) needs { Engine, Libc, Vars, std.Unsafe } {
     if s.recordings[id.to_u64()].rate != 0 { return }
     s.recordings[id.to_u64()].rate = -1
     if n < 0 { return }
@@ -65,8 +71,8 @@ pub fn Sound.add(mut s: Sound, id: i32, n: i32) needs { Engine, Libc, std.Unsafe
 }
 
 /// Starts sound `id` in a slot. Volumes go from 0 to 127, and places from 0 on the left to 254.
-pub fn Sound.start(mut s: Sound, slot: i32, id: i32, volume: i32, place: i32) needs { Host } {
-    Host.note(1, slot, id, volume, place)
+pub fn Sound.start(mut s: Sound, slot: i32, id: i32, volume: i32, place: i32) needs { Libc, Vars, std.Unsafe } {
+    note(1, slot, id, volume, place)
     let r: Recording = s.recordings[id.to_u64()]
     if r.rate <= 0 { s.slots[slot.to_u64()].samples = 0; return }
     let (left, right) = sides(volume, place)
@@ -81,15 +87,15 @@ priv fn sides(volume: i32, place: i32) -> (i32, i32) {
     (std.num.min((254 - p) * v / 127, 255), std.num.min(p * v / 127, 255))
 }
 
-pub fn Sound.adjust(mut s: Sound, slot: i32, volume: i32, place: i32) needs { Host } {
-    Host.note(2, slot, volume, place, 0)
+pub fn Sound.adjust(mut s: Sound, slot: i32, volume: i32, place: i32) needs { Libc, Vars, std.Unsafe } {
+    note(2, slot, volume, place, 0)
     let (left, right) = sides(volume, place)
     s.slots[slot.to_u64()].left = left
     s.slots[slot.to_u64()].right = right
 }
 
-pub fn Sound.stop(mut s: Sound, slot: i32) needs { Host } {
-    Host.note(3, slot, 0, 0, 0)
+pub fn Sound.stop(mut s: Sound, slot: i32) needs { Libc, Vars, std.Unsafe } {
+    note(3, slot, 0, 0, 0)
     s.slots[slot.to_u64()].samples = 0
 }
 
@@ -138,23 +144,23 @@ pub fn Sound.skip(mut s: Sound, count: u64) {
 }
 
 /// Plays the song in lump `n` instead of any other.
-pub fn Sound.play_music(mut s: Sound, n: i32, looping: bool) needs { Engine, Host, Libc, std.Unsafe } {
+pub fn Sound.play_music(mut s: Sound, n: i32, looping: bool) needs { Engine, Libc, Vars, std.Unsafe } {
     s.stop_music()
-    Host.note(5, n, if looping { 1 } else { 0 }, 0, 0)
+    note(5, n, if looping { 1 } else { 0 }, 0, 0)
     s.song = read_copy(n)
     if !s.music.play(s.song, lump_at(n.to_u64()).read().size.to_u64(), looping) {
         Engine.warn("doom-blood: can't play the music in lump $n\n")
     }
 }
 
-pub fn Sound.stop_music(mut s: Sound) needs { Host, Libc } {
-    Host.note(6, 0, 0, 0, 0)
+pub fn Sound.stop_music(mut s: Sound) needs { Libc, Vars, std.Unsafe } {
+    note(6, 0, 0, 0, 0)
     s.music.stop()
     if s.song != 0 { Libc.free(s.song); s.song = 0 }
 }
 
-pub fn Sound.pause_music(mut s: Sound, paused: bool) needs { Host } {
-    Host.note(7, if paused { 1 } else { 0 }, 0, 0, 0)
+pub fn Sound.pause_music(mut s: Sound, paused: bool) needs { Libc, Vars, std.Unsafe } {
+    note(7, if paused { 1 } else { 0 }, 0, 0, 0)
     if paused { s.music.pause() } else { s.music.go_on() }
 }
 

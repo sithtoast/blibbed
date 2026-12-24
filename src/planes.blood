@@ -21,7 +21,7 @@ pub fn clear_planes(mut r: Render, w: World) needs { std.Unsafe } {
 /// Adds an empty plane; returns its number.
 priv fn new_plane(mut r: Render, height: i32, flat: i32, light: i32, min_x: i32, max_x: i32) -> i32 needs { Engine } {
     let n: u64 = r.plane_count
-    if n == MAX_PLANES { Engine.error("R_FindPlane: no more visplanes") }
+    if n == MAX_PLANES { stop_with("R_FindPlane: no more visplanes") }
     r.plane_count = n + 1
     r.planes[n].height = height
     r.planes[n].flat = flat
@@ -71,7 +71,7 @@ priv struct Fill { source: u64, height: i32, light: u64 }
 /// Draws row `y` from column `x1` to column `x2`.
 @overflow(wrap)
 priv fn draw_row(mut r: Render, mut screen: [u8], w: World, f: Fill, y: i32, x1: i32, x2: i32) needs { Engine, std.Unsafe } {
-    if x2 < x1 || x1 < 0 || x2 >= r.view.width || y > r.view.height { Engine.error("R_MapPlane: $x1, $x2 at $y") }
+    if x2 < x1 || x1 < 0 || x2 >= r.view.width || y > r.view.height { stop_with("R_MapPlane: $x1, $x2 at $y") }
     let row: u64 = y.to_u64()
     // Planes at the same height share these.
     if f.height != r.row_height[row] {

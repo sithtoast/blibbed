@@ -72,7 +72,7 @@ pub fn next_floor(s: SectorRef) -> i32 needs { Engine, std.Unsafe } {
         if !other.some() || other.floorheight() <= above { continue }
         // The original kept a list of 20, and the 22nd wrote over the height it compared with.
         if count == 21 { above = other.floorheight() }
-        else if count == 22 { Engine.error("Sector with more than 22 adjoining sectors. Vanilla will crash here") }
+        else if count == 22 { stop_with("Sector with more than 22 adjoining sectors. Vanilla will crash here") }
         if count == 0 || other.floorheight() < best { best = other.floorheight() }
         count += 1
     }
@@ -99,10 +99,10 @@ pub fn next_tagged(tag: i32, n: i32) -> i32 needs { Vars, std.Unsafe } {
 }
 
 /// Makes a thinker for a level's moving part. `run` is what it does on every tic.
-pub fn new_thinker(size: i32, run: std.ffi.CFn<Kept>) -> Thinker needs { Engine, Vars, std.Unsafe } {
+pub fn new_thinker(size: i32, run: u64) -> Thinker needs { Engine, Vars, std.Unsafe } {
     let t: Thinker = Thinker { at: alloc(size, LEVEL_PART, 0) }
     add_thinker(t)
-    t.set_run(run.raw())
+    t.set_run(run)
     t
 }
 

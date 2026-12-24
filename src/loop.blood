@@ -3,14 +3,6 @@
 /// It could also keep several computers in step. Nothing here connects any, so there is one player.
 namespace doom
 
-pub extern service Events {
-    /// The next key pressed or let go: its number, and 256 more if it was pressed. -1 if there is none.
-    fn key() -> i32 = "host_key"
-    /// What the mouse did, as the buttons held and how far it moved, across and up. Returns 0 if nothing.
-    /// `did` must hold its last answer.
-    fn mouse(mut did: [i32]) -> i32 = "host_mouse"
-}
-
 /// Added to a key's number when it was pressed, not let go.
 priv const KEY_DOWN: i32 = 256
 /// How many tics of commands there is room for. Each is used again after as many.
@@ -18,14 +10,14 @@ priv const KEPT: i32 = 128
 /// How many tics can wait, when they take longer to run than they should.
 priv const MOST_WAITING: i32 = 5
 
-/// The loop, and what the player is doing. C only holds a pointer to one.
+/// The loop, and what the player is doing.
 @derive(Copy)
 @repr(C)
 pub struct Loop {
     input: Input,
     /// How many Shift keys are down.
     shifts: i32,
-    /// What the mouse did last, for `Events.mouse`, which reports what's different.
+    /// What the mouse did last, for `next_mouse`, which reports what's different.
     did: [i32; 3],
     /// Who has gone too fast lately.
     fast: [bool; 4],
@@ -47,15 +39,15 @@ pub fn Command.set_from(c: Command, from: Command) needs { std.Unsafe } {
 }
 
 /// Starts counting the time.
-pub fn Loop.start(mut t: Loop) needs { Clock, Vars, std.Unsafe } { t.seen = tics_now() }
+pub fn Loop.start(mut t: Loop) needs { Host, Vars, std.Unsafe } { t.seen = tics_now() }
 
 /// Reads the keys and the mouse, and then shows what they did to the menu and to the game.
-priv fn Loop.read(mut t: Loop) needs { Events, Parts, Vars, std.Unsafe } {
+priv fn Loop.read(mut t: Loop) needs { Host, Parts, Vars, std.Unsafe } {
     let keys: [i32; 64] = [0; 64]
     let typed: [i32; 64] = [0; 64]
     let count: u64 = 0
     while count < 64 {
-        let key: i32 = Events.key()
+        let key: i32 = next_key()
         if key < 0 { break }
         let down: bool = key >= KEY_DOWN
         if key % KEY_DOWN == KEY_RSHIFT { t.shifts += if down { 1 } else { -1 } }
@@ -67,7 +59,7 @@ priv fn Loop.read(mut t: Loop) needs { Events, Parts, Vars, std.Unsafe } {
     }
     // Before the keys do anything: the buttons do nothing once the menu is open.
     let did: [i32; 3] = t.did
-    let moved: bool = Events.mouse(mut did) != 0
+    let moved: bool = next_mouse(mut did)
     t.did = did
     for i in 0u64..count { t.offer(if keys[i] >= KEY_DOWN { EV_KEYDOWN } else { EV_KEYUP }, keys[i] % KEY_DOWN, typed[i], 0) }
     if moved { t.offer(EV_MOUSE, did[0], did[1], did[2]) }
@@ -81,23 +73,24 @@ priv fn Loop.offer(mut t: Loop, kind: i32, a: i32, b: i32, c: i32) needs { Parts
     e.set_a(a)
     e.set_b(b)
     e.set_c(c)
-    if Parts.menu_takes(e.at) == 0 { take_event(mut t.input, e) }
+    if kind == EV_KEYDOWN && menu_takes(a, b) { return }
+    take_event(mut t.input, e)
 }
 
 /// Makes the player's commands for one more tic. False if enough are waiting.
-priv fn Loop.make(mut t: Loop) -> bool needs { Events, Parts, Vars, std.Unsafe } {
+priv fn Loop.make(mut t: Loop) -> bool needs { Host, Parts, Vars, std.Unsafe } {
     t.read()
-    Parts.menu_tic()
+    menu_tic()
     if t.made - gametic() >= MOST_WAITING { return false }
     let c: Command = command_for(t.made, 0)
     c.set_consistancy(t.places[(t.made & (KEPT - 1)).to_u64()])
-    t.input.command(c, Parts.typed())
+    t.input.command(c, next_letter())
     t.made += 1
     true
 }
 
 /// Makes the commands for the tics that are due.
-pub fn Loop.catch_up(mut t: Loop) needs { Clock, Events, Parts, Vars, std.Unsafe } {
+pub fn Loop.catch_up(mut t: Loop) needs { Host, Parts, Vars, std.Unsafe } {
     // Then each frame has one tic, and makes it itself.
     if singletics() { return }
     let now: i32 = tics_now()
@@ -107,7 +100,7 @@ pub fn Loop.catch_up(mut t: Loop) needs { Clock, Events, Parts, Vars, std.Unsafe
 }
 
 /// Runs the tics that are due. If none is, it waits for one.
-pub fn Loop.run(mut t: Loop) needs { Clock, Draws, Events, Flow, Parts, Play } {
+pub fn Loop.run(mut t: Loop) needs { Play } {
     let now: i32 = tics_now()
     let due: i32 = now - t.ran
     t.ran = now
@@ -118,11 +111,11 @@ pub fn Loop.run(mut t: Loop) needs { Clock, Draws, Events, Flow, Parts, Play } {
         t.catch_up()
         // The menu works even so, and may need drawing.
         if tics_now() > now { return }
-        Clock.sleep(1)
+        sleep(1)
     }
     for i in 0i32..count {
-        if miss_players() > 0 && demorecording() { Parts.end_demo() }
-        if advancedemo() { Parts.next_title() }
+        if miss_players() > 0 && demorecording() { end_demo() }
+        if advancedemo() { next_title() }
         game_tic(mut t)
         for n in 0i32..MAX_PLAYERS { command_for(gametic(), n).set_letter(0) }
         set_gametic(gametic() + 1)

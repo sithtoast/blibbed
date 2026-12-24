@@ -252,7 +252,7 @@ pub fn spawn_mobj(x: i32, y: i32, z: i32, kind: i32) -> Mobj needs { Play } {
     m.set_ceilingz(m.sector().ceilingheight())
     m.set_z(if z == ON_FLOOR { m.floorz() } else if z == ON_CEILING { m.ceilingz() - info.height() } else { z })
     let t: Thinker = Thinker { at: m.at }
-    t.set_run(Kinds.mobj().raw())
+    t.set_run(RUN_THING)
     add_thinker(t)
     m
 }
@@ -269,7 +269,7 @@ pub fn remove_mobj(m: Mobj) needs { Play } {
         if iquehead() == iquetail() { set_iquetail((iquetail() + 1) & (RESPAWN_ROOM - 1)) }
     }
     unplace(m)
-    Game.stop_sound(m.at)
+    stop_sound(m.at)
     remove_thinker(Thinker { at: m.at })
 }
 
@@ -326,8 +326,8 @@ pub fn spawn_player(t: MapThing) needs { Play } {
     // Everyone has every key in a deathmatch.
     if deathmatch() != 0 { for i in 0i32..6 { p.set_card(i, true) } }
     if n == consoleplayer() {
-        Game.start_status()
-        Game.start_messages()
+        start_bar()
+        start_messages()
     }
 }
 
@@ -354,7 +354,7 @@ pub fn spawn_map_thing(t: MapThing) needs { Play } {
     let bit: i32 = if skill == SK_BABY { 1 } else if skill == SK_NIGHTMARE { 4 } else { 1 << (skill - 1) }
     if (t.options() & bit) == 0 { return }
     let kind: i32 = kind_numbered(number)
-    if kind == MOBJ_KINDS { Engine.error("P_SpawnMapThing: Unknown type $number at (${t.x()}, ${t.y()})") }
+    if kind == MOBJ_KINDS { stop_with("P_SpawnMapThing: Unknown type $number at (${t.x()}, ${t.y()})") }
     let flags: i32 = info_at(kind).flags()
     if deathmatch() != 0 && (flags & MF_NOTDMATCH) != 0 { return }
     if nomonsters() && (kind == MT_SKULL || (flags & MF_COUNTKILL) != 0) { return }

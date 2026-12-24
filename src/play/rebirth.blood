@@ -74,7 +74,7 @@ priv fn claim(n: i32, t: MapThing) -> bool needs { Play } {
         5 => (finetangent(3072), finetangent(1024)),
         6 => (sin_at(0), finetangent(2048)),
         7 => (sin_at(1024), finetangent(3072)),
-        odd => { Engine.error("G_CheckSpot: unexpected angle ${odd * 1024}\n"); (0i32, 0i32) }
+        odd => { stop_with("G_CheckSpot: unexpected angle ${odd * 1024}\n"); (0i32, 0i32) }
     }
     let fog: Mobj = spawn_mobj(x + 20 * dx, y + 20 * dy, floor, MT_TFOG)
     // Not in the first frame.
@@ -85,7 +85,7 @@ priv fn claim(n: i32, t: MapThing) -> bool needs { Play } {
 /// Puts player `n` at one of the deathmatch starts, as the level starts or after dying.
 pub fn place_in_deathmatch(n: i32) needs { Play } {
     let spots: i32 = (deathmatch_p() - deathmatchstart(0).at).to_i32() / MAPTHING_SIZE
-    if spots < 4 { Engine.error("Only $spots deathmatch spots, 4 required") }
+    if spots < 4 { stop_with("Only $spots deathmatch spots, 4 required") }
     for i in 0i32..TRIES {
         let t: MapThing = deathmatchstart(random() % spots)
         if claim(n, t) {

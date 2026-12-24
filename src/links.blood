@@ -1,0 +1,623 @@
+/// How one part of the game asks another to do something. Written by tools/layout; don't edit.
+///
+/// The menu, the map, the sound and the others are each a structure whose address is in the game's memory.
+/// Blood only makes an address into a structure for a function that is called by its symbol, so that is how each of
+/// these is called. Asking for its address too, as each does here, is what keeps it in the program.
+namespace doom
+
+pub extern service Parts {
+    fn open_bar(at: u64) = "part_open_bar"
+    @c_symbol("part_open_bar") fn open_bar_fn() -> std.ffi.CFn<Kept>
+    fn start_bar(at: u64) = "part_start_bar"
+    @c_symbol("part_start_bar") fn start_bar_fn() -> std.ffi.CFn<Kept>
+    fn bar_tic(at: u64) = "part_bar_tic"
+    @c_symbol("part_bar_tic") fn bar_tic_fn() -> std.ffi.CFn<Kept>
+    fn draw_bar(at: u64, a0: i32, a1: i32) = "part_draw_bar"
+    @c_symbol("part_draw_bar") fn draw_bar_fn() -> std.ffi.CFn<Kept>
+    fn spoil_bar(at: u64) = "part_spoil_bar"
+    @c_symbol("part_spoil_bar") fn spoil_bar_fn() -> std.ffi.CFn<Kept>
+    fn bar_key(at: u64, a0: u8) = "part_bar_key"
+    @c_symbol("part_bar_key") fn bar_key_fn() -> std.ffi.CFn<Kept>
+    fn open_menu(at: u64) = "part_open_menu"
+    @c_symbol("part_open_menu") fn open_menu_fn() -> std.ffi.CFn<Kept>
+    fn show_menu(at: u64) = "part_show_menu"
+    @c_symbol("part_show_menu") fn show_menu_fn() -> std.ffi.CFn<Kept>
+    fn menu_tic(at: u64) = "part_menu_tic"
+    @c_symbol("part_menu_tic") fn menu_tic_fn() -> std.ffi.CFn<Kept>
+    fn draw_menu(at: u64) = "part_draw_menu"
+    @c_symbol("part_draw_menu") fn draw_menu_fn() -> std.ffi.CFn<Kept>
+    fn menu_takes(at: u64, a0: i32, a1: i32) -> i32 = "part_menu_takes"
+    @c_symbol("part_menu_takes") fn menu_takes_fn() -> std.ffi.CFn<Kept>
+    fn open_map(at: u64) = "part_open_map"
+    @c_symbol("part_open_map") fn open_map_fn() -> std.ffi.CFn<Kept>
+    fn map_tic(at: u64) = "part_map_tic"
+    @c_symbol("part_map_tic") fn map_tic_fn() -> std.ffi.CFn<Kept>
+    fn draw_map(at: u64, a0: u64, n0: u64) = "part_draw_map"
+    @c_symbol("part_draw_map") fn draw_map_fn() -> std.ffi.CFn<Kept>
+    fn close_map(at: u64) = "part_close_map"
+    @c_symbol("part_close_map") fn close_map_fn() -> std.ffi.CFn<Kept>
+    fn map_takes(at: u64, a0: i32, a1: u8, a2: i32) -> i32 = "part_map_takes"
+    @c_symbol("part_map_takes") fn map_takes_fn() -> std.ffi.CFn<Kept>
+    fn open_messages(at: u64) = "part_open_messages"
+    @c_symbol("part_open_messages") fn open_messages_fn() -> std.ffi.CFn<Kept>
+    fn start_messages(at: u64) = "part_start_messages"
+    @c_symbol("part_start_messages") fn start_messages_fn() -> std.ffi.CFn<Kept>
+    fn messages_tic(at: u64) = "part_messages_tic"
+    @c_symbol("part_messages_tic") fn messages_tic_fn() -> std.ffi.CFn<Kept>
+    fn draw_messages(at: u64) = "part_draw_messages"
+    @c_symbol("part_draw_messages") fn draw_messages_fn() -> std.ffi.CFn<Kept>
+    fn erase_messages(at: u64) = "part_erase_messages"
+    @c_symbol("part_erase_messages") fn erase_messages_fn() -> std.ffi.CFn<Kept>
+    fn messages_take(at: u64, a0: i32, a1: u8, a2: i32) -> i32 = "part_messages_take"
+    @c_symbol("part_messages_take") fn messages_take_fn() -> std.ffi.CFn<Kept>
+    fn next_letter(at: u64) -> u8 = "part_next_letter"
+    @c_symbol("part_next_letter") fn next_letter_fn() -> std.ffi.CFn<Kept>
+    fn start_scores(at: u64) = "part_start_scores"
+    @c_symbol("part_start_scores") fn start_scores_fn() -> std.ffi.CFn<Kept>
+    fn scores_tic(at: u64) = "part_scores_tic"
+    @c_symbol("part_scores_tic") fn scores_tic_fn() -> std.ffi.CFn<Kept>
+    fn draw_scores(at: u64) = "part_draw_scores"
+    @c_symbol("part_draw_scores") fn draw_scores_fn() -> std.ffi.CFn<Kept>
+    fn start_ending(at: u64) = "part_start_ending"
+    @c_symbol("part_start_ending") fn start_ending_fn() -> std.ffi.CFn<Kept>
+    fn ending_tic(at: u64) = "part_ending_tic"
+    @c_symbol("part_ending_tic") fn ending_tic_fn() -> std.ffi.CFn<Kept>
+    fn draw_ending(at: u64, a0: u64, n0: u64) = "part_draw_ending"
+    @c_symbol("part_draw_ending") fn draw_ending_fn() -> std.ffi.CFn<Kept>
+    fn ending_takes(at: u64) -> i32 = "part_ending_takes"
+    @c_symbol("part_ending_takes") fn ending_takes_fn() -> std.ffi.CFn<Kept>
+    fn start_up(at: u64, a0: u64) -> i32 = "part_start_up"
+    @c_symbol("part_start_up") fn start_up_fn() -> std.ffi.CFn<Kept>
+    fn play_demo(at: u64) = "part_play_demo"
+    @c_symbol("part_play_demo") fn play_demo_fn() -> std.ffi.CFn<Kept>
+    fn read_demo(at: u64, a0: u64) = "part_read_demo"
+    @c_symbol("part_read_demo") fn read_demo_fn() -> std.ffi.CFn<Kept>
+    fn write_demo(at: u64, a0: u64) = "part_write_demo"
+    @c_symbol("part_write_demo") fn write_demo_fn() -> std.ffi.CFn<Kept>
+    fn end_demo(at: u64) = "part_end_demo"
+    @c_symbol("part_end_demo") fn end_demo_fn() -> std.ffi.CFn<Kept>
+    fn start_title(at: u64) = "part_start_title"
+    @c_symbol("part_start_title") fn start_title_fn() -> std.ffi.CFn<Kept>
+    fn title_tic(at: u64) = "part_title_tic"
+    @c_symbol("part_title_tic") fn title_tic_fn() -> std.ffi.CFn<Kept>
+    fn draw_title(at: u64) = "part_draw_title"
+    @c_symbol("part_draw_title") fn draw_title_fn() -> std.ffi.CFn<Kept>
+    fn next_title(at: u64, a0: u64) = "part_next_title"
+    @c_symbol("part_next_title") fn next_title_fn() -> std.ffi.CFn<Kept>
+    fn start_loop(at: u64) = "part_start_loop"
+    @c_symbol("part_start_loop") fn start_loop_fn() -> std.ffi.CFn<Kept>
+    fn run_loop(at: u64) = "part_run_loop"
+    @c_symbol("part_run_loop") fn run_loop_fn() -> std.ffi.CFn<Kept>
+    fn catch_up(at: u64) = "part_catch_up"
+    @c_symbol("part_catch_up") fn catch_up_fn() -> std.ffi.CFn<Kept>
+    fn open_display(at: u64, a0: i32) = "part_open_display"
+    @c_symbol("part_open_display") fn open_display_fn() -> std.ffi.CFn<Kept>
+    fn draw_frame(at: u64) = "part_draw_frame"
+    @c_symbol("part_draw_frame") fn draw_frame_fn() -> std.ffi.CFn<Kept>
+    fn keep_old(at: u64, a0: u64, n0: u64) = "part_keep_old"
+    @c_symbol("part_keep_old") fn keep_old_fn() -> std.ffi.CFn<Kept>
+    fn start_melt(at: u64, a0: u64, n0: u64) = "part_start_melt"
+    @c_symbol("part_start_melt") fn start_melt_fn() -> std.ffi.CFn<Kept>
+    fn run_melt(at: u64, a0: i32, a1: u64, n1: u64) -> i32 = "part_run_melt"
+    @c_symbol("part_run_melt") fn run_melt_fn() -> std.ffi.CFn<Kept>
+    fn open_renderer(at: u64) = "part_open_renderer"
+    @c_symbol("part_open_renderer") fn open_renderer_fn() -> std.ffi.CFn<Kept>
+    fn change_view(at: u64) = "part_change_view"
+    @c_symbol("part_change_view") fn change_view_fn() -> std.ffi.CFn<Kept>
+    fn draw_view(at: u64, a0: u64, a1: u64, n1: u64) = "part_draw_view"
+    @c_symbol("part_draw_view") fn draw_view_fn() -> std.ffi.CFn<Kept>
+    fn fill_border(at: u64) = "part_fill_border"
+    @c_symbol("part_fill_border") fn fill_border_fn() -> std.ffi.CFn<Kept>
+    fn draw_border(at: u64, a0: u64, n0: u64) = "part_draw_border"
+    @c_symbol("part_draw_border") fn draw_border_fn() -> std.ffi.CFn<Kept>
+    fn erase_border(at: u64, a0: u64, n0: u64, a1: i32, a2: i32) = "part_erase_border"
+    @c_symbol("part_erase_border") fn erase_border_fn() -> std.ffi.CFn<Kept>
+    fn open_sound(at: u64) = "part_open_sound"
+    @c_symbol("part_open_sound") fn open_sound_fn() -> std.ffi.CFn<Kept>
+    fn mix_sound(at: u64, a0: u64, n0: u64) = "part_mix_sound"
+    @c_symbol("part_mix_sound") fn mix_sound_fn() -> std.ffi.CFn<Kept>
+    fn skip_sound(at: u64, a0: u64) = "part_skip_sound"
+    @c_symbol("part_skip_sound") fn skip_sound_fn() -> std.ffi.CFn<Kept>
+    fn prepare_sound(at: u64, a0: i32, a1: i32) = "part_prepare_sound"
+    @c_symbol("part_prepare_sound") fn prepare_sound_fn() -> std.ffi.CFn<Kept>
+    fn set_sound_volume(at: u64, a0: i32) = "part_set_sound_volume"
+    @c_symbol("part_set_sound_volume") fn set_sound_volume_fn() -> std.ffi.CFn<Kept>
+    fn set_song_volume(at: u64, a0: i32) = "part_set_song_volume"
+    @c_symbol("part_set_song_volume") fn set_song_volume_fn() -> std.ffi.CFn<Kept>
+    fn start_level_music(at: u64) = "part_start_level_music"
+    @c_symbol("part_start_level_music") fn start_level_music_fn() -> std.ffi.CFn<Kept>
+    fn start_sound(at: u64, a0: u64, a1: i32) = "part_start_sound"
+    @c_symbol("part_start_sound") fn start_sound_fn() -> std.ffi.CFn<Kept>
+    fn stop_sound(at: u64, a0: u64) = "part_stop_sound"
+    @c_symbol("part_stop_sound") fn stop_sound_fn() -> std.ffi.CFn<Kept>
+    fn update_sounds(at: u64, a0: u64) = "part_update_sounds"
+    @c_symbol("part_update_sounds") fn update_sounds_fn() -> std.ffi.CFn<Kept>
+    fn change_music(at: u64, a0: i32, a1: i32) = "part_change_music"
+    @c_symbol("part_change_music") fn change_music_fn() -> std.ffi.CFn<Kept>
+    fn pause_sound(at: u64, a0: i32) = "part_pause_sound"
+    @c_symbol("part_pause_sound") fn pause_sound_fn() -> std.ffi.CFn<Kept>
+}
+
+/// Makes room for every part but the sound, all zeros.
+pub fn make_parts() needs { Engine, Libc, Vars, std.Unsafe } {
+    set_bar_part(make_room(std.mem.size_of<Bar>()))
+    set_menu_part(make_room(std.mem.size_of<Menu>()))
+    set_map_part(make_room(std.mem.size_of<Map>()))
+    set_messages_part(make_room(std.mem.size_of<Messages>()))
+    set_scores_part(make_room(std.mem.size_of<Scores>()))
+    set_ending_part(make_room(std.mem.size_of<Ending>()))
+    set_demo_part(make_room(std.mem.size_of<Demo>()))
+    set_title_part(make_room(std.mem.size_of<Title>()))
+    set_loop_part(make_room(std.mem.size_of<Loop>()))
+    set_display_part(make_room(std.mem.size_of<Display>()))
+    set_melt_part(make_room(std.mem.size_of<Melt>()))
+    set_render_part(make_room(std.mem.size_of<Render>()))
+}
+
+@c_fn("part_open_bar")
+pub fn part_open_bar(mut p: Bar) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.open() } }
+pub fn open_bar() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.open_bar_fn()
+    Parts.open_bar(bar_part())
+}
+
+@c_fn("part_start_bar")
+pub fn part_start_bar(mut p: Bar) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.start() } }
+pub fn start_bar() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.start_bar_fn()
+    Parts.start_bar(bar_part())
+}
+
+@c_fn("part_bar_tic")
+pub fn part_bar_tic(mut p: Bar) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.tic() } }
+pub fn bar_tic() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.bar_tic_fn()
+    Parts.bar_tic(bar_part())
+}
+
+@c_fn("part_draw_bar")
+pub fn part_draw_bar(mut p: Bar, a0: i32, a1: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw(a0 != 0, a1 != 0) } }
+pub fn draw_bar(a0: bool, a1: bool) needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.draw_bar_fn()
+    Parts.draw_bar(bar_part(), if a0 { 1 } else { 0 }, if a1 { 1 } else { 0 })
+}
+
+@c_fn("part_spoil_bar")
+pub fn part_spoil_bar(mut p: Bar) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.spoil() } }
+pub fn spoil_bar() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.spoil_bar_fn()
+    Parts.spoil_bar(bar_part())
+}
+
+@c_fn("part_bar_key")
+pub fn part_bar_key(mut p: Bar, a0: u8) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.key(a0) } }
+pub fn bar_key(a0: u8) needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.bar_key_fn()
+    Parts.bar_key(bar_part(), a0)
+}
+
+@c_fn("part_open_menu")
+pub fn part_open_menu(mut p: Menu) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.open() } }
+pub fn open_menu() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.open_menu_fn()
+    Parts.open_menu(menu_part())
+}
+
+@c_fn("part_show_menu")
+pub fn part_show_menu(mut p: Menu) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.show() } }
+pub fn show_menu() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.show_menu_fn()
+    Parts.show_menu(menu_part())
+}
+
+@c_fn("part_menu_tic")
+pub fn part_menu_tic(mut p: Menu) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.tic() } }
+pub fn menu_tic() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.menu_tic_fn()
+    Parts.menu_tic(menu_part())
+}
+
+@c_fn("part_draw_menu")
+pub fn part_draw_menu(mut p: Menu) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw() } }
+pub fn draw_menu() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.draw_menu_fn()
+    Parts.draw_menu(menu_part())
+}
+
+@c_fn("part_menu_takes")
+pub fn part_menu_takes(mut p: Menu, a0: i32, a1: i32) -> i32 { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { if p.take(a0, a1) { 1 } else { 0 } } }
+pub fn menu_takes(a0: i32, a1: i32) -> bool needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.menu_takes_fn()
+    Parts.menu_takes(menu_part(), a0, a1) != 0
+}
+
+@c_fn("part_open_map")
+pub fn part_open_map(mut p: Map) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.prepare() } }
+pub fn open_map() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.open_map_fn()
+    Parts.open_map(map_part())
+}
+
+@c_fn("part_map_tic")
+pub fn part_map_tic(mut p: Map) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.tic() } }
+pub fn map_tic() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.map_tic_fn()
+    Parts.map_tic(map_part())
+}
+
+@c_fn("part_draw_map")
+pub fn part_draw_map(mut p: Map, mut a0: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw(mut a0) } }
+pub fn draw_map() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.draw_map_fn()
+    Parts.draw_map(map_part(), screen_at(), 64000)
+}
+
+@c_fn("part_close_map")
+pub fn part_close_map(mut p: Map) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.close() } }
+pub fn close_map() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.close_map_fn()
+    Parts.close_map(map_part())
+}
+
+@c_fn("part_map_takes")
+pub fn part_map_takes(mut p: Map, a0: i32, a1: u8, a2: i32) -> i32 { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { if p.take(a0, a1, a2 != 0) { 1 } else { 0 } } }
+pub fn map_takes(a0: i32, a1: u8, a2: bool) -> bool needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.map_takes_fn()
+    Parts.map_takes(map_part(), a0, a1, if a2 { 1 } else { 0 }) != 0
+}
+
+@c_fn("part_open_messages")
+pub fn part_open_messages(mut p: Messages) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.open() } }
+pub fn open_messages() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.open_messages_fn()
+    Parts.open_messages(messages_part())
+}
+
+@c_fn("part_start_messages")
+pub fn part_start_messages(mut p: Messages) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.start() } }
+pub fn start_messages() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.start_messages_fn()
+    Parts.start_messages(messages_part())
+}
+
+@c_fn("part_messages_tic")
+pub fn part_messages_tic(mut p: Messages) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.tic() } }
+pub fn messages_tic() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.messages_tic_fn()
+    Parts.messages_tic(messages_part())
+}
+
+@c_fn("part_draw_messages")
+pub fn part_draw_messages(mut p: Messages) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw() } }
+pub fn draw_messages() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.draw_messages_fn()
+    Parts.draw_messages(messages_part())
+}
+
+@c_fn("part_erase_messages")
+pub fn part_erase_messages(mut p: Messages) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.erase() } }
+pub fn erase_messages() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.erase_messages_fn()
+    Parts.erase_messages(messages_part())
+}
+
+@c_fn("part_messages_take")
+pub fn part_messages_take(mut p: Messages, a0: i32, a1: u8, a2: i32) -> i32 { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { if p.take(a0, a1, a2 != 0) { 1 } else { 0 } } }
+pub fn messages_take(a0: i32, a1: u8, a2: bool) -> bool needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.messages_take_fn()
+    Parts.messages_take(messages_part(), a0, a1, if a2 { 1 } else { 0 }) != 0
+}
+
+@c_fn("part_next_letter")
+pub fn part_next_letter(mut p: Messages) -> u8 { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.next_letter() } }
+pub fn next_letter() -> u8 needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.next_letter_fn()
+    Parts.next_letter(messages_part())
+}
+
+@c_fn("part_start_scores")
+pub fn part_start_scores(mut p: Scores) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.start() } }
+pub fn start_scores() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.start_scores_fn()
+    Parts.start_scores(scores_part())
+}
+
+@c_fn("part_scores_tic")
+pub fn part_scores_tic(mut p: Scores) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.tic() } }
+pub fn scores_tic() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.scores_tic_fn()
+    Parts.scores_tic(scores_part())
+}
+
+@c_fn("part_draw_scores")
+pub fn part_draw_scores(mut p: Scores) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw() } }
+pub fn draw_scores() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.draw_scores_fn()
+    Parts.draw_scores(scores_part())
+}
+
+@c_fn("part_start_ending")
+pub fn part_start_ending(mut p: Ending) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.start() } }
+pub fn start_ending() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.start_ending_fn()
+    Parts.start_ending(ending_part())
+}
+
+@c_fn("part_ending_tic")
+pub fn part_ending_tic(mut p: Ending) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.tic() } }
+pub fn ending_tic() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.ending_tic_fn()
+    Parts.ending_tic(ending_part())
+}
+
+@c_fn("part_draw_ending")
+pub fn part_draw_ending(mut p: Ending, mut a0: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw(mut a0) } }
+pub fn draw_ending() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.draw_ending_fn()
+    Parts.draw_ending(ending_part(), screen_at(), 64000)
+}
+
+@c_fn("part_ending_takes")
+pub fn part_ending_takes(mut p: Ending) -> i32 { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { if p.take() { 1 } else { 0 } } }
+pub fn ending_takes() -> bool needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.ending_takes_fn()
+    Parts.ending_takes(ending_part()) != 0
+}
+
+@c_fn("part_start_up")
+pub fn part_start_up(mut p: Demo, mut a0: Title) -> i32 { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { if p.start_up(mut a0) { 1 } else { 0 } } }
+pub fn start_up() -> bool needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.start_up_fn()
+    Parts.start_up(demo_part(), title_part()) != 0
+}
+
+@c_fn("part_play_demo")
+pub fn part_play_demo(mut p: Demo) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.play() } }
+pub fn play_demo() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.play_demo_fn()
+    Parts.play_demo(demo_part())
+}
+
+@c_fn("part_read_demo")
+pub fn part_read_demo(mut p: Demo, a0: u64) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.read(Command { at: a0 }) } }
+pub fn read_demo(a0: Command) needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.read_demo_fn()
+    Parts.read_demo(demo_part(), a0.at)
+}
+
+@c_fn("part_write_demo")
+pub fn part_write_demo(mut p: Demo, a0: u64) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.write(Command { at: a0 }) } }
+pub fn write_demo(a0: Command) needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.write_demo_fn()
+    Parts.write_demo(demo_part(), a0.at)
+}
+
+@c_fn("part_end_demo")
+pub fn part_end_demo(mut p: Demo) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.finish() } }
+pub fn end_demo() needs { Parts, Vars, std.Unsafe } {
+    if demo_part() == 0 { return }
+    let _ = Parts.end_demo_fn()
+    Parts.end_demo(demo_part())
+}
+
+@c_fn("part_start_title")
+pub fn part_start_title(mut p: Title) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.restart() } }
+pub fn start_title() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.start_title_fn()
+    Parts.start_title(title_part())
+}
+
+@c_fn("part_title_tic")
+pub fn part_title_tic(mut p: Title) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.tic() } }
+pub fn title_tic() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.title_tic_fn()
+    Parts.title_tic(title_part())
+}
+
+@c_fn("part_draw_title")
+pub fn part_draw_title(mut p: Title) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw() } }
+pub fn draw_title() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.draw_title_fn()
+    Parts.draw_title(title_part())
+}
+
+@c_fn("part_next_title")
+pub fn part_next_title(mut p: Title, mut a0: Demo) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.next(mut a0) } }
+pub fn next_title() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.next_title_fn()
+    Parts.next_title(title_part(), demo_part())
+}
+
+@c_fn("part_start_loop")
+pub fn part_start_loop(mut p: Loop) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.start() } }
+pub fn start_loop() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.start_loop_fn()
+    Parts.start_loop(loop_part())
+}
+
+@c_fn("part_run_loop")
+pub fn part_run_loop(mut p: Loop) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.run() } }
+pub fn run_loop() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.run_loop_fn()
+    Parts.run_loop(loop_part())
+}
+
+@c_fn("part_catch_up")
+pub fn part_catch_up(mut p: Loop) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.catch_up() } }
+pub fn catch_up() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.catch_up_fn()
+    Parts.catch_up(loop_part())
+}
+
+@c_fn("part_open_display")
+pub fn part_open_display(mut p: Display, a0: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.open(a0 != 0) } }
+pub fn open_display(a0: bool) needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.open_display_fn()
+    Parts.open_display(display_part(), if a0 { 1 } else { 0 })
+}
+
+@c_fn("part_draw_frame")
+pub fn part_draw_frame(mut p: Display) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw() } }
+pub fn draw_frame() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.draw_frame_fn()
+    Parts.draw_frame(display_part())
+}
+
+@c_fn("part_keep_old")
+pub fn part_keep_old(mut p: Melt, a0: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.keep_old(a0) } }
+pub fn keep_old() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.keep_old_fn()
+    Parts.keep_old(melt_part(), screen_at(), 64000)
+}
+
+@c_fn("part_start_melt")
+pub fn part_start_melt(mut p: Melt, mut a0: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.start(mut a0) } }
+pub fn start_melt() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.start_melt_fn()
+    Parts.start_melt(melt_part(), screen_at(), 64000)
+}
+
+@c_fn("part_run_melt")
+pub fn part_run_melt(mut p: Melt, a0: i32, mut a1: [u8]) -> i32 { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { if p.run(a0, mut a1) { 1 } else { 0 } } }
+pub fn run_melt(a0: i32) -> bool needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.run_melt_fn()
+    Parts.run_melt(melt_part(), a0, screen_at(), 64000) != 0
+}
+
+@c_fn("part_open_renderer")
+pub fn part_open_renderer(mut p: Render) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.open() } }
+pub fn open_renderer() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.open_renderer_fn()
+    Parts.open_renderer(render_part())
+}
+
+@c_fn("part_change_view")
+pub fn part_change_view(mut p: Render) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.change_size() } }
+pub fn change_view() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.change_view_fn()
+    Parts.change_view(render_part())
+}
+
+@c_fn("part_draw_view")
+pub fn part_draw_view(mut p: Render, a0: u64, mut a1: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw(Player { at: a0 }, mut a1) } }
+pub fn draw_view(a0: Player) needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.draw_view_fn()
+    Parts.draw_view(render_part(), a0.at, screen_at(), 64000)
+}
+
+@c_fn("part_fill_border")
+pub fn part_fill_border(mut p: Render) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.fill_border() } }
+pub fn fill_border() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.fill_border_fn()
+    Parts.fill_border(render_part())
+}
+
+@c_fn("part_draw_border")
+pub fn part_draw_border(mut p: Render, mut a0: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw_border(mut a0) } }
+pub fn draw_border() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.draw_border_fn()
+    Parts.draw_border(render_part(), screen_at(), 64000)
+}
+
+@c_fn("part_erase_border")
+pub fn part_erase_border(mut p: Render, mut a0: [u8], a1: i32, a2: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.erase(mut a0, a1, a2) } }
+pub fn erase_border(a1: i32, a2: i32) needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.erase_border_fn()
+    Parts.erase_border(render_part(), screen_at(), 64000, a1, a2)
+}
+
+@c_fn("part_open_sound")
+pub fn part_open_sound(mut p: Sound) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.open() } }
+pub fn open_sound() needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.open_sound_fn()
+    Parts.open_sound(sound_part())
+}
+
+@c_fn("part_mix_sound")
+pub fn part_mix_sound(mut p: Sound, mut a0: [i16]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.mix(mut a0) } }
+pub fn mix_sound(a0: u64, n0: u64) needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.mix_sound_fn()
+    Parts.mix_sound(sound_part(), a0, n0)
+}
+
+@c_fn("part_skip_sound")
+pub fn part_skip_sound(mut p: Sound, a0: u64) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.skip(a0) } }
+pub fn skip_sound(a0: u64) needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.skip_sound_fn()
+    Parts.skip_sound(sound_part(), a0)
+}
+
+@c_fn("part_prepare_sound")
+pub fn part_prepare_sound(mut p: Sound, a0: i32, a1: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.prepare(a0, a1) } }
+pub fn prepare_sound(a0: i32, a1: i32) needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.prepare_sound_fn()
+    Parts.prepare_sound(sound_part(), a0, a1)
+}
+
+@c_fn("part_set_sound_volume")
+pub fn part_set_sound_volume(mut p: Sound, a0: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.set_volume(a0) } }
+pub fn set_sound_volume(a0: i32) needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.set_sound_volume_fn()
+    Parts.set_sound_volume(sound_part(), a0)
+}
+
+@c_fn("part_set_song_volume")
+pub fn part_set_song_volume(mut p: Sound, a0: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.set_music_volume(a0) } }
+pub fn set_song_volume(a0: i32) needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.set_song_volume_fn()
+    Parts.set_song_volume(sound_part(), a0)
+}
+
+@c_fn("part_start_level_music")
+pub fn part_start_level_music(mut p: Sound) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.begin_level() } }
+pub fn start_level_music() needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.start_level_music_fn()
+    Parts.start_level_music(sound_part())
+}
+
+@c_fn("part_start_sound")
+pub fn part_start_sound(mut p: Sound, a0: u64, a1: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.make(a0, a1) } }
+pub fn start_sound(a0: u64, a1: i32) needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.start_sound_fn()
+    Parts.start_sound(sound_part(), a0, a1)
+}
+
+@c_fn("part_stop_sound")
+pub fn part_stop_sound(mut p: Sound, a0: u64) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.hush(a0) } }
+pub fn stop_sound(a0: u64) needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.stop_sound_fn()
+    Parts.stop_sound(sound_part(), a0)
+}
+
+@c_fn("part_update_sounds")
+pub fn part_update_sounds(mut p: Sound, a0: u64) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.update(Mobj { at: a0 }) } }
+pub fn update_sounds(a0: Mobj) needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.update_sounds_fn()
+    Parts.update_sounds(sound_part(), a0.at)
+}
+
+@c_fn("part_change_music")
+pub fn part_change_music(mut p: Sound, a0: i32, a1: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.change_music(a0, a1 != 0) } }
+pub fn change_music(a0: i32, a1: bool) needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.change_music_fn()
+    Parts.change_music(sound_part(), a0, if a1 { 1 } else { 0 })
+}
+
+@c_fn("part_pause_sound")
+pub fn part_pause_sound(mut p: Sound, a0: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.pause(a0 != 0) } }
+pub fn pause_sound(a0: bool) needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.pause_sound_fn()
+    Parts.pause_sound(sound_part(), if a0 { 1 } else { 0 })
+}

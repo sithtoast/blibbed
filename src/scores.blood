@@ -166,7 +166,7 @@ priv fn frags_of(player: i32) -> i32 needs { Vars, std.Unsafe } {
     sum - outcome().player(player).frags(player)
 }
 
-priv fn find_pictures(mut s: Scores) needs { Raw, Vars } {
+priv fn find_pictures(mut s: Scores) needs { Raw } {
     let episode: i32 = outcome().episode()
     if doom2() {
         for i in 0i32..DOOM2_COUNT { s.names[i.to_u64()] = must_find_named(if i < 10 { "CWILV0$i" } else { "CWILV$i" }) }
@@ -209,7 +209,7 @@ priv fn find_pictures(mut s: Scores) needs { Raw, Vars } {
 }
 
 /// Starts the screens for the level that ended.
-pub fn Scores.start(mut s: Scores) needs { Raw, Vars } {
+pub fn Scores.start(mut s: Scores) needs { Raw } {
     let o: Outcome = outcome()
     s.age = 0
     if o.maxkills() == 0 { o.set_maxkills(1) }
@@ -293,9 +293,9 @@ priv fn someone_presses() -> bool needs { Vars, std.Unsafe } {
     pressed
 }
 
-pub fn Scores.tic(mut s: Scores) needs { Parts, Flow, Game, Vars, std.Unsafe } {
+pub fn Scores.tic(mut s: Scores) needs { Parts, Vars, std.Unsafe } {
     s.age += 1
-    if s.age == 1 { Flow.change_music(if doom2() { MUS_DM2INT } else { MUS_INTER }, 1) }
+    if s.age == 1 { change_music(if doom2() { MUS_DM2INT } else { MUS_INTER }, true) }
     if someone_presses() { s.hurry = true }
     move_scenes(mut s)
     match s.screen {
@@ -339,10 +339,10 @@ priv fn wait_a_second(mut s: Scores) {
     }
 }
 
-priv fn sound(id: i32) needs { Game } { Game.start_sound(0, id) }
+priv fn sound(id: i32) needs { Parts, Vars, std.Unsafe } { start_sound(0, id) }
 
 /// The sound of counting, on every fourth tic.
-priv fn tick(s: Scores) needs { Game } { if s.age & 3 == 0 { sound(SFX_PISTOL) } }
+priv fn tick(s: Scores) needs { Parts, Vars, std.Unsafe } { if s.age & 3 == 0 { sound(SFX_PISTOL) } }
 
 /// Counts up to `goal`, `by` at a time. A goal below the start is reached at once.
 priv fn climb(mut n: i32, by: i32, goal: i32) -> bool {
@@ -350,7 +350,7 @@ priv fn climb(mut n: i32, by: i32, goal: i32) -> bool {
     n == goal
 }
 
-priv fn count_alone(mut s: Scores) needs { Game, Vars, std.Unsafe } {
+priv fn count_alone(mut s: Scores) needs { Parts, Vars, std.Unsafe } {
     let me: i32 = outcome().me()
     let seconds: i32 = outcome().player(me).tics() / TICRATE
     let par: i32 = outcome().partime() / TICRATE
@@ -382,7 +382,7 @@ priv fn count_alone(mut s: Scores) needs { Game, Vars, std.Unsafe } {
     if done { sound(SFX_BAREXP); s.step += 1 }
 }
 
-priv fn count_together(mut s: Scores) needs { Game, Vars, std.Unsafe } {
+priv fn count_together(mut s: Scores) needs { Parts, Vars, std.Unsafe } {
     if s.hurry && s.step != ALL_COUNTED {
         s.hurry = false
         for i in 0i32..MAX_PLAYERS {
@@ -420,7 +420,7 @@ priv fn count_together(mut s: Scores) needs { Game, Vars, std.Unsafe } {
     s.step += if s.step == SECRETS_STEP && !s.any_frags { 3 } else { 1 }
 }
 
-priv fn count_frags(mut s: Scores) needs { Game, Vars, std.Unsafe } {
+priv fn count_frags(mut s: Scores) needs { Parts, Vars, std.Unsafe } {
     if s.hurry && s.step != FRAGS_COUNTED {
         s.hurry = false
         for i in 0i32..MAX_PLAYERS {
@@ -455,7 +455,7 @@ priv fn count_frags(mut s: Scores) needs { Game, Vars, std.Unsafe } {
 
 priv fn two_digits(n: i32) -> i32 { std.num.max(-99, std.num.min(n, 99)) }
 
-pub fn Scores.draw(s: Scores) needs { Raw, Vars } {
+pub fn Scores.draw(s: Scores) needs { Raw } {
     loaded(s.backdrop).draw(0, 0)
     draw_scenes(s)
     match s.screen {
@@ -470,7 +470,7 @@ pub fn Scores.draw(s: Scores) needs { Raw, Vars } {
     }
 }
 
-priv fn draw_scenes(s: Scores) needs { Raw, Vars } {
+priv fn draw_scenes(s: Scores) needs { Raw } {
     if !mapped() { return }
     let episode: i32 = outcome().episode()
     for i in 0i32..scene_count(episode) {
@@ -481,11 +481,11 @@ priv fn draw_scenes(s: Scores) needs { Raw, Vars } {
 }
 
 /// "<Level> finished!"
-priv fn draw_finished(s: Scores) needs { Raw, Vars } {
+priv fn draw_finished(s: Scores) needs { Raw } {
     let level: i32 = outcome().last_level()
     if doom2() && level >= DOOM2_COUNT {
         // The original shows nothing after level 33, and stops after any later one.
-        if level > DOOM2_COUNT { Engine.error("Bad V_DrawPatch") }
+        if level > DOOM2_COUNT { stop_with("Bad V_DrawPatch") }
         return
     }
     let name: i32 = s.names[level.to_u64()]
@@ -494,7 +494,7 @@ priv fn draw_finished(s: Scores) needs { Raw, Vars } {
 }
 
 /// "Entering <level>"
-priv fn draw_entering(s: Scores) needs { Raw, Vars } {
+priv fn draw_entering(s: Scores) needs { Raw } {
     draw_centred(s.entering, TITLE_Y)
     let level: i32 = outcome().next_level()
     // The original reads past its list of names here.
@@ -511,7 +511,7 @@ priv fn fits(p: Picture, at: Site) -> bool needs { std.Unsafe } {
 }
 
 /// Draws a picture at a level's place on the map, if it fits there.
-priv fn mark(lump: i32, level: i32) -> bool needs { Raw, Vars } {
+priv fn mark(lump: i32, level: i32) -> bool needs { Raw } {
     let at: Site = SITES[(outcome().episode() * EPISODE_COUNT + level).to_u64()]
     let picture: Picture = loaded(lump)
     if !fits(picture, at) { return false }
@@ -520,7 +520,7 @@ priv fn mark(lump: i32, level: i32) -> bool needs { Raw, Vars } {
 }
 
 /// The map with the levels you finished, and where you are.
-priv fn draw_way(s: Scores, here: bool) needs { Raw, Vars } {
+priv fn draw_way(s: Scores, here: bool) needs { Raw } {
     let to: i32 = outcome().next_level()
     if mapped() {
         // After the secret level, those up to the one you came from.
@@ -582,7 +582,7 @@ priv fn draw_time(s: Scores, x: i32, y: i32, seconds: i32) needs { Raw } {
     }
 }
 
-priv fn draw_alone(s: Scores) needs { Raw, Vars } {
+priv fn draw_alone(s: Scores) needs { Raw } {
     let row: i32 = 3 * loaded(s.digits[0]).height() / 2
     let right: i32 = SCREEN_W - ALONE_X
     loaded(s.kills_word).draw(ALONE_X, ALONE_Y)
@@ -606,7 +606,7 @@ priv fn draw_heading(lump: i32, x: i32) needs { Raw } {
     word.draw(x - word.width(), TOGETHER_Y)
 }
 
-priv fn draw_together(s: Scores) needs { Raw, Vars } {
+priv fn draw_together(s: Scores) needs { Raw } {
     let percent_w: i32 = loaded(s.percent).width()
     // Without frags there's a column less, so it moves to the right.
     let left: i32 = 32 + s.face.width() / 2 + (if s.any_frags { 0 } else { 32 })
@@ -633,7 +633,7 @@ priv fn draw_together(s: Scores) needs { Raw, Vars } {
     }
 }
 
-priv fn draw_frags(s: Scores) needs { Raw, Vars } {
+priv fn draw_frags(s: Scores) needs { Raw } {
     let word: Picture = loaded(s.total_word)
     word.draw(TOTAL_X - word.width() / 2, FRAGS_Y - ROW_H + 10)
     loaded(s.killers).draw(10, 100)

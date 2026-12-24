@@ -52,7 +52,7 @@ pub fn move_ceilings(tag: i32, kind: i32) -> bool needs { Play } {
         n = next_tagged(tag, n)
         if s.specialdata() != 0 { continue }
         moved = true
-        let c: Ceiling = Ceiling { at: new_thinker(CEILING_SIZE, Kinds.ceiling()).at }
+        let c: Ceiling = Ceiling { at: new_thinker(CEILING_SIZE, RUN_CEILING).at }
         s.set_specialdata(c.at)
         c.set_sector(s)
         c.set_crush(crusher)
@@ -91,12 +91,12 @@ priv fn remove_ceiling(c: Ceiling) needs { Vars, std.Unsafe } {
 }
 
 /// Starts crushers again that `stop_crushers` stopped.
-priv fn restart_ceilings(tag: i32) needs { Vars, Kinds, std.Unsafe } {
+priv fn restart_ceilings(tag: i32) needs { Vars, std.Unsafe } {
     for i in 0i32..MAX_CEILINGS {
         let c: Ceiling = active_ceiling(i)
         if c.some() && c.tag() == tag && c.direction() == 0 {
             c.set_direction(c.olddirection())
-            Thinker { at: c.at }.set_run(Kinds.ceiling().raw())
+            Thinker { at: c.at }.set_run(RUN_CEILING)
         }
     }
 }

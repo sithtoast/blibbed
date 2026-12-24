@@ -68,10 +68,10 @@ pub fn door_think(door: Door) needs { Play } {
 }
 
 /// Whether the player has the key a locked door needs. If not, says so.
-priv fn has_key(p: Player, card: i32, skull: i32, refusal: std.ffi.CStr) -> bool needs { Game, std.Unsafe } {
+priv fn has_key(p: Player, card: i32, skull: i32, refusal: std.ffi.CStr) -> bool needs { Parts, Vars, std.Unsafe } {
     if p.card(card) || p.card(skull) { return true }
     p.say(refusal)
-    Game.start_sound(0, SFX_OOF)
+    start_sound(0, SFX_OOF)
     false
 }
 
@@ -89,7 +89,7 @@ pub fn use_locked(line: LineRef, kind: i32, m: Mobj) -> bool needs { Play } {
 }
 
 priv fn new_door(s: SectorRef, kind: i32, direction: i32) -> Door needs { Play } {
-    let door: Door = Door { at: new_thinker(DOOR_SIZE, Kinds.door()).at }
+    let door: Door = Door { at: new_thinker(DOOR_SIZE, RUN_DOOR).at }
     s.set_specialdata(door.at)
     door.set_sector(s)
     door.set_kind(kind)
@@ -148,8 +148,8 @@ pub fn use_door(line: LineRef, m: Mobj) needs { Play } {
         // Monsters never close doors.
         if !p.some() { return }
         let run: u64 = Thinker { at: door.at }.run()
-        if run == Kinds.lift().raw() { Plat { at: door.at }.set_wait(-1); return }
-        if run != Kinds.door().raw() { Engine.warn("EV_VerticalDoor: Tried to close something that wasn't a door.\n") }
+        if run == RUN_LIFT { Plat { at: door.at }.set_wait(-1); return }
+        if run != RUN_DOOR { Engine.warn("EV_VerticalDoor: Tried to close something that wasn't a door.\n") }
         door.set_direction(-1)
         return
     }

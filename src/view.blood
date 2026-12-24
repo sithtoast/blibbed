@@ -6,11 +6,11 @@
 /// `draw.blood` puts the pixels on the screen and `textures.blood` finds them.
 ///
 /// `Render` is ordinary Blood memory with checked indexes. The level, the lumps and the maths
-/// tables are still C's, so `World` holds their addresses.
+/// tables are in the game's memory, so `World` holds their addresses.
 namespace doom
 
-/// What Blood code that touches C's memory needs.
-pub bundle Raw = { Engine, Libc, std.Unsafe }
+/// What it takes to reach the lumps.
+pub bundle Raw = { Engine, Libc, Vars, std.Unsafe }
 
 pub const SCREEN_W: i32 = 320
 pub const SCREEN_H: i32 = 200
@@ -28,7 +28,7 @@ pub const SCALE_LIGHTS: i32 = 48
 pub const DEPTH_LIGHTS: i32 = 128
 priv const SHADES: i32 = 32
 
-/// What the renderer reads from the game. The same as `world_t` in `b_render.c`.
+/// What the renderer reads from the game.
 @derive(Copy)
 @repr(C)
 pub struct World {
@@ -46,15 +46,14 @@ pub struct World {
     frame: i32,
     sky_flat: i32, sky_texture: i32,
     texture_count: i32, first_flat: i32, flat_count: i32, first_sprite: i32, sprite_lumps: i32, sprite_count: i32,
-    commercial: i32,
 }
 
-/// A weapon or its flash. The same as in `eye_t` in `b_render.c`.
+/// A weapon or its flash.
 @derive(Copy)
 @repr(C)
 pub struct Hand { active: i32, sprite: i32, frame: i32, sx: i32, sy: i32 }
 
-/// Where the player looks from. The same as `eye_t` in `b_render.c`.
+/// Where the player looks from.
 @derive(Copy)
 @repr(C)
 pub struct Eye {
@@ -63,7 +62,7 @@ pub struct Eye {
     hands: [Hand; 2],
 }
 
-/// The view's size and place on the screen. The same as `view_t` in `b_render.c`.
+/// The view's size and place on the screen.
 @derive(Copy)
 @repr(C)
 pub struct View { width: i32, scaled: i32, height: i32, x: i32, y: i32 }
@@ -119,7 +118,7 @@ pub const MAX_PLANES: u64 = 128
 pub const MAX_VIS: u64 = 128
 priv const MAX_OPENINGS: u64 = 20480
 
-/// Everything the renderer remembers. C allocates it, zeroed, and never looks inside.
+/// Everything the renderer remembers. It starts as all zeros.
 @repr(C)
 pub struct Render {
     view: View,
@@ -195,7 +194,7 @@ pub fn Render.clip_at(r: Render, from: i32, x: i32) -> i32 {
     -1
 }
 
-// Parts of the level, laid out as in `r_defs.h`. Some leave out what comes after the last field here.
+// Parts of the level, laid out as in `play/layout.blood`. Some leave out what comes after the last field here.
 
 @derive(Copy) @repr(C)
 pub struct Vertex { x: i32, y: i32 }
@@ -414,45 +413,93 @@ priv fn begin(mut r: Render, w: World, eye: Eye) needs { std.Unsafe } {
     clear_planes(mut r, w)
 }
 
-// What `b_render.c` calls.
-
-@c_fn("blood_render_size")
-pub fn blood_render_size() -> u64 { std.mem.size_of<Render>() }
-
-@c_fn("blood_render_init")
-pub fn blood_render_init(mut r: Render, mut w: World) { provide { Engine, Libc, std.Unsafe } { init(mut r, mut w) } }
-
-@c_fn("blood_render_resize")
-pub fn blood_render_resize(mut r: Render, w: World, blocks: i32, low: i32, mut out: View) {
-    provide { std.Unsafe } { resize(mut r, w, blocks, low) }
-    out = r.view
+/// What the renderer reads, as it is now. The level changes, and animations run, between frames.
+pub fn world_now() -> World needs { Vars, std.Unsafe } {
+    World {
+        sine: finesine_address(), tangent: finetangent_address(), arctan: tantoangle_address(),
+        segs: seg_at_address(), sides: side_at_address(), sectors: sector_at_address(), subsectors: subsector_at_address(), nodes: node_at_address(),
+        colormaps: colormaps(), translations: translations(),
+        textures: texture_list(), sprite_sizes: sprite_sizes(),
+        flat_now: flat_now_address(), texture_now: texture_now_address(), texture_heights: textureheight_address(),
+        sprites: sprites(),
+        side_count: numsides(), sector_count: numsectors(), subsector_count: numsubsectors(), node_count: numnodes(),
+        frame: validcount(),
+        sky_flat: skyflatnum(), sky_texture: skytexture(),
+        texture_count: texture_count(), first_flat: first_flat(), flat_count: numflats(),
+        first_sprite: firstspritelump(), sprite_lumps: sprite_lumps(), sprite_count: sprite_count(),
+    }
 }
 
-@c_fn("blood_render_begin")
-pub fn blood_render_begin(mut r: Render, w: World, eye: Eye) { provide { std.Unsafe } { begin(mut r, w, eye) } }
-
-@c_fn("blood_render_walls")
-pub fn blood_render_walls(mut r: Render, mut screen: [u8], w: World) {
-    provide { Engine, Libc, std.Unsafe } { draw_node(mut r, mut screen, w, w.node_count - 1) }
+/// Loads what the renderer needs for good.
+pub fn Render.open(mut r: Render) needs { Raw } {
+    let w: World = world_now()
+    init(mut r, mut w)
+    set_colormaps(w.colormaps)
+    set_translations(w.translations)
+    set_texture_list(w.textures)
+    set_texture_count(w.texture_count)
+    set_textureheight_array(w.texture_heights)
+    set_texture_now_array(w.texture_now)
+    set_first_flat(w.first_flat)
+    set_numflats(w.flat_count)
+    set_flat_now_array(w.flat_now)
+    set_firstspritelump(w.first_sprite)
+    set_sprite_lumps(w.sprite_lumps)
+    set_sprite_sizes(w.sprite_sizes)
+    set_view(screenblocks(), detail_level())
 }
 
-@c_fn("blood_render_planes")
-pub fn blood_render_planes(mut r: Render, mut screen: [u8], w: World) {
-    provide { Engine, Libc, std.Unsafe } { draw_planes(mut r, mut screen, w) }
+/// Asks for a view of another size, which waits for the next frame.
+pub fn set_view(blocks: i32, detail: i32) needs { Vars, std.Unsafe } {
+    set_setsizeneeded(true)
+    set_view_blocks(blocks)
+    set_view_detail(detail)
 }
 
-@c_fn("blood_render_masked")
-pub fn blood_render_masked(mut r: Render, mut screen: [u8], w: World, eye: Eye, hands: i32) {
-    provide { Engine, Libc, std.Unsafe } { draw_masked(mut r, mut screen, w, eye, hands != 0) }
+/// Makes the change that `set_view` asked for.
+pub fn Render.change_size(mut r: Render) needs { Vars, std.Unsafe } {
+    set_setsizeneeded(false)
+    resize(mut r, world_now(), view_blocks(), view_detail())
+    set_viewwidth(r.view.width)
+    set_scaledviewwidth(r.view.scaled)
+    set_viewheight(r.view.height)
+    set_viewwindowx(r.view.x)
+    set_viewwindowy(r.view.y)
 }
 
-@c_fn("blood_point_to_angle")
-pub fn blood_point_to_angle(w: World, x1: i32, y1: i32, x2: i32, y2: i32) -> u32 {
-    provide { std.Unsafe } { point_to_angle(w.arctan, x1, y1, x2, y2) }
+/// Where a player looks from, and what's in their hands.
+@overflow(wrap)
+priv fn eye_of(p: Player) -> Eye needs { Vars, std.Unsafe } {
+    let shadow: i32 = p.power(PW_INVISIBILITY)
+    let eye: Eye = Eye {
+        x: p.mo().x(), y: p.mo().y(), z: p.viewz(), angle: p.mo().angle() + viewangleoffset().to_u32(),
+        extra_light: p.extralight(), fixed_shade: p.fixedcolormap(), light: p.mo().sector().lightlevel(),
+        // It flickers as it ends.
+        shadowed: if shadow > 4 * 32 || (shadow & 8) != 0 { 1 } else { 0 },
+        hands: [Hand { active: 0, sprite: 0, frame: 0, sx: 0, sy: 0 }; 2],
+    }
+    for i in 0i32..2 {
+        let h: Psp = p.psprite(i)
+        if h.state().some() { eye.hands[i.to_u64()] = Hand { active: 1, sprite: h.state().sprite(), frame: h.state().frame(), sx: h.sx(), sy: h.sy() } }
+    }
+    eye
 }
 
-@c_fn("blood_find_subsector")
-pub fn blood_find_subsector(w: World, x: i32, y: i32) -> i32 { provide { std.Unsafe } { find_subsector(w.nodes, w.node_count, x, y) } }
+/// Draws what a player sees. The keys and the mouse are looked at in between, so that they needn't wait.
+pub fn Render.draw(mut r: Render, p: Player, mut screen: [u8]) needs { Play } {
+    let eye: Eye = eye_of(p)
+    set_validcount(validcount() + 1)
+    let w: World = world_now()
+    begin(mut r, w, eye)
+    catch_up()
+    draw_node(mut r, mut screen, w, w.node_count - 1)
+    catch_up()
+    draw_planes(mut r, mut screen, w)
+    catch_up()
+    // A view to one side shows no weapon.
+    draw_masked(mut r, mut screen, w, eye, viewangleoffset() == 0)
+    catch_up()
+}
 
 test "sides of a line" {
     // Up the y axis: points to the right are in front.
@@ -463,17 +510,13 @@ test "sides of a line" {
     assert side_of(0, FRACUNIT, 0, 0, FRACUNIT, FRACUNIT) == 1
 }
 
-test "layouts match C" {
-    // The sizes b_render.c checks on its side.
-    assert std.mem.size_of<Seg>() == 56
-    assert std.mem.size_of<Side>() == 24
-    assert std.mem.size_of<Subsector>() == 16
-    assert std.mem.size_of<Node>() == 52
-    assert std.mem.size_of<SpriteDef>() == 16
-    assert std.mem.size_of<Frame>() == 28
-    assert std.mem.size_of<World>() == 184
-    assert std.mem.size_of<Eye>() == 72
-    assert std.mem.size_of<View>() == 20
+test "the renderer sees the level as it is" {
+    assert std.mem.size_of<Seg>() == SEGREF_SIZE.to_u64()
+    assert std.mem.size_of<Side>() == SIDEREF_SIZE.to_u64()
+    assert std.mem.size_of<Subsector>() == SUBSECTORREF_SIZE.to_u64()
+    assert std.mem.size_of<Node>() == NODEREF_SIZE.to_u64()
+    assert SECTOR_SIZE == SECTORREF_SIZE.to_u64() && SECTOR_FRAME_AT == SECTORREF_AT_VALIDCOUNT && SECTOR_THINGS_AT == SECTORREF_AT_THINGLIST
+    assert LINE_FLAGS_AT == LINEREF_AT_FLAGS && THING_FLAGS_AT == MOBJ_AT_FLAGS
 }
 
 test "slopes and shades" {

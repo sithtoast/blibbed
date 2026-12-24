@@ -1,30 +1,7 @@
 /// Draws each frame: which screens show, in what order, and the melt between them. Once part of `d_main.c`.
 namespace doom
 
-pub extern service Draws {
-    /// Makes the change of view that `Flow.set_view` asked for.
-    fn change_view() = "R_ExecuteSetViewSize"
-    fn view(player: u64) = "R_RenderPlayerView"
-    fn fill_border() = "R_FillBackScreen"
-    fn border() = "R_DrawViewBorder"
-    fn map() = "AM_Drawer"
-    fn bar(full_view: i32, refresh: i32) = "ST_Drawer"
-    fn messages() = "HU_Drawer"
-    fn erase_messages() = "HU_Erase"
-    fn scores() = "WI_Drawer"
-    fn ending() = "F_Drawer"
-    fn page() = "D_PageDrawer"
-    fn menu() = "M_Drawer"
-
-    fn keep_old() = "melt_keep_old"
-    fn start_melt() = "melt_start"
-    fn run_melt(tics: i32) -> i32 = "melt_run"
-
-    /// Reads the keys and mouse, if it's time to.
-    fn catch_up() = "NetUpdate"
-}
-
-/// What the last frame showed. C only holds a pointer to one.
+/// What the last frame showed.
 @derive(Copy)
 @repr(C)
 pub struct Display {
@@ -46,46 +23,46 @@ pub fn Display.open(mut d: Display, hidden: bool) {
     d.last = -1
 }
 
-pub fn Display.draw(mut d: Display) needs { Clock, Draws, Engine, Flow, Libc, Vars, std.Unsafe } {
+pub fn Display.draw(mut d: Display) needs { Play } {
     if d.hidden { return }
     if setsizeneeded() {
-        Draws.change_view()
+        change_view()
         d.last = -1
         d.borders = 3
     }
     let state: i32 = gamestate()
     let melts: bool = state != wipegamestate()
-    if melts { Draws.keep_old() }
+    if melts { keep_old() }
 
     // Before the first tic there's no level to draw.
     let level: bool = state == GS_LEVEL
     let ready: bool = level && gametic() != 0
     if ready {
-        Draws.erase_messages()
-        if automapactive() { Draws.map() }
+        erase_messages()
+        if automapactive() { draw_map() }
         let full: bool = viewheight() == SCREEN_H
         let refresh: bool = melts || (!full && d.was_full) || (d.help_was_open && !inhelpscreens())
-        Draws.bar(if full { 1 } else { 0 }, if refresh { 1 } else { 0 })
+        draw_bar(full, refresh)
         d.was_full = full
-        if !automapactive() { Draws.view(player_at(displayplayer()).at) }
-        Draws.messages()
+        if !automapactive() { draw_view(player_at(displayplayer())) }
+        draw_messages()
     } else if state == GS_INTERMISSION {
-        Draws.scores()
+        draw_scores()
     } else if state == GS_FINALE {
-        Draws.ending()
+        draw_ending()
     } else if state == GS_DEMOSCREEN {
-        Draws.page()
+        draw_title()
     }
 
     if state != d.last && !level { use_palette(0) }
     if level && d.last != GS_LEVEL {
         d.view_was_active = false
-        Draws.fill_border()
+        fill_border()
     }
     if level && !automapactive() && scaledviewwidth() != SCREEN_W {
         if menuactive() || d.menu_was_open || !d.view_was_active { d.borders = 3 }
         if d.borders != 0 {
-            Draws.border()
+            draw_border()
             d.borders -= 1
         }
     }
@@ -98,25 +75,25 @@ pub fn Display.draw(mut d: Display) needs { Clock, Draws, Engine, Flow, Libc, Va
     if paused() != 0 {
         draw_picture(viewwindowx() + (scaledviewwidth() - 68) / 2, if automapactive() { 4 } else { viewwindowy() + 4 }, "M_PAUSE")
     }
-    Draws.menu()
-    Draws.catch_up()
+    draw_menu()
+    catch_up()
     if melts { melt() } else { show_screen() }
 }
 
 /// Shows the whole melt. The game waits for it.
-priv fn melt() needs { Clock, Draws, Engine, Vars, std.Unsafe } {
-    Draws.start_melt()
+priv fn melt() needs { Play } {
+    start_melt()
     let last: i32 = tics_now() - 1
     while true {
         let now: i32 = tics_now()
-        Clock.sleep(1)
+        sleep(1)
         while now <= last {
             now = tics_now()
-            Clock.sleep(1)
+            sleep(1)
         }
-        let done: bool = Draws.run_melt(now - last) != 0
+        let done: bool = run_melt(now - last)
         last = now
-        Draws.menu()
+        draw_menu()
         show_screen()
         if done { return }
     }

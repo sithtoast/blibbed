@@ -60,10 +60,10 @@ priv fn Cheats.typed(mut c: Cheats, which: i32, word: [u8], extra: i32, key: u8)
     done
 }
 
-pub fn Cheats.start(mut c: Cheats) needs { Engine, std.Unsafe } { c.place = alloc(PLACE_SIZE, PU_STATIC, 0) }
+pub fn Cheats.start(mut c: Cheats) needs { Engine, Vars, std.Unsafe } { c.place = alloc(PLACE_SIZE, PU_STATIC, 0) }
 
 /// Takes a key you pressed while playing.
-pub fn Cheats.take(mut c: Cheats, key: u8) needs { Screens } {
+pub fn Cheats.take(mut c: Cheats, key: u8) needs { Play } {
     let p: Player = player_at(consoleplayer())
     if !netgame() && gameskill() != SK_NIGHTMARE {
         // A key that completes one of these isn't seen by the ones after it.
@@ -112,19 +112,19 @@ priv fn Player.arm(p: Player) needs { std.Unsafe } {
     for i in 0i32..4 { p.set_ammo(i, p.maxammo(i)) }
 }
 
-priv fn play_music(p: Player, t: Typing) needs { Screens } {
+priv fn play_music(p: Player, t: Typing) needs { Play } {
     p.say(c"Music Change")
     // Before the Ultimate Doom, the first game looked for Doom II's songs, which it hasn't got.
     let second: bool = gamemode() == COMMERCIAL || gameversion() < EXE_ULTIMATE
     let n: i32 = if second { t.number() } else { (t.first - 49) * 9 + t.second - 49 }
     if n > (if second { 35 } else { 31 }) { p.say(c"IMPOSSIBLE SELECTION"); return }
-    Flow.change_music(if second { MUS_RUNNIN - 1 + n } else { MUS_E1M1 + n }, 1)
+    change_music(if second { MUS_RUNNIN - 1 + n } else { MUS_E1M1 + n }, true)
 }
 
 /// The two characters as a number, when they are digits.
 priv fn Typing.number(t: Typing) -> i32 { (t.first - 48) * 10 + t.second - 48 }
 
-priv fn warp(p: Player, t: Typing) needs { Screens } {
+priv fn warp(p: Player, t: Typing) needs { Play } {
     let mode: i32 = gamemode()
     let episode: i32 = if mode == COMMERCIAL || gameversion() == EXE_CHEX { 1 } else { t.first - 48 }
     let map: i32 = if mode == COMMERCIAL { t.number() } else { t.second - 48 }

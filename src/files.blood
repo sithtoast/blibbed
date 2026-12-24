@@ -6,18 +6,18 @@ pub const SAVE_FOLDER: str = ".savegame"
 /// What a saved game is called until all of it is there.
 pub fn new_save() -> std.ffi.Ptr<u8> needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(c"./.savegame/temp.dsg".as_ptr()) }
 
-/// Room for the path of a saved game: `path_text` in `b_play.c`.
+/// Room for the path of a saved game: `path_text`.
 priv const PATH_SIZE: i32 = 64
 
 /// The path of a saved game. The next call overwrites it.
 pub fn save_path(slot: i32) -> std.ffi.Ptr<u8> needs { Vars, std.Unsafe } {
-    let at: u64 = Vars.path_text().raw()
+    let at: u64 = path_text_address()
     put_text(at, "./$SAVE_FOLDER/doomsav$slot.dsg", PATH_SIZE)
     std.ffi.Ptr.from_raw<u8>(at)
 }
 
 /// The path of a file in the system's folder for temporary ones.
-pub fn temporary_path(name: str) -> std.ffi.Ptr<u8> needs { Engine, Libc, std.Unsafe } {
+pub fn temporary_path(name: str) -> std.ffi.Ptr<u8> needs { Engine, Libc, Vars, std.Unsafe } {
     if !on_windows() { return c_text("/tmp/$name") }
     let folder: u64 = Libc.getenv(c"TEMP")
     c_text("${if folder == 0 { "." } else { text_at(std.ffi.Ptr.from_raw<u8>(folder)) }}\\$name")

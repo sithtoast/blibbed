@@ -159,12 +159,12 @@ priv fn teleport(tag: i32, side: i32, m: Mobj) needs { Play } {
     }
 }
 
-priv fn find_marker(s: SectorRef) -> Mobj needs { Vars, Kinds, std.Unsafe } {
+priv fn find_marker(s: SectorRef) -> Mobj needs { Vars, std.Unsafe } {
     let cap: Thinker = thinkercap()
     let t: Thinker = cap.next()
     while t != cap {
         let m: Mobj = Mobj { at: t.at }
-        if t.run() == Kinds.mobj().raw() && m.kind() == MT_TELEPORTMAN && m.sector() == s { return m }
+        if t.run() == RUN_THING && m.kind() == MT_TELEPORTMAN && m.sector() == s { return m }
         t = t.next()
     }
     NO_MOBJ
@@ -190,6 +190,6 @@ pub fn stand_in_special(p: Player) needs { Play } {
             if now { damage_mobj(m, NO_MOBJ, NO_MOBJ, 20) }
             if p.health() <= 10 { exit_level() }
         },
-        n => Engine.error("P_PlayerInSpecialSector: unknown special $n"),
+        n => stop_with("P_PlayerInSpecialSector: unknown special $n"),
     }
 }

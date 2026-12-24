@@ -101,7 +101,7 @@ pub fn Bar.open(mut b: Bar) needs { Engine, Libc, Vars, std.Unsafe } {
 }
 
 /// Starts the bar afresh for a player who enters a level.
-pub fn Bar.start(mut b: Bar) needs { Engine, Flow, Libc, Vars, std.Unsafe } {
+pub fn Bar.start(mut b: Bar) needs { Engine, Libc, Parts, Vars, std.Unsafe } {
     if b.started { use_palette(0) }
     b.started = true
     b.stale = true
@@ -220,8 +220,14 @@ priv fn tint(p: Player) -> i32 needs { Vars, std.Unsafe } {
     if suit > 4 * 32 || (suit & 8) != 0 { GREEN } else { 0 }
 }
 
+/// Something has covered the bar, so all of it must be drawn again.
+pub fn Bar.spoil(mut b: Bar) { b.stale = true }
+
+/// Listens to what you type, for cheats.
+pub fn Bar.key(mut b: Bar, typed: u8) needs { Play } { b.cheats.take(typed) }
+
 /// Draws the bar. `full` is when the view covers it, and `refresh` when something else has.
-pub fn Bar.draw(mut b: Bar, full: bool, refresh: bool) needs { Engine, Flow, Libc, Vars, std.Unsafe } {
+pub fn Bar.draw(mut b: Bar, full: bool, refresh: bool) needs { Engine, Libc, Parts, Vars, std.Unsafe } {
     let p: Player = player_at(consoleplayer())
     let palette: i32 = tint(p)
     if palette != b.palette {
@@ -265,14 +271,14 @@ pub fn Bar.draw(mut b: Bar, full: bool, refresh: bool) needs { Engine, Flow, Lib
 }
 
 /// Puts back the empty bar where `picture` was drawn.
-priv fn Bar.wipe(b: Bar, picture: Picture, x: i32, y: i32) needs { Engine, std.Unsafe } {
+priv fn Bar.wipe(b: Bar, picture: Picture, x: i32, y: i32) needs { Engine, Vars, std.Unsafe } {
     let left: i32 = x - picture.leftoffset()
     let top: i32 = y - picture.topoffset()
     copy_rect(left, top - BAR_Y, b.behind, picture.width(), picture.height(), left, top)
 }
 
 /// Draws number `which` of `pictures`, if that isn't what shows. -1 leaves things as they are.
-priv fn Bar.icon(b: Bar, icon: Icon, pictures: [Picture], which: i32, all: bool) -> Icon needs { Engine, Flow, std.Unsafe } {
+priv fn Bar.icon(b: Bar, icon: Icon, pictures: [Picture], which: i32, all: bool) -> Icon needs { Engine, Parts, Vars, std.Unsafe } {
     if which == -1 || (icon.shown == which && !all) { return icon }
     if icon.shown != -1 { b.wipe(pictures[icon.shown.to_u64()], icon.x, icon.y) }
     pictures[which.to_u64()].draw(icon.x, icon.y)
@@ -280,7 +286,7 @@ priv fn Bar.icon(b: Bar, icon: Icon, pictures: [Picture], which: i32, all: bool)
 }
 
 /// Draws a number that ends at `x`, with at most `places` digits.
-priv fn Bar.number(b: Bar, x: i32, y: i32, digits: [Picture], places: i32, value: i32) needs { Engine, Flow, std.Unsafe } {
+priv fn Bar.number(b: Bar, x: i32, y: i32, digits: [Picture], places: i32, value: i32) needs { Engine, Parts, Vars, std.Unsafe } {
     let wide: i32 = digits[0].width()
     let left: i32 = x - places * wide
     copy_rect(left, y - BAR_Y, b.behind, wide * places, digits[0].height(), left, y)

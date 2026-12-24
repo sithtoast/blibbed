@@ -68,7 +68,7 @@ pub fn move_lifts(line: LineRef, kind: i32, rise: i32) -> bool needs { Play } {
         n = next_tagged(tag, n)
         if s.specialdata() != 0 { continue }
         moved = true
-        let lift: Plat = Plat { at: new_thinker(PLAT_SIZE, Kinds.lift()).at }
+        let lift: Plat = Plat { at: new_thinker(PLAT_SIZE, RUN_LIFT).at }
         lift.set_kind(kind)
         lift.set_sector(s)
         s.set_specialdata(lift.at)
@@ -110,7 +110,7 @@ priv fn restart_lifts(tag: i32) needs { Play } {
         let lift: Plat = active_plat(i)
         if lift.some() && lift.tag() == tag && lift.status() == STOPPED {
             lift.set_status(lift.oldstatus())
-            Thinker { at: lift.at }.set_run(Kinds.lift().raw())
+            Thinker { at: lift.at }.set_run(RUN_LIFT)
         }
     }
 }
@@ -131,7 +131,7 @@ pub fn add_lift(lift: Plat) needs { Play } {
     for i in 0i32..MAX_LIFTS {
         if !active_plat(i).some() { set_active_plat(i, lift); return }
     }
-    Engine.error("P_AddActivePlat: no more plats!")
+    stop_with("P_AddActivePlat: no more plats!")
 }
 
 priv fn remove_lift(lift: Plat) needs { Play } {
@@ -143,7 +143,7 @@ priv fn remove_lift(lift: Plat) needs { Play } {
             return
         }
     }
-    Engine.error("P_RemoveActivePlat: can't find plat!")
+    stop_with("P_RemoveActivePlat: can't find plat!")
 }
 
 /// Forgets the last level's lifts and ceilings.

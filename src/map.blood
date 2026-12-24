@@ -128,7 +128,7 @@ pub struct Map {
     open: bool,
     /// The level that all this is for.
     episode: i32, level: i32,
-    /// C's memory for the message about a mark.
+    /// Where the message about a mark is.
     text: u64,
 }
 
@@ -147,7 +147,7 @@ priv fn Map.on_screen(m: Map, x: i32, y: i32) -> Spot { Spot { x: m.pixels(x - m
 
 priv fn Map.player(m: Map) -> Player needs { Vars, std.Unsafe } { player_at(m.who) }
 
-pub fn Map.prepare(mut m: Map) needs { Engine, std.Unsafe } { m.text = alloc(TEXT_SIZE, PU_STATIC, 0) }
+pub fn Map.prepare(mut m: Map) needs { Engine, Vars, std.Unsafe } { m.text = alloc(TEXT_SIZE, PU_STATIC, 0) }
 
 // Opening and closing.
 
@@ -176,7 +176,7 @@ priv fn Map.find_edges(mut m: Map) needs { Vars, std.Unsafe } {
     m.most = div(MAP_H << 16, CLOSEST)
 }
 
-priv fn Map.show(mut m: Map) needs { Flow, Vars, std.Unsafe } {
+priv fn Map.show(mut m: Map) needs { Parts, Vars, std.Unsafe } {
     if m.open { m.close() }
     m.open = true
     if m.level != gamemap() || m.episode != gameepisode() {
@@ -195,13 +195,13 @@ priv fn Map.show(mut m: Map) needs { Flow, Vars, std.Unsafe } {
     m.centre()
     m.pan()
     m.remember()
-    Flow.map_opened()
+    spoil_bar()
 }
 
-pub fn Map.close(mut m: Map) needs { Flow, Vars, std.Unsafe } {
+pub fn Map.close(mut m: Map) needs { Parts, Vars, std.Unsafe } {
     set_automapactive(false)
     m.open = false
-    Flow.map_closed()
+    bar_key(0)
 }
 
 /// Puts the player in the middle.
@@ -282,7 +282,7 @@ priv fn Map.add_mark(mut m: Map) needs { Vars, std.Unsafe } {
 // Keys.
 
 /// Takes a key. `typed` is the letter it makes. Says whether that was for the map.
-pub fn Map.take(mut m: Map, key: i32, typed: u8, down: bool) -> bool needs { Flow, Vars, std.Unsafe } {
+pub fn Map.take(mut m: Map, key: i32, typed: u8, down: bool) -> bool needs { Parts, Vars, std.Unsafe } {
     if !automapactive() {
         if !down || key != KEY_TAB { return false }
         m.show()
@@ -298,7 +298,7 @@ pub fn Map.take(mut m: Map, key: i32, typed: u8, down: bool) -> bool needs { Flo
     used
 }
 
-priv fn Map.press(mut m: Map, key: i32) -> bool needs { Flow, Vars, std.Unsafe } {
+priv fn Map.press(mut m: Map, key: i32) -> bool needs { Parts, Vars, std.Unsafe } {
     match key {
         KEY_RIGHTARROW => if m.free { m.pan_x = m.units(PAN) } else { return false },
         KEY_LEFTARROW => if m.free { m.pan_x = -m.units(PAN) } else { return false },
@@ -332,7 +332,7 @@ priv fn Map.release(mut m: Map, key: i32) {
 
 // Drawing.
 
-pub fn Map.draw(m: Map, mut screen: [u8]) needs { Raw, Vars } {
+pub fn Map.draw(m: Map, mut screen: [u8]) needs { Raw } {
     for i in 0u64..(MAP_W * MAP_H).to_u64() { screen[i] = BLACK }
     if m.grid { m.draw_grid(mut screen) }
     m.draw_walls(mut screen)

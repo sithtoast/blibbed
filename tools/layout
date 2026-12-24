@@ -1,184 +1,266 @@
 #!/usr/bin/env python3
-"""Writes src/play/layout.blood, which is how the game logic reads and changes the engine's memory,
-engine/b_layout.c, which stops the build if a C structure no longer matches it, src/play/bridge.blood,
-where C and the game logic call each other, and src/exports.blood, which keeps what C calls.
+"""Writes the two files that say where the game keeps what its parts share:
 
-Run it after changing the lists below, a C structure they name, or which C constants the Blood
-code uses. The C compiler works out every offset and constant."""
-import os, re, subprocess, sys, tempfile
+src/play/layout.blood   the game's memory: its structures and variables, and the numbers of its things
+src/links.blood         how one part of the game asks another to do something
+
+Run it after changing the lists below, or after using a state, thing, picture, sound, song or action that
+the Blood code didn't use before. Blood has no variables outside functions, so host/host.c sets aside one
+block of memory, and this gives each variable its place there."""
+import os, re, sys
 
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-# Blood name, C type, what it is, then its fields as "blood_name[=c_name]:type".
-# Types: i32 u32 u64 bool, i16 and smaller (which Blood sees as i32), a name from this list (a
-# pointer to one), @Name (one held inside), and TYPE*N for N of them.
+# Each structure's name, what it is, and its fields in order, as "name:type". They lie as they would in C.
+# Types: i32 u32 u64 bool, i16 and smaller (which Blood code sees as i32), a name from this list (a
+# pointer to one), @Name (one held inside), and TYPE*N for N of them. "name=other:type" is a field in the
+# same place as another, or inside one, as in "other.field", and "+N" is N bytes that nothing uses.
 STRUCTS = [
-    ("Picture", "patch_t", "A picture in the WAD.", "width:i16 height:i16 leftoffset:i16 topoffset:i16"),
-    ("Thinker", "thinker_t", "Something that acts on every tic, in a ring of them all.",
-     "prev:Thinker next:Thinker run=function:u64"),
-    ("MapThing", "mapthing_t", "Where the level says to put a thing.",
-     "x:i16 y:i16 angle:i16 kind=type:i16 options:i16"),
-    ("State", "state_t", "One picture in an animation, and what happens when it starts.",
-     "sprite:i32 frame:i32 tics:i32 action:u64 next=nextstate:i32 misc1:i32 misc2:i32"),
-    ("MobjInfo", "mobjinfo_t", "What every thing of one kind has in common.",
+    ("Picture", "A picture in the WAD.",
+     "width:i16 height:i16 leftoffset:i16 topoffset:i16"),
+    ("Thinker", "Something that acts on every tic, in a ring of them all.",
+     "prev:Thinker next:Thinker run:u64"),
+    ("MapThing", "Where the level says to put a thing.",
+     "x:i16 y:i16 angle:i16 kind:i16 options:i16"),
+    ("State", "One picture in an animation, and what happens when it starts.",
+     "sprite:i32 frame:i32 tics:i32 action:u64 next:i32 misc1:i32 misc2:i32"),
+    ("MobjInfo", "What every thing of one kind has in common.",
      "doomednum:i32 spawnstate:i32 spawnhealth:i32 seestate:i32 seesound:i32 reactiontime:i32 attacksound:i32 "
      "painstate:i32 painchance:i32 painsound:i32 meleestate:i32 missilestate:i32 deathstate:i32 xdeathstate:i32 "
      "deathsound:i32 speed:i32 radius:i32 height:i32 mass:i32 damage:i32 activesound:i32 flags:i32 raisestate:i32"),
-    ("Mobj", "mobj_t", "A thing in the level: a monster, item, missile or player.",
-     "x:i32 y:i32 z:i32 snext:Mobj sprev:Mobj angle:u32 sprite:i32 frame:i32 bnext:Mobj bprev:Mobj "
+    ("Mobj", "A thing in the level: a monster, item, missile or player.",
+     "thinker:@Thinker x:i32 y:i32 z:i32 snext:Mobj sprev:Mobj angle:u32 sprite:i32 frame:i32 bnext:Mobj bprev:Mobj "
      "subsector:SubsectorRef floorz:i32 ceilingz:i32 radius:i32 height:i32 momx:i32 momy:i32 momz:i32 validcount:i32 "
-     "kind=type:i32 info:MobjInfo tics:i32 state:State flags:i32 health:i32 movedir:i32 movecount:i32 target:Mobj "
+     "kind:i32 info:MobjInfo tics:i32 state:State flags:i32 health:i32 movedir:i32 movecount:i32 target:Mobj "
      "reactiontime:i32 threshold:i32 player:Player lastlook:i32 spawnpoint:@MapThing tracer:Mobj"),
-    ("Command", "ticcmd_t", "What a player does in a tic.", "forward=forwardmove:i8 side=sidemove:i8 turn=angleturn:i16 letter=chatchar:u8 buttons:u8 consistancy:u8"),
-    ("Psp", "pspdef_t", "The weapon in a player's hands, or its flash.", "state:State tics:i32 sx:i32 sy:i32"),
-    ("Player", "player_t", "A player.",
-     "mo:Mobj playerstate:i32 command=cmd:@Command forwardmove=cmd.forwardmove:i8 sidemove=cmd.sidemove:i8 angleturn=cmd.angleturn:i16 "
-     "consistancy=cmd.consistancy:u8 chatchar=cmd.chatchar:u8 buttons=cmd.buttons:u8 "
-     "viewz:i32 viewheight:i32 deltaviewheight:i32 bob:i32 health:i32 armorpoints:i32 armortype:i32 power=powers:i32*6 "
-     "card=cards:bool*6 backpack:bool frags:i32*4 readyweapon:i32 pendingweapon:i32 owns=weaponowned:bool*9 ammo:i32*4 "
-     "maxammo:i32*4 attackdown:i32 usedown:i32 cheats:i32 refire:i32 killcount:i32 itemcount:i32 secretcount:i32 "
-     "message:u64 damagecount:i32 bonuscount:i32 attacker:Mobj extralight:i32 fixedcolormap:i32 colormap:i32 "
-     "psprite=psprites:@Psp*2 didsecret:bool"),
-    ("Event", "event_t", "Something a key or the mouse did.", "kind=type:i32 a=data1:i32 b=data2:i32 c=data3:i32"),
-    ("Plans", "plans_t", "What `gameaction()` is about, and what else waits for the next tic.",
+    ("Command", "What a player does in a tic.",
+     "forward:i8 side:i8 turn:i16 letter:u8 buttons:u8 consistancy:u8 +8"),
+    ("Psp", "The weapon in a player's hands, or its flash.",
+     "state:State tics:i32 sx:i32 sy:i32"),
+    ("Player", "A player.",
+     "mo:Mobj playerstate:i32 command:@Command forwardmove=command.forward:i8 sidemove=command.side:i8 "
+     "angleturn=command.turn:i16 consistancy=command.consistancy:u8 chatchar=command.letter:u8 "
+     "buttons=command.buttons:u8 viewz:i32 viewheight:i32 deltaviewheight:i32 bob:i32 health:i32 armorpoints:i32 "
+     "armortype:i32 power:i32*6 card:bool*6 backpack:bool frags:i32*4 readyweapon:i32 pendingweapon:i32 owns:bool*9 "
+     "ammo:i32*4 maxammo:i32*4 attackdown:i32 usedown:i32 cheats:i32 refire:i32 killcount:i32 itemcount:i32 "
+     "secretcount:i32 message:u64 damagecount:i32 bonuscount:i32 attacker:Mobj extralight:i32 fixedcolormap:i32 "
+     "colormap:i32 psprite:@Psp*2 didsecret:bool"),
+    ("Event", "Something a key or the mouse did.",
+     "kind:i32 a:i32 b:i32 c:i32"),
+    ("Plans", "What `gameaction()` is about, and what else waits for the next tic.",
      "skill:i32 episode:i32 map:i32 load_slot:i32 save_slot:i32 saving:bool save_name:u8*32 secret:bool started:bool"),
-    ("VertexRef", "vertex_t", "A corner.", "x:i32 y:i32"),
-    ("SectorRef", "sector_t", "An area with one floor and ceiling.",
+    ("VertexRef", "A corner.",
+     "x:i32 y:i32"),
+    ("SectorRef", "An area with one floor and ceiling.",
      "floorheight:i32 ceilingheight:i32 floorpic:i16 ceilingpic:i16 lightlevel:i16 special:i16 tag:i16 "
      "soundtraversed:i32 soundtarget:Mobj blockbox:i32*4 soundorg:@SoundOrigin validcount:i32 thinglist:Mobj "
      "specialdata:u64 linecount:i32 lines:u64"),
-    ("SoundOrigin", "degenmobj_t", "Where an area's sounds come from.", "x:i32 y:i32"),
-    ("SideRef", "side_t", "One side of a line.",
+    ("SoundOrigin", "Where an area's sounds come from.",
+     "thinker:@Thinker x:i32 y:i32 +4"),
+    ("SideRef", "One side of a line.",
      "textureoffset:i32 rowoffset:i32 toptexture:i16 bottomtexture:i16 midtexture:i16 sector:SectorRef"),
-    ("LineRef", "line_t", "A line: a wall, or an edge you can cross.",
+    ("LineRef", "A line: a wall, or an edge you can cross.",
      "v1:VertexRef v2:VertexRef dx:i32 dy:i32 flags:i16 special:i16 tag:i16 sidenum:i16*2 bbox:i32*4 slopetype:i32 "
-     "frontsector:SectorRef backsector:SectorRef validcount:i32"),
-    ("SubsectorRef", "subsector_t", "Part of a sector, with no inward corners.",
+     "frontsector:SectorRef backsector:SectorRef validcount:i32 +8"),
+    ("SubsectorRef", "Part of a sector, with no inward corners.",
      "sector:SectorRef numlines:i16 firstline:i16"),
-    ("SegRef", "seg_t", "Part of a side.",
-     "v1:VertexRef v2:VertexRef offset:i32 angle:u32 sidedef:SideRef linedef:LineRef frontsector:SectorRef backsector:SectorRef"),
-    ("NodeRef", "node_t", "A line that splits the level in two.",
-     "x:i32 y:i32 dx:i32 dy:i32 bbox:i32*8 child=children:u16*2"),
-    ("Intercept", "intercept_t", "Something a traced line meets.", "frac:i32 isaline:bool line=d.line:LineRef thing=d.thing:Mobj"),
-    ("Button", "button_t", "A pressed switch that will pop back.",
-     "line:LineRef part=where:i32 texture=btexture:i32 timer=btimer:i32 soundorg:u64"),
-    ("Anim", "anim_t", "A texture or flat that changes.", "istexture:bool picnum:i32 basepic:i32 numpics:i32 speed:i32"),
-    ("Door", "vldoor_t", "A moving door.",
-     "kind=type:i32 sector:SectorRef topheight:i32 speed:i32 direction:i32 topwait:i32 topcountdown:i32"),
-    ("Plat", "plat_t", "A lift.",
-     "sector:SectorRef speed:i32 low:i32 high:i32 wait:i32 count:i32 status:i32 oldstatus:i32 crush:bool tag:i32 kind=type:i32"),
-    ("Ceiling", "ceiling_t", "A moving ceiling.",
-     "kind=type:i32 sector:SectorRef bottomheight:i32 topheight:i32 speed:i32 crush:bool direction:i32 tag:i32 olddirection:i32"),
-    ("Floor", "floormove_t", "A moving floor.",
-     "kind=type:i32 crush:bool sector:SectorRef direction:i32 newspecial:i32 texture:i16 floordestheight:i32 speed:i32"),
-    ("Flicker", "fireflicker_t", "Firelight.", "sector:SectorRef count:i32 maxlight:i32 minlight:i32"),
-    ("Flash", "lightflash_t", "A light that flashes now and then.",
-     "sector:SectorRef count:i32 maxlight:i32 minlight:i32 maxtime:i32 mintime:i32"),
-    ("Strobe", "strobe_t", "A light that blinks.",
-     "sector:SectorRef count:i32 minlight:i32 maxlight:i32 darktime:i32 brighttime:i32"),
-    ("Outcome", "wbstartstruct_t", "What the end of a level shows.", "episode=epsd:i32 didsecret:bool last_level=last:i32 next_level=next:i32 maxkills:i32 maxitems:i32 maxsecret:i32 maxfrags:i32 "
-     "partime:i32 me=pnum:i32 player=plyr:@Score*4"),
-    ("Score", "wbplayerstruct_t", "How a player did in a level.", "here=in:bool kills=skills:i32 items=sitems:i32 secrets=ssecret:i32 tics=stime:i32 frags:i32*4"),
-    ("Glow", "glow_t", "A light that fades up and down.", "sector:SectorRef minlight:i32 maxlight:i32 direction:i32"),
+    ("SegRef", "Part of a side.",
+     "v1:VertexRef v2:VertexRef offset:i32 angle:u32 sidedef:SideRef linedef:LineRef frontsector:SectorRef "
+     "backsector:SectorRef"),
+    ("NodeRef", "A line that splits the level in two.",
+     "x:i32 y:i32 dx:i32 dy:i32 bbox:i32*8 child:u16*2"),
+    ("Intercept", "Something a traced line meets.",
+     "frac:i32 isaline:bool line:LineRef thing=line:Mobj"),
+    ("Button", "A pressed switch that will pop back.",
+     "line:LineRef part:i32 texture:i32 timer:i32 soundorg:u64"),
+    ("Anim", "A texture or flat that changes.",
+     "istexture:bool picnum:i32 basepic:i32 numpics:i32 speed:i32"),
+    ("Door", "A moving door.",
+     "thinker:@Thinker kind:i32 sector:SectorRef topheight:i32 speed:i32 direction:i32 topwait:i32 topcountdown:i32"),
+    ("Plat", "A lift.",
+     "thinker:@Thinker sector:SectorRef speed:i32 low:i32 high:i32 wait:i32 count:i32 status:i32 oldstatus:i32 "
+     "crush:bool tag:i32 kind:i32"),
+    ("Ceiling", "A moving ceiling.",
+     "thinker:@Thinker kind:i32 sector:SectorRef bottomheight:i32 topheight:i32 speed:i32 crush:bool direction:i32 "
+     "tag:i32 olddirection:i32"),
+    ("Floor", "A moving floor.",
+     "thinker:@Thinker kind:i32 crush:bool sector:SectorRef direction:i32 newspecial:i32 texture:i16 "
+     "floordestheight:i32 speed:i32"),
+    ("Flicker", "Firelight.",
+     "thinker:@Thinker sector:SectorRef count:i32 maxlight:i32 minlight:i32"),
+    ("Flash", "A light that flashes now and then.",
+     "thinker:@Thinker sector:SectorRef count:i32 maxlight:i32 minlight:i32 maxtime:i32 mintime:i32"),
+    ("Strobe", "A light that blinks.",
+     "thinker:@Thinker sector:SectorRef count:i32 minlight:i32 maxlight:i32 darktime:i32 brighttime:i32"),
+    ("Outcome", "What the end of a level shows.",
+     "episode:i32 didsecret:bool last_level:i32 next_level:i32 maxkills:i32 maxitems:i32 maxsecret:i32 maxfrags:i32 "
+     "partime:i32 me:i32 player:@Score*4"),
+    ("Score", "How a player did in a level.",
+     "here:bool kills:i32 items:i32 secrets:i32 tics:i32 frags:i32*4 +4"),
+    ("Glow", "A light that fades up and down.",
+     "thinker:@Thinker sector:SectorRef minlight:i32 maxlight:i32 direction:i32"),
 ]
 
-# C variables, as "blood_name[=c_name]:type". TYPE[] is an array and TYPE^ a pointer to the first
-# of many; both are read with an index, and for a Name from above the index gives that one.
+# The game's variables, as "name:type". TYPE[N] is an array and TYPE^ a pointer to the first of many; both
+# are read with an index, and for a Name from above the index gives that one. An @ at the end is for
+# arrays of pointers to them. They all start as zeros; src/memory.blood gives some another value.
 GLOBALS = """
-sfxVolume:i32 musicVolume:i32 showMessages:i32 detailLevel:i32 screenblocks:i32 mouseSensitivity:i32 mouse_walk:i32 usegamma:i32
-basetime:u32 stopping:bool event_now:@Event path_text:u8[] null_sector:@SectorRef donut_told:bool numflats:i32
-inhelpscreens:bool viewactive:bool viewwindowx:i32 viewwindowy:i32 viewwidth:i32 viewheight:i32 singledemo:bool hu_font:u64[] chat_on:bool message_dontfuckwithme:bool usergame:bool gamestate:i32 wipegamestate:i32 gameaction:i32 sprites:u64 firstspritelump:i32 gamemission:i32
-plans:@Plans command_at=commands:Command[] body_at=bodyque:Mobj[]@ skytexture:i32 finetangent:i32[]
-leveltime:i32 gametic:i32 paused:i32 menuactive:bool netgame:bool deathmatch:i32 demoplayback:bool gameskill:i32
-gamemode:i32 gameversion:i32 gameepisode:i32 gamemap:i32 respawnmonsters:bool nomonsters:bool respawnparm:bool fastparm:bool
-displayplayer:i32 scaledviewwidth:i32 setsizeneeded:bool viewangleoffset:i32 modifiedgame:bool storedemo:bool forwardmove:i32[] sidemove:i32[]
-advancedemo:bool demorecording:bool netdemo:bool timingdemo:bool singletics:bool lowres_turn:bool
-consoleplayer:i32 automapactive:bool precaching=precache:bool timelimit:i32 validcount:i32 skyflatnum:i32
-totalkills:i32 totalitems:i32 totalsecret:i32 bodyqueslot:i32 playing=playeringame:bool[] rndindex:i32 prndindex:i32
-finesine:i32[] tantoangle:u32[] textureheight:i32^ flat_now=flattranslation:i32^ texture_now=texturetranslation:i32^
-player_at=players:Player[] state_at=states:State[] info_at=mobjinfo:MobjInfo[]
-vertex_at=vertexes:VertexRef^ seg_at=segs:SegRef^ sector_at=sectors:SectorRef^ subsector_at=subsectors:SubsectorRef^
-node_at=nodes:NodeRef^ line_at=lines:LineRef^ side_at=sides:SideRef^
+# What the player chooses, and what the options say.
+sfx_volume:i32 music_volume:i32 show_messages:i32 detail_level:i32 screenblocks:i32 mouse_sensitivity:i32 mouse_walk:i32 usegamma:i32
+nomonsters:bool respawnparm:bool fastparm:bool timelimit:i32 viewangleoffset:i32 forwardmove:i32[2] sidemove:i32[2]
+word_count:i32 word_at:u64[64]
+
+# Which game it is, and how far it has got.
+gamemode:i32 gamemission:i32 gameversion:i32 modifiedgame:bool storedemo:bool
+gamestate:i32 wipegamestate:i32 gameaction:i32 plans:@Plans gameskill:i32 gameepisode:i32 gamemap:i32
+usergame:bool netgame:bool deathmatch:i32 paused:i32 respawnmonsters:bool 
+gametic:i32 leveltime:i32 basetime:u32 singletics:bool stopping:bool rndindex:i32 prndindex:i32
+demorecording:bool demoplayback:bool netdemo:bool singledemo:bool timingdemo:bool lowres_turn:bool advancedemo:bool
+menuactive:bool inhelpscreens:bool automapactive:bool chat_on:bool message_dontfuckwithme:bool
+totalkills:i32 totalitems:i32 totalsecret:i32 outcome:@Outcome
+event_now:@Event command_at:Command[512]
+save_stream:u64 savegame_error:bool path_text:u8[64]
+
+# The players, and where they start.
+player_at:Player[4] playing:bool[4] consoleplayer:i32 displayplayer:i32 body_at:Mobj[32]@ bodyqueslot:i32
+playerstart:MapThing[4] deathmatchstart:MapThing[10] deathmatch_p:u64
+maxammo:i32[4] clipammo:i32[4] bulletslope:i32 onground:bool
+
+# The level.
+vertex_at:VertexRef^ seg_at:SegRef^ sector_at:SectorRef^ subsector_at:SubsectorRef^
+node_at:NodeRef^ line_at:LineRef^ side_at:SideRef^
 numvertexes:i32 numsegs:i32 numsectors:i32 numsubsectors:i32 numnodes:i32 numlines:i32 numsides:i32
-bmapwidth:i32 bmapheight:i32 bmaporgx:i32 bmaporgy:i32 blockmap:i16^ blockmaplump:i16^ blocklink=blocklinks:Mobj^@
-rejectmatrix:u8^ deathmatchstart=deathmatchstarts:MapThing[] deathmatch_p:u64 playerstart=playerstarts:MapThing[]
-outcome=wminfo:@Outcome nobody:@Mobj thinkercap:@Thinker itemrespawn=itemrespawnque:MapThing[] itemrespawntime:i32[] iquehead:i32 iquetail:i32
-opentop:i32 openbottom:i32 openrange:i32 lowfloor:i32 intercept_at=intercepts:Intercept[] intercept_p:Intercept
-tmbbox:i32[] tmthing:Mobj tmflags:i32 tmx:i32 tmy:i32 floatok:bool tmfloorz:i32 tmceilingz:i32
-tmdropoffz:i32 ceilingline:LineRef spechit:LineRef[]@ numspechit:i32 bestslidefrac:i32 bestslideline:LineRef slidemo:Mobj
+bmapwidth:i32 bmapheight:i32 bmaporgx:i32 bmaporgy:i32 blockmap:i16^ blockmaplump:i16^ blocklink:Mobj^@ rejectmatrix:u8^
+null_sector:@SectorRef
+
+# The things in it, and what moves.
+state_at:State[967] info_at:MobjInfo[137] thinkercap:@Thinker nobody:@Mobj
+itemrespawn:MapThing[128] itemrespawntime:i32[128] iquehead:i32 iquetail:i32
+active_plat:Plat[30]@ active_ceiling:Ceiling[30]@ button_at:Button[16] switchlist:i32[100] numswitches:i32
+anim_at:Anim[32] lastanim:u64 numlinespecials:i16 linespecial:LineRef[64]@ level_timer:bool level_time_count:i32 donut_told:bool
+soundtarget:Mobj braintarget:Mobj[32]@ numbraintargets:i32 braintargeton:i32 brain_rests:i32
+
+# What the search for walls, floors and targets has found so far.
+precaching:bool validcount:i32 opentop:i32 openbottom:i32 openrange:i32 lowfloor:i32 intercept_at:Intercept[189] intercept_p:Intercept
+tmbbox:i32[4] tmthing:Mobj tmflags:i32 tmx:i32 tmy:i32 floatok:bool tmfloorz:i32 tmceilingz:i32
+tmdropoffz:i32 ceilingline:LineRef spechit:LineRef[20]@ numspechit:i32 bestslidefrac:i32 bestslideline:LineRef slidemo:Mobj
 tmxmove:i32 tmymove:i32 linetarget:Mobj shootthing:Mobj shootz:i32 la_damage:i32 attackrange:i32 aimslope:i32
 topslope:i32 bottomslope:i32 usething:Mobj bombsource:Mobj bombspot:Mobj bombdamage:i32 crushchange:u32 nofit:u32
-bulletslope:i32 onground:bool
-active_plat=activeplats:Plat[]@ active_ceiling=activeceilings:Ceiling[]@ button_at=buttonlist:Button[]
-switchlist:i32[] numswitches:i32 anim_at=anims:Anim[] lastanim:u64 levelTimer:bool levelTimeCount:i32
-numlinespecials:i16 linespecial=linespeciallist:LineRef[]@ maxammo:i32[] clipammo:i32[]
-soundtarget:Mobj braintarget=braintargets:Mobj[]@ numbraintargets:i32 braintargeton:i32
-brain_rests:i32 save_stream:u64 savegame_error:bool
-""".split()
 
-# Blood functions that C calls, as "C name = blood_name(types) result".
-CALLED = """
-D_GrabMouseCallback = wants_mouse() bool
-P_Random = random() i32
-M_Random = other_random() i32
-M_ClearRandom = clear_random()
-P_CheckSight = can_see(Mobj Mobj) bool
-P_CheckPosition = check_position(Mobj i32 i32) bool
-P_TryMove = try_move(Mobj i32 i32) bool
-P_AimLineAttack = aim(Mobj u32 i32) i32
-T_VerticalDoor = door_think(Door)
-T_PlatRaise = lift_think(Plat)
-T_MoveCeiling = ceiling_think(Ceiling)
-T_MoveFloor = floor_think(Floor)
-T_FireFlicker = flicker_think(Flicker)
-T_LightFlash = flash_think(Flash)
-T_StrobeFlash = strobe_think(Strobe)
-T_Glow = glow_think(Glow)
-P_SpawnFireFlicker = spawn_flicker(SectorRef)
-P_SpawnLightFlash = spawn_flash(SectorRef)
-P_SpawnStrobeFlash = spawn_strobe(SectorRef i32 bool)
-P_SpawnGlowingLight = spawn_glow(SectorRef)
-P_SpawnDoorCloseIn30 = spawn_closing_door(SectorRef)
-P_SpawnDoorRaiseIn5Mins = spawn_late_door(SectorRef)
-P_CrossSpecialLine = cross_line(i32 i32 Mobj)
-P_ShootSpecialLine = shoot_line(Mobj LineRef)
-P_UseSpecialLine = use_line(Mobj LineRef i32) bool
-P_SetMobjState = start_state(Mobj i32) bool
-P_MobjThinker = mobj_think(Mobj)
-P_SpawnMobj = spawn_mobj(i32 i32 i32 i32) Mobj
-P_RemoveMobj = remove_mobj(Mobj)
-G_ExitLevel = exit_level()
-G_SecretExitLevel = exit_secret()
-G_LoadGame = plan_load(i32)
-G_SaveGame = plan_save(i32 u64)
-P_DamageMobj = damage_mobj(Mobj Mobj Mobj i32)
-P_GivePower = give_power(Player i32) bool
-P_Init = init_play()
-P_SetupLevel = load_level(i32 i32 i32 i32)
+# The memory for the level and pictures (src/zone.blood), and the lumps of the WADs (src/wad.blood).
+zone_at:u64 lump_list:u64 lump_count:u32 lump_hash:u64
+
+# Drawing: angles, pictures, and the view's size and place.
+finesine:i32[10240] finetangent:i32[4096] tantoangle:u32[2049]
+colormaps:u64 translations:u64 texture_list:u64 texture_count:i32 textureheight:i32^ texture_now:i32^ skytexture:i32 skyflatnum:i32
+first_flat:i32 numflats:i32 flat_now:i32^ firstspritelump:i32 sprite_lumps:i32 sprite_sizes:u64 sprites:u64 sprite_count:i32
+viewactive:bool setsizeneeded:bool view_blocks:i32 view_detail:i32
+viewwindowx:i32 viewwindowy:i32 viewwidth:i32 viewheight:i32 scaledviewwidth:i32 hu_font:u64[63]
+# The screen, a byte for each pixel, what src/patches.blood draws on, and the picture for the window.
+screen_at:u64 canvas_at:u64 pixel_scale:i32 colour_at:u32[256] pixel_at:u32[256000]
+
+# Keys and the mouse, as src/events.blood keeps them until the next tic.
+waiting_key:i32[256] keys_in:i32 keys_out:i32
+mouse_x:i32 mouse_y:i32 mouse_down:i32 mouse_clicked:i32 mouse_wheel:i32 mouse_edge:i32 grabbed:bool
+follows:bool following:bool pointer_x:i32 pointer_y:i32
+sound_room:i16[4096]
+
+# Tests (src/replay.blood and src/tour.blood).
+replay_next:u64 replay_frame:i32 replay_ms:u32 replay_late:i32 replay_late_reads:i32
+in_replay:bool hash_file:u64 note_file:u64 wav_file:u64 wav_played:u64
+tour_modes:i32 tour_started:i32 tour_seed:i32 tour_last:i32 said:i32[8192] said_in:i32 said_out:i32 said_last:i32
+state_hash:u64 hashed_tic:i32
 """
 
-HEADERS = ["doomdef.h", "doomstat.h", "doomdata.h", "info.h", "m_random.h", "p_local.h", "p_saveg.h",
-           "p_setup.h", "r_local.h", "r_sky.h", "s_sound.h", "sounds.h", "tables.h", "d_event.h", "doomkeys.h", "hu_stuff.h", "b_play.h"]
+# Parts of the game that remember something, each a Blood structure in memory of its own, and what the rest
+# asks of them: "name = Part.method(types) result". Only a function that is reached by its address can have an
+# address made into a structure, so each gets one, and a plain function called `name` that calls it. Types
+# are as above, or `screen` (the screen, to draw on), `shown` (the screen, to look at), `samples` (an address
+# and a count of i16) or another part. A part with a ? may not be there, and then nothing happens.
+PARTS = """
+open_bar = Bar.open()
+start_bar = Bar.start()
+bar_tic = Bar.tic()
+draw_bar = Bar.draw(bool bool)
+spoil_bar = Bar.spoil()
+bar_key = Bar.key(u8)
+open_menu = Menu.open()
+show_menu = Menu.show()
+menu_tic = Menu.tic()
+draw_menu = Menu.draw()
+menu_takes = Menu.take(i32 i32) bool
+open_map = Map.prepare()
+map_tic = Map.tic()
+draw_map = Map.draw(screen)
+close_map = Map.close()
+map_takes = Map.take(i32 u8 bool) bool
+open_messages = Messages.open()
+start_messages = Messages.start()
+messages_tic = Messages.tic()
+draw_messages = Messages.draw()
+erase_messages = Messages.erase()
+messages_take = Messages.take(i32 u8 bool) bool
+next_letter = Messages.next_letter() u8
+start_scores = Scores.start()
+scores_tic = Scores.tic()
+draw_scores = Scores.draw()
+start_ending = Ending.start()
+ending_tic = Ending.tic()
+draw_ending = Ending.draw(screen)
+ending_takes = Ending.take() bool
+start_up = Demo.start_up(Title) bool
+play_demo = Demo.play()
+read_demo = Demo.read(Command)
+write_demo = Demo.write(Command)
+end_demo = Demo?.finish()
+start_title = Title.restart()
+title_tic = Title.tic()
+draw_title = Title.draw()
+next_title = Title.next(Demo)
+start_loop = Loop.start()
+run_loop = Loop.run()
+catch_up = Loop.catch_up()
+open_display = Display.open(bool)
+draw_frame = Display.draw()
+keep_old = Melt.keep_old(shown)
+start_melt = Melt.start(screen)
+run_melt = Melt.run(i32 screen) bool
+open_renderer = Render.open()
+change_view = Render.change_size()
+draw_view = Render.draw(Player screen)
+fill_border = Render.fill_border()
+draw_border = Render.draw_border(screen)
+erase_border = Render.erase(screen i32 i32)
+open_sound = Sound?.open()
+mix_sound = Sound?.mix(samples)
+skip_sound = Sound?.skip(u64)
+prepare_sound = Sound?.prepare(i32 i32)
+set_sound_volume = Sound?.set_volume(i32)
+set_song_volume = Sound?.set_music_volume(i32)
+start_level_music = Sound?.begin_level()
+start_sound = Sound?.make(u64 i32)
+stop_sound = Sound?.hush(u64)
+update_sounds = Sound?.update(Mobj)
+change_music = Sound?.change_music(i32 bool)
+pause_sound = Sound?.pause(bool)
+"""
+
 SMALL = {"i8": "to_i8", "u8": "to_u8", "i16": "to_i16", "u16": "to_u16"}
 SIZES = {"i8": 1, "u8": 1, "i16": 2, "u16": 2, "i32": 4, "u32": 4, "bool": 4, "u64": 8}
 names = {s[0] for s in STRUCTS}
-ctype = {s[0]: s[1] for s in STRUCTS}
+
+# All the Blood code but what this writes, to see what it uses.
+WRITTEN = ("src/play/layout.blood", "src/links.blood")
+code = {}
+for folder, _, files in sorted(os.walk("src")):
+    for f in sorted(files):
+        path = os.path.join(folder, f)
+        if f.endswith(".blood") and path not in WRITTEN: code[path] = open(path).read()
+plain = "\n".join(re.sub(r"//.*|\"[^\"]*\"", "", text) for text in code.values())
 
 
-def split(spec):
-    name, kind = spec.split(":")
-    name, _, c = name.partition("=")
-    return name, c or name, kind
-
-
-def ask(lines):
-    """What a C program with the engine's headers prints for each expression."""
-    with tempfile.TemporaryDirectory() as d:
-        body = "".join(f'printf("%lld\\n", (long long)({x}));\n' for x in lines)
-        text = "#include <stddef.h>\n#include <stdio.h>\n" + "".join(f'#include "{h}"\n' for h in HEADERS)
-        open(d + "/a.c", "w").write(text + "int main(void) {\n" + body + "return 0; }\n")
-        subprocess.run(["gcc", "-std=gnu11", "-w", "-Iengine", "-o", d + "/a", d + "/a.c"], check=True)
-        return [int(x) for x in subprocess.run([d + "/a"], check=True, capture_output=True, text=True).stdout.split()]
+def up(n, size):
+    return (n + size - 1) // size * size
 
 
 def seen(kind):
@@ -198,28 +280,50 @@ def put(kind, at):
     return f"store<{kind}>({at}, v)"
 
 
-out, checks = [], []
-fields = [(s, *split(f)) for s in STRUCTS for f in s[3].split()]
-offsets = ask([f"offsetof({s[1]}, {c})" for s, _, c, _ in fields])
-widths = ask([f"sizeof((({s[1]} *)0)->{c})" for s, _, c, _ in fields])
-sizes = dict(zip(ctype, ask([f"sizeof({t})" for t in ctype.values()])))
+def parse(field):
+    name, kind = field.split(":")
+    name, _, same = name.partition("=")
+    kind, _, count = kind.partition("*")
+    return name, same, kind, int(count or 0)
 
-for s in STRUCTS:
-    name = s[0]
-    out.append(f"\n/// {s[2]} A `{s[1]}` in C's memory; 0 is none.\n@derive(Copy, Eq) @repr(C) pub struct {name} {{ at: u64 }}")
+
+# Where each field is: {structure: [(name, type, count, offset)]}, and each structure's size and alignment.
+fields, sizes, aligned = {}, {}, {}
+
+
+def lay_out(name):
+    if name in sizes: return
+    spec = next(s[2] for s in STRUCTS if s[0] == name)
+    end, most, found = 0, 1, []
+    for f in spec.split():
+        if f[0] == "+": end += int(f[1:]); continue
+        field, same, kind, count = parse(f)
+        inside = kind.startswith("@")
+        if inside: lay_out(kind[1:])
+        size, align = (sizes[kind[1:]], aligned[kind[1:]]) if inside else (SIZES.get(kind, 8),) * 2
+        if same:
+            outer, _, inner = same.partition(".")
+            at, what = next((x[3], x[1]) for x in found if x[0] == outer)
+            if inner: at += next(x[3] for x in fields[what[1:]] if x[0] == inner)
+        else:
+            at = up(end, align)
+            end, most = at + size * (count or 1), max(most, align)
+        found.append((field, kind, count, at))
+    fields[name], sizes[name], aligned[name] = found, up(end, most), most
+
+
+for s in STRUCTS: lay_out(s[0])
+
+out = []
+for name, about, _ in STRUCTS:
+    out.append(f"\n/// {about} This is the address of one; 0 is none.\n@derive(Copy, Eq) @repr(C) pub struct {name} {{ at: u64 }}")
     out.append(f"pub const {name.upper()}_SIZE: i32 = {sizes[name]}\npub const NO_{name.upper()}: {name} = {name} {{ at: 0 }}")
     out.append(f"@inline(always) pub fn {name}.some(h: {name}) -> bool {{ h.at != 0 }}")
-    checks.append(f"SIZE({s[1]}, {sizes[name]});")
-    for (t, f, c, kind), at, width in zip(fields, offsets, widths):
-        if t is not s: continue
-        checks.append(f"AT({s[1]}, {c}, {at}, {width});")
-        kind, _, count = kind.partition("*")
+    for f, kind, count, at in fields[name]:
         inside = kind.startswith("@")
         kind = kind.lstrip("@")
-        size = sizes[kind] if inside else SIZES.get(kind, 8)
-        if size * int(count or 1) != width: sys.exit(f"layout: {s[1]}.{c} is {width} bytes")
         base = f"h.at + {at}" if at else "h.at"
-        if count: base += f" + i.to_u64() * {size}"
+        if count: base += f" + i.to_u64() * {sizes[kind] if inside else SIZES.get(kind, 8)}"
         index = ", i: i32" if count else ""
         if inside:
             out.append(f"@inline(always) pub fn {name}.{f}(h: {name}{index}) -> {kind} {{ {kind} {{ at: {base} }} }}")
@@ -227,119 +331,127 @@ for s in STRUCTS:
         out.append(f"@inline(always) pub fn {name}.{f}(h: {name}{index}) -> {seen(kind)} needs {{ std.Unsafe }} {{ {get(kind, base)} }}")
         out.append(f"@inline(always) pub fn {name}.set_{f}(h: {name}{index}, v: {seen(kind)}) needs {{ std.Unsafe }} {{ {put(kind, base)} }}")
 
-symbols, body = [], []
-for name, c, kind in map(split, GLOBALS):
-    fn = re.sub(r"[A-Z]", lambda m: "_" + m[0].lower(), name)
-    symbols.append((fn, c))
-    base, needs = f"Vars.{fn}().raw()", "needs { Vars, std.Unsafe }"
+called = []
+for line in filter(None, PARTS.splitlines()):
+    called.append(re.fullmatch(r"(\w+) = (\w+)(\??)\.(\w+)\((.*?)\) ?(\w*)", line).groups())
+parts = list(dict.fromkeys(c[1] for c in called))
+globals_ = [w for line in GLOBALS.splitlines() if not line.startswith("#") for w in line.split()]
+globals_ += [f"{p.lower()}_part:u64" for p in parts]
+
+body, end = [], 0
+for name, kind in (g.split(":") for g in globals_):
+    needs = "needs { Vars, std.Unsafe }"
     slots = kind.endswith("@")          # an array of pointers to Names, not of Names
     kind = kind.rstrip("@")
-    many = kind[-1] == "^" or kind.endswith("[]")
-    if kind[-1] == "^": body.append(f"/// Says where C's array is.\npub fn set_{fn}_array(at: u64) {needs} {{ store<u64>({base}, at) }}")
-    if kind[-1] == "^": base = f"load<u64>({base})"
-    kind = kind.removesuffix("^").removesuffix("[]")
-    if kind.startswith("@"):
-        body.append(f"@inline(always) pub fn {fn}() -> {kind[1:]} {needs} {{ {kind[1:]} {{ at: {base} }} }}")
-    elif many and kind in names and not slots:
-        size = f"{kind.upper()}_SIZE"
-        body.append(f"@inline(always) @overflow(wrap) pub fn {fn}(i: i32) -> {kind} {needs} {{ {kind} {{ at: {base} + (i.to_i64() * {sizes[kind]}).to_u64() }} }}")
-        body.append(f"@inline(always) @overflow(wrap) pub fn {kind}.index_in_{c}(h: {kind}) -> i32 {needs} {{ ((h.at - {base}).to_i64() / {sizes[kind]}).to_i32() }}"
-                    if sum(split(g)[2] in (kind + '[]', kind + '^') for g in GLOBALS) > 1 else
-                    f"@inline(always) @overflow(wrap) pub fn {kind}.index(h: {kind}) -> i32 {needs} {{ ((h.at - {base}).to_i64() / {sizes[kind]}).to_i32() }}")
+    pointer = kind.endswith("^")
+    kind, _, count = kind.rstrip("^]").partition("[")
+    inside = kind.startswith("@")
+    kind = kind.lstrip("@")
+    whole = kind in names and not slots and (inside or pointer or count)
+    size = sizes[kind] if whole else SIZES.get(kind, 8)
+    align = 8 if pointer or whole else size
+    at = up(end, align)
+    end = at + (8 if pointer else size * int(count or 1))
+    base = f"Vars.memory().raw() + {at}"
+    if pointer:
+        body.append(f"/// Says where they are.\npub fn set_{name}_array(at: u64) {needs} {{ store<u64>({base}, at) }}")
+        base = f"load<u64>({base})"
+    if re.search(rf"\b{name}_address\b", plain): body.append(f"/// Where the first is.\n@inline(always) pub fn {name}_address() -> u64 {needs} {{ {base} }}")
+    if inside:
+        body.append(f"@inline(always) pub fn {name}() -> {kind} {needs} {{ {kind} {{ at: {base} }} }}")
+    elif whole:
+        body.append(f"@inline(always) @overflow(wrap) pub fn {name}(i: i32) -> {kind} {needs} {{ {kind} {{ at: {base} + (i.to_i64() * {size}).to_u64() }} }}")
+        if sum(g.split(":")[1].startswith((kind + "[", kind + "^")) and not g.endswith("@") for g in globals_) == 1:
+            body.append(f"@inline(always) @overflow(wrap) pub fn {kind}.index(h: {kind}) -> i32 {needs} {{ ((h.at - ({base})).to_i64() / {size}).to_i32() }}")
     else:
-        at = f"{base} + i.to_u64() * {SIZES.get(kind, 8)}" if many else base
+        many = pointer or count
+        where = f"{base} + i.to_u64() * {size}" if many else base
         index = "i: i32" if many else ""
-        body.append(f"@inline(always) pub fn {fn}({index}) -> {seen(kind)} {needs} {{ {get(kind, at)} }}")
-        body.append(f"@inline(always) pub fn set_{fn}({index}{', ' if index else ''}v: {seen(kind)}) {needs} {{ {put(kind, at)} }}")
+        body.append(f"@inline(always) pub fn {name}({index}) -> {seen(kind)} {needs} {{ {get(kind, where)} }}")
+        body.append(f"@inline(always) pub fn set_{name}({index}{', ' if index else ''}v: {seen(kind)}) {needs} {{ {put(kind, where)} }}")
 
-# The C constants the Blood code uses, by prefix: some are lower case in C.
-PREFIXES = {"MT": "MT", "S": "S", "SPR": "SPR", "SFX": "sfx", "MF": "MF", "ML": "ML", "PST": "PST", "CF": "CF", "BT": "BT",
-            "WP": "wp", "AM": "am", "PW": "pw", "IT": "it", "SK": "sk", "MUS": "mus", "EXE": "exe", "ST": "ST", "KEY": "KEY", "GS": "GS", "GA": "ga", "BTS": "BTS", "EV": "ev"}
+# Numbers that are places in tables, which say what each is called.
+def table(path, start, name):
+    text = code[path]
+    text = text[text.index(start):]
+    return re.findall(name, text[:text.index("\n]\n")], re.M)
+
+
+numbers = {
+    "S": table("src/play/states.blood", "priv const STATES", r"// S_(\w+)$"),
+    "SPR": table("src/play/states.blood", "pub const SPRITE_NAMES", r'"(\w{4})"'),
+    "MT": table("src/play/kinds.blood", "priv const KINDS", r"// MT_(\w+)$"),
+    "SFX": [n.upper() for n in table("src/sound/names.blood", "priv const SOUNDS", r'\("(\w+)", \d+\)')],
+    "MUS": [n.upper() for n in table("src/sound/names.blood", "pub const SONGS", r'"(\w*)"')],
+}
 # What states do. The numbers go by the order in that table, so nothing should save them.
-actions = list(dict.fromkeys(re.findall(r"\bACT_([A-Z0-9_]+)", open("src/play/states.blood").read())))
+numbers["ACT"] = [None] + list(dict.fromkeys(re.findall(r"\bACT_([A-Z0-9_]+)", code["src/play/states.blood"])))
+used = sorted(set(re.findall(r"\b(?:%s)_[A-Z0-9_]+\b" % "|".join(numbers), plain)) - set(re.findall(r"const (\w+)", plain)))
+constants = []
+for n in used:
+    kind, _, rest = n.partition("_")
+    if rest not in numbers[kind]: sys.exit(f"layout: there is no {n}")
+    constants.append(f"pub const {n}: i32 = {numbers[kind].index(rest)}")
 
-used, defined, at = set(), set(), set()
-for folder, _, files in os.walk("src"):
-    for f in files:
-        if f == "layout.blood" or not f.endswith(".blood"): continue
-        text = re.sub(r"//.*|\"[^\"]*\"", "", open(os.path.join(folder, f)).read())
-        defined |= set(re.findall(r"const (\w+)", text))
-        used |= set(re.findall(r"\b(?:%s)_[A-Z0-9_]+\b" % "|".join(PREFIXES), text))
-        at |= set(re.findall(r"\b(?:%s)_AT_[A-Z0-9_]+\b" % "|".join(n.upper() for n in names), text))
-used = sorted(used - defined)
-c_name = lambda n: PREFIXES[n.split("_")[0]] + "_" + (n.split("_", 1)[1] if PREFIXES[n.split("_")[0]].isupper() else n.split("_", 1)[1].lower())
-values = ask([c_name(n) for n in used]) if used else []
-
-os.makedirs("src/play", exist_ok=True)
-with open("src/play/layout.blood", "w") as f:
+with open(WRITTEN[0], "w") as f:
     f.write("""/// The game's memory. Written by tools/layout; don't edit.
 ///
-/// The level, the things in it and the players are still C structures, because the rest
-/// of the C engine reads them. Each type here is the address of one.
+/// The level, the things in it and the players point at each other in rings and lists, and the game can throw a
+/// whole level away at once, so they are in memory of their own. Each type here is the address of one.
 namespace doom
 
-/// The addresses of C's variables.
+/// The block that holds the game's variables.
 pub extern service Vars {
+    @c_symbol("host_memory") fn memory() -> std.ffi.CFn<Kept>
+}
+
 """)
-    for fn, c in symbols: f.write(f'    @c_symbol("{c}") fn {fn}() -> std.ffi.CFn<Kept>\n')
-    f.write("}\n" + "\n".join(out) + "\n\n" + "\n".join(body) + "\n\n")
-    for (t, name, _, _), o in zip(fields, offsets):
-        n = f"{t[0].upper()}_AT_{name.upper()}"
-        if n in at: f.write(f"pub const {n}: u64 = {o}\n")
-    for i, a in enumerate(actions): f.write(f"pub const ACT_{a}: i32 = {i + 1}\n")
-    for n, c in (("MOBJ_KINDS", "NUMMOBJTYPES"), ("SOUND_COUNT", "NUMSFX"), ("SONG_COUNT", "NUMMUSIC")): f.write(f"pub const {n}: i32 = {ask([c])[0]}\n")
-    for n, v in zip(used, values): f.write(f"pub const {n}: i32 = {v}\n")
-with open("engine/b_layout.c", "w") as f:
-    f.write("// doom-blood: new file, written by tools/layout. Checks the C structures match src/play/layout.blood.\n#include <stddef.h>\n")
-    f.write("".join(f'#include "{h}"\n' for h in HEADERS))
-    f.write('#define SIZE(type, size) _Static_assert(sizeof(type) == size, #type)\n'
-            '#define AT(type, field, offset, size) _Static_assert(offsetof(type, field) == offset && sizeof(((type *)0)->field) == size, #type "." #field)\n')
-    f.write("\n".join(checks) + "\n")
+    f.write(f"/// How much of it is used.\npub const MEMORY_SIZE: u64 = {end}\n")
+    f.write("\n".join(out) + "\n\n" + "\n".join(body) + "\n\n")
+    for name in fields:
+        for field, _, _, at in fields[name]:
+            n = f"{name.upper()}_AT_{field.upper()}"
+            if re.search(rf"\b{n}\b", plain): f.write(f"pub const {n}: u64 = {at}\n")
+    f.write(f"pub const MOBJ_KINDS: i32 = {len(numbers['MT'])}\npub const SOUND_COUNT: i32 = {len(numbers['SFX'])}\npub const SONG_COUNT: i32 = {len(numbers['MUS'])}\n")
+    f.write("\n".join(constants) + "\n")
 
-def calls(text):
-    for line in filter(None, text.splitlines()):
-        c, name, args, result = re.fullmatch(r"(\w+) = (\w+)\((.*?)\) ?(\w*)", line).groups()
-        yield c, name, args.split(), result
+ALL = "Engine, Host, Libc, Parts, Vars, std.Unsafe"
 
 
-def raw(kind):
-    return "u64" if kind in names else "u32" if kind == "bool" else kind
+def argument(i, kind):
+    """How an argument looks to the plain function, how that passes it, how it crosses, how it arrives and is used."""
+    a = f"a{i}"
+    if kind in ("screen", "shown"): return None, f"screen_at(), {320 * 200}", f"{a}: u64, n{i}: u64", f"{'mut ' * (kind == 'screen')}{a}: [u8]", f"{'mut ' * (kind == 'screen')}{a}"
+    if kind == "samples": return f"{a}: u64, n{i}: u64", f"{a}, n{i}", f"{a}: u64, n{i}: u64", f"mut {a}: [i16]", f"mut {a}"
+    if kind in parts: return None, f"{kind.lower()}_part()", f"{a}: u64", f"mut {a}: {kind}", f"mut {a}"
+    if kind in names: return f"{a}: {kind}", f"{a}.at", f"{a}: u64", f"{a}: u64", f"{kind} {{ at: {a} }}"
+    if kind == "bool": return f"{a}: bool", f"if {a} {{ 1 }} else {{ 0 }}", f"{a}: i32", f"{a}: i32", f"{a} != 0"
+    return f"{a}: {kind}", a, f"{a}: {kind}", f"{a}: {kind}", a
 
 
-with open("src/play/bridge.blood", "w") as f:
-    f.write("""/// Where C and the game logic call each other. Written by tools/layout; don't edit.
+services, links = [], []
+for name, part, maybe, method, args, result in called:
+    ways = [argument(i, kind) for i, kind in enumerate(args.split())]
+    listed = lambda n, *first: ", ".join([*first, *(w[n] for w in ways if w[n])])
+    back = {"": "", "bool": " -> i32"}.get(result, f" -> {result}")
+    services.append(f'    fn {name}({listed(2, "at: u64")}){back} = "part_{name}"\n    @c_symbol("part_{name}") fn {name}_fn() -> std.ffi.CFn<Kept>\n')
+    call = f"p.{method}({listed(4)})"
+    links.append(f'@c_fn("part_{name}")\npub fn part_{name}({listed(3, f"mut p: {part}")}){back} {{ provide {{ {ALL} }} {{ {f"if {call} {{ 1 }} else {{ 0 }}" if result == "bool" else call} }} }}\n')
+    none = {"": "return", "bool": "return false"}.get(result, "return 0")
+    links.append(f"pub fn {name}({listed(0)}){f' -> {result}' if result else ''} needs {{ Parts, Vars, std.Unsafe }} {{\n"
+                 + (f"    if {part.lower()}_part() == 0 {{ {none} }}\n" if maybe else "")
+                 + f"    let _ = Parts.{name}_fn()\n    Parts.{name}({listed(1, f'{part.lower()}_part()')}){' != 0' if result == 'bool' else ''}\n}}\n\n")
+with open(WRITTEN[1], "w") as f:
+    f.write("""/// How one part of the game asks another to do something. Written by tools/layout; don't edit.
+///
+/// The menu, the map, the sound and the others are each a structure whose address is in the game's memory.
+/// Blood only makes an address into a structure for a function that is called by its symbol, so that is how each of
+/// these is called. Asking for its address too, as each does here, is what keeps it in the program.
 namespace doom
+
+pub extern service Parts {
 """)
-    for c, name, args, result in calls(CALLED):
-        given = ", ".join(f"a{i}: {raw(a)}" for i, a in enumerate(args))
-        passed = ", ".join(f"{a} {{ at: a{i} }}" if a in names else f"a{i} != 0" if a == "bool" else f"a{i}" for i, a in enumerate(args))
-        call = f"{name}({passed})"
-        call = f"if {call} {{ 1 }} else {{ 0 }}" if result == "bool" else call + ".at" if result in names else call
-        f.write(f'\n@c_fn("{c}")\npub fn c_{name}({given}){" -> " + raw(result) if result else ""} {{ provide {{ Engine, Libc, Vars, Game, Kinds, std.Unsafe }} {{ {call} }} }}\n')
-
-exports = []
-for folder, _, files in sorted(os.walk("src")):
-    for n in sorted(files):
-        if n.endswith(".blood"): exports += re.findall(r'@c_fn\("(\w+)"\)', open(os.path.join(folder, n)).read())
-with open("src/exports.blood", "w") as f:
-    f.write("""/// Keeps every function marked `@c_fn` in the program: Blood would drop them, as only C calls them.
-/// Written by tools/layout; don't edit.
-namespace doom
-
-pub extern service Exports {
-    fn keep(address: u64) = "glue_keep"
-""")
-    for i, c in enumerate(exports): f.write(f'    @c_symbol("{c}") fn e{i}() -> std.ffi.CFn<Kept>\n')
-    f.write("}\n\npub fn keep_exports() needs { Exports } {\n")
-    for i, c in enumerate(exports): f.write(f"    Exports.keep(Exports.e{i}().raw())\n")
-    f.write("}\n")
-symbols += [(n, c) for c, n, _, _ in calls(CALLED)]
-
-# package.blood lists the variables, as Blood won't use a C symbol that isn't there.
-text = open("package.blood").read()
-block = "            // The game logic's C names, from tools/layout.\n            " + " ".join(f'"{c}",' for _, c in symbols) + "\n"
-if "// The game logic's C names, from tools/layout." in text:
-    text = re.sub(r" *// The game logic's C names, from tools/layout\.\n.*\n", lambda m: block, text)
-else:
-    text = text.replace('"fopen", "fclose"', '"fopen", "fclose"', 1).replace("        ]\n        common", block + "        ]\n        common", 1)
-open("package.blood", "w").write(text)
+    f.write("".join(services) + "}\n\n/// Makes room for every part but the sound, all zeros.\npub fn make_parts() needs { Engine, Libc, Vars, std.Unsafe } {\n")
+    for p in parts:
+        if p != "Sound": f.write(f"    set_{p.lower()}_part(make_room(std.mem.size_of<{p}>()))\n")
+    f.write("}\n\n" + "".join(links).rstrip("\n") + "\n")

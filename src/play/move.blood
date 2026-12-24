@@ -1,6 +1,6 @@
 /// Moving things, shooting, using lines and explosions. Once `p_map.c`.
 ///
-/// `check_position` works out whether a thing fits somewhere and leaves what it found in C's
+/// `check_position` works out whether a thing fits somewhere and leaves what it found in
 /// variables: `tmfloorz` and `tmceilingz` are the floor and ceiling there, `ceilingline` is the line
 /// that lowered the ceiling, and `spechit` lists the special lines touched.
 namespace doom
@@ -87,7 +87,7 @@ priv fn move_to(m: Mobj, x: i32, y: i32) needs { Vars, std.Unsafe } {
 }
 
 /// Where the lines were in the original's memory: a usual place, or what the option `-spechit` says.
-priv fn touched_base() -> i32 needs { Engine, std.Unsafe } {
+priv fn touched_base() -> i32 needs { Engine, Vars, std.Unsafe } {
     let p: i32 = option("-spechit", 1)
     if p == 0 { 0x01c09c98 } else { any_number(argument(p + 1)) ?? 0 }
 }
@@ -265,7 +265,7 @@ priv fn bend_along(line: LineRef) needs { Vars, std.Unsafe } {
 /// Notes the nearest wall a slide runs into. True to look farther.
 @overflow(wrap)
 pub fn slide_past(hit: Intercept) -> bool needs { Play } {
-    if !hit.isaline() { Engine.error("PTR_SlideTraverse: not a line?") }
+    if !hit.isaline() { stop_with("PTR_SlideTraverse: not a line?") }
     let line: LineRef = hit.line()
     let m: Mobj = slidemo()
     if (line.flags() & ML_TWOSIDED) == 0 {

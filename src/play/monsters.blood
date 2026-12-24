@@ -87,7 +87,7 @@ priv fn step_y(m: Mobj) -> i32 needs { std.Unsafe } { m.y() + m.info().speed() *
 priv fn walk(m: Mobj) -> bool needs { Play } {
     let way: i32 = m.movedir()
     if way == NOWHERE { return false }
-    if way < 0 || way > 8 { Engine.error("Weird actor->movedir!") }
+    if way < 0 || way > 8 { stop_with("Weird actor->movedir!") }
     if try_move(m, step_x(m), step_y(m)) {
         m.turn_off(MF_INFLOAT)
         if !m.has(MF_FLOAT) { m.set_z(m.floorz()) }
@@ -122,7 +122,7 @@ priv fn try_way(m: Mobj, way: i32) -> bool needs { Play } {
 @overflow(wrap)
 priv fn choose_way(m: Mobj) needs { Play } {
     let target: Mobj = m.target()
-    if !target.some() { Engine.error("P_NewChaseDir: called with no target") }
+    if !target.some() { stop_with("P_NewChaseDir: called with no target") }
     let old: i32 = m.movedir()
     let back: i32 = if old == NOWHERE { NOWHERE } else { old ^ 4 }
     let dx: i32 = target.x() - m.x()
@@ -182,9 +182,9 @@ priv fn notices(m: Mobj, other: Mobj) -> bool needs { Vars, std.Unsafe } {
 }
 
 /// Makes a monster's sound. The two biggest are heard everywhere.
-priv fn cry(m: Mobj, sound: i32) needs { Game, std.Unsafe } {
+priv fn cry(m: Mobj, sound: i32) needs { Parts, Vars, std.Unsafe } {
     let everywhere: bool = m.kind() == MT_SPIDER || m.kind() == MT_CYBORG
-    Game.start_sound(if everywhere { 0 } else { m.at }, sound)
+    start_sound(if everywhere { 0 } else { m.at }, sound)
 }
 
 priv fn set_state(m: Mobj, state: i32) needs { Play } { let _ = start_state(m, state) }
@@ -506,16 +506,16 @@ pub fn skull_attack(m: Mobj) needs { Play } {
 }
 
 /// The next thing in the ring of thinkers after `t`, or none.
-priv fn next_mobj(t: Thinker) -> Mobj needs { Vars, Kinds, std.Unsafe } {
+priv fn next_mobj(t: Thinker) -> Mobj needs { Vars, std.Unsafe } {
     let next: Thinker = t.next()
     while next != thinkercap() {
-        if next.run() == Kinds.mobj().raw() { return Mobj { at: next.at } }
+        if next.run() == RUN_THING { return Mobj { at: next.at } }
         next = next.next()
     }
     NO_MOBJ
 }
 
-priv fn first_mobj() -> Mobj needs { Vars, Kinds, std.Unsafe } { next_mobj(thinkercap()) }
+priv fn first_mobj() -> Mobj needs { Vars, std.Unsafe } { next_mobj(thinkercap()) }
 
 /// Sends out a skull, unless there are more than 20 already.
 @overflow(wrap)
@@ -552,7 +552,7 @@ pub fn scream(m: Mobj) needs { Play } {
 }
 
 /// Whether every other monster like `m` is dead.
-pub fn last_of_kind(m: Mobj) -> bool needs { Vars, Kinds, std.Unsafe } {
+pub fn last_of_kind(m: Mobj) -> bool needs { Vars, std.Unsafe } {
     let other: Mobj = first_mobj()
     while other.some() {
         if other != m && other.kind() == m.kind() && other.health() > 0 { return false }
@@ -605,13 +605,13 @@ pub fn wake_brain() needs { Play } {
         if m.kind() == MT_BOSSTARGET {
             let n: i32 = numbraintargets()
             // The original wrote past the end.
-            if n == MAX_TARGETS { Engine.error("A_BrainAwake: more than 32 places for monsters") }
+            if n == MAX_TARGETS { stop_with("A_BrainAwake: more than 32 places for monsters") }
             set_braintarget(n, m)
             set_numbraintargets(n + 1)
         }
         m = next_mobj(Thinker { at: m.at })
     }
-    Game.start_sound(0, SFX_BOSSIT)
+    start_sound(0, SFX_BOSSIT)
 }
 
 /// An explosion somewhere on the wall in front of the brain.
@@ -631,7 +631,7 @@ pub fn brain_scream(m: Mobj) needs { Play } {
         wall_explosion(x, m.y() - 320 * FRACUNIT)
         x += 8 * FRACUNIT
     }
-    Game.start_sound(0, SFX_BOSDTH)
+    start_sound(0, SFX_BOSDTH)
 }
 
 @overflow(wrap)
@@ -649,7 +649,7 @@ pub fn brain_spit(m: Mobj) needs { Play } {
     let cube: Mobj = spawn_missile(m, target, MT_SPAWNSHOT)
     cube.set_target(target)
     cube.set_reactiontime((target.y() - m.y()) / cube.momy() / cube.state().tics())
-    Game.start_sound(0, SFX_BOSPIT)
+    start_sound(0, SFX_BOSPIT)
 }
 
 /// Turns into a monster on arriving.

@@ -4,6 +4,13 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.15.0 - 2026-12-24
+
+The whole game is now Blood. The variables and structures its parts share, what joins the parts, and the replays and test tour have moved, and the folder of C engine code is gone. The only C left is the SDL2 layer: 200 lines for the window, the keys and mouse, and the speakers. It plays as it did in C, on Linux and on Windows.
+
+- `tools/layout` no longer needs a C compiler, and its lists are now where the game's variables and structures are described.
+- `tools/compare` now compares with the tag `c-data`.
+
 ## 0.14.0 - 2026-12-24
 
 The bottom layer of the engine is now Blood: its memory, drawing pictures on the screen, the tables of monsters, weapons, sounds and angles, the clock, the options, files and quitting. All of Doom's own code now runs as Blood. What is left in C is the memory its parts share, what joins them, and the SDL2 layer. It plays as it did in C, on Linux and on Windows.

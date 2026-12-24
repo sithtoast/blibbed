@@ -51,9 +51,9 @@ pub fn lump_i32(at: u64) -> i32 needs { std.Unsafe } {
 }
 
 /// The lump called `name`; stops with a message when there's none.
-pub fn must_find_named(name: str) -> i32 needs { Engine, std.Unsafe } {
+pub fn must_find_named(name: str) -> i32 needs { Engine, Vars, std.Unsafe } {
     let n: i32 = find_lump(key_of(name))
-    if n < 0 { Engine.error("W_GetNumForName: $name not found!") }
+    if n < 0 { stop_with("W_GetNumForName: $name not found!") }
     n
 }
 
@@ -62,7 +62,7 @@ pub fn must_find_named(name: str) -> i32 needs { Engine, std.Unsafe } {
 pub fn patch_column(patch: u64, x: i32) -> u64 needs { std.Unsafe } { patch + lump_i32(patch + 8 + x.to_u64() * 4).to_u64() }
 
 /// `count` bytes that stay loaded.
-priv fn keep(count: i32) -> u64 needs { Engine, std.Unsafe } { alloc(count, PU_STATIC, 0) }
+priv fn keep(count: i32) -> u64 needs { Engine, Vars, std.Unsafe } { alloc(count, PU_STATIC, 0) }
 
 pub fn init_textures(mut w: World) needs { Raw } {
     let names: u64 = cache_lump(must_find_named("PNAMES"), PU_STATIC).raw()
@@ -87,7 +87,7 @@ pub fn init_textures(mut w: World) needs { Raw } {
         for d in 0i32..lump_i32(base) {
             if (i & 63) == 0 { Engine.print(".") }
             let offset: i32 = lump_i32(base + 4 + d.to_u64() * 4)
-            if offset > size { Engine.error("R_InitTextures: bad texture directory") }
+            if offset > size { stop_with("R_InitTextures: bad texture directory") }
             store_at<Texture>(w.textures, i, read_texture(base + offset.to_u64(), patches))
             store_at<i32>(w.texture_heights, i, load_at<Texture>(w.textures, i).height << 16)
             store_at<i32>(w.texture_now, i, i)
@@ -106,7 +106,7 @@ priv fn read_texture(at: u64, patches: Vec<i32>) -> Texture needs { Raw } {
     for p in 0i32..count {
         let from: u64 = at + 22 + p.to_u64() * 10
         let lump: i32 = patches[lump_i16(from + 4).to_u64()]
-        if lump == -1 { Engine.error("R_InitTextures: Missing patch in texture ${lump_name(at)}") }
+        if lump == -1 { stop_with("R_InitTextures: Missing patch in texture ${lump_name(at)}") }
         store_at<TexPatch>(list, p, TexPatch { x: lump_i16(from), y: lump_i16(from + 2), lump })
     }
     let mask: i32 = 1
@@ -156,7 +156,7 @@ priv fn plan_columns(w: World, n: i32) needs { Raw } {
             break
         }
         if covers[x.to_u64()] > 1 {
-            if size > 0x10000 - t.height { Engine.error("R_GenerateLookup: texture $n is >64k") }
+            if size > 0x10000 - t.height { stop_with("R_GenerateLookup: texture $n is >64k") }
             store_at<TexColumn>(t.columns, x, TexColumn { lump: -1, offset: size })
             size += t.height
         }
@@ -211,7 +211,7 @@ pub fn texture_column(w: World, n: i32, x: i32) -> u64 needs { Raw } {
     base + c.offset.to_u64()
 }
 
-pub fn init_flats(mut w: World) needs { Engine, std.Unsafe } {
+pub fn init_flats(mut w: World) needs { Engine, Vars, std.Unsafe } {
     w.first_flat = must_find_named("F_START") + 1
     w.flat_count = must_find_named("F_END") - w.first_flat
     w.flat_now = keep((w.flat_count + 1) * 4)
@@ -271,27 +271,30 @@ priv fn precache(w: World) needs { Raw } {
     }
 }
 
-@c_fn("blood_precache")
-pub fn blood_precache(w: World) { provide { Engine, Libc, std.Unsafe } { precache(w) } }
+/// Loads everything the level shows, unless a demo has just started: there, the pictures can load as they're needed.
+pub fn precache_level() needs { Raw } { if !demoplayback() { precache(world_now()) } }
 
-/// The number of the flat called what's at `name`; stops with a message when there's none.
-@c_fn("blood_flat_number")
-pub fn blood_flat_number(w: World, name: std.ffi.Ptr<u8>) -> i32 {
-    provide { Engine, std.Unsafe } {
-        let n: i32 = find_lump(name_key(name))
-        if n < 0 { Engine.error("R_FlatNumForName: ${lump_name(name.raw())} not found") }
-        n - w.first_flat
-    }
+/// The number of the flat called what's at `at`; stops with a message when there's none.
+pub fn flat_at(at: u64) -> i32 needs { Engine, Vars, std.Unsafe } { flat_named(lump_name(at)) }
+
+pub fn flat_named(name: str) -> i32 needs { Engine, Vars, std.Unsafe } {
+    let n: i32 = find_lump(key_of(name))
+    if n < 0 { stop_with("R_FlatNumForName: $name not found") }
+    n - first_flat()
 }
 
-/// The number of the texture called what's at `name`: 0 for "-", which means none, and -1 when
-/// there's no such texture.
-@c_fn("blood_texture_number")
-pub fn blood_texture_number(w: World, name: std.ffi.Ptr<u8>) -> i32 {
-    provide { std.Unsafe } {
-        if name.read() == '-' { return 0 }
-        let key: u64 = name_key(name)
-        for i in 0i32..w.texture_count { if load_at<Texture>(w.textures, i).key == key { return i } }
-        -1
-    }
+/// The number of the texture whose name has this key: 0 for "-", which means none, and -1 when there's no such texture.
+pub fn find_texture(key: u64) -> i32 needs { Vars, std.Unsafe } {
+    if (key & 255) == '-' { return 0 }
+    for i in 0i32..texture_count() { if load_at<Texture>(texture_list(), i).key == key { return i } }
+    -1
+}
+
+/// The number of the texture called what's at `at`; stops with a message when there's none.
+pub fn texture_at(at: u64) -> i32 needs { Engine, Vars, std.Unsafe } { texture_named(lump_name(at)) }
+
+pub fn texture_named(name: str) -> i32 needs { Engine, Vars, std.Unsafe } {
+    let n: i32 = find_texture(key_of(name))
+    if n < 0 { stop_with("R_TextureNumForName: $name not found") }
+    n
 }

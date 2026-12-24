@@ -1,0 +1,24 @@
+/// The game's variables before anything has happened. `tools/layout` says what there is.
+namespace doom
+
+/// Gives those that don't start as 0 their values, but for your settings and which game it is, which come soon after.
+pub fn open_memory() needs { Engine, Host, Vars, std.Unsafe } {
+    if Host.memory_size() < MEMORY_SIZE { stop_with("host_memory has ${Host.memory_size()} bytes, and the game needs $MEMORY_SIZE") }
+    // Walking and running.
+    set_forwardmove(0, 0x19)
+    set_forwardmove(1, 0x32)
+    set_sidemove(0, 0x18)
+    set_sidemove(1, 0x28)
+    // How much of each kind of ammunition a player can carry, and how much is in a clip or a box.
+    let i: i32 = 0
+    for (most, clip) in [(200i32, 10i32), (50i32, 4i32), (300i32, 20i32), (50i32, 1i32)] {
+        set_maxammo(i, most)
+        set_clipammo(i, clip)
+        i += 1
+    }
+    // Demos turn this off as their level loads.
+    set_precaching(true)
+    set_validcount(1)
+    set_wipegamestate(GS_DEMOSCREEN)
+    set_hashed_tic(-1)
+}

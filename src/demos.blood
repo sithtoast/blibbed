@@ -9,7 +9,7 @@ priv const HEADER: u64 = 13
 /// The version of demos with turns two bytes long, which finer mice need. A later program made them up.
 priv const LONG_VERSION: i32 = 111
 
-/// The demo being played or recorded. C only holds a pointer to one.
+/// The demo being played or recorded.
 @derive(Copy)
 @repr(C)
 pub struct Demo {
@@ -79,12 +79,12 @@ priv fn recorded_by(version: i32) -> str {
 }
 
 /// Starts the demo that `play_later` chose.
-pub fn Demo.play(mut d: Demo) needs { Clock, Play } {
+pub fn Demo.play(mut d: Demo) needs { Play } {
     set_gameaction(GA_NOTHING)
     let name: str = text_of(d.name)
     d.lump = must_find_named(name)
     let size: u64 = lump_at(d.lump.to_u64()).read().size.to_u64()
-    if size < HEADER { Engine.error("$name isn't a demo") }
+    if size < HEADER { stop_with("$name isn't a demo") }
     d.at = cache_lump(d.lump, PU_STATIC).raw()
     d.end = d.at + size
     let version: i32 = d.next()
@@ -118,7 +118,7 @@ pub fn Demo.play(mut d: Demo) needs { Clock, Play } {
 }
 
 /// Reads what a player does in this tic. At the end of the demo they go on as they were.
-pub fn Demo.read(mut d: Demo, c: Command) needs { Clock, Flow, Play } {
+pub fn Demo.read(mut d: Demo, c: Command) needs { Play } {
     let length: u64 = if d.long_turns { 5 } else { 4 }
     // The original looked only for the last byte, and read on through memory if a demo was cut short.
     if d.at >= d.end || load<u8>(d.at).to_i32() == STOP || d.at + length > d.end { d.finish(); return }
@@ -161,7 +161,7 @@ pub fn Demo.begin(mut d: Demo) needs { Play } {
 }
 
 /// Records what a player does in this tic, and reads it back so that they do exactly that.
-pub fn Demo.write(mut d: Demo, c: Command) needs { Clock, Flow, Play } {
+pub fn Demo.write(mut d: Demo, c: Command) needs { Play } {
     let at: u64 = d.at
     d.put(c.forward())
     d.put(c.side())
@@ -174,14 +174,14 @@ pub fn Demo.write(mut d: Demo, c: Command) needs { Clock, Flow, Play } {
 }
 
 /// Ends the demo, if there is one. When it was timed or recorded, or was all there was to play, so does the program.
-pub fn Demo.finish(mut d: Demo) needs { Clock, Flow, Play } {
+pub fn Demo.finish(mut d: Demo) needs { Play } {
     if timingdemo() {
         let real: i32 = tics_now() - d.began
         let speed: f32 = gametic().to_f32() * 35.0f32 / real.to_f32()
         // The error comes back here as the program ends.
         set_timingdemo(false)
         set_demoplayback(false)
-        Engine.error("timed ${gametic()} gametics in $real realtics (${std.text.fmt_f64_fixed_ties_even(speed.to_f64(), 6)} fps)")
+        stop_with("timed ${gametic()} gametics in $real realtics (${std.text.fmt_f64_fixed_ties_even(speed.to_f64(), 6)} fps)")
     }
     if demoplayback() {
         release_lump(d.lump)
@@ -194,7 +194,7 @@ pub fn Demo.finish(mut d: Demo) needs { Clock, Flow, Play } {
         set_fastparm(false)
         set_nomonsters(false)
         set_consoleplayer(0)
-        if singledemo() { Flow.quit() } else { set_advancedemo(true) }
+        if singledemo() { quit_game() } else { set_advancedemo(true) }
         return
     }
     if demorecording() {
@@ -203,7 +203,7 @@ pub fn Demo.finish(mut d: Demo) needs { Clock, Flow, Play } {
         write_file(name, d.from, d.at - d.from)
         free_block(d.from)
         set_demorecording(false)
-        Engine.error("Demo ${text_at(name)} recorded")
+        stop_with("Demo ${text_at(name)} recorded")
     }
 }
 

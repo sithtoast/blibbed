@@ -1,6 +1,7 @@
-#include "host.h"
+// The platform layer the Blood program calls (Host in src/engine.blood). SDL2 lives here and nowhere else.
 #include <SDL2/SDL.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,31 +20,16 @@
 #include <unistd.h>
 #endif
 
-void I_Quit(void);
-uint32_t D_GrabMouseCallback(void);
-void engine_start(void);
-void engine_frame(void);
-extern int32_t blood_mouse(int32_t x, int32_t y, int32_t down, int32_t wheel, int32_t edge,
-    int32_t *event, size_t len);
+enum { WIDTH = 640, HEIGHT = 400, SOUND_RATE = 44100, SOUND_AHEAD = 2048 };
 
-enum { WIDTH = 640, HEIGHT = 400, MAX_ARGS = 64, QUEUE = 256, SOUND_AHEAD = 2048 };
+// The game's variables: Blood has none outside functions. src/play/layout.blood says what is where.
+_Alignas(64) uint8_t host_memory[2 << 20];
+uint64_t host_memory_size(void) { return sizeof host_memory; }
 
-static char *args[MAX_ARGS + 1];
-static int arg_count;
 static SDL_Window *window;
 static SDL_Renderer *renderer;
 static SDL_Texture *texture;
-static uint16_t queue[QUEUE];
-static unsigned queue_in, queue_out;
-static key_fn doom_key;
 static SDL_AudioDeviceID speakers;
-// What the mouse did since the engine last asked. `clicked` has every button pressed since then, so
-// that a click between two tics still counts.
-static struct { int32_t x, y, down, clicked, wheel; } mouse;
-static int grabbed;
-// Windows doesn't let a Linux window keep the pointer, so there the game follows it instead, and turns
-// for as long as it's past the left (-1) or right (1) edge.
-static struct { int on, started, x, y, edge; } follow;
 
 static char *copy(const uint8_t *text, size_t len) {
     char *s = malloc(len + 1);
@@ -53,6 +39,10 @@ static char *copy(const uint8_t *text, size_t len) {
     return s;
 }
 
+void host_print(const uint8_t *text, size_t len) { printf("%.*s", (int)len, text); }
+void host_warn(const uint8_t *text, size_t len) { fprintf(stderr, "%.*s", (int)len, text); }
+
+// Gets the program ready for paths and messages in any language, and finds its console on Windows.
 #ifdef _WIN32
 static int no_console;
 
@@ -71,7 +61,7 @@ void host_begin(void) {
 }
 
 void host_alert(const uint8_t *text, size_t len) {
-    if (!no_console || replay_active()) return;
+    if (!no_console) return;
     char *s = copy(text, len);
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Doom Blood", s, window);
     free(s);
@@ -80,13 +70,6 @@ void host_alert(const uint8_t *text, size_t len) {
 void host_begin(void) {}
 void host_alert(const uint8_t *text, size_t len) { (void)text; (void)len; }
 #endif
-
-void host_complain(const uint8_t *text, size_t len) {
-    char *s = copy(text, len);
-    fprintf(stderr, "doom-blood: %s\n", s);
-    host_alert(text, len);
-    free(s);
-}
 
 // Saves and settings go in the current folder, so the program moves to its own.
 int32_t host_data_dir(const uint8_t *path, size_t len) {
@@ -106,15 +89,7 @@ int32_t host_resolve(const uint8_t *path, size_t len, uint8_t *out, size_t cap) 
     return (int32_t)strlen(full);
 }
 
-void host_arg(const uint8_t *text, size_t len) {
-    if (arg_count < MAX_ARGS) args[arg_count++] = copy(text, len);
-}
-
-int32_t host_argument_count(void) { return arg_count; }
-const char *host_argument(int32_t i) { return args[i]; }
-
 int32_t host_open(int32_t fullscreen) {
-    if (replay_hidden()) return 1;
     // As sharp as the screen, and as big as other programs.
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_SCALING, "1");
     if (SDL_Init(SDL_INIT_VIDEO) != 0) goto fail;
@@ -131,19 +106,13 @@ int32_t host_open(int32_t fullscreen) {
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING,
         WIDTH, HEIGHT);
     if (!texture) goto fail;
-#ifndef _WIN32
-    follow.on = access("/mnt/wslg", F_OK) == 0;
-#endif
     atexit(SDL_Quit);
     return 1;
 fail:
-    host_complain((const uint8_t *)SDL_GetError(), strlen(SDL_GetError()));
+    fprintf(stderr, "doom-blood: %s\n", SDL_GetError());
+    host_alert((const uint8_t *)SDL_GetError(), strlen(SDL_GetError()));
     return 0;
 }
-
-void host_set_keys(key_fn f) { doom_key = f; }
-void host_start(void) { engine_start(); }
-void host_tick(void) { engine_frame(); }
 
 void host_title(const uint8_t *text, size_t len) {
     if (!window) return;
@@ -152,91 +121,66 @@ void host_title(const uint8_t *text, size_t len) {
     free(s);
 }
 
-static void push(int pressed, int32_t sym) {
-    uint8_t key = doom_key(sym);
-    if (!key || queue_in - queue_out == QUEUE) return;
-    queue[queue_in++ % QUEUE] = (uint16_t)(pressed << 8 | key);
+void host_show(const uint32_t *pixels) {
+    SDL_UpdateTexture(texture, NULL, pixels, WIDTH * 4);
+    SDL_RenderClear(renderer);
+    SDL_RenderCopy(renderer, texture, NULL, NULL);
+    SDL_RenderPresent(renderer);
 }
 
-static void button(int number, int pressed) {
-    if (number < 1 || number > 3) return;
-    int32_t bit = 1 << (number - 1);
-    if (pressed) { mouse.down |= bit; mouse.clicked |= bit; } else mouse.down &= ~bit;
-}
+uint32_t host_ticks(void) { return SDL_GetTicks(); }
+void host_sleep(int32_t ms) { SDL_Delay(ms); }
 
-// Keeps the pointer while you play, and lets go of it in the menu, when paused and between levels.
-static void grab(void) {
-    int want = D_GrabMouseCallback() != 0;
-    if (want == grabbed) return;
-    grabbed = want;
-    if (follow.on) SDL_ShowCursor(want ? SDL_DISABLE : SDL_ENABLE);
-    else if (!replay_active()) SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE);
-    mouse.x = mouse.y = 0;
-    follow.started = follow.edge = 0;
-}
-
-static void follow_pointer(void) {
-    if (!grabbed || SDL_GetKeyboardFocus() != window) { follow.started = follow.edge = 0; return; }
-    int x, y, w;
-    SDL_GetWindowSize(window, &w, NULL);
-    SDL_GetMouseState(&x, &y);
-    int dx = x - follow.x, dy = y - follow.y;
-    if (follow.started && (dx || dy)) {
-        mouse.x += dx;
-        mouse.y += dy;
-        // Nothing says when the pointer leaves, so it has if it was at the edge or about to pass it.
-        int next = x + dx, margin = w / 50;
-        follow.edge = next < margin ? -1 : next >= w - margin ? 1 : 0;
-    }
-    follow.x = x;
-    follow.y = y;
-    follow.started = 1;
-}
-
-int32_t host_mouse(int32_t *event, size_t len) {
-    int wheel = mouse.wheel, any = blood_mouse(mouse.x, mouse.y, mouse.down | mouse.clicked, wheel,
-        follow.edge, event, len);
-    mouse.x = mouse.y = mouse.clicked = mouse.wheel = 0;
-    return any;
-}
-
-static void pump(void) {
+// The kinds are named in src/events.blood.
+int32_t host_event(int32_t *what, size_t len) {
     SDL_Event e;
-    int pressed;
-    int32_t sym;
-    grab();
-    while (!replay_hidden() && SDL_PollEvent(&e)) {
-        if (e.type == SDL_QUIT) {
-            I_Quit();
-        } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)) {
-            if (!e.key.repeat) {
+    (void)len;
+    while (SDL_PollEvent(&e)) {
+        switch (e.type) {
+        case SDL_QUIT:
+            return 1;
+        case SDL_KEYDOWN:
+        case SDL_KEYUP:
+            if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)) {
+                if (e.key.repeat) continue;
                 int full = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP;
                 SDL_SetWindowFullscreen(window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+                continue;
             }
-        } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
-            push(e.type == SDL_KEYDOWN, e.key.keysym.sym);
-        } else if (e.type == SDL_MOUSEMOTION && grabbed && !follow.on) {
-            mouse.x += e.motion.xrel;
-            mouse.y += e.motion.yrel;
-        } else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
-            button(e.button.button, e.type == SDL_MOUSEBUTTONDOWN);
-        } else if (e.type == SDL_MOUSEWHEEL) {
-            mouse.wheel += e.wheel.y;
-        } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-            mouse.down = 0;
+            what[0] = e.type == SDL_KEYDOWN;
+            what[1] = e.key.keysym.sym;
+            return 2;
+        case SDL_MOUSEMOTION:
+            what[0] = e.motion.xrel;
+            what[1] = e.motion.yrel;
+            return 3;
+        case SDL_MOUSEBUTTONDOWN:
+        case SDL_MOUSEBUTTONUP:
+            what[0] = e.button.button;
+            what[1] = e.type == SDL_MOUSEBUTTONDOWN;
+            return 4;
+        case SDL_MOUSEWHEEL:
+            what[0] = e.wheel.y;
+            return 5;
+        case SDL_WINDOWEVENT:
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) return 6;
         }
     }
-    if (follow.on) follow_pointer();
-    for (int what = 1, x, y; what;) {
-        if (replay_key(&pressed, &sym)) push(pressed, sym);
-        else if ((what = replay_mouse(&x, &y)) == 'm') { if (grabbed) { mouse.x += x; mouse.y += y; } }
-        else if (what == 'w') mouse.wheel += x;
-        else if (what) button(x, what == 'p');
-    }
+    return 0;
 }
 
-int host_sound_open(void) {
-    if (replay_active()) return 1;
+void host_keep_pointer(int32_t yes) { SDL_SetRelativeMouseMode(yes ? SDL_TRUE : SDL_FALSE); }
+void host_hide_pointer(int32_t yes) { SDL_ShowCursor(yes ? SDL_DISABLE : SDL_ENABLE); }
+
+int32_t host_pointer(int32_t *at, size_t len) {
+    (void)len;
+    if (SDL_GetKeyboardFocus() != window) return 0;
+    SDL_GetMouseState(&at[0], &at[1]);
+    SDL_GetWindowSize(window, &at[2], NULL);
+    return 1;
+}
+
+int32_t host_sound_open(void) {
     SDL_AudioSpec want = { .freq = SOUND_RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = 1024 };
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) speakers = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
     if (!speakers) { fprintf(stderr, "doom-blood: no sound: %s\n", SDL_GetError()); return 0; }
@@ -249,37 +193,8 @@ void host_sound_close(void) {
     speakers = 0;
 }
 
-// Keeps SOUND_AHEAD samples waiting for the speakers: enough to last until the next frame.
-static void feed(void) {
-    static int16_t out[SOUND_AHEAD * 2];
-    if (replay_active()) { replay_sound(); return; }
-    if (!speakers) return;
-    int need = SOUND_AHEAD - (int)(SDL_GetQueuedAudioSize(speakers) / 4);
-    if (need <= 0) return;
-    sound_mix(out, need);
-    SDL_QueueAudio(speakers, out, (Uint32)need * 4);
+int32_t host_sound_wanted(void) {
+    return speakers ? SOUND_AHEAD - (int)(SDL_GetQueuedAudioSize(speakers) / 4) : 0;
 }
 
-void host_show(const uint32_t *pixels) {
-    replay_frame(pixels, WIDTH, HEIGHT);
-    if (replay_hidden()) { feed(); pump(); return; }
-    SDL_UpdateTexture(texture, NULL, pixels, WIDTH * 4);
-    SDL_RenderClear(renderer);
-    SDL_RenderCopy(renderer, texture, NULL, NULL);
-    SDL_RenderPresent(renderer);
-    feed();
-    pump();
-}
-
-void host_sleep(int32_t ms) {
-    if (replay_active()) { replay_sleep(ms); feed(); return; }
-    for (; ms > 10; ms -= 10) { SDL_Delay(10); feed(); }
-    SDL_Delay(ms);
-    feed();
-    // The engine sleeps until the next tic, so this is the latest it can hear of a move.
-    pump();
-}
-
-uint32_t host_ticks(void) { return replay_active() ? replay_ms() : SDL_GetTicks(); }
-
-int32_t host_key(void) { return queue_in == queue_out ? -1 : queue[queue_out++ % QUEUE]; }
+void host_sound_play(const int16_t *samples, int32_t count) { SDL_QueueAudio(speakers, samples, (Uint32)count * 4); }

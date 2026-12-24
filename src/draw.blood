@@ -110,7 +110,7 @@ pub fn draw_span(r: Render, mut screen: [u8], w: World, s: Span) needs { std.Uns
 }
 
 /// Makes the tables that turn the green of the first player's armour grey, brown and red.
-pub fn init_translations(mut w: World) needs { Engine, std.Unsafe } {
+pub fn init_translations(mut w: World) needs { Engine, Vars, std.Unsafe } {
     let to: [i32; 3] = [0x60, 0x40, 0x20]
     w.translations = alloc(256 * 3, PU_STATIC, 0)
     for i in 0i32..256i32 {
@@ -122,14 +122,14 @@ pub fn init_translations(mut w: World) needs { Engine, std.Unsafe } {
 }
 
 /// Draws the border for a small view into memory, for `draw_border` and `erase` to copy from.
-priv fn fill_border(mut r: Render, w: World) needs { Raw } {
+pub fn Render.fill_border(mut r: Render) needs { Raw } {
     let v: View = r.view
     if v.scaled == SCREEN_W {
         if r.border != 0 { free_block(r.border); r.border = 0 }
         return
     }
     if r.border == 0 { r.border = alloc(SCREEN_W * (SCREEN_H - BAR_H), PU_STATIC, 0) }
-    let tile: u64 = cache_lump(must_find_named(if w.commercial != 0 { "GRNROCK" } else { "FLOOR7_2" }), PU_CACHE).raw()
+    let tile: u64 = cache_lump(must_find_named(if gamemode() == COMMERCIAL { "GRNROCK" } else { "FLOOR7_2" }), PU_CACHE).raw()
     for y in 0i32..SCREEN_H - BAR_H {
         for x in 0i32..SCREEN_W {
             store_at<u8>(r.border, y * SCREEN_W + x, load_at<u8>(tile, (y & 63) * 64 + (x & 63)))
@@ -156,30 +156,19 @@ priv fn fill_border(mut r: Render, w: World) needs { Raw } {
 }
 
 /// Copies `count` pixels of the border back over the screen.
-priv fn erase(r: Render, mut screen: [u8], from: i32, count: i32) needs { std.Unsafe } {
+pub fn Render.erase(r: Render, mut screen: [u8], from: i32, count: i32) needs { std.Unsafe } {
     if r.border == 0 { return }
     for i in from..from + count { screen[i.to_u64()] = load_at<u8>(r.border, i) }
 }
 
-priv fn draw_border(r: Render, mut screen: [u8]) needs { std.Unsafe } {
+pub fn Render.draw_border(r: Render, mut screen: [u8]) needs { std.Unsafe } {
     let v: View = r.view
     if v.scaled == SCREEN_W { return }
     let top: i32 = (SCREEN_H - BAR_H - v.height) / 2
     let side: i32 = (SCREEN_W - v.scaled) / 2
     // The top with one row's left side, then one row's right side with the bottom.
-    erase(r, mut screen, 0, top * SCREEN_W + side)
-    erase(r, mut screen, (v.height + top) * SCREEN_W - side, top * SCREEN_W + side)
+    r.erase(mut screen, 0, top * SCREEN_W + side)
+    r.erase(mut screen, (v.height + top) * SCREEN_W - side, top * SCREEN_W + side)
     // Each row's right side with the next one's left.
-    for i in 1i32..v.height { erase(r, mut screen, (top + i) * SCREEN_W - side, side * 2) }
-}
-
-@c_fn("blood_fill_border")
-pub fn blood_fill_border(mut r: Render, w: World) { provide { Engine, Libc, std.Unsafe } { fill_border(mut r, w) } }
-
-@c_fn("blood_draw_border")
-pub fn blood_draw_border(r: Render, mut screen: [u8]) { provide { std.Unsafe } { draw_border(r, mut screen) } }
-
-@c_fn("blood_erase")
-pub fn blood_erase(r: Render, mut screen: [u8], from: u32, count: i32) {
-    provide { std.Unsafe } { erase(r, mut screen, from.to_i32(), count) }
+    for i in 1i32..v.height { r.erase(mut screen, (top + i) * SCREEN_W - side, side * 2) }
 }

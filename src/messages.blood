@@ -54,7 +54,7 @@ pub struct Messages {
     /// What each player has said so far, and to whom.
     heard: [Line; 4], heard_by: [i32; 4],
 
-    /// C's memory for the message that shows what you said.
+    /// Where the message that shows what you said is.
     said: u64,
 }
 
@@ -94,21 +94,21 @@ priv fn Line.draw(l: Line, y: i32, cursor: bool) needs { Engine, Vars, std.Unsaf
 }
 
 /// Puts back the border where the line was. The view itself is drawn afresh in every frame.
-priv fn Line.erase(mut l: Line, y: i32) needs { Flow, Vars, std.Unsafe } {
+priv fn Line.erase(mut l: Line, y: i32) needs { Parts, Vars, std.Unsafe } {
     if l.stale == 0 { return }
     l.stale -= 1
     let side: i32 = viewwindowx()
     if automapactive() || side == 0 { return }
     for row in y..y + font_height() + 1 {
         let from: i32 = row * SCREEN_W
-        if row < viewwindowy() || row >= viewwindowy() + viewheight() { Flow.erase(from.to_u32(), SCREEN_W); continue }
-        Flow.erase(from.to_u32(), side)
+        if row < viewwindowy() || row >= viewwindowy() + viewheight() { erase_border(from, SCREEN_W); continue }
+        erase_border(from, side)
         // In low detail the view's width counts half as much, so this misses, as in the original.
-        Flow.erase((from + side + viewwidth()).to_u32(), side)
+        erase_border((from + side + viewwidth()), side)
     }
 }
 
-pub fn Messages.open(mut m: Messages) needs { Raw, Vars } {
+pub fn Messages.open(mut m: Messages) needs { Raw } {
     open_font()
     m.said = alloc(LINE_SIZE + 1, PU_STATIC, 0)
 }
@@ -136,7 +136,7 @@ priv fn Messages.begin(mut m: Messages) {
     m.tics = MESSAGE_TICS
 }
 
-pub fn Messages.tic(mut m: Messages) needs { Game, Vars, std.Unsafe } {
+pub fn Messages.tic(mut m: Messages) needs { Parts, Vars, std.Unsafe } {
     if m.tics > 0 {
         m.tics -= 1
         if m.tics == 0 { m.shows = false; m.keeps = false }
@@ -157,7 +157,7 @@ pub fn Messages.tic(mut m: Messages) needs { Game, Vars, std.Unsafe } {
 }
 
 /// Takes the letter that player `i` sent with their last move, if any.
-priv fn Messages.hear(mut m: Messages, i: i32) needs { Game, Vars, std.Unsafe } {
+priv fn Messages.hear(mut m: Messages, i: i32) needs { Parts, Vars, std.Unsafe } {
     let p: Player = player_at(i)
     let c: i32 = p.chatchar()
     let who: u64 = i.to_u64()
@@ -173,7 +173,7 @@ priv fn Messages.hear(mut m: Messages, i: i32) needs { Game, Vars, std.Unsafe } 
             m.line.add_all(PLAYER_NAMES[who])
             m.line.add_all(line.text[0..line.count.to_u64()])
             m.keeps = true
-            Game.start_sound(0, if gamemode() == COMMERCIAL { SFX_RADIO } else { SFX_TINK })
+            start_sound(0, if gamemode() == COMMERCIAL { SFX_RADIO } else { SFX_TINK })
         }
         line.count = 0
     }
@@ -270,7 +270,7 @@ pub fn Messages.draw(m: Messages) needs { Engine, Vars, std.Unsafe } {
 }
 
 /// Puts back the border where lines were, before the next frame.
-pub fn Messages.erase(mut m: Messages) needs { Flow, Vars, std.Unsafe } {
+pub fn Messages.erase(mut m: Messages) needs { Parts, Vars, std.Unsafe } {
     if m.showed && !m.shows { m.line.stale = 4 }
     m.line.erase(0)
     m.showed = m.shows

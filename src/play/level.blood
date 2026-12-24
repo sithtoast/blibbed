@@ -14,7 +14,7 @@ priv const MAP_SIDE: i32 = 30
 @derive(Copy)
 priv struct Table { lump: i32, at: u64, size: i32, count: i32 }
 
-priv fn lump_size(n: i32) -> i32 needs { Engine, std.Unsafe } { lump_at(n.to_u32().to_u64()).read().size }
+priv fn lump_size(n: i32) -> i32 needs { Engine, Vars, std.Unsafe } { lump_at(n.to_u32().to_u64()).read().size }
 
 priv fn open_table(lump: i32, size: i32) -> Table needs { Play } {
     Table { lump, at: cache_lump(lump, PU_STATIC).raw(), size, count: lump_size(lump) / size }
@@ -59,8 +59,8 @@ priv fn load_sectors(lump: i32) needs { Play } {
         let s: SectorRef = sector_at(i)
         s.set_floorheight(half(from, 0) << 16)
         s.set_ceilingheight(half(from, 1) << 16)
-        s.set_floorpic(Game.flat_at(from + 4))
-        s.set_ceilingpic(Game.flat_at(from + 12))
+        s.set_floorpic(flat_at(from + 4))
+        s.set_ceilingpic(flat_at(from + 12))
         s.set_lightlevel(half(from, 10))
         s.set_special(half(from, 11))
         s.set_tag(half(from, 12))
@@ -78,9 +78,9 @@ priv fn load_sides(lump: i32) needs { Play } {
         let s: SideRef = side_at(i)
         s.set_textureoffset(half(from, 0) << 16)
         s.set_rowoffset(half(from, 1) << 16)
-        s.set_toptexture(Game.texture_at(from + 4))
-        s.set_bottomtexture(Game.texture_at(from + 12))
-        s.set_midtexture(Game.texture_at(from + 20))
+        s.set_toptexture(texture_at(from + 4))
+        s.set_bottomtexture(texture_at(from + 12))
+        s.set_midtexture(texture_at(from + 20))
         s.set_sector(sector_at(half(from, 14)))
     }
     release_lump(lump)
@@ -153,7 +153,7 @@ priv const DOS_71: [u8; 10] = [0x9e, 0x0f, 0xc9, 0x00, 0x65, 0x04, 0x70, 0x00, 0
 priv const DOSBOX: [u8; 10] = [0x00, 0x00, 0x00, 0xf1, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00]
 
 /// That, or what the option `-setmem` says it was.
-priv fn start_of_memory() -> [u8; 10] needs { Engine, std.Unsafe } {
+priv fn start_of_memory() -> [u8; 10] needs { Engine, Vars, std.Unsafe } {
     let p: i32 = option("-setmem", 1)
     if p == 0 { return DOS_622 }
     let asked: str = argument(p + 1)
@@ -165,7 +165,7 @@ priv fn start_of_memory() -> [u8; 10] needs { Engine, std.Unsafe } {
     let last: i32 = 0
     for i in 0i32..5 {
         let at: i32 = p + 1 + i
-        if at >= Engine.argument_count() || Engine.argument(at).read_at(0) == '-' { break }
+        if at >= word_count() || word(at).read_at(0) == '-' { break }
         last = any_number(argument(at)) ?? last
         bytes[(i * 2).to_u64()] = (last & 255).to_u8()
     }
@@ -290,7 +290,7 @@ priv fn load_reject(lump: i32, total_lines: i32) needs { Play } {
         set_rejectmatrix_array(cache_lump(lump, PU_LEVEL).raw())
         return
     }
-    let at: u64 = alloc(need, PU_LEVEL, Vars.rejectmatrix().raw())
+    let at: u64 = alloc(need, PU_LEVEL, 0)
     set_rejectmatrix_array(at)
     read_lump(lump.to_u32(), std.ffi.MutPtr.from_raw<u8>(at))
     let after: [u32; 4] = [(((total_lines * 4 + 3) & -4) + 24).to_u32(), 0, 50, 0x1d4a11]
@@ -319,10 +319,9 @@ priv fn load_things(lump: i32) needs { Play } {
     release_lump(lump)
 }
 
-/// Loads a level and starts everything in it. C also gives which players are in it and the skill,
-/// which are in its variables too.
+/// Loads a level and starts everything in it.
 @overflow(wrap)
-pub fn load_level(episode: i32, map: i32, _players: i32, _skill: i32) needs { Play } {
+pub fn load_level(episode: i32, map: i32) needs { Play } {
     set_totalkills(0)
     set_totalitems(0)
     set_totalsecret(0)
@@ -335,12 +334,12 @@ pub fn load_level(episode: i32, map: i32, _players: i32, _skill: i32) needs { Pl
     }
     // Shows that no frame has been drawn yet: see `play_tic`.
     player_at(consoleplayer()).set_viewz(1)
-    Game.start_music()
+    start_level_music()
     free_tags(PU_LEVEL, PU_PURGE - 1)
     init_thinkers()
     let name: str = if gamemode() != 2 { "E${episode}M$map" } else if map < 10 { "map0$map" } else { "map$map" }
     let lump: i32 = find_lump(key_of(name))
-    if lump < 0 { Engine.error("W_GetNumForName: $name not found!") }
+    if lump < 0 { stop_with("W_GetNumForName: $name not found!") }
     set_leveltime(0)
     load_blocks(lump + ML_BLOCKMAP)
     load_vertexes(lump + ML_VERTEXES)
@@ -365,11 +364,11 @@ pub fn load_level(episode: i32, map: i32, _players: i32, _skill: i32) needs { Pl
     set_iquehead(0)
     set_iquetail(0)
     spawn_specials()
-    if precaching() { Game.precache() }
+    if precaching() { precache_level() }
 }
 
 pub fn init_play() needs { Play } {
     init_switches()
     init_animations()
-    Game.find_sprites()
+    find_sprites()
 }

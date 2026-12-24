@@ -2,36 +2,6 @@
 /// Once `g_game.c`.
 namespace doom
 
-/// The other parts of the game that see keys or act on every tic.
-pub extern service Parts {
-    /// Each is shown an event, and returns something other than 0 if that was all it was for.
-    fn menu_takes(event: u64) -> u32 = "M_Responder"
-    fn messages_take(event: u64) -> u32 = "HU_Responder"
-    fn bar_takes(event: u64) -> u32 = "ST_Responder"
-    fn map_takes(event: u64) -> u32 = "AM_Responder"
-    fn ending_takes(event: u64) -> u32 = "F_Responder"
-    fn open_menu() = "M_StartControlPanel"
-
-    fn menu_tic() = "M_Ticker"
-    fn bar_tic() = "ST_Ticker"
-    fn map_tic() = "AM_Ticker"
-    fn messages_tic() = "HU_Ticker"
-    fn scores_tic() = "WI_Ticker"
-    fn ending_tic() = "F_Ticker"
-    fn title_tic() = "D_PageTicker"
-
-    fn start_scores() = "WI_Start"
-    fn start_ending() = "F_StartFinale"
-    /// Goes on to the next part of the title screen.
-    fn next_title() = "title_next"
-    fn play_demo() = "G_DoPlayDemo"
-    fn read_demo(command: u64) = "G_ReadDemoTiccmd"
-    fn write_demo(command: u64) = "G_WriteDemoTiccmd"
-    fn end_demo() = "G_CheckDemoStatus"
-    /// The next letter the player typed for the others, or 0.
-    fn typed() -> u8 = "HU_dequeueChatChar"
-}
-
 /// Saved games of the original can't be bigger, so neither can these.
 priv const SAVE_LIMIT: i64 = 0x2c000
 priv const SAVE_NAME_SIZE: i32 = 32
@@ -102,20 +72,20 @@ pub fn leave_scores() needs { Parts, Vars, std.Unsafe } {
     if secret { player_at(consoleplayer()).set_didsecret(true) }
     if gamemode() != COMMERCIAL { return }
     match gamemap() {
-        15 | 31 => if secret { Parts.start_ending() },
-        6 | 11 | 20 | 30 => Parts.start_ending(),
+        15 | 31 => if secret { start_ending() },
+        6 | 11 | 20 | 30 => start_ending(),
         _ => (),
     }
 }
 
 /// Doom II's sky changes twice.
-priv fn sky_2(map: i32) -> std.ffi.CStr { if map < 12 { c"SKY1" } else if map < 21 { c"SKY2" } else { c"SKY3" } }
+priv fn sky_2(map: i32) -> str { if map < 12 { "SKY1" } else if map < 21 { "SKY2" } else { "SKY3" } }
 
 /// Starts the level that the game has got to.
 pub fn start_level() needs { Play } {
-    set_skyflatnum(Game.flat(c"F_SKY1"))
+    set_skyflatnum(flat_named("F_SKY1"))
     // Only later versions change Doom II's sky with the level. The others do so when you start or load a game.
-    if gamemode() == COMMERCIAL && (gameversion() == EXE_FINAL2 || gameversion() == EXE_CHEX) { set_skytexture(Game.texture(sky_2(gamemap()))) }
+    if gamemode() == COMMERCIAL && (gameversion() == EXE_FINAL2 || gameversion() == EXE_CHEX) { set_skytexture(texture_named(sky_2(gamemap()))) }
     // The screen melts, even from one level to the next.
     if wipegamestate() == GS_LEVEL { set_wipegamestate(-1) }
     set_gamestate(GS_LEVEL)
@@ -124,7 +94,7 @@ pub fn start_level() needs { Play } {
         if playing(i) && p.playerstate() == PST_DEAD { p.set_playerstate(PST_REBORN) }
         for j in 0i32..MAX_PLAYERS { p.set_frags(j, 0) }
     }
-    load_level(gameepisode(), gamemap(), 0, gameskill())
+    load_level(gameepisode(), gamemap())
     set_displayplayer(consoleplayer())
     set_gameaction(GA_NOTHING)
     check_zone()
@@ -148,7 +118,7 @@ priv fn hurry_monsters(faster: bool) needs { Vars, std.Unsafe } {
 pub fn begin_game(skill: i32, episode: i32, map: i32) needs { Play } {
     if paused() != 0 {
         set_paused(0)
-        Game.resume_sound()
+        pause_sound(false)
     }
     let level: i32 = std.num.min(skill, SK_NIGHTMARE)
     let chapter: i32 = if gameversion() >= EXE_ULTIMATE { if episode == 0 { 4 } else { episode } } else { std.num.clamp(episode, 1, 3) }
@@ -171,10 +141,10 @@ pub fn begin_game(skill: i32, episode: i32, map: i32) needs { Play } {
     set_gameepisode(chapter)
     set_gamemap(number)
     set_gameskill(level)
-    let sky: std.ffi.CStr = if gamemode() == COMMERCIAL { sky_2(number) } else {
-        match chapter { 2 => c"SKY2", 3 => c"SKY3", 4 => c"SKY4", _ => c"SKY1" }
+    let sky: str = if gamemode() == COMMERCIAL { sky_2(number) } else {
+        match chapter { 2 => "SKY2", 3 => "SKY3", 4 => "SKY4", _ => "SKY1" }
     }
-    set_skytexture(Game.texture(sky))
+    set_skytexture(texture_named(sky))
     start_level()
 }
 
@@ -194,10 +164,10 @@ priv fn new_game() needs { Play } {
 }
 
 /// Ends the level, and shows how everyone did.
-priv fn finish_map() needs { Parts, Play } {
+priv fn finish_map() needs { Play } {
     set_gameaction(GA_NOTHING)
     for i in 0i32..MAX_PLAYERS { if playing(i) { player_at(i).finish_level() } }
-    if automapactive() { Game.close_map() }
+    if automapactive() { close_map() }
     let doom_2: bool = gamemode() == COMMERCIAL
     let map: i32 = gamemap()
     if !doom_2 {
@@ -244,7 +214,7 @@ priv fn finish_map() needs { Parts, Play } {
     set_gamestate(GS_INTERMISSION)
     set_viewactive(false)
     set_automapactive(false)
-    Parts.start_scores()
+    start_scores()
 }
 
 priv fn next_map() needs { Play } {
@@ -256,7 +226,7 @@ priv fn next_map() needs { Play } {
 }
 
 /// Loads the game `plan_load` asked for. If it isn't there, or is from another version, nothing happens.
-priv fn load_game() needs { Draws, Flow, Play } {
+priv fn load_game() needs { Play } {
     set_gameaction(GA_NOTHING)
     let file: u64 = Libc.fopen(save_path(plans().load_slot()), c"rb")
     if file == 0 { return }
@@ -271,14 +241,14 @@ priv fn load_game() needs { Draws, Flow, Play } {
     read_world()
     read_things()
     read_moving()
-    if !read_end() { Engine.error("Bad savegame") }
+    if !read_end() { stop_with("Bad savegame") }
     let _ = Libc.fclose(file)
-    if setsizeneeded() { Draws.change_view() }
-    Draws.fill_border()
+    if setsizeneeded() { change_view() }
+    fill_border()
 }
 
 /// Saves the game as `plan_save` asked, or another player did.
-priv fn save_game() needs { Draws, Flow, Parts, Play } {
+priv fn save_game() needs { Play } {
     // To another file first, so that an old one is only lost once there's a new one.
     let temp = new_save()
     let file: u64 = Libc.fopen(temp, c"wb")
@@ -287,7 +257,7 @@ priv fn save_game() needs { Draws, Flow, Parts, Play } {
     if recovered {
         rescue = temporary_path("recovery.dsg")
         file = Libc.fopen(rescue, c"wb")
-        if file == 0 { Engine.error("Failed to open either '${text_at(temp)}' or '${text_at(rescue)}' to write savegame.") }
+        if file == 0 { stop_with("Failed to open either '${text_at(temp)}' or '${text_at(rescue)}' to write savegame.") }
     }
     set_save_stream(file)
     set_savegame_error(false)
@@ -297,10 +267,10 @@ priv fn save_game() needs { Draws, Flow, Parts, Play } {
     write_things()
     write_moving()
     write_end()
-    if Libc.ftell(file).to_i64() > SAVE_LIMIT { Engine.error("Savegame buffer overrun") }
+    if Libc.ftell(file).to_i64() > SAVE_LIMIT { stop_with("Savegame buffer overrun") }
     let _ = Libc.fclose(file)
     if recovered {
-        Engine.error("Failed to open savegame file '${text_at(temp)}' for writing.\nBut your game has been saved to '${text_at(rescue)}' for recovery.")
+        stop_with("Failed to open savegame file '${text_at(temp)}' for writing.\nBut your game has been saved to '${text_at(rescue)}' for recovery.")
     }
     let path = save_path(plans().save_slot())
     let _ = Libc.remove(path)
@@ -308,7 +278,7 @@ priv fn save_game() needs { Draws, Flow, Parts, Play } {
     set_gameaction(GA_NOTHING)
     plans().set_save_name(0, 0)
     player_at(consoleplayer()).say(c"game saved.")
-    Draws.fill_border()
+    fill_border()
 }
 
 /// Shows an event to whoever it may be for, until one takes it. The player is last.
@@ -323,26 +293,35 @@ pub fn take_event(mut i: Input, e: Event) needs { Parts, Vars, std.Unsafe } {
         return
     }
     if gameaction() == GA_NOTHING && !singledemo() && (demoplayback() || gamestate() == GS_DEMOSCREEN) {
-        if kind == EV_KEYDOWN || (kind == EV_MOUSE && e.a() != 0) { Parts.open_menu() }
+        if kind == EV_KEYDOWN || (kind == EV_MOUSE && e.a() != 0) { show_menu() }
         return
     }
-    if level && (Parts.messages_take(e.at) != 0 || Parts.bar_takes(e.at) != 0 || Parts.map_takes(e.at) != 0) { return }
-    if gamestate() == GS_FINALE && Parts.ending_takes(e.at) != 0 { return }
-    if kind == EV_KEYDOWN || kind == EV_KEYUP { i.key(e.a(), kind == EV_KEYDOWN) }
+    if kind == EV_KEYDOWN || kind == EV_KEYUP {
+        let down: bool = kind == EV_KEYDOWN
+        let typed: u8 = (e.b() & 255).to_u8()
+        if level {
+            if messages_take(e.a(), typed, down) { return }
+            // The cheats only listen.
+            if down { bar_key(typed) }
+            if map_takes(e.a(), typed, down) { return }
+        }
+        if down && gamestate() == GS_FINALE && ending_takes() { return }
+        i.key(e.a(), down)
+    }
     if kind == EV_MOUSE { i.mouse(e.a(), e.b(), e.c(), mouse_sensitivity()) }
 }
 
 /// What the game does before a tic, if anything.
-priv fn do_planned() needs { Draws, Flow, Parts, Play } {
+priv fn do_planned() needs { Play } {
     while true {
         match gameaction() {
             GA_LOADLEVEL => start_level(),
             GA_NEWGAME => new_game(),
             GA_LOADGAME => load_game(),
             GA_SAVEGAME => save_game(),
-            GA_PLAYDEMO => Parts.play_demo(),
+            GA_PLAYDEMO => play_demo(),
             GA_COMPLETED => finish_map(),
-            GA_VICTORY => Parts.start_ending(),
+            GA_VICTORY => start_ending(),
             GA_WORLDDONE => next_map(),
             _ => return,
         }
@@ -351,7 +330,7 @@ priv fn do_planned() needs { Draws, Flow, Parts, Play } {
 
 /// Runs a tic, with what each player does in it.
 @overflow(wrap)
-pub fn game_tic(mut t: Loop) needs { Draws, Flow, Parts, Play } {
+pub fn game_tic(mut t: Loop) needs { Play } {
     for n in 0i32..MAX_PLAYERS { if playing(n) && player_at(n).playerstate() == PST_REBORN { revive(n) } }
     plans().set_started(false)
     do_planned()
@@ -366,10 +345,10 @@ pub fn game_tic(mut t: Loop) needs { Draws, Flow, Parts, Play } {
         let p: Player = player_at(n)
         let c: Command = p.command()
         c.set_from(command_for(now, n))
-        if demoplayback() { Parts.read_demo(c.at) }
+        if demoplayback() { read_demo(c) }
         if demorecording() {
-            if t.input.stops_demo() { Parts.end_demo() }
-            Parts.write_demo(c.at)
+            if t.input.stops_demo() { end_demo() }
+            write_demo(c)
         }
         // Everyone hears of it when someone is too fast. Who, is looked at every four seconds.
         if c.forward() > FASTEST { t.fast[n.to_u64()] = true }
@@ -394,7 +373,7 @@ pub fn game_tic(mut t: Loop) needs { Draws, Flow, Parts, Play } {
         match buttons & BT_SPECIALMASK {
             BTS_PAUSE => {
                 set_paused(paused() ^ 1)
-                if paused() != 0 { Game.pause_sound() } else { Game.resume_sound() }
+                if paused() != 0 { pause_sound(true) } else { pause_sound(false) }
             }
             BTS_SAVEGAME => {
                 if plans().save_name(0) == 0 { put_text(plans().at + PLANS_AT_SAVE_NAME, "NET GAME", SAVE_NAME_SIZE) }
@@ -406,10 +385,10 @@ pub fn game_tic(mut t: Loop) needs { Draws, Flow, Parts, Play } {
     }
 
     match gamestate() {
-        GS_LEVEL => { play_tic(); Parts.bar_tic(); Parts.map_tic(); Parts.messages_tic() }
-        GS_INTERMISSION => Parts.scores_tic(),
-        GS_FINALE => Parts.ending_tic(),
-        GS_DEMOSCREEN => Parts.title_tic(),
+        GS_LEVEL => { play_tic(); bar_tic(); map_tic(); messages_tic() }
+        GS_INTERMISSION => scores_tic(),
+        GS_FINALE => ending_tic(),
+        GS_DEMOSCREEN => title_tic(),
         _ => (),
     }
 }

@@ -1,56 +1,23 @@
 /// What the whole of the game logic shares.
 ///
-/// Everything here must do exactly what the C did, down to its accidents: a recorded game is only a
+/// Everything here must do exactly what the original did, down to its accidents: a recorded game is only a
 /// list of key presses, so the smallest difference sends the player into a wall. That's why sums
 /// wrap around, why random numbers must be drawn in the same order, and why some code looks odd.
 namespace doom
 
-/// What the game logic needs: C's variables, and the parts of the engine that are still C.
-pub bundle Play = { Engine, Libc, Vars, Game, Kinds, std.Unsafe }
+/// What most of the game needs.
+pub bundle Play = { Engine, Host, Libc, Parts, Vars, std.Unsafe }
 
-/// The rest of the engine.
-pub extern service Game {
-    /// `origin` is a thing's or a sector's sound address, or 0 to hear it everywhere.
-    fn start_sound(origin: u64, sound: i32) = "S_StartSound"
-    fn stop_sound(origin: u64) = "S_StopSound"
-    fn pause_sound() = "S_PauseSound"
-    fn resume_sound() = "S_ResumeSound"
-    fn start_status() = "ST_Start"
-    fn start_messages() = "HU_Start"
-    fn close_map() = "AM_Stop"
-
-    // For loading a level.
-    fn start_music() = "S_Start"
-    fn precache() = "R_PrecacheLevel"
-    fn find_sprites() = "R_InitSprites"
-    /// Numbers of the texture or flat whose name is at an address, which needn't end in a 0.
-    fn texture_at(name: u64) -> i32 = "R_TextureNumForName"
-    fn flat_at(name: u64) -> i32 = "R_FlatNumForName"
-
-    // For saved games.
-    fn get_byte(file: u64) -> i32 = "fgetc"
-    fn put_byte(byte: i32, file: u64) -> i32 = "fputc"
-
-    /// The number of a texture or a flat, which must exist.
-    fn texture(name: std.ffi.CStr) -> i32 = "R_TextureNumForName"
-    fn flat(name: std.ffi.CStr) -> i32 = "R_FlatNumForName"
-    /// The number of a texture or a lump, or -1.
-    fn has_texture(name: std.ffi.CStr) -> i32 = "R_CheckTextureNumForName"
-    fn has_lump(name: std.ffi.CStr) -> i32 = "W_CheckNumForName"
-}
-
-/// The functions a `Thinker` can run, which also tell what it is.
-pub extern service Kinds {
-    @c_symbol("P_MobjThinker") fn mobj() -> std.ffi.CFn<Kept>
-    @c_symbol("T_VerticalDoor") fn door() -> std.ffi.CFn<Kept>
-    @c_symbol("T_PlatRaise") fn lift() -> std.ffi.CFn<Kept>
-    @c_symbol("T_MoveCeiling") fn ceiling() -> std.ffi.CFn<Kept>
-    @c_symbol("T_MoveFloor") fn floor() -> std.ffi.CFn<Kept>
-    @c_symbol("T_FireFlicker") fn flicker() -> std.ffi.CFn<Kept>
-    @c_symbol("T_LightFlash") fn flash() -> std.ffi.CFn<Kept>
-    @c_symbol("T_StrobeFlash") fn strobe() -> std.ffi.CFn<Kept>
-    @c_symbol("T_Glow") fn glow() -> std.ffi.CFn<Kept>
-}
+/// `Thinker.run`: what it is, and so what it does each tic. 0 is something that has stopped.
+pub const RUN_THING: u64 = 1
+pub const RUN_CEILING: u64 = 2
+pub const RUN_DOOR: u64 = 3
+pub const RUN_FLOOR: u64 = 4
+pub const RUN_LIFT: u64 = 5
+pub const RUN_FLASH: u64 = 6
+pub const RUN_STROBE: u64 = 7
+pub const RUN_GLOW: u64 = 8
+pub const RUN_FLICKER: u64 = 9
 
 /// One tic is 1/35 of a second.
 pub const TICRATE: i32 = 35
@@ -70,7 +37,7 @@ pub const MAX_RADIUS: i32 = 32 * FRACUNIT
 pub const MELEE_RANGE: i32 = 64 * FRACUNIT
 pub const MISSILE_RANGE: i32 = 2048 * FRACUNIT
 
-/// `Thinker.run` once it's to be dropped.
+/// And once it's to be dropped.
 pub const GONE: u64 = 0xffffffffffffffff
 
 @inline(always)
@@ -88,9 +55,9 @@ pub fn Mobj.sector(m: Mobj) -> SectorRef needs { std.Unsafe } { m.subsector().se
 @inline(always)
 pub fn Mobj.stop(m: Mobj) needs { std.Unsafe } { m.set_momx(0); m.set_momy(0); m.set_momz(0) }
 
-pub fn Mobj.sound(m: Mobj, sound: i32) needs { Game } { Game.start_sound(m.at, sound) }
+pub fn Mobj.sound(m: Mobj, sound: i32) needs { Parts, Vars, std.Unsafe } { start_sound(m.at, sound) }
 
-pub fn SectorRef.sound(s: SectorRef, sound: i32) needs { Game } { Game.start_sound(s.soundorg().at, sound) }
+pub fn SectorRef.sound(s: SectorRef, sound: i32) needs { Parts, Vars, std.Unsafe } { start_sound(s.soundorg().at, sound) }
 
 /// Shows a message at the top of the player's screen.
 pub fn Player.say(p: Player, message: std.ffi.CStr) needs { std.Unsafe } { p.set_message(message.as_ptr()) }
@@ -109,15 +76,15 @@ pub fn fine(angle: u32) -> i32 { (angle >> 19).to_i32() }
 
 /// The angle from one point to another.
 pub fn angle_to(x1: i32, y1: i32, x2: i32, y2: i32) -> u32 needs { Vars, std.Unsafe } {
-    point_to_angle(Vars.tantoangle().raw(), x1, y1, x2, y2)
+    point_to_angle(tantoangle_address(), x1, y1, x2, y2)
 }
 
 /// The subsector (`x`, `y`) is in.
 pub fn subsector_of(x: i32, y: i32) -> SubsectorRef needs { Vars, std.Unsafe } {
-    subsector_at(find_subsector(load<u64>(Vars.node_at().raw()), numnodes(), x, y))
+    subsector_at(find_subsector(node_at_address(), numnodes(), x, y))
 }
 
-/// Sets `size` bytes to 0. `size` is a multiple of 8, as every C structure here is that holds an address.
+/// Sets `size` bytes to 0. `size` is a multiple of 8, as every structure here is that holds an address.
 pub fn clear(at: u64, size: i32) needs { std.Unsafe } {
     for i in 0i32..size / 8 { store_at<u64>(at, i, 0) }
 }

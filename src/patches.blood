@@ -4,9 +4,9 @@
 namespace doom
 
 /// Draws on the memory at `at` until `draw_on_screen`.
-pub fn draw_on(at: u64) needs { Engine } { Engine.set_canvas(at) }
+pub fn draw_on(at: u64) needs { Engine, Vars, std.Unsafe } { set_canvas_at(at) }
 
-pub fn draw_on_screen() needs { Engine } { Engine.set_canvas(Engine.screen()) }
+pub fn draw_on_screen() needs { Engine, Vars, std.Unsafe } { set_canvas_at(screen_at()) }
 
 /// Whether all of an area is on the screen.
 priv fn on_screen(x: i32, y: i32, width: i32, height: i32) -> bool {
@@ -14,19 +14,19 @@ priv fn on_screen(x: i32, y: i32, width: i32, height: i32) -> bool {
 }
 
 /// Draws the patch at `patch`, whose own offsets say what part of it goes to (`x`, `y`).
-pub fn draw_patch(x: i32, y: i32, patch: u64) needs { Engine, std.Unsafe } {
+pub fn draw_patch(x: i32, y: i32, patch: u64) needs { Engine, Vars, std.Unsafe } {
     let (left, top) = corner_of(x, y, patch)
     if !can_draw(left, top, patch) {
         let p: Picture = Picture { at: patch }
-        Engine.error("Bad V_DrawPatch x=$left y=$top patch.width=${p.width()} patch.height=${p.height()} topoffset=${p.topoffset()} leftoffset=${p.leftoffset()}")
+        stop_with("Bad V_DrawPatch x=$left y=$top patch.width=${p.width()} patch.height=${p.height()} topoffset=${p.topoffset()} leftoffset=${p.leftoffset()}")
     }
     draw_columns(left, top, patch, false)
 }
 
 /// Draws a patch the other way round.
-pub fn draw_mirrored(x: i32, y: i32, patch: u64) needs { Engine, std.Unsafe } {
+pub fn draw_mirrored(x: i32, y: i32, patch: u64) needs { Engine, Vars, std.Unsafe } {
     let (left, top) = corner_of(x, y, patch)
-    if !can_draw(left, top, patch) { Engine.error("Bad V_DrawPatchFlipped") }
+    if !can_draw(left, top, patch) { stop_with("Bad V_DrawPatchFlipped") }
     draw_columns(left, top, patch, true)
 }
 
@@ -43,8 +43,8 @@ priv fn can_draw(left: i32, top: i32, patch: u64) -> bool needs { std.Unsafe } {
 
 /// Each column of a patch is a list of posts with holes between them: the row, the length, a spare byte, the
 /// pixels and another spare byte. It ends with a row of 255.
-priv fn draw_columns(left: i32, top: i32, patch: u64, mirrored: bool) needs { Engine, std.Unsafe } {
-    let corner: u64 = Engine.canvas() + (top * SCREEN_W + left).to_u64()
+priv fn draw_columns(left: i32, top: i32, patch: u64, mirrored: bool) needs { Engine, Vars, std.Unsafe } {
+    let corner: u64 = canvas_at() + (top * SCREEN_W + left).to_u64()
     let width: i32 = Picture { at: patch }.width()
     for i in 0i32..width {
         let post: u64 = patch_column(patch, if mirrored { width - 1 - i } else { i })
@@ -60,11 +60,11 @@ priv fn draw_columns(left: i32, top: i32, patch: u64, mirrored: bool) needs { En
 }
 
 /// Copies part of the screen-wide picture at `from` to (`x`, `y`).
-pub fn copy_rect(from_x: i32, from_y: i32, from: u64, width: i32, height: i32, x: i32, y: i32) needs { Engine, std.Unsafe } {
-    if !on_screen(from_x, from_y, width, height) || !on_screen(x, y, width, height) { Engine.error("Bad V_CopyRect") }
+pub fn copy_rect(from_x: i32, from_y: i32, from: u64, width: i32, height: i32, x: i32, y: i32) needs { Engine, Vars, std.Unsafe } {
+    if !on_screen(from_x, from_y, width, height) || !on_screen(x, y, width, height) { stop_with("Bad V_CopyRect") }
     for row in 0i32..height {
         let source: u64 = from + ((from_y + row) * SCREEN_W + from_x).to_u64()
-        let to: u64 = Engine.canvas() + ((y + row) * SCREEN_W + x).to_u64()
+        let to: u64 = canvas_at() + ((y + row) * SCREEN_W + x).to_u64()
         for i in 0i32..width { store_at<u8>(to, i, load_at<u8>(source, i)) }
     }
 }

@@ -1,27 +1,6 @@
 /// `doom-blood`: finds a WAD, opens the window and runs the game.
 namespace doom
 
-/// The C side: `host/host.c`.
-pub extern service Host {
-    fn begin() = "host_begin"
-    fn complain(text: [u8]) = "host_complain"
-    /// Shows `text` in a box, on Windows, if there is no console to read.
-    fn alert(text: [u8]) = "host_alert"
-    fn data_dir(path: [u8]) -> i32 = "host_data_dir"
-    fn resolve(path: [u8], mut out: [u8]) -> i32 = "host_resolve"
-    fn arg(text: [u8]) = "host_arg"
-    fn open(fullscreen: i32) -> i32 = "host_open"
-    fn start() = "host_start"
-    fn tick() = "host_tick"
-    /// Names the window.
-    fn title(text: [u8]) = "host_title"
-    fn set_keys(f: std.ffi.CFn<KeyFn>) = "host_set_keys"
-    /// Writes down what the sound code does, for tests.
-    fn note(kind: i32, a: i32, b: i32, c: i32, d: i32) = "host_note"
-    @c_symbol("doom_key")
-    fn key_fn() -> std.ffi.CFn<KeyFn>
-}
-
 @derive(cli.Command)
 pub struct Cli {
     @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "the game's WAD (default: the DOOM2_WAD variable, then Steam's DOOM2.WAD)") wad: str,
@@ -55,43 +34,52 @@ priv fn find_wad(asked: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     .None
 }
 
+/// Says why the game can't start.
+priv fn complain(text: str) needs { Engine, Host } {
+    Engine.warn("doom-blood: $text\n")
+    Host.alert(text)
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, Host, Exports, Vars, std.Unsafe } {
+    provide { std.sys.Host, Engine, Host, Libc, Parts, Vars, std.Unsafe } {
         Host.begin()
+        open_memory()
         let c: Cli = try { cli.parse_versioned<Cli>("doom-blood", full_version(), std.os.args())? } catch { u => return cli.report(u) }
         let .Some(wad) = find_wad(c.wad) else {
-            Host.complain("no DOOM2.WAD found; give one with --wad FILE")
+            complain("no DOOM2.WAD found; give one with --wad FILE")
             return 2
         }
         let full: Vec<u8> = std.Vec.filled(4096, 0u8)
         let n: i32 = Host.resolve(wad, mut full)
         if n <= 0 {
-            Host.complain("can't open $wad")
+            complain("can't open $wad")
             return 2
         }
         let data: str = data_dir()
         try { std.sys.Fs.make_dir_all("$data/$SAVE_FOLDER")? } catch { std.sys.IoError { .. } => () }
         if Host.data_dir(data) == 0 {
-            Host.complain("can't use $data")
+            complain("can't use $data")
             return 2
         }
-        Host.arg("doom-blood")
-        Host.arg("-iwad")
-        Host.arg(full[0..n.to_u64()])
-        if c.warp.len() > 0 { Host.arg("-warp"); for part in c.warp.split(" ") { Host.arg(part) } }
-        if c.skill.len() > 0 { Host.arg("-skill"); Host.arg(c.skill) }
-        if c.demo.len() > 0 { Host.arg("-playdemo"); Host.arg(c.demo) }
-        if Host.open(if c.fullscreen { 1 } else { 0 }) == 0 { return 2 }
-        keep_exports()
-        // Asking for its address is what keeps `doom_key` in the program: only C calls it.
-        Host.set_keys(Host.key_fn())
+        add_word("doom-blood")
+        add_word("-iwad")
+        add_word(std.text.from_utf8_lossy(full[0..n.to_u64()]))
+        if c.warp.len() > 0 { add_word("-warp"); for part in c.warp.split(" ") { add_word(part) } }
+        if c.skill.len() > 0 { add_word("-skill"); add_word(c.skill) }
+        if c.demo.len() > 0 { add_word("-playdemo"); add_word(c.demo) }
+        open_replay()
+        if !hidden() {
+            if Host.open(if c.fullscreen { 1 } else { 0 }) == 0 { return 2 }
+            // There, the window is on Windows' screen.
+            set_follows(!on_windows() && (std.sys.Fs.exists("/mnt/wslg") ?? false))
+        }
         let kept: Settings = load_settings(data)
         kept.apply()
         let can_keep: bool = true
-        Host.start()
+        start_game()
         // The engine ends the program itself when you quit.
         while true {
-            Host.tick()
+            next_frame()
             // Keeping each change at once means none is lost, however the game ends.
             let now: Settings = current_settings()
             if can_keep && now != kept { can_keep = save_settings(data, now); kept = now }

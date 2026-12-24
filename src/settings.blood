@@ -34,7 +34,7 @@ priv fn settings_in(text: [u8]) -> Settings fails { std.json.Bad } {
 }
 
 /// The settings kept in `dir`. A missing file is a first game; a damaged one is reported.
-pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs, std.sys.Stdio } {
+pub fn load_settings(dir: str) -> Settings needs { std.sys.Stdio, std.sys.Fs } {
     let path: str = "$dir/$SETTINGS_FILE"
     if !(std.sys.Fs.exists(path) ?? false) { return Settings {} }
     try { settings_in(std.sys.Fs.read_text(path)?)? } catch {
@@ -46,7 +46,7 @@ pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 /// Keeps them in `dir`, and says whether that worked.
-pub fn save_settings(dir: str, s: Settings) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+pub fn save_settings(dir: str, s: Settings) -> bool needs { std.sys.Stdio, std.sys.Fs } {
     let path: str = "$dir/$SETTINGS_FILE"
     let text: str = "${std.json.encode(s)}\n"
     try { std.sys.Fs.write_atomic(path, text)?; true } catch {

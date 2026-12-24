@@ -4,7 +4,7 @@
 /// front of it, which `walls.blood` noted in `Render.walls`.
 namespace doom
 
-/// The start of `mobj_t` in `p_mobj.h`.
+/// The start of a `Mobj`.
 @derive(Copy) @repr(C)
 pub struct Thing {
     links: [u64; 3],
@@ -13,9 +13,9 @@ pub struct Thing {
     next: u64, last: u64,
     angle: u32, sprite: i32, frame: i32, gap2: i32,
 }
-priv const THING_FLAGS_AT: u64 = 160
+pub const THING_FLAGS_AT: u64 = 160
 
-/// `spritedef_t` and `spriteframe_t` from `r_defs.h`.
+/// A sprite's frames: how many, and the address of the first.
 @derive(Copy) @repr(C)
 pub struct SpriteDef { count: i32, gap: i32, frames: u64 }
 
@@ -40,18 +40,18 @@ priv const MAX_FRAMES: u64 = 29
 
 /// Notes that `lump` is `frame` of the sprite `name`, seen from side `turn`: 0 for all of them.
 priv fn add_frame(mut frames: [Frame; 29], w: World, name: str, lump: i32, frame: i32, turn: i32, mirrored: bool) needs { Engine } {
-    if frame < 0 || frame >= 29 || turn < 0 || turn > 8 { Engine.error("R_InstallSpriteLump: Bad frame characters in lump $lump") }
+    if frame < 0 || frame >= 29 || turn < 0 || turn > 8 { stop_with("R_InstallSpriteLump: Bad frame characters in lump $lump") }
     let f: u64 = frame.to_u64()
     let short: i16 = (lump - w.first_sprite).to_i16()
     let flip: u8 = if mirrored { 1 } else { 0 }
-    if frames[f].turns == 0 { Engine.error("R_InitSprites: Sprite $name frame $frame has more than a rot=0 lump") }
+    if frames[f].turns == 0 { stop_with("R_InitSprites: Sprite $name frame $frame has more than a rot=0 lump") }
     if turn == 0 {
-        if frames[f].turns == 1 { Engine.error("R_InitSprites: Sprite $name frame $frame has rotations and a rot=0 lump") }
+        if frames[f].turns == 1 { stop_with("R_InitSprites: Sprite $name frame $frame has rotations and a rot=0 lump") }
         frames[f] = Frame { turns: 0, lumps: [short; 8], mirrored: [flip; 8] }
         return
     }
     let side: u64 = (turn - 1).to_u64()
-    if frames[f].lumps[side] != -1 { Engine.error("R_InitSprites: Sprite $name frame $frame turn $turn has two lumps mapped to it") }
+    if frames[f].lumps[side] != -1 { stop_with("R_InitSprites: Sprite $name frame $frame turn $turn has two lumps mapped to it") }
     frames[f].turns = 1
     frames[f].lumps[side] = short
     frames[f].mirrored[side] = flip
@@ -88,9 +88,9 @@ priv fn init_sprites(mut w: World, modified: bool) needs { Raw } {
             def.frames = alloc(used * std.mem.size_of<Frame>().to_i32(), PU_STATIC, 0)
             for f in 0i32..used {
                 let frame: Frame = frames[f.to_u64()]
-                if frame.turns == -1 { Engine.error("R_InitSprites: No patches found for $name frame $f") }
+                if frame.turns == -1 { stop_with("R_InitSprites: No patches found for $name frame $f") }
                 if frame.turns == 1 {
-                    for lump in frame.lumps { if lump == -1 { Engine.error("R_InitSprites: Sprite $name frame $f is missing rotations") } }
+                    for lump in frame.lumps { if lump == -1 { stop_with("R_InitSprites: Sprite $name frame $f is missing rotations") } }
                 }
                 store_at<Frame>(def.frames, f, frame)
             }
@@ -99,17 +99,20 @@ priv fn init_sprites(mut w: World, modified: bool) needs { Raw } {
     }
 }
 
-@c_fn("blood_init_sprites")
-pub fn blood_init_sprites(mut w: World, modified: i32) {
-    provide { Engine, Libc, std.Unsafe } { init_sprites(mut w, modified != 0) }
+/// Finds the pictures of everything that isn't a wall or a floor.
+pub fn find_sprites() needs { Raw } {
+    let w: World = world_now()
+    init_sprites(mut w, modifiedgame())
+    set_sprites(w.sprites)
+    set_sprite_count(w.sprite_count)
 }
 
 /// Frame `frame` of `sprite`; stops with a message when there's none.
 priv fn find_frame(w: World, sprite: i32, frame: i32) -> Frame needs { Engine, std.Unsafe } {
-    if sprite < 0 || sprite >= w.sprite_count { Engine.error("R_ProjectSprite: invalid sprite number $sprite ") }
+    if sprite < 0 || sprite >= w.sprite_count { stop_with("R_ProjectSprite: invalid sprite number $sprite ") }
     let def: SpriteDef = load_at<SpriteDef>(w.sprites, sprite)
     let n: i32 = frame & 0x7fff
-    if n >= def.count { Engine.error("R_ProjectSprite: invalid sprite frame $sprite : $frame ") }
+    if n >= def.count { stop_with("R_ProjectSprite: invalid sprite frame $sprite : $frame ") }
     load_at<Frame>(def.frames, n)
 }
 
@@ -206,7 +209,7 @@ priv fn draw_vis(mut r: Render, mut screen: [u8], w: World, v: Vis, top_clip: i3
     let at: i32 = v.start
     for x in v.x1..v.x2 + 1 {
         let u: i32 = at >> 16
-        if u < 0 || u >= width { Engine.error("R_DrawSpriteRange: bad texturecolumn") }
+        if u < 0 || u >= width { stop_with("R_DrawSpriteRange: bad texturecolumn") }
         let c: Column = Column {
             x, y1: 0, y2: 0, step: abs(v.step) >> r.low, mid: v.mid,
             source: patch_column(patch, u), shade: v.shade,

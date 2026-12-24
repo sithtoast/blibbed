@@ -2,15 +2,6 @@
 /// engine ready, saying so as it goes. Once most of `d_main.c`, `d_iwad.c`, `d_net.c` and `w_main.c`.
 namespace doom
 
-pub extern service Setup {
-    fn open_sound(prefix: i32) = "I_InitSound"
-    fn open_menu() = "M_Init"
-    fn open_renderer() = "R_Init"
-    fn prepare_sound(volume: i32, music_volume: i32) = "S_Init"
-    fn open_messages() = "HU_Init"
-    fn open_bar() = "ST_Init"
-}
-
 /// `gamemission()` before the WAD's lumps have been looked at.
 priv const UNKNOWN: i32 = 9
 
@@ -38,10 +29,8 @@ priv const REGISTERED_LUMPS: [str; 22] = [
 
 priv const LINE: str = "===========================================================================\n"
 
-priv bundle Starting = { Engine, Flow, Game, Host, Kinds, Libc, Setup, Vars, std.Unsafe }
-
-/// Puts a C string in the engine's memory, for good.
-pub fn c_text(text: str) -> std.ffi.Ptr<u8> needs { Engine, std.Unsafe } {
+/// Puts `text` in the zone with a 0 at its end, for good.
+pub fn c_text(text: str) -> std.ffi.Ptr<u8> needs { Engine, Vars, std.Unsafe } {
     let size: i32 = text.len().to_i32() + 1
     let at: u64 = alloc(size, PU_STATIC, 0)
     put_text(at, text, size)
@@ -49,8 +38,8 @@ pub fn c_text(text: str) -> std.ffi.Ptr<u8> needs { Engine, std.Unsafe } {
 }
 
 /// How far the first letter of word `i` is from `from`, which is how the original reads single digits.
-priv fn digit(i: i32, from: i32) -> i32 needs { Engine, std.Unsafe } {
-    let c: i32 = Engine.argument(i).read_at(0).to_i32()
+priv fn digit(i: i32, from: i32) -> i32 needs { Engine, Vars, std.Unsafe } {
+    let c: i32 = word(i).read_at(0).to_i32()
     (if c > 127 { c - 256 } else { c }) - from
 }
 
@@ -70,7 +59,7 @@ priv fn ends_with(text: str, end: str) -> bool {
     true
 }
 
-priv fn has_lump(name: str) -> bool needs { Engine, std.Unsafe } { find_lump(key_of(name)) >= 0 }
+pub fn has_lump(name: str) -> bool needs { Engine, Vars, std.Unsafe } { find_lump(key_of(name)) >= 0 }
 
 /// Prints a line in the middle of the screen.
 priv fn print_title(text: str) needs { Engine } {
@@ -86,15 +75,15 @@ priv fn game_called(name: str) -> i32 {
 }
 
 /// Works out which game it is, and how much of it, from its name and its lumps.
-priv fn identify(wad: str) needs { Starting } {
+priv fn identify(wad: str) needs { Play } {
     let game: i32 = game_called(file_name(wad))
     if game == UNKNOWN {
-        for i in 0u64..Engine.lump_count().to_u64() {
+        for i in 0u64..lump_count().to_u64() {
             let key: u64 = key_of(lump_at(i).read().name)
             if key == key_of("map01") { game = DOOM_2; break }
             if key == key_of("e1m1") { game = DOOM; break }
         }
-        if game == UNKNOWN { Engine.error("Unknown or invalid IWAD file.") }
+        if game == UNKNOWN { stop_with("Unknown or invalid IWAD file.") }
     }
     set_gamemission(game)
     if first_doom() {
@@ -108,11 +97,11 @@ priv fn identify(wad: str) needs { Starting } {
     for (name, pack) in PACKS { if alike(asked, name) { set_gamemission(pack); return } }
     Engine.print("Valid mission packs are:\n")
     for (name, _) in PACKS { Engine.print("\t$name\n") }
-    Engine.error("Unknown mission pack name: $asked")
+    stop_with("Unknown mission pack name: $asked")
 }
 
 /// Chooses which of the original programs to imitate.
-priv fn choose_program() needs { Starting } {
+priv fn choose_program() needs { Play } {
     let p: i32 = option("-gameversion", 1)
     if p != 0 {
         let asked: str = argument(p + 1)
@@ -121,7 +110,7 @@ priv fn choose_program() needs { Starting } {
         if !found {
             Engine.print("Supported game versions:\n")
             for (name, word, _) in PROGRAMS { Engine.print("\t$word ($name)\n") }
-            Engine.error("Unknown game version '$asked'")
+            stop_with("Unknown game version '$asked'")
         }
     } else {
         set_gameversion(match gamemission() {
@@ -148,13 +137,13 @@ priv fn game_name() -> str needs { Engine, Vars, std.Unsafe } {
 }
 
 /// Adds the WADs after `-file`; says whether there were any.
-priv fn add_files() -> bool needs { Starting } {
+priv fn add_files() -> bool needs { Play } {
     let p: i32 = option("-file", 1)
     if p == 0 { return false }
     p += 1
-    while p != Engine.argument_count() && Engine.argument(p).read_at(0) != '-' {
+    while p != word_count() && word(p).read_at(0) != '-' {
         Engine.print(" adding ${argument(p)}\n")
-        let _ = add_file(Engine.argument(p))
+        let _ = add_file(word(p))
         p += 1
     }
     true
@@ -162,28 +151,28 @@ priv fn add_files() -> bool needs { Starting } {
 
 /// Opens the demo to play, if there is one, and returns its lump's name. A name with no file is that of
 /// a demo in the WAD.
-priv fn add_demo() -> Option<[u8; 8]> needs { Starting } {
+priv fn add_demo() -> Option<[u8; 8]> needs { Play } {
     let p: i32 = option("-playdemo", 1)
     if p == 0 { p = option("-timedemo", 1) }
     if p == 0 { return .None }
     let name: str = argument(p + 1)
     let file: str = if ends_with(name, ".lmp") { name.clone() } else { "$name.lmp" }
     Engine.print(" adding $file\n")
-    let lump: [u8; 8] = if add_file(c_text(file)) != 0 { lump_at(Engine.lump_count().to_u64() - 1).read().name } else { short_name(name) }
+    let lump: [u8; 8] = if add_file(c_text(file)) != 0 { lump_at(lump_count().to_u64() - 1).read().name } else { short_name(name) }
     Engine.print("Playing demo $file.\n")
     .Some(lump)
 }
 
 /// Stops if the game may not have WADs added.
 priv fn check_added() needs { Engine, Vars, std.Unsafe } {
-    if gamemode() == SHAREWARE { Engine.error("\nYou cannot -file with the shareware version. Register!") }
+    if gamemode() == SHAREWARE { stop_with("\nYou cannot -file with the shareware version. Register!") }
     if gamemode() == REGISTERED {
-        for name in REGISTERED_LUMPS { if !has_lump(name) { Engine.error("\nThis is not the registered version.") } }
+        for name in REGISTERED_LUMPS { if !has_lump(name) { stop_with("\nThis is not the registered version.") } }
     }
 }
 
 /// Reads the options that change how the game plays.
-priv fn read_rules() needs { Starting } {
+priv fn read_rules() needs { Play } {
     set_nomonsters(option("-nomonsters", 0) != 0)
     set_respawnparm(option("-respawn", 0) != 0)
     set_fastparm(option("-fast", 0) != 0)
@@ -191,7 +180,7 @@ priv fn read_rules() needs { Starting } {
     if option("-altdeath", 0) != 0 { set_deathmatch(2) }
     let p: i32 = option("-turbo", 0)
     if p != 0 {
-        let scale: i32 = std.num.clamp(if p < Engine.argument_count() - 1 { to_number(argument(p + 1)) } else { 200 }, 10, 400)
+        let scale: i32 = std.num.clamp(if p < word_count() - 1 { to_number(argument(p + 1)) } else { 200 }, 10, 400)
         Engine.print("turbo scale: $scale%\n")
         for i in 0i32..2 {
             set_forwardmove(i, forwardmove(i) * scale / 100)
@@ -204,7 +193,7 @@ priv fn read_rules() needs { Starting } {
 @derive(Copy)
 priv struct Place { skill: i32, episode: i32, map: i32, at_once: bool }
 
-priv fn choose_place() -> Place needs { Starting } {
+priv fn choose_place() -> Place needs { Play } {
     let to: Place = Place { skill: SK_MEDIUM, episode: 1, map: 1, at_once: false }
     let p: i32 = option("-skill", 1)
     if p != 0 { to.skill = digit(p + 1, '1'); to.at_once = true }
@@ -220,14 +209,14 @@ priv fn choose_place() -> Place needs { Starting } {
             to.map = to_number(argument(p + 1))
         } else {
             to.episode = digit(p + 1, '0')
-            to.map = if p + 2 < Engine.argument_count() { digit(p + 2, '0') } else { 1 }
+            to.map = if p + 2 < word_count() { digit(p + 2, '0') } else { 1 }
         }
     }
     to
 }
 
 /// Sets up a game of one player, on this computer.
-priv fn join(to: Place) needs { Starting } {
+priv fn join(to: Place) needs { Play } {
     // While recording, the mouse must turn in the same steps as the demo has.
     set_lowres_turn(option("-record", 0) > 0 && option("-longtics", 0) == 0)
     if lowres_turn() {
@@ -247,7 +236,7 @@ priv fn join(to: Place) needs { Starting } {
 }
 
 /// Everything up to the first tic. Says whether nothing should be drawn.
-pub fn start_up(mut d: Demo, mut t: Title) -> bool needs { Starting } {
+pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     print_title("Doom Generic 0.1")
     Engine.print("Z_Init: Init zone memory allocation daemon. \n")
     open_zone()
@@ -258,10 +247,10 @@ pub fn start_up(mut d: Demo, mut t: Title) -> bool needs { Starting } {
     Engine.print("V_Init: allocate screens.\n")
 
     let p: i32 = option("-iwad", 1)
-    if p == 0 { Engine.error("Game mode indeterminate.  No IWAD file was found.  Try\nspecifying one with the '-iwad' command line parameter.\n") }
+    if p == 0 { stop_with("Game mode indeterminate.  No IWAD file was found.  Try\nspecifying one with the '-iwad' command line parameter.\n") }
     let wad: str = argument(p + 1)
     Engine.print("W_Init: Init WADfiles.\n adding $wad\n")
-    let _ = add_file(Engine.argument(p + 1))
+    let _ = add_file(word(p + 1))
     check_iwad()
     identify(wad)
     choose_program()
@@ -286,7 +275,11 @@ pub fn start_up(mut d: Demo, mut t: Title) -> bool needs { Starting } {
     }
 
     Engine.print("I_Init: Setting up machine state.\n")
-    Setup.open_sound(1)
+    // A replay plays nothing aloud, but it does work out what would play.
+    if replaying() || Host.open_sound() != 0 {
+        set_sound_part(make_room(std.mem.size_of<Sound>()))
+        open_sound()
+    }
     // One player, with the rules for many.
     set_netgame(option("-solo-net", 0) > 0)
     // For screens to either side of another player's.
@@ -297,22 +290,23 @@ pub fn start_up(mut d: Demo, mut t: Title) -> bool needs { Starting } {
     let slot: i32 = option("-loadgame", 1)
 
     Engine.print("M_Init: Init miscellaneous info.\n")
-    Setup.open_menu()
+    open_menu()
     Engine.print("R_Init: Init DOOM refresh daemon - ")
-    Setup.open_renderer()
+    open_renderer()
     Engine.print("\nP_Init: Init Playloop state.\n")
     init_play()
     Engine.print("S_Init: Setting up sound.\n")
-    Setup.prepare_sound(sfx_volume() * 8, music_volume() * 8)
+    prepare_sound(sfx_volume() * 8, music_volume() * 8)
     Engine.print("D_CheckNetGame: Checking network game status.\n")
     join(to)
     for (name, _, program) in PROGRAMS {
         if program == gameversion() { Engine.print("Emulating the behavior of the '$name' executable.\n") }
     }
     Engine.print("HU_Init: Setting up heads up display.\n")
-    Setup.open_messages()
+    open_messages()
+    open_map()
     Engine.print("ST_Init: Init status bar.\n")
-    Setup.open_bar()
+    open_bar()
     set_storedemo(gamemode() == COMMERCIAL && !has_lump("map01"))
 
     let hidden: bool = false
@@ -331,7 +325,7 @@ pub fn start_up(mut d: Demo, mut t: Title) -> bool needs { Starting } {
         }
         d.play_later(name)
     } else if slot != 0 && to_number(argument(slot + 1)) >= 0 {
-        if !file_exists(save_path(to_number(argument(slot + 1)))) { Engine.error("There is no saved game ${argument(slot + 1)}") }
+        if !file_exists(save_path(to_number(argument(slot + 1)))) { stop_with("There is no saved game ${argument(slot + 1)}") }
         plan_load(to_number(argument(slot + 1)))
     } else if to.at_once {
         begin_game(to.skill, to.episode, to.map)
@@ -343,6 +337,24 @@ pub fn start_up(mut d: Demo, mut t: Title) -> bool needs { Starting } {
     }
     if demorecording() { d.begin() }
     hidden
+}
+
+/// Starts the game and shows its first frame.
+pub fn start_game() needs { Play } {
+    make_parts()
+    open_display(start_up())
+    run_loop()
+    open_video()
+    change_view()
+    start_loop()
+    next_frame()
+}
+
+/// Runs the tics that are due and shows a frame.
+pub fn next_frame() needs { Play } {
+    run_loop()
+    update_sounds(player_at(consoleplayer()).mo())
+    draw_frame()
 }
 
 test "which game it is" {

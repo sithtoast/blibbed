@@ -1,12 +1,28 @@
 /// The words on the command line, and the numbers in them. Once `m_argv.c`.
 namespace doom
 
+/// The most words there is room for.
+priv const MOST_WORDS: i32 = 64
+
+/// Adds a word to the command line that the game sees.
+pub fn add_word(text: str) needs { Engine, Libc, Vars, std.Unsafe } {
+    if word_count() == MOST_WORDS { return }
+    let size: u64 = text.len() + 1
+    let at: u64 = make_room(size)
+    put_text(at, text, size.to_i32())
+    set_word_at(word_count(), at)
+    set_word_count(word_count() + 1)
+}
+
+/// Where word `i` is, with a 0 at its end.
+pub fn word(i: i32) -> std.ffi.Ptr<u8> needs { Vars, std.Unsafe } { std.ffi.Ptr.from_raw<u8>(word_at(i)) }
+
 /// Word `i` of the command line.
-pub fn argument(i: i32) -> str needs { Engine, std.Unsafe } { text_at(Engine.argument(i)) }
+pub fn argument(i: i32) -> str needs { Engine, Vars, std.Unsafe } { text_at(word(i)) }
 
 /// Where an option is on the command line, if at least `n` words follow it, or 0.
-pub fn option(name: str, n: i32) -> i32 needs { Engine, std.Unsafe } {
-    for i in 1i32..Engine.argument_count() - n { if alike(argument(i), name) { return i } }
+pub fn option(name: str, n: i32) -> i32 needs { Engine, Vars, std.Unsafe } {
+    for i in 1i32..word_count() - n { if alike(argument(i), name) { return i } }
     0
 }
 

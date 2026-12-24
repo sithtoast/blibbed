@@ -3,7 +3,7 @@
 /// Reading and writing go through the same descriptions, so they can't disagree.
 namespace doom
 
-/// How part of a C structure is written. The parts of each structure are in the same order in the
+/// How part of a structure is written. The parts of each structure are in the same order in the
 /// file and in memory, where each starts at a multiple of its size.
 priv enum Part {
     /// A 32-bit number.
@@ -68,14 +68,14 @@ priv const TITLE_SIZE: i32 = 24
 priv const VERSION_SIZE: u64 = 16
 
 pub fn write_byte(v: i32) needs { Play } {
-    if Game.put_byte(v & 255, save_stream()) < 0 && !savegame_error() {
+    if Libc.fputc(v & 255, save_stream()) < 0 && !savegame_error() {
         Engine.warn("saveg_write8: Error while writing save game\n")
         set_savegame_error(true)
     }
 }
 
 pub fn read_byte() -> i32 needs { Play } {
-    let v: i32 = Game.get_byte(save_stream())
+    let v: i32 = Libc.fgetc(save_stream())
     if v >= 0 { return v }
     if !savegame_error() {
         Engine.warn("saveg_read8: Unexpected end of file while reading save game\n")
@@ -292,7 +292,7 @@ pub fn write_things() needs { Play } {
     let cap: Thinker = thinkercap()
     let t: Thinker = cap.next()
     while t != cap {
-        if t.run() == Kinds.mobj().raw() { write_thinker(t, A_THING, MOBJ_FORM) }
+        if t.run() == RUN_THING { write_thinker(t, A_THING, MOBJ_FORM) }
         t = t.next()
     }
     write_byte(NO_MORE_THINGS)
@@ -304,7 +304,7 @@ pub fn read_things() needs { Play } {
     let t: Thinker = cap.next()
     while t != cap {
         let next: Thinker = t.next()
-        if t.run() == Kinds.mobj().raw() { remove_mobj(Mobj { at: t.at }) }
+        if t.run() == RUN_THING { remove_mobj(Mobj { at: t.at }) }
         else { free_block(t.at) }
         t = next
     }
@@ -312,7 +312,7 @@ pub fn read_things() needs { Play } {
     while true {
         let tag: i32 = read_byte()
         if tag == NO_MORE_THINGS { return }
-        if tag != A_THING { Engine.error("Unknown tclass $tag in savegame") }
+        if tag != A_THING { stop_with("Unknown tclass $tag in savegame") }
         let new: Thinker = read_thinker(MOBJ_SIZE, MOBJ_FORM)
         let m: Mobj = Mobj { at: new.at }
         if m.player().some() { m.player().set_mo(m) }
@@ -322,12 +322,12 @@ pub fn read_things() needs { Play } {
         m.set_info(info_at(m.kind()))
         m.set_floorz(m.sector().floorheight())
         m.set_ceilingz(m.sector().ceilingheight())
-        start(new, Kinds.mobj())
+        start(new, RUN_THING)
     }
 }
 
-priv fn start(t: Thinker, run: std.ffi.CFn<Kept>) needs { Vars, std.Unsafe } {
-    t.set_run(run.raw())
+priv fn start(t: Thinker, run: u64) needs { Vars, std.Unsafe } {
+    t.set_run(run)
     add_thinker(t)
 }
 
@@ -343,13 +343,13 @@ pub fn write_moving() needs { Play } {
     while t != cap {
         let run: u64 = t.run()
         if run == 0 { if is_listed_ceiling(t) { write_thinker(t, A_CEILING, CEILING_FORM) } }
-        else if run == Kinds.ceiling().raw() { write_thinker(t, A_CEILING, CEILING_FORM) }
-        else if run == Kinds.door().raw() { write_thinker(t, A_DOOR, DOOR_FORM) }
-        else if run == Kinds.floor().raw() { write_thinker(t, A_FLOOR, FLOOR_FORM) }
-        else if run == Kinds.lift().raw() { write_thinker(t, A_LIFT, LIFT_FORM) }
-        else if run == Kinds.flash().raw() { write_thinker(t, A_FLASH, FLASH_FORM) }
-        else if run == Kinds.strobe().raw() { write_thinker(t, A_STROBE, FLASH_FORM) }
-        else if run == Kinds.glow().raw() { write_thinker(t, A_GLOW, GLOW_FORM) }
+        else if run == RUN_CEILING { write_thinker(t, A_CEILING, CEILING_FORM) }
+        else if run == RUN_DOOR { write_thinker(t, A_DOOR, DOOR_FORM) }
+        else if run == RUN_FLOOR { write_thinker(t, A_FLOOR, FLOOR_FORM) }
+        else if run == RUN_LIFT { write_thinker(t, A_LIFT, LIFT_FORM) }
+        else if run == RUN_FLASH { write_thinker(t, A_FLASH, FLASH_FORM) }
+        else if run == RUN_STROBE { write_thinker(t, A_STROBE, FLASH_FORM) }
+        else if run == RUN_GLOW { write_thinker(t, A_GLOW, GLOW_FORM) }
         t = t.next()
     }
     write_byte(NO_MORE_PARTS)
@@ -362,37 +362,37 @@ pub fn read_moving() needs { Play } {
             A_CEILING => {
                 let c: Ceiling = Ceiling { at: read_thinker(CEILING_SIZE, CEILING_FORM).at }
                 c.sector().set_specialdata(c.at)
-                restart(Thinker { at: c.at }, Kinds.ceiling())
+                restart(Thinker { at: c.at }, RUN_CEILING)
                 add_ceiling(c)
             },
             A_DOOR => {
                 let d: Door = Door { at: read_thinker(DOOR_SIZE, DOOR_FORM).at }
                 d.sector().set_specialdata(d.at)
-                start(Thinker { at: d.at }, Kinds.door())
+                start(Thinker { at: d.at }, RUN_DOOR)
             },
             A_FLOOR => {
                 let f: Floor = Floor { at: read_thinker(FLOOR_SIZE, FLOOR_FORM).at }
                 f.sector().set_specialdata(f.at)
-                start(Thinker { at: f.at }, Kinds.floor())
+                start(Thinker { at: f.at }, RUN_FLOOR)
             },
             A_LIFT => {
                 let l: Plat = Plat { at: read_thinker(PLAT_SIZE, LIFT_FORM).at }
                 l.sector().set_specialdata(l.at)
-                restart(Thinker { at: l.at }, Kinds.lift())
+                restart(Thinker { at: l.at }, RUN_LIFT)
                 add_lift(l)
             },
-            A_FLASH => start(read_thinker(FLASH_SIZE, FLASH_FORM), Kinds.flash()),
-            A_STROBE => start(read_thinker(STROBE_SIZE, FLASH_FORM), Kinds.strobe()),
-            A_GLOW => start(read_thinker(GLOW_SIZE, GLOW_FORM), Kinds.glow()),
+            A_FLASH => start(read_thinker(FLASH_SIZE, FLASH_FORM), RUN_FLASH),
+            A_STROBE => start(read_thinker(STROBE_SIZE, FLASH_FORM), RUN_STROBE),
+            A_GLOW => start(read_thinker(GLOW_SIZE, GLOW_FORM), RUN_GLOW),
             NO_MORE_PARTS => { return },
-            _ => Engine.error("P_UnarchiveSpecials:Unknown tclass $tag in savegame"),
+            _ => stop_with("P_UnarchiveSpecials:Unknown tclass $tag in savegame"),
         }
     }
 }
 
 /// Starts something that may have been stopped when it was saved.
-priv fn restart(t: Thinker, run: std.ffi.CFn<Kept>) needs { Vars, std.Unsafe } {
-    if t.run() != 0 { t.set_run(run.raw()) }
+priv fn restart(t: Thinker, run: u64) needs { Vars, std.Unsafe } {
+    if t.run() != 0 { t.set_run(run) }
     add_thinker(t)
 }
 

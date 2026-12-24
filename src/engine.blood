@@ -1,41 +1,55 @@
-/// What the Blood code still calls in C, and how C reaches the Blood code.
+/// What the game asks of the system: the SDL2 layer in `host/host.c`, and the C library.
 namespace doom
 
-pub extern service Engine {
-    // Addresses that can be 0 cross as numbers: a pointer coming from C must not be null.
-    fn lumps() -> u64 = "glue_lumps"
-    fn lump_count() -> u32 = "glue_lump_count"
-    fn set_lumps(lumps: u64, count: u32) = "glue_set_lumps"
-    fn hash() -> u64 = "glue_hash"
-    fn set_hash(hash: u64) = "glue_set_hash"
+/// The window, the speakers, the keyboard and mouse, and some help with the system's paths and consoles.
+pub extern service Host {
+    fn begin() = "host_begin"
+    /// How much memory `Vars` has.
+    fn memory_size() -> u64 = "host_memory_size"
+    /// Shows `text` in a box, on Windows, if there is no console to read.
+    fn alert(text: [u8]) = "host_alert"
+    fn data_dir(path: [u8]) -> i32 = "host_data_dir"
+    fn resolve(path: [u8], mut out: [u8]) -> i32 = "host_resolve"
 
-    /// Reports `text` and ends the program.
-    fn error(text: [u8]) = "glue_error"
-    fn print(text: [u8]) = "glue_print"
-    /// Prints to standard error.
-    fn warn(text: [u8]) = "glue_warn"
-
-    /// The words on the command line.
-    fn argument_count() -> i32 = "host_argument_count"
-    fn argument(i: i32) -> std.ffi.Ptr<u8> = "host_argument"
-
-    /// Where the zone starts, for `zone.blood`.
-    fn zone() -> u64 = "glue_zone"
-    fn set_zone(at: u64) = "glue_set_zone"
-    /// The screen, a byte for each pixel, and what `patches.blood` draws on.
-    fn screen() -> u64 = "glue_screen"
-    fn set_screen(at: u64) = "glue_set_screen"
-    fn canvas() -> u64 = "glue_canvas"
-    fn set_canvas(at: u64) = "glue_set_canvas"
-    /// For `video.blood`: the colour of each byte, the picture for the window, and how many times bigger that is.
-    fn colours() -> u64 = "glue_colours"
-    fn pixels() -> u64 = "glue_pixels"
-    fn scale() -> i32 = "glue_scale"
-    fn set_scale(n: i32) = "glue_set_scale"
+    /// Opens the window, or says why it can't and returns 0.
+    fn open(fullscreen: i32) -> i32 = "host_open"
+    /// Names the window.
+    fn title(text: [u8]) = "host_title"
+    /// Shows a picture of 640 by 400 pixels, each 0xRRGGBB.
     fn show(pixels: u64) = "host_show"
+    /// Goes up by 1000 in a second.
+    fn ticks() -> u32 = "host_ticks"
+    fn sleep(ms: i32) = "host_sleep"
+
+    /// What happened next, as `events.blood` has it: its kind, and up to two numbers in `what`. 0 when nothing did.
+    fn event(mut what: [i32]) -> i32 = "host_event"
+    /// Keeps the pointer in the window, or lets go of it.
+    fn keep_pointer(yes: i32) = "host_keep_pointer"
+    fn hide_pointer(yes: i32) = "host_hide_pointer"
+    /// Where the pointer is, and the window's width. Returns 0 if the keyboard is another window's.
+    fn pointer(mut at: [i32]) -> i32 = "host_pointer"
+
+    /// Opens the speakers, or says why it can't and returns 0.
+    fn open_sound() -> i32 = "host_sound_open"
+    fn close_sound() = "host_sound_close"
+    /// How many samples for each side they need now, and `count` of those.
+    fn sound_wanted() -> i32 = "host_sound_wanted"
+    fn play_sound(samples: u64, count: i32) = "host_sound_play"
 }
 
-/// The parts of the C library the WAD code uses.
+pub extern service Engine {
+    fn print(text: [u8]) = "host_print"
+    /// Prints to standard error.
+    fn warn(text: [u8]) = "host_warn"
+
+    /// For `stop_with`.
+    fn stop(text: [u8]) = "part_stop"
+    @c_symbol("part_stop") fn stop_fn() -> std.ffi.CFn<Kept>
+    /// For `show_screen`: the address and length of the screen, the colours and the window's picture.
+    fn colour_in(screen: u64, size: u64, colours: u64, count: u64, pixels: u64, room: u64, twice: i32) = "part_colour_in"
+    @c_symbol("part_colour_in") fn colour_in_fn() -> std.ffi.CFn<Kept>
+}
+
 pub extern service Libc {
     fn fopen(path: std.ffi.Ptr<u8>, mode: std.ffi.CStr) -> u64 = "fopen"
     fn remove(path: std.ffi.Ptr<u8>) -> i32 = "remove"
@@ -45,12 +59,22 @@ pub extern service Libc {
     fn ftell(file: u64) -> std.ffi.CLong = "ftell"
     fn fread(into: std.ffi.MutPtr<u8>, size: std.ffi.CSize, count: std.ffi.CSize, file: u64) -> std.ffi.CSize = "fread"
     fn fwrite(from: std.ffi.Ptr<u8>, size: std.ffi.CSize, count: std.ffi.CSize, file: u64) -> std.ffi.CSize = "fwrite"
+    fn fgetc(file: u64) -> i32 = "fgetc"
+    fn fputc(byte: i32, file: u64) -> i32 = "fputc"
     fn getenv(name: std.ffi.CStr) -> u64 = "getenv"
     fn calloc(count: std.ffi.CSize, size: std.ffi.CSize) -> u64 = "calloc"
     fn free(p: u64) = "free"
+    fn exit(code: i32) = "exit"
 }
 
 /// Marks an address that is only taken to keep the function in the program.
 @derive(Copy)
 @repr(C, nopad)
 pub struct Kept { priv tag: u8 }
+
+/// `size` bytes, all zeros, that are never freed.
+pub fn make_room(size: u64) -> u64 needs { Engine, Libc } {
+    let at: u64 = Libc.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(size))
+    if at == 0 { stop_with("Out of memory") }
+    at
+}

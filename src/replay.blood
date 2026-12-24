@@ -1,0 +1,264 @@
+/// Scripted input for tests, timed in drawn frames. Does nothing unless DOOM_BLOOD_REPLAY is set:
+///   "60 down 13, 63 up 13, 70 tour 15, 200 shot /tmp/a.ppm, 210 quit"
+/// Key numbers are SDL key codes, in decimal or 0x form. For the mouse there are "60 move 40 -3" (right
+/// and down), "60 press 1", "62 release 1" (2 is the middle button and 3 the right) and "60 wheel 1" (up).
+///
+/// "60 wait 200" makes the frame take that many ms more. "60 late 200 3" does so when the engine has looked at
+/// the clock 3 more times, which can be in the middle of anything.
+/// "tour", "say", "finish" and what `tour_do` knows are in `tour.blood`. DOOM_BLOOD_HASHES=FILE writes two hashes for each
+/// frame there, of the picture and of the state of the game, and opens no window. DOOM_BLOOD_SOUNDS=FILE writes a
+/// line for each sound that starts, changes or stops, after the frame's number. DOOM_BLOOD_WAV=FILE records it all.
+/// A replay or hashes replace the clock with one that only moves when the engine sleeps or draws, so two
+/// runs of the same input give the same frames however fast the machine is.
+namespace doom
+
+/// What DOOM_BLOOD_SOUNDS calls each `kind` of `note`.
+priv const NOTES: [str; 8] = ["", "start", "adjust", "stop", "volume", "music", "end-music", "pause"]
+
+priv const FIRST_HASH: u64 = 0xcbf29ce484222325
+priv const HASH_STEP: u64 = 0x100000001b3
+/// How many samples of each side to make at a time.
+priv const AT_ONCE: u64 = 1024
+
+/// What a replay does with the keys and the mouse.
+@derive(Copy)
+pub enum Deed { Nothing, Key(bool, i32), Move(i32, i32), Button(i32, bool), Wheel(i32) }
+
+/// One order in a replay: when, what, and the rest of it.
+priv struct Order { frame: i32, verb: str, rest: str }
+
+/// Opens the files that the variables name.
+pub fn open_replay() needs { Engine, Libc, Vars, std.Unsafe } {
+    set_replay_next(Libc.getenv(c"DOOM_BLOOD_REPLAY"))
+    set_hash_file(open_named(Libc.getenv(c"DOOM_BLOOD_HASHES")))
+    set_note_file(open_named(Libc.getenv(c"DOOM_BLOOD_SOUNDS")))
+    set_wav_file(open_named(Libc.getenv(c"DOOM_BLOOD_WAV")))
+    if wav_file() != 0 { write_wav_header(0) }
+    set_in_replay(replay_next() != 0 || hash_file() != 0)
+}
+
+priv fn open_named(name: u64) -> u64 needs { Engine, Libc, std.Unsafe } {
+    if name == 0 { return 0 }
+    let path = std.ffi.Ptr.from_raw<u8>(name)
+    let file: u64 = Libc.fopen(path, c"wb")
+    if file == 0 { Engine.warn("doom-blood: can't write ${text_at(path)}\n"); Libc.exit(2) }
+    file
+}
+
+/// Whether the clock, and perhaps the keys and the mouse, are a replay's.
+@inline
+pub fn replaying() -> bool needs { Vars, std.Unsafe } { in_replay() }
+
+/// Whether there's no window.
+@inline
+pub fn hidden() -> bool needs { Vars, std.Unsafe } { hash_file() != 0 }
+
+@overflow(wrap)
+pub fn replay_ticks() -> u32 needs { Vars, std.Unsafe } {
+    if replay_late() != 0 {
+        set_replay_late_reads(replay_late_reads() - 1)
+        if replay_late_reads() <= 0 {
+            replay_sleep(replay_late())
+            set_replay_late(0)
+        }
+    }
+    replay_ms()
+}
+
+@overflow(wrap)
+pub fn replay_sleep(ms: i32) needs { Vars, std.Unsafe } { set_replay_ms(replay_ms() + ms.to_u32()) }
+
+/// Writes `text` to a file.
+priv fn put(file: u64, text: [u8]) needs { Libc, std.Unsafe } {
+    for c in text { let _ = Libc.fputc(c.to_i32(), file) }
+}
+
+/// Writes down what the sound code does.
+pub fn note(kind: i32, a: i32, b: i32, c: i32, d: i32) needs { Libc, Vars, std.Unsafe } {
+    if note_file() != 0 { put(note_file(), "${replay_frame()} ${NOTES[kind.to_u64()]} $a $b $c $d\n") }
+}
+
+/// Plays as much as the replay's clock has moved.
+pub fn replay_sound() needs { Libc, Parts, Vars, std.Unsafe } {
+    let due: u64 = replay_ms().to_u64() * SOUND_RATE.to_u64() / 1000
+    while wav_played() < due {
+        let n: u64 = std.num.min(due - wav_played(), AT_ONCE)
+        if wav_file() != 0 {
+            mix_sound(sound_room_address(), n * 2)
+            let _ = Libc.fwrite(std.ffi.Ptr.from_raw<u8>(sound_room_address()), std.ffi.CSize.from_u64(4), std.ffi.CSize.from_u64(n), wav_file())
+        } else {
+            skip_sound(n)
+        }
+        set_wav_played(wav_played() + n)
+    }
+}
+
+/// Writes `n` as `size` bytes, lowest first.
+priv fn put_number(file: u64, n: u32, size: u32) needs { Libc } {
+    for i in 0u32..size { let _ = Libc.fputc(((n >> (i * 8)) & 255).to_i32(), file) }
+}
+
+/// The start of a WAV file with `size` bytes of sound.
+priv fn write_wav_header(size: u32) needs { Libc, Vars, std.Unsafe } {
+    let file: u64 = wav_file()
+    put(file, "RIFF")
+    put_number(file, size + 36, 4)
+    put(file, "WAVEfmt ")
+    put_number(file, 16, 4)
+    // Plain samples, of two sides.
+    put_number(file, 1, 2)
+    put_number(file, 2, 2)
+    put_number(file, SOUND_RATE.to_u32(), 4)
+    put_number(file, SOUND_RATE.to_u32() * 4, 4)
+    put_number(file, 4, 2)
+    put_number(file, 16, 2)
+    put(file, "data")
+    put_number(file, size, 4)
+}
+
+/// Finishes the recording, as the program ends: its start says how long it is.
+pub fn end_recording() needs { Libc, Vars, std.Unsafe } {
+    if wav_file() == 0 { return }
+    let size: i64 = Libc.ftell(wav_file()).to_i64()
+    let _ = Libc.fseek(wav_file(), std.ffi.CLong.from_i64(0), 0)
+    write_wav_header((size - 44).to_u32())
+    let _ = Libc.fclose(wav_file())
+    set_wav_file(0)
+}
+
+/// Goes past spaces.
+priv fn past_spaces(at: u64) -> u64 needs { std.Unsafe } {
+    let p: u64 = at
+    while load<u8>(p) == ' ' || load<u8>(p) == '\n' { p += 1 }
+    p
+}
+
+/// The order that comes next, if it's due.
+priv fn due() -> Option<Order> needs { Vars, std.Unsafe } {
+    if replay_next() == 0 { return .None }
+    let p: u64 = past_spaces(replay_next())
+    let frame: i32 = 0
+    if !is_digit(load<u8>(p)) { return .None }
+    while is_digit(load<u8>(p)) { frame = frame * 10 + load<u8>(p).to_i32() - '0'; p += 1 }
+    if frame > replay_frame() { return .None }
+    p = past_spaces(p)
+    let verb = std.bytes.Bytes.new()
+    while load<u8>(p) >= 'a' && load<u8>(p) <= 'z' { verb.push_byte(load<u8>(p)); p += 1 }
+    p = past_spaces(p)
+    let rest = std.bytes.Bytes.new()
+    while load<u8>(p) != 0 && load<u8>(p) != ',' { rest.push_byte(load<u8>(p)); p += 1 }
+    .Some(Order { frame, verb: std.text.from_utf8_lossy(verb.view_of()), rest: std.text.from_utf8_lossy(rest.view_of()) })
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// Moves on to the next order.
+priv fn next_order() needs { Vars, std.Unsafe } {
+    let p: u64 = replay_next()
+    while load<u8>(p) != 0 && load<u8>(p) != ',' { p += 1 }
+    set_replay_next(if load<u8>(p) == 0 { 0 } else { p + 1 })
+}
+
+/// The numbers in `text`, up to the first thing that isn't one.
+pub fn numbers_in(text: str) -> Vec<i32> {
+    let all: Vec<i32> = []
+    for word in text.split(" ") {
+        if word.len() == 0 { continue }
+        if any_number(word) is .Some(n) { all.push(n) } else { break }
+    }
+    all
+}
+
+/// Number `i` in `text`, or 0.
+pub fn number_in(text: str, i: u64) -> i32 {
+    let all: Vec<i32> = numbers_in(text)
+    if i < all.len() { all[i] } else { 0 }
+}
+
+/// What the replay does next with the keys or the mouse, if it's time to.
+pub fn replay_input() -> Deed needs { Vars, std.Unsafe } {
+    let .Some(o) = due() else { return .Nothing }
+    let a: i32 = number_in(o.rest, 0)
+    let act: Deed = match o.verb {
+        "down" => .Key(true, a),
+        "up" => .Key(false, a),
+        "move" => .Move(a, number_in(o.rest, 1)),
+        "press" => .Button(a, true),
+        "release" => .Button(a, false),
+        "wheel" => .Wheel(a),
+        _ => .Nothing,
+    }
+    if act is .Nothing { return act }
+    next_order()
+    act
+}
+
+/// A hash of the window's picture.
+@overflow(wrap)
+priv fn picture_hash() -> u64 needs { Vars, std.Unsafe } {
+    let at: u64 = pixel_at_address()
+    let h: u64 = FIRST_HASH
+    for i in 0u64..PIXELS_W.to_u64() * PIXELS_H.to_u64() { h = (h ^ load<u32>(at + i * 4).to_u64()) * HASH_STEP }
+    h
+}
+
+/// Sixteen digits.
+priv fn hash_text(n: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..16u64 {
+        let digit: u8 = ((n >> (60 - i * 4)) & 15).to_u8()
+        out.push_byte(if digit < 10 { digit + '0' } else { digit + 87 })
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Notes the frame that is about to show, and does what the replay says to do now.
+pub fn replay_show() needs { Play } {
+    set_replay_frame(replay_frame() + 1)
+    replay_sleep(1)
+    if hash_file() != 0 { put(hash_file(), "${replay_frame()} ${hash_text(picture_hash())} ${hash_text(tour_hash())}\n") }
+    tour_step()
+    while true {
+        let .Some(o) = due() else { return }
+        match o.verb {
+            "tour" => start_tour(number_in(o.rest, 0)),
+            "finish" => tour_finish(o.rest),
+            "say" => tour_say(o.rest),
+            "wait" => replay_sleep(number_in(o.rest, 0)),
+            "late" => { set_replay_late(number_in(o.rest, 0)); set_replay_late_reads(number_in(o.rest, 1)) },
+            "quit" => quit_game(),
+            "shot" => save_picture(o.rest),
+            // What's left is for `replay_input`.
+            _ => if !tour_do(o.verb, o.rest) { return },
+        }
+        next_order()
+    }
+}
+
+/// Saves the window's picture as a PPM file.
+priv fn save_picture(name: str) needs { Engine, Libc, Vars, std.Unsafe } {
+    let file: u64 = Libc.fopen(c_text(name), c"wb")
+    if file == 0 { return }
+    put(file, "P6\n$PIXELS_W $PIXELS_H\n255\n")
+    for i in 0i32..PIXELS_W * PIXELS_H {
+        let p: u32 = pixel_at(i)
+        for shift in [16u32, 8u32, 0u32] { let _ = Libc.fputc(((p >> shift) & 255).to_i32(), file) }
+    }
+    let _ = Libc.fclose(file)
+}
+
+test "a replay's orders" {
+    provide { Vars, std.Unsafe } {
+        set_replay_next(c" 3 down 0x40000052, 3 move 4 -5,9 wheel -1, 9 quit".as_ptr())
+        assert replay_input() is .Nothing
+        set_replay_frame(3)
+        assert replay_input() is .Key(true, 0x40000052) && replay_input() is .Move(4, -5) && replay_input() is .Nothing
+        set_replay_frame(9)
+        assert replay_input() is .Wheel(-1) && replay_input() is .Nothing
+        next_order()
+        assert replay_next() == 0 && replay_input() is .Nothing
+        set_replay_frame(0)
+    }
+    assert numbers_in("2 5 -104 x 3").len() == 3 && number_in("2 5", 1) == 5 && number_in("", 0) == 0
+    assert hash_text(0x0123456789abcdef) == "0123456789abcdef"
+}

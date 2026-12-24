@@ -83,13 +83,13 @@ priv fn find_story(game: i32, episode: i32, map: i32, chex: bool) -> i32 {
 }
 
 /// Starts the story for the level that ended.
-pub fn Ending.start(mut e: Ending) needs { Flow, Vars, std.Unsafe } {
+pub fn Ending.start(mut e: Ending) needs { Parts, Vars, std.Unsafe } {
     set_gameaction(GA_NOTHING)
     set_gamestate(GS_FINALE)
     set_viewactive(false)
     set_automapactive(false)
     let game: i32 = story_game()
-    Flow.change_music(if game == DOOM { MUS_VICTOR } else { MUS_READ_M }, 1)
+    change_music(if game == DOOM { MUS_VICTOR } else { MUS_READ_M }, true)
     let story: i32 = find_story(game, gameepisode(), gamemap(), gameversion() == EXE_CHEX)
     if story >= 0 { e.story = story }
     e.act = .Tale
@@ -102,7 +102,7 @@ priv fn anyone_holds() -> bool needs { Vars, std.Unsafe } {
     false
 }
 
-pub fn Ending.tic(mut e: Ending) needs { Flow, Game, Vars, std.Unsafe } {
+pub fn Ending.tic(mut e: Ending) needs { Parts, Vars, std.Unsafe } {
     let doom2: bool = gamemode() == COMMERCIAL
     if doom2 && e.age > TALE_SKIP && anyone_holds() {
         // This starts the cast over when they are already on.
@@ -115,12 +115,12 @@ pub fn Ending.tic(mut e: Ending) needs { Flow, Game, Vars, std.Unsafe } {
         e.age = 0
         e.act = .Curtain
         set_wipegamestate(MELT)
-        if gameepisode() == 3 { Flow.change_music(MUS_BUNNY, 0) }
+        if gameepisode() == 3 { change_music(MUS_BUNNY, false) }
     }
 }
 
 /// Takes a key: any one kills who's on.
-pub fn Ending.take(mut e: Ending) -> bool needs { Game, Vars, std.Unsafe } {
+pub fn Ending.take(mut e: Ending) -> bool needs { Parts, Vars, std.Unsafe } {
     if e.act != .Cast { return false }
     if e.dying { return true }
     let who: MobjInfo = actor(e)
@@ -129,11 +129,11 @@ pub fn Ending.take(mut e: Ending) -> bool needs { Game, Vars, std.Unsafe } {
     e.steps = 0
     e.state = who.deathstate()
     e.left = state_at(e.state).tics()
-    if who.deathsound() != 0 { Game.start_sound(0, who.deathsound()) }
+    if who.deathsound() != 0 { start_sound(0, who.deathsound()) }
     true
 }
 
-pub fn Ending.draw(mut e: Ending, mut screen: [u8]) needs { Flow, Game, Raw, Vars } {
+pub fn Ending.draw(mut e: Ending, mut screen: [u8]) needs { Raw, Parts } {
     match e.act {
         .Tale => { draw_tale(e, mut screen) }
         .Curtain => {
@@ -150,7 +150,7 @@ pub fn Ending.draw(mut e: Ending, mut screen: [u8]) needs { Flow, Game, Raw, Var
 }
 
 /// Draws as much of the story as there's been time for, over tiles of its floor.
-priv fn draw_tale(e: Ending, mut screen: [u8]) needs { Raw, Vars } {
+priv fn draw_tale(e: Ending, mut screen: [u8]) needs { Raw } {
     let story: Story = STORIES[e.story.to_u64()]
     let floor: u64 = cache_lump(must_find_named(story.floor), PU_CACHE).raw()
     for y in 0u64..SCREEN_H.to_u64() {
@@ -186,7 +186,7 @@ priv fn draw_strip(mut screen: [u8], x: i32, picture: u64, from: i32) needs { st
 priv fn scroll(age: i32) -> i32 { std.num.max(0, std.num.min(SCREEN_W, SCREEN_W - (age - SCROLL_TIC) / 2)) }
 
 /// Two pictures side by side scroll past, and then someone shoots "The End".
-priv fn draw_rabbit(mut e: Ending, mut screen: [u8]) needs { Game, Raw } {
+priv fn draw_rabbit(mut e: Ending, mut screen: [u8]) needs { Raw, Parts } {
     // Both must stay loaded.
     let left: u64 = cache_lump(must_find_named("PFUB2"), PU_LEVEL).raw()
     let right: u64 = cache_lump(must_find_named("PFUB1"), PU_LEVEL).raw()
@@ -201,7 +201,7 @@ priv fn draw_rabbit(mut e: Ending, mut screen: [u8]) needs { Game, Raw } {
     else {
         stage = std.num.min((e.age - SHOTS_TIC) / 5, SHOTS)
         if stage > e.shots {
-            Game.start_sound(0, SFX_PISTOL)
+            start_sound(0, SFX_PISTOL)
             e.shots = stage
         }
     }
@@ -210,7 +210,7 @@ priv fn draw_rabbit(mut e: Ending, mut screen: [u8]) needs { Game, Raw } {
 
 priv fn actor(e: Ending) -> MobjInfo needs { Vars, std.Unsafe } { info_at(CAST[e.role.to_u64()].kind) }
 
-priv fn start_cast(mut e: Ending) needs { Flow, Vars, std.Unsafe } {
+priv fn start_cast(mut e: Ending) needs { Parts, Vars, std.Unsafe } {
     set_wipegamestate(MELT)
     e.act = .Cast
     e.role = 0
@@ -220,7 +220,7 @@ priv fn start_cast(mut e: Ending) needs { Flow, Vars, std.Unsafe } {
     e.steps = 0
     e.close = false
     e.attacking = false
-    Flow.change_music(MUS_EVIL, 1)
+    change_music(MUS_EVIL, true)
 }
 
 /// The sound for a state in which the game would shoot or bite, or 0.
@@ -249,7 +249,7 @@ priv fn go_back_to_walking(mut e: Ending) needs { Vars, std.Unsafe } {
     e.state = actor(e).seestate()
 }
 
-priv fn move_cast(mut e: Ending) needs { Game, Vars, std.Unsafe } {
+priv fn move_cast(mut e: Ending) needs { Parts, Vars, std.Unsafe } {
     e.left -= 1
     if e.left > 0 { return }
     let now: State = state_at(e.state)
@@ -262,12 +262,12 @@ priv fn move_cast(mut e: Ending) needs { Game, Vars, std.Unsafe } {
             e.role = (e.role + 1) % CAST.len().to_i32()
             e.dying = false
             e.steps = 0
-            if actor(e).seesound() != 0 { Game.start_sound(0, actor(e).seesound()) }
+            if actor(e).seesound() != 0 { start_sound(0, actor(e).seesound()) }
             e.state = actor(e).seestate()
         } else {
             e.state = now.next()
             e.steps += 1
-            if state_sound(e.state) != 0 { Game.start_sound(0, state_sound(e.state)) }
+            if state_sound(e.state) != 0 { start_sound(0, state_sound(e.state)) }
         }
         if e.steps == ATTACK_AT {
             e.attacking = true
@@ -292,7 +292,7 @@ priv fn letter_width(c: u8) -> i32 needs { Vars, std.Unsafe } {
 }
 
 /// Draws who is on, over the last boss's face, with their name.
-priv fn draw_cast(e: Ending) needs { Flow, Raw, Vars } {
+priv fn draw_cast(e: Ending) needs { Raw, Parts } {
     draw_picture(0, 0, "BOSSBACK")
     let name: str = CAST[e.role.to_u64()].name.clone()
     let width: i32 = 0

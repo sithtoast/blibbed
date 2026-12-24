@@ -1,0 +1,523 @@
+/// A tour of the game's rules for tests: DOOM_BLOOD_REPLAY's "60 tour 15" starts one at frame 60.
+/// The recorded demos never use most switches or meet every monster, so this makes it all happen.
+/// The number adds up what to do:
+///   1  try every kind of line special, on the level's tagged lines
+///   2  bring in every kind of monster, angry with the player
+///   4  put every kind of item under the player
+///   8  give the player every weapon in turn
+///   16 now and then hurt the player, who otherwise can't die
+///   32 now and then kill every monster of some kind
+///   64 save and load the game
+///   128 rare things: every kind of floor, the end of the last boss, and two overflows that the
+///      engine imitates, where the original wrote past the end of a list
+///   256 leave the level by each of the four kinds of exit, and by the time limit
+/// It also hashes the state of the game, to compare more than what shows on the screen.
+///
+/// `tools/compare` compares it with versions of the game that did the same in C, so the order of the calls to `pick`
+/// matters, and so does what `tour_hash` mixes in.
+namespace doom
+
+priv const DO_LINES: i32 = 1
+priv const DO_MONSTERS: i32 = 2
+priv const DO_ITEMS: i32 = 4
+priv const DO_WEAPONS: i32 = 8
+priv const DO_PAIN: i32 = 16
+priv const DO_DEATH: i32 = 32
+priv const DO_SAVING: i32 = 64
+priv const DO_RARE: i32 = 128
+priv const DO_EXITS: i32 = 256
+
+/// The most characters that can wait to be sent.
+priv const SAY_ROOM: i32 = 4096
+priv const DEADLY: i32 = 10000
+
+pub fn start_tour(what: i32) needs { Vars, std.Unsafe } {
+    set_tour_modes(what)
+    set_tour_started(gametic())
+    set_tour_seed(12345)
+}
+
+/// A number from 0 up to `n`.
+@overflow(wrap)
+priv fn pick(n: i32) -> i32 needs { Vars, std.Unsafe } {
+    set_tour_seed(((tour_seed().to_u32() * 1103515245 + 12345) & 0x7fffffff).to_i32())
+    (tour_seed() >> 8) % n
+}
+
+/// The replay's "say 2 5 104 105 13" makes player 2, counting from 0, send those characters to the others,
+/// one each tic. They arrive 128 tics later, when the engine comes back to the same place in its ring of
+/// commands.
+pub fn tour_say(text: str) needs { Vars, std.Unsafe } {
+    let all: Vec<i32> = numbers_in(text)
+    if all.len() == 0 || all[0] < 0 || all[0] >= MAX_PLAYERS { return }
+    for i in 1u64..all.len() {
+        if said_in() >= SAY_ROOM { return }
+        set_said(said_in() * 2, all[0])
+        set_said(said_in() * 2 + 1, all[i])
+        set_said_in(said_in() + 1)
+    }
+}
+
+priv fn speak() needs { Vars, std.Unsafe } {
+    if said_in() == 0 || gametic() == said_last() || gametic() == 0 { return }
+    set_said_last(gametic())
+    for i in 0i32..MAX_PLAYERS { if i != consoleplayer() { command_for(gametic() - 1, i).set_letter(0) } }
+    if said_out() < said_in() {
+        command_for(gametic() - 1, said(said_out() * 2)).set_letter(said(said_out() * 2 + 1))
+        set_said_out(said_out() + 1)
+    }
+}
+
+/// The replay's "finish 1 77" ends the level, by the secret exit if the first number is 1, or not if it's 2. The second,
+/// unless it's 0, makes up what everyone did in it: how much they killed and found, whom, and for how long.
+pub fn tour_finish(text: str) needs { Engine, Vars, std.Unsafe } {
+    if numbers_in(text).len() == 0 || gamestate() != GS_LEVEL { return }
+    let secret: i32 = number_in(text, 0)
+    let made_up: i32 = number_in(text, 1)
+    if made_up != 0 { make_up(made_up) }
+    if secret == 2 { return }
+    if secret != 0 { exit_secret() } else { exit_level() }
+}
+
+/// Up to `total`, and all of it now and then.
+priv fn some_of(total: i32) -> i32 needs { Vars, std.Unsafe } { if pick(4) != 0 { pick(total + 1) } else { total } }
+
+priv fn make_up(n: i32) needs { Vars, std.Unsafe } {
+    set_tour_seed(n * 7919)
+    if pick(5) == 0 { set_totalkills(0) }
+    for i in 0i32..MAX_PLAYERS {
+        let p: Player = player_at(i)
+        p.set_killcount(some_of(totalkills()))
+        p.set_itemcount(some_of(totalitems()))
+        p.set_secretcount(some_of(totalsecret()))
+        p.set_didsecret(pick(2) != 0)
+        for j in 0i32..MAX_PLAYERS {
+            p.set_frags(j, if n % 4 == 0 { 0 } else if pick(3) != 0 { pick(14) - 3 } else { pick(260) - 130 })
+        }
+    }
+    set_leveltime(if n % 5 == 0 { TICRATE * (3585 + pick(30)) } else { TICRATE * pick(400) })
+}
+
+/// More for a replay to do at a given frame. Players and starts count from 0; deathmatch starts from 10.
+///   die PLAYER            stand PLAYER START     moves them there, if there's room
+///   block START           puts a barrel there    aim ANGLE      turns every start that way
+///   spots NUMBER          leaves the level that many deathmatch starts
+///   crowd NUMBER          adds that many things  load SLOT      loads a saved game, there or not
+/// False if it's none of these.
+pub fn tour_do(verb: str, text: str) -> bool needs { Play } {
+    let a: i32 = number_in(text, 0)
+    let b: i32 = number_in(text, 1)
+    if verb == "load" { plan_load(a); return true }
+    if verb != "die" && verb != "stand" && verb != "block" && verb != "aim" && verb != "spots" && verb != "crowd" { return false }
+    if gamestate() != GS_LEVEL { return true }
+    let who: Mobj = player_at(a & 3).mo()
+    match verb {
+        "die" => if who.some() { damage_mobj(who, NO_MOBJ, NO_MOBJ, DEADLY) },
+        "stand" => if who.some() {
+            let at: MapThing = start_at(b)
+            let _ = try_move(who, at.x() * FRACUNIT, at.y() * FRACUNIT)
+        },
+        "block" => {
+            let at: MapThing = start_at(a)
+            let _ = spawn_mobj(at.x() * FRACUNIT, at.y() * FRACUNIT, ON_FLOOR, MT_BARREL)
+        },
+        "aim" => for i in 0i32..10 { deathmatchstart(i).set_angle(a); playerstart(i & 3).set_angle(a) },
+        "spots" => set_deathmatch_p(deathmatchstart(a).at),
+        _ => {
+            let me: Mobj = player_at(consoleplayer()).mo()
+            for _ in 0i32..a { let _ = spawn_mobj(me.x(), me.y(), ON_FLOOR, MT_MISC2) }
+        },
+    }
+    true
+}
+
+priv fn start_at(n: i32) -> MapThing needs { Vars, std.Unsafe } { if n < 10 { playerstart(n & 3) } else { deathmatchstart((n - 10) % 10) } }
+
+/// Adds a number to the hash.
+@overflow(wrap)
+priv fn mix(v: i64) needs { Vars, std.Unsafe } {
+    let h: u64 = (state_hash() ^ v.to_u64()) * 0x100000001b3
+    set_state_hash(h ^ (h >> 29))
+}
+
+priv fn mix_all(all: [i32]) needs { Vars, std.Unsafe } { for v in all { mix(v.to_i64()) } }
+
+priv fn bit(yes: bool) -> i32 { if yes { 1 } else { 0 } }
+
+/// Where a thing is and what, so that it doesn't matter where it is in memory.
+@overflow(wrap)
+priv fn trace_of(m: Mobj) -> i32 needs { std.Unsafe } { if m.some() { m.x() ^ m.y() ^ (m.kind() << 8) } else { 1 } }
+
+priv fn number_of(s: SectorRef) -> i32 needs { Vars, std.Unsafe } { if s.some() { s.index() } else { -1 } }
+
+/// A hash of the state of the game.
+pub fn tour_hash() -> u64 needs { Vars, std.Unsafe } {
+    if gametic() == hashed_tic() { return state_hash() }
+    set_hashed_tic(gametic())
+    set_state_hash(0xcbf29ce484222325)
+    mix_all([
+        gamestate(), gamemap(), rndindex(), prndindex(), leveltime(), totalkills(), totalitems(), totalsecret(),
+        gameepisode(), gameskill(), bit(respawnmonsters()), paused(), bit(usergame()), bit(viewactive()), bit(netgame()), deathmatch(),
+        bit(demoplayback()), consoleplayer(), displayplayer(),
+    ])
+    for i in 0i32..OUTCOME_SIZE / 4 { mix(load_at<i32>(outcome().at, i).to_i64()) }
+    if gamestate() != GS_LEVEL || !thinkercap().next().some() { return state_hash() }
+    for i in 0i32..MAX_PLAYERS { if playing(i) { mix_player(player_at(i)) } }
+    for i in 0i32..numsectors() {
+        let s: SectorRef = sector_at(i)
+        mix_all([
+            s.floorheight(), s.ceilingheight(), s.floorpic(), s.ceilingpic(), s.lightlevel(),
+            s.special(), s.tag(), s.soundtraversed(), trace_of(s.soundtarget()), bit(s.specialdata() != 0),
+        ])
+        let m: Mobj = s.thinglist()
+        while m.some() { mix(trace_of(m).to_i64()); m = m.snext() }
+    }
+    for i in 0i32..numlines() { mix_all([line_at(i).special(), line_at(i).flags(), line_at(i).tag()]) }
+    for i in 0i32..numsides() {
+        let s: SideRef = side_at(i)
+        mix_all([s.toptexture(), s.midtexture(), s.bottomtexture(), s.textureoffset(), s.rowoffset()])
+    }
+    let t: Thinker = thinkercap().next()
+    while t != thinkercap() {
+        mix_thinker(t)
+        t = t.next()
+    }
+    state_hash()
+}
+
+priv fn mix_player(p: Player) needs { Vars, std.Unsafe } {
+    mix_all([
+        p.forwardmove(), p.sidemove(), p.angleturn(), p.buttons(), p.chatchar(), p.consistancy(),
+        trace_of(p.mo()), p.playerstate(), p.viewz(), p.viewheight(), p.deltaviewheight(),
+        p.bob(), p.health(), p.armorpoints(), p.armortype(), bit(p.backpack()),
+    ])
+    for j in 0i32..6 { mix(p.power(j).to_i64()) }
+    for j in 0i32..6 { mix(bit(p.card(j)).to_i64()) }
+    for j in 0i32..MAX_PLAYERS { mix(p.frags(j).to_i64()) }
+    for j in 0i32..9 { mix(bit(p.owns(j)).to_i64()) }
+    for j in 0i32..4 { mix(p.ammo(j).to_i64()); mix(p.maxammo(j).to_i64()) }
+    mix_all([
+        p.readyweapon(), p.pendingweapon(), p.attackdown(), p.usedown(), p.cheats(), p.refire(),
+        p.killcount(), p.itemcount(), p.secretcount(), p.damagecount(), p.bonuscount(),
+        p.extralight(), p.fixedcolormap(),
+        // Whoever hurt the player last may have been in the level before this one, and be gone.
+        if p.damagecount() != 0 { trace_of(p.attacker()) } else { 1 },
+    ])
+    if p.message() != 0 {
+        let i: i32 = 0
+        while load_at<u8>(p.message(), i) != 0 { mix(load_at<i8>(p.message(), i).to_i64()); i += 1 }
+    }
+    // What the player sends to the others.
+    if p.chatchar() != 0 { mix(p.chatchar().to_i64()) }
+    for j in 0i32..2 {
+        let s: Psp = p.psprite(j)
+        if s.state().some() { mix_all([s.state().index(), s.tics(), s.sx(), s.sy()]) } else { mix(-1) }
+    }
+}
+
+priv fn mix_thinker(t: Thinker) needs { Vars, std.Unsafe } {
+    let run: u64 = t.run()
+    mix(if run == GONE { -1 } else { run.to_i64() })
+    match run {
+        RUN_THING => {
+            let m: Mobj = Mobj { at: t.at }
+            mix_all([m.x(), m.y(), m.z()])
+            mix(m.angle().to_i64())
+            mix_all([
+                m.sprite(), m.frame(), m.floorz(), m.ceilingz(),
+                m.radius(), m.height(), m.momx(), m.momy(), m.momz(), m.kind(), m.tics(),
+                m.state().index(), m.flags(), m.health(), m.movedir(), m.movecount(), m.reactiontime(),
+                m.threshold(), m.lastlook(), trace_of(m.target()), bit(m.tracer().some()),
+                m.spawnpoint().x(), m.spawnpoint().y(), m.spawnpoint().kind(), m.spawnpoint().options(),
+            ])
+        },
+        RUN_CEILING => {
+            let c: Ceiling = Ceiling { at: t.at }
+            mix_all([
+                c.kind(), number_of(c.sector()), c.bottomheight(), c.topheight(), c.speed(), bit(c.crush()),
+                c.direction(), c.tag(), c.olddirection(),
+            ])
+        },
+        RUN_DOOR => {
+            let d: Door = Door { at: t.at }
+            mix_all([d.kind(), number_of(d.sector()), d.topheight(), d.speed(), d.direction(), d.topwait(), d.topcountdown()])
+        },
+        RUN_FLOOR => {
+            let f: Floor = Floor { at: t.at }
+            mix_all([
+                f.kind(), bit(f.crush()), number_of(f.sector()), f.direction(), f.newspecial(), f.texture(),
+                f.floordestheight(), f.speed(),
+            ])
+        },
+        RUN_LIFT => {
+            let p: Plat = Plat { at: t.at }
+            mix_all([
+                number_of(p.sector()), p.speed(), p.low(), p.high(), p.wait(), p.count(), p.status(),
+                p.oldstatus(), bit(p.crush()), p.tag(), p.kind(),
+            ])
+        },
+        RUN_FLASH => {
+            let f: Flash = Flash { at: t.at }
+            mix_all([number_of(f.sector()), f.count(), f.maxlight(), f.minlight(), f.maxtime(), f.mintime()])
+        },
+        RUN_STROBE => {
+            let s: Strobe = Strobe { at: t.at }
+            mix_all([number_of(s.sector()), s.count(), s.minlight(), s.maxlight(), s.darktime(), s.brighttime()])
+        },
+        RUN_GLOW => {
+            let g: Glow = Glow { at: t.at }
+            mix_all([number_of(g.sector()), g.minlight(), g.maxlight(), g.direction()])
+        },
+        RUN_FLICKER => {
+            let f: Flicker = Flicker { at: t.at }
+            mix_all([number_of(f.sector()), f.count(), f.maxlight(), f.minlight()])
+        },
+        _ => (),
+    }
+}
+
+/// Whether this WAD has pictures for a state: Doom has none for Doom II's monsters.
+priv fn drawn(state: i32) -> bool needs { Vars, std.Unsafe } { state == 0 || has_sprite(state_at(state).sprite()) }
+
+priv fn has_sprite(n: i32) -> bool needs { Vars, std.Unsafe } { load_at<SpriteDef>(sprites(), n).count != 0 }
+
+priv fn is_known(kind: i32) -> bool needs { Vars, std.Unsafe } {
+    let i: MobjInfo = info_at(kind)
+    drawn(i.spawnstate()) && drawn(i.seestate()) && drawn(i.missilestate()) && drawn(i.deathstate())
+}
+
+/// Some monster, or `player`.
+priv fn some_monster(player: Mobj) -> Mobj needs { Vars, std.Unsafe } {
+    let n: i32 = pick(8)
+    let t: Thinker = thinkercap().next()
+    while t != thinkercap() {
+        let m: Mobj = Mobj { at: t.at }
+        if t.run() == RUN_THING && m.has(MF_COUNTKILL) && m.health() > 0 {
+            if n == 0 { return m }
+            n -= 1
+        }
+        t = t.next()
+    }
+    player
+}
+
+priv fn try_line(n: i32, player: Mobj) needs { Play } {
+    let special: i32 = n % 141 + 1
+    // Ones that end the level, and ones that never stop: a level only has room for 30.
+    if special == 11 || special == 51 || special == 52 || special == 124 { return }
+    if (special == 53 || special == 87) && n > 141 { return }
+    let from: i32 = pick(numlines())
+    for i in 0i32..numlines() {
+        let l: LineRef = line_at((from + i) % numlines())
+        if l.tag() == 0 || l.sidenum(1) == -1 { continue }
+        let kept: i32 = l.special()
+        let who: Mobj = if pick(4) != 0 { player } else { some_monster(player) }
+        l.set_special(special)
+        cross_line(l.index(), bit(pick(6) == 0), who)
+        if l.special() != 0 { shoot_line(who, l) }
+        if l.special() != 0 { let _ = use_line(who, l, 0) }
+        l.set_special(kept)
+        return
+    }
+}
+
+/// A new thing somewhere `far` units from the player, in sight if there's room.
+@overflow(wrap)
+priv fn bring(player: Mobj, kind: i32, far: i32) -> Mobj needs { Play } {
+    let tries: i32 = 0
+    while true {
+        let a: i32 = pick(8192)
+        let x: i32 = player.x() + far * cos_at(a)
+        let y: i32 = player.y() + far * sin_at(a)
+        let m: Mobj = spawn_mobj(x, y, if (info_at(kind).flags() & MF_SPAWNCEILING) != 0 { ON_CEILING } else { ON_FLOOR }, kind)
+        // Deathmatch puts picked-up items back by these.
+        m.spawnpoint().set_x(x >> 16)
+        m.spawnpoint().set_y(y >> 16)
+        m.spawnpoint().set_kind(info_at(kind).doomednum())
+        if far == 0 || tries == 20 || (check_position(m, x, y) && can_see(m, player)) { return m }
+        remove_mobj(m)
+        tries += 1
+    }
+    NO_MOBJ
+}
+
+@overflow(wrap)
+priv fn do_rare(p: Player, n: i32) needs { Play } {
+    let me: Mobj = p.mo()
+    let specials: [i32; 6] = [5, 7, 16, 4, 9, 11]
+    let here: SectorRef = me.sector()
+    let there: SectorRef = sector_at(pick(numsectors()))
+    here.set_special(specials[(n % 6).to_u64()])
+    me.set_z(here.floorheight())
+    if n % 6 == 5 {
+        me.set_health(60)
+        p.set_health(60)
+        if n != 41 { here.set_special(4) }
+    }
+    if n % 3 == 0 { p.set_power(PW_IRONFEET, 0) }
+    if n % 5 == 0 {
+        // In C, the compiler chose which of the two came first, and it chose this.
+        let much: i32 = 1 + pick(200)
+        p.set_power(pick(6), much)
+    }
+    if n % 4 == 1 { p.set_pendingweapon(WP_FIST) }
+    if n % 4 == 3 { p.set_attackdown(0) }
+    match pick(6) {
+        0 => spawn_flash(there),
+        1 => spawn_flicker(there),
+        2 => spawn_glow(there),
+        3 => spawn_strobe(there, 15, pick(2) != 0),
+        4 => if there.specialdata() == 0 { spawn_closing_door(there); Door { at: there.specialdata() }.set_topcountdown(20) },
+        _ => if there.specialdata() == 0 { spawn_late_door(there); Door { at: there.specialdata() }.set_topcountdown(20) },
+    }
+    if n % 8 == 2 { overfill_shot(me) }
+    if n % 8 == 4 { overfill_lines(me) }
+    for i in 0i32..MAX_PLAYERS {
+        if n % 9 == i && playing(i) && i != consoleplayer() && player_at(i).mo().some() {
+            damage_mobj(player_at(i).mo(), me, if pick(3) != 0 { me } else { NO_MOBJ }, DEADLY)
+        }
+    }
+    if n % 16 == 15 && is_known(MT_KEEN) { damage_mobj(bring(me, MT_KEEN, 90), me, me, DEADLY) }
+    if n % 16 == 9 && is_known(MT_BOSSBRAIN) {
+        let brain: Mobj = bring(me, MT_BOSSBRAIN, 200)
+        let _ = start_state(brain, if pick(2) != 0 { S_BRAIN_PAIN } else { S_BRAIN_DIE1 })
+    }
+}
+
+/// Puts more things in a shot's way than the list has room for.
+@overflow(wrap)
+priv fn overfill_shot(me: Mobj) needs { Play } {
+    let far: i32 = 40 * FRACUNIT
+    let a: i32 = fine(me.angle())
+    let many: Vec<Mobj> = []
+    for _ in 0i32..134 { many.push(spawn_mobj(me.x() + mul(far, cos_at(a)), me.y() + mul(far, sin_at(a)), ON_FLOOR, MT_MISC10)) }
+    let _ = aim(me, me.angle(), 64 * FRACUNIT)
+    for m in many { remove_mobj(m) }
+}
+
+/// Crosses more special lines at once than there's room for.
+@overflow(wrap)
+priv fn overfill_lines(me: Mobj) needs { Play } {
+    let radius: i32 = me.radius()
+    let count: i32 = std.num.min(numlines(), 2000)
+    let kept: Vec<i32> = []
+    for i in 0i32..count {
+        kept.push(line_at(i).special())
+        line_at(i).set_special(1)
+    }
+    for _ in 0i32..40 {
+        let l: LineRef = line_at(pick(numlines()))
+        me.set_radius(radius)
+        while me.radius() < 200 * FRACUNIT {
+            if !check_position(me, l.v1().x() + 1, l.v1().y() + 1) || numspechit() > 9 { break }
+            me.set_radius(me.radius() + 8 * FRACUNIT)
+        }
+    }
+    for i in 0i32..count { line_at(i).set_special(kept[i.to_u64()]) }
+    me.set_radius(radius)
+    let _ = check_position(me, me.x(), me.y())
+}
+
+priv fn leave_level(p: Player, n: i32) needs { Play } {
+    let l: LineRef = line_at(pick(numlines()))
+    if n % 5 == 4 {
+        set_level_timer(true)
+        set_level_time_count(2)
+        return
+    }
+    l.set_special(match n % 5 { 0 => 11, 1 => 51, 2 => 52, _ => 124 })
+    if n % 5 < 2 { let _ = use_line(p.mo(), l, 0) } else { cross_line(l.index(), 0, p.mo()) }
+}
+
+priv fn does(modes: i32, one: i32) -> bool { (modes & one) != 0 }
+
+/// Does what the tour has for this tic.
+pub fn tour_step() needs { Play } {
+    speak()
+    let modes: i32 = tour_modes()
+    if modes == 0 || gametic() == tour_last() || paused() != 0 { return }
+    set_tour_last(gametic())
+    if gamestate() == GS_INTERMISSION && gametic() % 40 == 0 { leave_scores() }
+    if gamestate() != GS_LEVEL { return }
+    let p: Player = player_at(consoleplayer())
+    let me: Mobj = p.mo()
+    let t: i32 = gametic() - tour_started()
+    if !me.some() || p.playerstate() != PST_LIVE { return }
+    if !does(modes, DO_PAIN) || t % 40 > 2 { p.set_cheats(p.cheats() | CF_GODMODE) }
+    if does(modes, DO_LINES) && t % 3 == 0 { try_line(t / 3, me) }
+    if does(modes, DO_MONSTERS) && t % 12 == 0 { bring_monster(me, (t / 12) % MOBJ_KINDS, does(modes, DO_SAVING)) }
+    if does(modes, DO_ITEMS) && t % 4 == 0 { give_item(p, me) }
+    if does(modes, DO_WEAPONS) && t % 50 == 0 {
+        for i in 0i32..9 { p.set_owns(i, true) }
+        for i in 0i32..4 { p.set_ammo(i, if pick(5) != 0 { p.maxammo(i) } else { pick(6) }) }
+        if pick(3) == 0 { p.set_cheats(p.cheats() ^ CF_NOCLIP) }
+        p.set_pendingweapon((t / 50) % if has_sprite(SPR_SHT2) { 9 } else { 8 })
+    }
+    if does(modes, DO_PAIN) && t % 40 < 3 {
+        p.set_cheats(p.cheats() & (CF_GODMODE ^ -1))
+        if me.health() < 60 { me.set_health(100); p.set_health(100) }
+        let who: Mobj = some_monster(NO_MOBJ)
+        damage_mobj(me, who, who, 1 + pick(40))
+    }
+    if does(modes, DO_DEATH) && t % 60 == 59 { kill_kind(me) }
+    if does(modes, DO_WEAPONS) && t % 25 == 0 { offer_target(p, me) }
+    if does(modes, DO_WEAPONS) && t % 70 == 69 { p.set_buttons(BT_CHANGE | (pick(8) << BT_WEAPONSHIFT)) }
+    if does(modes, DO_RARE) && t % 40 == 20 { do_rare(p, t / 40) }
+    if does(modes, DO_EXITS) && t % 200 == 199 { leave_level(p, t / 200) }
+    if does(modes, DO_SAVING) && t % 300 == 200 { plan_save(5, c"TOUR".as_ptr()) }
+    if does(modes, DO_SAVING) && t % 300 == 280 { plan_load(5) }
+}
+
+priv fn bring_monster(me: Mobj, kind: i32, saves: bool) needs { Play } {
+    if info_at(kind).seestate() == 0 || kind == MT_PLAYER || !is_known(kind) || (kind == MT_BOSSSPIT && saves) { return }
+    // The thing that throws monsters needs places to throw them. The engine forgets to look for
+    // them again when it loads a game, so it isn't in tours that do that.
+    if kind == MT_BOSSSPIT { for _ in 0i32..3 { let _ = bring(me, MT_BOSSTARGET, 100 + pick(300)) } }
+    let m: Mobj = bring(me, kind, 60 + pick(400))
+    m.set_target(me)
+    let _ = start_state(m, info_at(kind).seestate())
+}
+
+@overflow(wrap)
+priv fn give_item(p: Player, me: Mobj) needs { Play } {
+    let kind: i32 = pick(MOBJ_KINDS)
+    if (info_at(kind).flags() & MF_SPECIAL) == 0 || !is_known(kind) { return }
+    if pick(3) == 0 {
+        let health: i32 = 1 + pick(120)
+        me.set_health(health)
+        p.set_health(health)
+    }
+    if pick(9) == 0 { for i in 0i32..6 { p.set_card(i, false) } }
+    if pick(9) == 0 { for i in 2i32..9 { p.set_owns(i, false) } }
+    if pick(9) == 0 { for i in 0i32..4 { p.set_ammo(i, 0) } }
+    let m: Mobj = bring(me, kind, 0)
+    if pick(4) == 0 { m.turn_on(MF_DROPPED) }
+    let _ = try_move(me, me.x() + 1, me.y())
+}
+
+/// Kills every monster like the first it finds.
+priv fn kill_kind(me: Mobj) needs { Play } {
+    let first: Mobj = some_monster(NO_MOBJ)
+    let kind: i32 = if first.some() { first.kind() } else { -1 }
+    let t: Thinker = thinkercap().next()
+    while t != thinkercap() {
+        let m: Mobj = Mobj { at: t.at }
+        let next: Thinker = t.next()
+        if t.run() == RUN_THING && m.kind() == kind && m.health() > 0 {
+            let by: Mobj = if pick(2) != 0 { me } else { NO_MOBJ }
+            damage_mobj(m, by, me, if pick(2) != 0 { DEADLY } else { m.health() + 1 })
+        }
+        t = next
+    }
+}
+
+/// Lets go of the trigger, and puts something to hit with a fist or a saw in reach.
+@overflow(wrap)
+priv fn offer_target(p: Player, me: Mobj) needs { Play } {
+    p.set_attackdown(0)
+    if p.readyweapon() != WP_FIST && p.readyweapon() != WP_CHAINSAW { return }
+    let m: Mobj = bring(me, MT_SERGEANT, 48)
+    m.set_target(me)
+    let _ = start_state(m, info_at(MT_SERGEANT).seestate())
+    me.set_angle(angle_to(me.x(), me.y(), m.x(), m.y()) + ((pick(400) - 200) * 1000000).to_u32())
+}

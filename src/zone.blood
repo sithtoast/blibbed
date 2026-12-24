@@ -71,24 +71,24 @@ priv struct Piece { at: u64 }
 @inline(always) priv fn Piece.set_prev(p: Piece, v: Piece) needs { std.Unsafe } { store<u64>(p.at + 32, v.at) }
 @inline(always) priv fn Piece.free(p: Piece) -> bool needs { std.Unsafe } { p.tag() == PU_FREE }
 
-priv fn rover() -> Piece needs { Engine, std.Unsafe } { Piece { at: load<u64>(Engine.zone() + ROVER_AT) } }
-priv fn set_rover(p: Piece) needs { Engine, std.Unsafe } { store<u64>(Engine.zone() + ROVER_AT, p.at) }
+priv fn rover() -> Piece needs { Engine, Vars, std.Unsafe } { Piece { at: load<u64>(zone_at() + ROVER_AT) } }
+priv fn set_rover(p: Piece) needs { Engine, Vars, std.Unsafe } { store<u64>(zone_at() + ROVER_AT, p.at) }
 /// Where the ring of blocks starts and ends.
-priv fn ring() -> Piece needs { Engine } { Piece { at: Engine.zone() + RING_AT } }
+priv fn ring() -> Piece needs { Engine, Vars, std.Unsafe } { Piece { at: zone_at() + RING_AT } }
 
 /// Gets the memory from the system.
-pub fn open_zone() needs { Engine, Libc, std.Unsafe } {
+pub fn open_zone() needs { Engine, Libc, Vars, std.Unsafe } {
     let p: i32 = option("-mb", 1)
     let mb: i32 = if p > 0 { to_number(argument(p + 1)) } else { USUAL_MB }
     let at: u64 = if mb < 1 || mb > MOST_MB { 0 } else { Libc.calloc(std.ffi.CSize.from_u64(mb.to_u64()), std.ffi.CSize.from_u64(1 << 20)) }
-    if at == 0 { Engine.error("Unable to allocate $mb MiB of RAM for zone") }
+    if at == 0 { stop_with("Unable to allocate $mb MiB of RAM for zone") }
     Engine.print("zone memory: $mb MiB allocated for zone\n")
     use_memory(at, mb << 20)
 }
 
 /// Makes the `size` bytes at `at` the zone, all of it free.
-priv fn use_memory(at: u64, size: i32) needs { Engine, std.Unsafe } {
-    Engine.set_zone(at)
+priv fn use_memory(at: u64, size: i32) needs { Engine, Vars, std.Unsafe } {
+    set_zone_at(at)
     store<i32>(at, size)
     let first: Piece = Piece { at: at + ZONE_SIZE }
     let ends: Piece = ring()
@@ -106,12 +106,12 @@ priv fn use_memory(at: u64, size: i32) needs { Engine, std.Unsafe } {
 /// The block whose memory is at `at`. Stops if there is none.
 priv fn piece_at(at: u64, who: str) -> Piece needs { Engine, std.Unsafe } {
     let p: Piece = Piece { at: at - BLOCK_SIZE }
-    if p.mark() != MARK { Engine.error("$who: a block without a ZONEID") }
+    if p.mark() != MARK { stop_with("$who: a block without a ZONEID") }
     p
 }
 
 /// Joins `p` and the free block after it.
-priv fn swallow_next(p: Piece) needs { Engine, std.Unsafe } {
+priv fn swallow_next(p: Piece) needs { Engine, Vars, std.Unsafe } {
     let gone: Piece = p.next()
     p.set_size(p.size() + gone.size())
     p.set_next(gone.next())
@@ -120,7 +120,7 @@ priv fn swallow_next(p: Piece) needs { Engine, std.Unsafe } {
 }
 
 /// Frees the memory at `at`, from `alloc`.
-pub fn free_block(at: u64) needs { Engine, std.Unsafe } {
+pub fn free_block(at: u64) needs { Engine, Vars, std.Unsafe } {
     let p: Piece = piece_at(at, "Z_Free")
     if p.owner() != 0 { store<u64>(p.owner(), 0) }
     p.set_tag(PU_FREE)
@@ -133,7 +133,7 @@ pub fn free_block(at: u64) needs { Engine, std.Unsafe } {
 /// The address of `size` new bytes. `owner` is the address of a pointer to keep it in, or 0 for a tag that
 /// lasts. What is in them is left from before, except in a level's moving parts, which start as zeros.
 @overflow(wrap)
-pub fn alloc(size: i32, tag: i32, owner: u64) -> u64 needs { Engine, std.Unsafe } {
+pub fn alloc(size: i32, tag: i32, owner: u64) -> u64 needs { Engine, Vars, std.Unsafe } {
     let need: i32 = ((size + 7) & -8) + PADDING + BLOCK_SIZE.to_i32()
     // From `base` on, everything up to `here` is free, or has just been freed.
     let base: Piece = rover()
@@ -141,7 +141,7 @@ pub fn alloc(size: i32, tag: i32, owner: u64) -> u64 needs { Engine, std.Unsafe 
     let here: Piece = base
     let start: Piece = base.prev()
     while !base.free() || base.size() < need {
-        if here == start { Engine.error("Z_Malloc: failed on allocation of $need bytes") }
+        if here == start { stop_with("Z_Malloc: failed on allocation of $need bytes") }
         if here.free() {
             here = here.next()
         } else if here.tag() < PU_PURGE {
@@ -169,7 +169,7 @@ pub fn alloc(size: i32, tag: i32, owner: u64) -> u64 needs { Engine, std.Unsafe 
         base.set_next(rest)
         base.set_size(need)
     }
-    if owner == 0 && tag >= PU_PURGE { Engine.error("Z_Malloc: an owner is required for purgable blocks") }
+    if owner == 0 && tag >= PU_PURGE { stop_with("Z_Malloc: an owner is required for purgable blocks") }
     let at: u64 = base.at + BLOCK_SIZE
     base.set_owner(owner)
     base.set_tag(tag)
@@ -184,7 +184,7 @@ pub fn alloc(size: i32, tag: i32, owner: u64) -> u64 needs { Engine, std.Unsafe 
 }
 
 /// Frees every block with a tag from `from` to `to`.
-pub fn free_tags(from: i32, to: i32) needs { Engine, std.Unsafe } {
+pub fn free_tags(from: i32, to: i32) needs { Engine, Vars, std.Unsafe } {
     let p: Piece = ring().next()
     while p != ring() {
         let next: Piece = p.next()
@@ -195,7 +195,7 @@ pub fn free_tags(from: i32, to: i32) needs { Engine, std.Unsafe } {
 
 pub fn set_block_tag(at: u64, tag: i32) needs { Engine, std.Unsafe } {
     let p: Piece = piece_at(at, "Z_ChangeTag")
-    if tag >= PU_PURGE && p.owner() == 0 { Engine.error("Z_ChangeTag: an owner is required for purgable blocks") }
+    if tag >= PU_PURGE && p.owner() == 0 { stop_with("Z_ChangeTag: an owner is required for purgable blocks") }
     p.set_tag(tag)
 }
 
@@ -203,11 +203,11 @@ pub fn set_block_tag(at: u64, tag: i32) needs { Engine, std.Unsafe } {
 pub fn set_block_owner(at: u64, owner: u64) needs { Engine, std.Unsafe } { piece_at(at, "Z_ChangeUser").set_owner(owner) }
 
 /// Stops if something has written over the blocks.
-pub fn check_zone() needs { Engine, std.Unsafe } {
-    if fault() is .Some(what) { Engine.error("Z_CheckHeap: $what\n") }
+pub fn check_zone() needs { Engine, Vars, std.Unsafe } {
+    if fault() is .Some(what) { stop_with("Z_CheckHeap: $what\n") }
 }
 
-priv fn fault() -> Option<str> needs { Engine, std.Unsafe } {
+priv fn fault() -> Option<str> needs { Engine, Vars, std.Unsafe } {
     let p: Piece = ring().next()
     while p.next() != ring() {
         if p.at + p.size().to_u64() != p.next().at { return .Some("block size does not touch the next block") }
@@ -223,10 +223,8 @@ test "zone sizes" {
 }
 
 test "blocks come, go and are dropped" {
-    provide { Engine, Exports, Libc, std.Unsafe } {
-        // For `Engine.error`.
-        keep_exports()
-        let was: u64 = Engine.zone()
+    provide { Engine, Libc, Vars, std.Unsafe } {
+        let was: u64 = zone_at()
         let size: i32 = 100000
         let memory: u64 = Libc.calloc(std.ffi.CSize.from_u64(size.to_u64()), std.ffi.CSize.from_u64(1))
         // The addresses of up to 40 blocks, and how long each is. Every byte of block `n` holds `n`.
@@ -262,7 +260,7 @@ test "blocks come, go and are dropped" {
         assert dropped > 100
         free_tags(PU_STATIC, PU_CACHE)
         assert ring().next().free() && ring().next().next() == ring() && ring().next().size() == size - ZONE_SIZE.to_i32()
-        Engine.set_zone(was)
+        set_zone_at(was)
         Libc.free(owners)
         Libc.free(memory)
     }

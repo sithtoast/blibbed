@@ -36,20 +36,17 @@ priv fn buttons_for(down: i32, wheel: i32) -> i32 {
 /// Makes the event for one tic in `event`: the buttons, then how far right and how far up. Before,
 /// `event` holds the last one. `edge` is -1 or 1 while the pointer is past the left or right edge of a
 /// window that can't keep it, else 0. Returns whether there is anything to say.
-@c_fn("blood_mouse")
-pub fn blood_mouse(x: i32, y: i32, down: i32, wheel: i32, edge: i32, mut event: [i32]) -> i32 {
-    provide { Vars, std.Unsafe } {
-        let was: i32 = event[0]
-        // The menu is for the keyboard, as the pointer is free while it's open.
-        let buttons: i32 = if menuactive() { 0 } else {
-            // The engine only sees the wheel turn when it was still in the tic before.
-            buttons_for(down, if (was & (WHEEL_UP | WHEEL_DOWN)) != 0 { 0 } else { wheel })
-        }
-        event[0] = buttons
-        event[1] = quicken(x) + edge * EDGE_TURN
-        event[2] = if mouse_walk() != 0 { -quicken(y) } else { 0 }
-        if buttons != was || event[1] != 0 || event[2] != 0 { 1 } else { 0 }
+pub fn mouse_event(x: i32, y: i32, down: i32, wheel: i32, edge: i32, mut event: [i32]) -> bool needs { Vars, std.Unsafe } {
+    let was: i32 = event[0]
+    // The menu is for the keyboard, as the pointer is free while it's open.
+    let buttons: i32 = if menuactive() { 0 } else {
+        // The engine only sees the wheel turn when it was still in the tic before.
+        buttons_for(down, if (was & (WHEEL_UP | WHEEL_DOWN)) != 0 { 0 } else { wheel })
     }
+    event[0] = buttons
+    event[1] = quicken(x) + edge * EDGE_TURN
+    event[2] = if mouse_walk() != 0 { -quicken(y) } else { 0 }
+    buttons != was || event[1] != 0 || event[2] != 0
 }
 
 test "mouse" {

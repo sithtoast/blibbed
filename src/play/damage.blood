@@ -9,7 +9,7 @@ pub const NO_AMMO: i32 = 5
 @overflow(wrap)
 pub fn give_ammo(p: Player, kind: i32, clips: i32) -> bool needs { Play } {
     if kind == NO_AMMO { return false }
-    if kind > 4 { Engine.error("P_GiveAmmo: bad type $kind") }
+    if kind > 4 { stop_with("P_GiveAmmo: bad type $kind") }
     let had: i32 = p.ammo(kind)
     if had == p.maxammo(kind) { return false }
     let count: i32 = if clips != 0 { clips * clipammo(kind) } else { clipammo(kind) / 2 }
@@ -38,7 +38,7 @@ priv fn give_weapon(p: Player, weapon: i32, dropped: bool) -> bool needs { Play 
         p.set_owns(weapon, true)
         let _ = give_ammo(p, ammo, if deathmatch() != 0 { 5 } else { 2 })
         p.set_pendingweapon(weapon)
-        if p == player_at(consoleplayer()) { Game.start_sound(0, SFX_WPNUP) }
+        if p == player_at(consoleplayer()) { start_sound(0, SFX_WPNUP) }
         return false
     }
     let gave_ammo: bool = ammo != NO_AMMO && give_ammo(p, ammo, if dropped { 1 } else { 2 })
@@ -170,7 +170,7 @@ priv fn take(p: Player, item: Mobj) -> Taken needs { Play } {
         SPR_PLAS => { took = give_weapon(p, WP_PLASMA, false); what = .Weapon; message = c"You got the plasma gun!" },
         SPR_SHOT => { took = give_weapon(p, WP_SHOTGUN, dropped); what = .Weapon; message = c"You got the shotgun!" },
         SPR_SGN2 => { took = give_weapon(p, WP_SUPERSHOTGUN, dropped); what = .Weapon; message = c"You got the super shotgun!" },
-        _ => Engine.error("P_SpecialThing: Unknown gettable thing"),
+        _ => stop_with("P_SpecialThing: Unknown gettable thing"),
     }
     if !took { return .No }
     p.say(message)
@@ -187,7 +187,7 @@ pub fn touch_special(item: Mobj, m: Mobj) needs { Play } {
     if item.has(MF_COUNTITEM) { p.set_itemcount(p.itemcount() + 1) }
     remove_mobj(item)
     p.set_bonuscount(p.bonuscount() + BONUS)
-    if p == player_at(consoleplayer()) { Game.start_sound(0, sound) }
+    if p == player_at(consoleplayer()) { start_sound(0, sound) }
 }
 
 @overflow(wrap)
@@ -216,7 +216,7 @@ priv fn kill(source: Mobj, m: Mobj) needs { Play } {
         m.turn_off(MF_SOLID)
         victim.set_playerstate(PST_DEAD)
         drop_weapon(victim)
-        if victim == player_at(consoleplayer()) && automapactive() { Game.close_map() }
+        if victim == player_at(consoleplayer()) && automapactive() { close_map() }
     }
     let info: MobjInfo = m.info()
     let gibs: bool = m.health() < -info.spawnhealth() && info.xdeathstate() != 0

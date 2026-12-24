@@ -2,53 +2,60 @@
 namespace doom
 
 /// How big the picture for the window is. It holds the screen twice over each way.
-priv const PIXELS_W: i32 = 640
-priv const PIXELS_H: i32 = 400
+pub const PIXELS_W: i32 = 640
+pub const PIXELS_H: i32 = 400
 
 /// Gets the screen to draw on.
-pub fn open_video() needs { Engine, std.Unsafe } {
+pub fn open_video() needs { Engine, Vars, std.Unsafe } {
     Engine.print("I_InitGraphics: framebuffer: x_res: $PIXELS_W, y_res: $PIXELS_H, x_virtual: $PIXELS_W, y_virtual: $PIXELS_H, bpp: 32\n")
     Engine.print("I_InitGraphics: framebuffer: RGBA: 8888, red_off: 16, green_off: 8, blue_off: 0, transp_off: 24\n")
     Engine.print("I_InitGraphics: DOOM screen size: w x h: $SCREEN_W x $SCREEN_H\n")
     let p: i32 = option("-scaling", 1)
     let scale: i32 = if p > 0 { to_number(argument(p + 1)) } else { PIXELS_W / SCREEN_W }
-    if scale < 1 || scale > PIXELS_W / SCREEN_W { Engine.error("I_InitGraphics: the scaling factor can be 1 or 2, not $scale") }
+    if scale < 1 || scale > PIXELS_W / SCREEN_W { stop_with("I_InitGraphics: the scaling factor can be 1 or 2, not $scale") }
     Engine.print("I_InitGraphics: ${if p > 0 { "Scaling" } else { "Auto-scaling" }} factor: $scale\n")
-    Engine.set_scale(scale)
+    set_pixel_scale(scale)
 
     // The first screen melts from this, so it starts black.
     let screen: u64 = alloc(SCREEN_W * SCREEN_H, PU_STATIC, 0)
     clear(screen, SCREEN_W * SCREEN_H)
-    Engine.set_screen(screen)
+    set_screen_at(screen)
     draw_on_screen()
 }
 
 /// Shows what has been drawn.
-@overflow(wrap)
-pub fn show_screen() needs { Engine, std.Unsafe } {
-    let colours: u64 = Engine.colours()
-    let screen: u64 = Engine.screen()
-    let pixels: u64 = Engine.pixels()
-    let wide: u64 = PIXELS_W.to_u64() * 4
-    let twice: bool = Engine.scale() == 2
+pub fn show_screen() needs { Play } {
+    // Asking for its address is what keeps `part_colour_in` in the program.
+    let _ = Engine.colour_in_fn()
+    Engine.colour_in(
+        screen_at(), (SCREEN_W * SCREEN_H).to_u64(), colour_at_address(), 256,
+        pixel_at_address(), (PIXELS_W * PIXELS_H).to_u64(), if pixel_scale() == 2 { 1 } else { 0 },
+    )
+    show_picture()
+}
+
+/// Gives each pixel of the screen its colour. `show_screen` calls this by its symbol, as that is the only way to see
+/// the memory as arrays, and going through addresses 64,000 times a frame is much slower.
+@c_fn("part_colour_in")
+pub fn part_colour_in(screen: [u8], colours: [u32], mut pixels: [u32], twice: i32) {
+    let wide: u64 = SCREEN_W.to_u64()
+    let across: u64 = PIXELS_W.to_u64()
     for y in 0u64..SCREEN_H.to_u64() {
-        let from: u64 = screen + y * SCREEN_W.to_u64()
-        if twice {
-            // Two pixels at a time, in two rows.
-            let to: u64 = pixels + y * 2 * wide
-            for x in 0u64..SCREEN_W.to_u64() {
-                let colour: u64 = load<u32>(colours + load<u8>(from + x).to_u64() * 4).to_u64()
-                let pair: u64 = colour | (colour << 32)
-                store<u64>(to + x * 8, pair)
-                store<u64>(to + wide + x * 8, pair)
+        let row: [u8] = screen[y * wide..(y + 1) * wide]
+        // Each pixel fills two in two rows, or the picture is small, at the top in the middle.
+        let to: u64 = if twice != 0 { y * 2 * across } else { y * across + (across - wide) / 2 }
+        for x in 0u64..wide {
+            let colour: u32 = colours[row[x].to_u64()]
+            if twice != 0 {
+                pixels[to + x * 2] = colour
+                pixels[to + x * 2 + 1] = colour
+                pixels[to + across + x * 2] = colour
+                pixels[to + across + x * 2 + 1] = colour
+            } else {
+                pixels[to + x] = colour
             }
-        } else {
-            // At the top, in the middle.
-            let to: u64 = pixels + y * wide + ((PIXELS_W - SCREEN_W) / 2).to_u64() * 4
-            for x in 0u64..SCREEN_W.to_u64() { store<u32>(to + x * 4, load<u32>(colours + load<u8>(from + x).to_u64() * 4)) }
         }
     }
-    Engine.show(pixels)
 }
 
 /// Uses the 256 colours at `palette`, each its red, green and blue, as bright as the player likes.
@@ -57,7 +64,7 @@ pub fn set_palette(palette: u64) needs { Engine, Vars, std.Unsafe } {
         let red: u32 = brighter(load_at<u8>(palette, i * 3))
         let green: u32 = brighter(load_at<u8>(palette, i * 3 + 1))
         let blue: u32 = brighter(load_at<u8>(palette, i * 3 + 2))
-        store_at<u32>(Engine.colours(), i, (red << 16) | (green << 8) | blue)
+        store_at<u32>(colour_at_address(), i, (red << 16) | (green << 8) | blue)
     }
 }
 

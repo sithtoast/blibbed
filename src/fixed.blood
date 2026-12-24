@@ -4,12 +4,9 @@ namespace doom
 pub const FRACBITS: i32 = 16
 pub const FRACUNIT: i32 = 65536
 
-/// `a * b`, keeping the low 32 bits like the C did.
+/// `a * b`, keeping the low 32 bits as the original did.
 @inline(always)
 pub fn mul(a: i32, b: i32) -> i32 { ((a.to_i64() * b.to_i64()) >> 16).to_i32() }
-
-@c_fn("FixedMul")
-pub fn fixed_mul(a: i32, b: i32) -> i32 { mul(a, b) }
 
 /// `a / b`, or the largest number of the right sign when that doesn't fit.
 @overflow(wrap)
@@ -24,17 +21,14 @@ pub fn div(a: i32, b: i32) -> i32 {
     }
 }
 
-@c_fn("FixedDiv")
-pub fn fixed_div(a: i32, b: i32) -> i32 { div(a, b) }
-
 test "fixed-point" {
-    assert fixed_mul(FRACUNIT, 5) == 5
-    assert fixed_mul(3 * FRACUNIT / 2, -2 * FRACUNIT) == -3 * FRACUNIT
-    assert fixed_mul(-1, 1) == -1
-    assert fixed_mul(std.i32.MIN, std.i32.MIN) == 0
-    assert fixed_div(FRACUNIT, 2 * FRACUNIT) == FRACUNIT / 2
-    assert fixed_div(-FRACUNIT, 3 * FRACUNIT) == -21845
-    assert fixed_div(FRACUNIT, 0) == std.i32.MAX
-    assert fixed_div(-FRACUNIT, 0) == std.i32.MIN
-    assert fixed_div(FRACUNIT, std.i32.MIN) == std.i32.MIN
+    assert mul(FRACUNIT, 5) == 5
+    assert mul(3 * FRACUNIT / 2, -2 * FRACUNIT) == -3 * FRACUNIT
+    assert mul(-1, 1) == -1
+    assert mul(std.i32.MIN, std.i32.MIN) == 0
+    assert div(FRACUNIT, 2 * FRACUNIT) == FRACUNIT / 2
+    assert div(-FRACUNIT, 3 * FRACUNIT) == -21845
+    assert div(FRACUNIT, 0) == std.i32.MAX
+    assert div(-FRACUNIT, 0) == std.i32.MIN
+    assert div(FRACUNIT, std.i32.MIN) == std.i32.MIN
 }

@@ -8,7 +8,6 @@ priv const CREDITS: i32 = 1
 priv const ORDER: i32 = 2
 priv const BACKDROP: i32 = 3
 
-/// C only holds a pointer to one.
 @derive(Copy)
 @repr(C)
 pub struct Title {
@@ -36,7 +35,7 @@ pub fn Title.tic(mut t: Title) needs { Vars, std.Unsafe } {
 pub fn Title.draw(t: Title) needs { Raw } { draw_picture(0, 0, PAGES[t.page.to_u64()]) }
 
 /// Moves on to the next part.
-pub fn Title.next(mut t: Title, mut d: Demo) needs { Flow, Play } {
+pub fn Title.next(mut t: Title, mut d: Demo) needs { Play } {
     player_at(consoleplayer()).set_playerstate(PST_LIVE)
     set_advancedemo(false)
     set_usergame(false)
@@ -49,14 +48,14 @@ pub fn Title.next(mut t: Title, mut d: Demo) needs { Flow, Play } {
     match t.part {
         0 => {
             t.show(TITLE, if doom_2 { 35 * 11 } else { 170 })
-            Flow.change_music(if doom_2 { MUS_DM2TTL } else { MUS_INTRO }, 0)
+            change_music(if doom_2 { MUS_DM2TTL } else { MUS_INTRO }, false)
         },
         1 => d.play_later(short_name("demo1")),
         2 => t.show(CREDITS, 200),
         3 => d.play_later(short_name("demo2")),
         4 => if doom_2 {
             t.show(TITLE, 35 * 11)
-            Flow.change_music(MUS_DM2TTL, 0)
+            change_music(MUS_DM2TTL, false)
         } else {
             t.show(if gamemode() == RETAIL { CREDITS } else { ORDER }, 200)
         },

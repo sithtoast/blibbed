@@ -17,44 +17,42 @@ pub struct Noise { id: i32, from: u64 }
 /// The music for the fourth episode, which has none of its own.
 priv const FOURTH_EPISODE: [i32; 9] = [MUS_E3M4, MUS_E3M2, MUS_E3M3, MUS_E1M5, MUS_E2M7, MUS_E2M4, MUS_E2M6, MUS_E2M5, MUS_E1M9]
 
-pub bundle Noises = { Engine, Host, Libc, Vars, std.Unsafe }
-
 /// The lump called `prefix` and then `name`, or -1.
-priv fn named_lump(prefix: str, name: str) -> i32 needs { Engine, std.Unsafe } { find_lump(key_of("$prefix$name")) }
+priv fn named_lump(prefix: str, name: str) -> i32 needs { Engine, Vars, std.Unsafe } { find_lump(key_of("$prefix$name")) }
 
 /// Loads every sound, and sets the volumes from the menu, each from 0 to 127.
-pub fn Sound.prepare(mut s: Sound, volume: i32, music_volume: i32) needs { Noises } {
+pub fn Sound.prepare(mut s: Sound, volume: i32, music_volume: i32) needs { Raw } {
     for id in 1i32..SOUND_COUNT { s.add(id, named_lump("ds", sound_name(recording(id)))) }
     s.set_volume(volume)
     s.set_music_volume(music_volume)
 }
 
 pub fn Sound.set_volume(mut s: Sound, volume: i32) needs { Engine } {
-    if volume < 0 || volume > 127 { Engine.error("Attempt to set sfx volume at $volume") }
+    if volume < 0 || volume > 127 { stop_with("Attempt to set sfx volume at $volume") }
     s.volume = volume
 }
 
-pub fn Sound.set_music_volume(mut s: Sound, volume: i32) needs { Engine, Host, std.Unsafe } {
-    if volume < 0 || volume > 127 { Engine.error("Attempt to set music volume at $volume") }
-    Host.note(4, volume, 0, 0, 0)
+pub fn Sound.set_music_volume(mut s: Sound, volume: i32) needs { Engine, Libc, Vars, std.Unsafe } {
+    if volume < 0 || volume > 127 { stop_with("Attempt to set music volume at $volume") }
+    note(4, volume, 0, 0, 0)
     s.music.set_master(volume)
 }
 
-priv fn silence(mut s: Sound, slot: i32) needs { Host } {
+priv fn silence(mut s: Sound, slot: i32) needs { Libc, Vars, std.Unsafe } {
     if s.noises[slot.to_u64()].id == 0 { return }
     if s.playing(slot) { s.stop(slot) }
     s.noises[slot.to_u64()].id = 0
 }
 
 /// Stops the sound that something is making.
-pub fn Sound.hush(mut s: Sound, from: u64) needs { Host } {
+pub fn Sound.hush(mut s: Sound, from: u64) needs { Libc, Vars, std.Unsafe } {
     for i in 0i32..SOUND_SLOTS {
         if s.noises[i.to_u64()].id != 0 && s.noises[i.to_u64()].from == from { silence(mut s, i); return }
     }
 }
 
 /// Finds a slot for a sound: a free one, or that of one that matters no more. -1 when there's none.
-priv fn find_slot(mut s: Sound, id: i32) -> i32 needs { Host, Vars, std.Unsafe } {
+priv fn find_slot(mut s: Sound, id: i32) -> i32 needs { Libc, Vars, std.Unsafe } {
     for i in 0i32..SOUND_SLOTS { if s.noises[i.to_u64()].id == 0 { return i } }
     for i in 0i32..SOUND_SLOTS {
         // A higher number matters less.
@@ -85,8 +83,8 @@ priv fn heard(s: Sound, ears: Mobj, from: Mobj) -> (i32, i32) needs { Vars, std.
 }
 
 /// Starts a sound, made by the thing or place at `from`, or everywhere when that's 0.
-pub fn Sound.make(mut s: Sound, from: u64, id: i32) needs { Noises } {
-    if id < 1 || id >= SOUND_COUNT { Engine.error("Bad sfx #: $id") }
+pub fn Sound.make(mut s: Sound, from: u64, id: i32) needs { Raw } {
+    if id < 1 || id >= SOUND_COUNT { stop_with("Bad sfx #: $id") }
     let volume: i32 = s.volume
     // One that borrows another's recording isn't even started when it can't be heard.
     if recording(id) != id && volume < 1 { return }
@@ -108,7 +106,7 @@ pub fn Sound.make(mut s: Sound, from: u64, id: i32) needs { Noises } {
 }
 
 /// Moves the sounds as `ears` and what makes them move, and frees the slots of those that ended.
-pub fn Sound.update(mut s: Sound, ears: Mobj) needs { Noises } {
+pub fn Sound.update(mut s: Sound, ears: Mobj) needs { Raw } {
     for i in 0i32..SOUND_SLOTS {
         let noise: Noise = s.noises[i.to_u64()]
         if noise.id == 0 { continue }
@@ -121,7 +119,7 @@ pub fn Sound.update(mut s: Sound, ears: Mobj) needs { Noises } {
 }
 
 /// Stops every sound and starts the level's music.
-pub fn Sound.begin_level(mut s: Sound) needs { Noises } {
+pub fn Sound.begin_level(mut s: Sound) needs { Raw } {
     for i in 0i32..SOUND_SLOTS { silence(mut s, i) }
     s.paused = 0
     let map: i32 = gamemap()
@@ -133,20 +131,20 @@ pub fn Sound.begin_level(mut s: Sound) needs { Noises } {
 }
 
 /// Plays a song unless it's already the one playing.
-pub fn Sound.change_music(mut s: Sound, song: i32, looping: bool) needs { Noises } {
+pub fn Sound.change_music(mut s: Sound, song: i32, looping: bool) needs { Raw } {
     // A version of the title music made for this sound card.
     let n: i32 = if song == MUS_INTRO && named_lump("d_", SONGS[MUS_INTROA.to_u64()]) >= 0 { MUS_INTROA } else { song }
-    if n <= 0 || n >= SONG_COUNT { Engine.error("Bad music number $n") }
+    if n <= 0 || n >= SONG_COUNT { stop_with("Bad music number $n") }
     if s.playing_song == n { return }
     s.end_music()
     let name: str = SONGS[n.to_u64()].clone()
     let lump: i32 = named_lump("d_", name)
-    if lump < 0 { Engine.error("W_GetNumForName: d_$name not found!") }
+    if lump < 0 { stop_with("W_GetNumForName: d_$name not found!") }
     s.play_music(lump, looping)
     s.playing_song = n
 }
 
-pub fn Sound.end_music(mut s: Sound) needs { Host, Libc } {
+pub fn Sound.end_music(mut s: Sound) needs { Libc, Vars, std.Unsafe } {
     if s.playing_song == 0 { return }
     if s.paused != 0 { s.pause_music(false) }
     s.stop_music()
@@ -154,7 +152,7 @@ pub fn Sound.end_music(mut s: Sound) needs { Host, Libc } {
 }
 
 /// Pauses the music with the game. Sounds play to their end.
-pub fn Sound.pause(mut s: Sound, paused: bool) needs { Host } {
+pub fn Sound.pause(mut s: Sound, paused: bool) needs { Libc, Vars, std.Unsafe } {
     if s.playing_song == 0 || (s.paused != 0) == paused { return }
     s.pause_music(paused)
     s.paused = if paused { 1 } else { 0 }

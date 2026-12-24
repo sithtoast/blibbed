@@ -149,7 +149,7 @@ pub fn first_in_block(x: i32, y: i32) -> Mobj needs { Vars, std.Unsafe } {
 pub fn lines_in_block(x: i32, y: i32) -> u64 needs { Vars, std.Unsafe } {
     if !in_blocks(x, y) { return 0 }
     let start: i32 = blockmap(y * bmapwidth() + x)
-    load<u64>(Vars.blockmaplump().raw()) + (start.to_i64() * 2).to_u64()
+    blockmaplump_address() + (start.to_i64() * 2).to_u64()
 }
 
 /// The next line in the list, passing by those already seen since `validcount` last changed: a line
@@ -174,7 +174,7 @@ pub fn next_line(mut list: u64) -> LineRef needs { Vars, std.Unsafe } {
 /// variables came next in memory, and a few recorded games depend on that.
 priv const ROOM: i32 = 128
 
-/// Does to C's variables what writing past the end of the original's list did. `at` is how far past.
+/// Does to the variables what writing past the end of the original's list did. `at` is how far past.
 @overflow(wrap)
 priv fn overrun(at: i32, value: i32) needs { Vars, std.Unsafe } {
     match at {
@@ -187,7 +187,7 @@ priv fn overrun(at: i32, value: i32) needs { Vars, std.Unsafe } {
         228 => set_bmaporgx(value),
         232 => set_bmaporgy(value),
         240 => set_bmapheight(value),
-        _ => if at >= 176 && at < 216 { store<i32>(Vars.playerstart().raw() + (at - 176).to_u64(), value) },
+        _ => if at >= 176 && at < 216 { store<i32>(playerstart_address() + (at - 176).to_u64(), value) },
     }
 }
 

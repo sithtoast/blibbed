@@ -1,20 +1,36 @@
 /// The engine's clock. Once `i_timer.c`.
 namespace doom
 
-pub extern service Clock {
-    /// Goes up by 1000 in a second.
-    fn ticks() -> u32 = "host_ticks"
-    fn sleep(ms: i32) = "host_sleep"
+/// Goes up by 1000 in a second. In a replay it only moves with the game.
+priv fn ticks() -> u32 needs { Host, Vars, std.Unsafe } { if replaying() { replay_ticks() } else { Host.ticks() } }
+
+/// Waits, in thousandths of a second, while the sound goes on.
+pub fn sleep(ms: i32) needs { Host, Libc, Parts, Vars, std.Unsafe } {
+    if replaying() {
+        replay_sleep(ms)
+        feed_sound()
+        return
+    }
+    let left: i32 = ms
+    while left > 10 {
+        Host.sleep(10)
+        feed_sound()
+        left -= 10
+    }
+    Host.sleep(left)
+    feed_sound()
+    // The game sleeps until the next tic, so this is the latest it can hear of a move.
+    collect_events()
 }
 
 /// The time in tics, of which there are 35 in a second, since this was first asked.
-pub fn tics_now() -> i32 needs { Clock, Vars, std.Unsafe } {
-    let ticks: u32 = Clock.ticks()
-    if basetime() == 0 { set_basetime(ticks) }
-    tics_between(basetime(), ticks)
+pub fn tics_now() -> i32 needs { Host, Vars, std.Unsafe } {
+    let now: u32 = ticks()
+    if basetime() == 0 { set_basetime(now) }
+    tics_between(basetime(), now)
 }
 
-/// The C ran out of room after 34 hours, and started again from 0.
+/// The original ran out of room after 34 hours, and started again from 0.
 @overflow(wrap)
 priv fn tics_between(from: u32, to: u32) -> i32 { ((to - from).to_u64() * 35 / 1000).to_i32() }
 

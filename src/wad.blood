@@ -1,11 +1,11 @@
 /// WAD files: opening them, finding lumps by name and loading them. Once `w_wad.c`, `w_file.c` and
 /// `w_file_stdc.c`.
 ///
-/// The lump table stays in C's memory because C code still reads it, so this works on raw
-/// pointers. A `needs { std.Unsafe }` marks each function that does.
+/// The lump table is in the game's memory, so this works on raw pointers. A `needs { std.Unsafe }` marks each
+/// function that does.
 namespace doom
 
-/// A lump: one named piece of a WAD. The same layout as `lumpinfo_t` in `w_wad.h`.
+/// A lump: one named piece of a WAD.
 @derive(Copy)
 @repr(C)
 pub struct Lump {
@@ -20,7 +20,7 @@ pub struct Lump {
     next: u64,
 }
 
-/// An open WAD. C only holds pointers to it.
+/// An open WAD.
 @derive(Copy)
 @repr(C)
 pub struct WadFile { stream: u64, length: u64 }
@@ -45,7 +45,7 @@ pub fn text_of(name: [u8; 8]) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
-/// The C string at `p`, for messages.
+/// The text at `p`, up to its 0, for messages.
 pub fn text_at(p: std.ffi.Ptr<u8>) -> str needs { std.Unsafe } {
     let out = std.bytes.Bytes.new()
     let i: u64 = 0
@@ -75,7 +75,7 @@ pub fn key_of(name: [u8]) -> u64 {
     key
 }
 
-/// The hash C's texture lookup shares: djb2 over the upper-case name.
+/// A hash for finding names: djb2 over the upper-case name.
 priv fn hash_key(key: u64) -> u32 {
     let h: u32 = 5381
     for i in 0u64..8u64 {
@@ -87,15 +87,15 @@ priv fn hash_key(key: u64) -> u32 {
 }
 
 /// Lump `i`'s place in the table.
-pub fn lump_at(i: u64) -> std.ffi.MutPtr<Lump> needs { Engine, std.Unsafe } { std.ffi.MutPtr.from_raw<Lump>(Engine.lumps()).add(i) }
+pub fn lump_at(i: u64) -> std.ffi.MutPtr<Lump> needs { Engine, Vars, std.Unsafe } { std.ffi.MutPtr.from_raw<Lump>(lump_list()).add(i) }
 
 /// The address of a lump's name: it comes first.
 priv fn name_of(p: std.ffi.MutPtr<Lump>) -> std.ffi.Ptr<u8> needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(p.raw()) }
 
 /// The number of the lump called `key`, or -1. The last one added wins, so add-ons can replace lumps.
-pub fn find_lump(key: u64) -> i32 needs { Engine, std.Unsafe } {
-    let count: u32 = Engine.lump_count()
-    let table: u64 = Engine.hash()
+pub fn find_lump(key: u64) -> i32 needs { Engine, Vars, std.Unsafe } {
+    let count: u32 = lump_count()
+    let table: u64 = lump_hash()
     if table == 0 {
         let i: u64 = count.to_u64()
         while i > 0 {
@@ -107,7 +107,7 @@ pub fn find_lump(key: u64) -> i32 needs { Engine, std.Unsafe } {
     let at: u64 = std.ffi.MutPtr.from_raw<u64>(table).read_at((hash_key(key) % count).to_u64())
     while at != 0 {
         let p = std.ffi.MutPtr.from_raw<Lump>(at)
-        if name_key(name_of(p)) == key { return ((at - Engine.lumps()) / std.mem.size_of<Lump>()).to_i32() }
+        if name_key(name_of(p)) == key { return ((at - lump_list()) / std.mem.size_of<Lump>()).to_i32() }
         at = p.read().next
     }
     -1
@@ -121,7 +121,7 @@ priv fn read_file(file: u64, offset: u64, into: std.ffi.MutPtr<u8>, len: u64) ->
 }
 
 /// Opens the file at `path`; returns the `WadFile`'s address, or 0.
-priv fn open_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe } {
+priv fn open_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, Vars, std.Unsafe } {
     let stream: u64 = Libc.fopen(path, c"rb")
     if stream == 0 { return 0 }
     let _ = Libc.fseek(stream, std.ffi.CLong.from_i64(0), 2)
@@ -132,11 +132,11 @@ priv fn open_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe
 }
 
 /// Makes the lump table `count` long, moving what's in it.
-priv fn grow_lumps(count: u32) needs { Engine, Libc, std.Unsafe } {
-    let old: u64 = Engine.lumps()
-    let had: u32 = Engine.lump_count()
+priv fn grow_lumps(count: u32) needs { Engine, Libc, Vars, std.Unsafe } {
+    let old: u64 = lump_list()
+    let had: u32 = lump_count()
     let block: u64 = Libc.calloc(std.ffi.CSize.from_u64(count.to_u64()), std.ffi.CSize.from_u64(std.mem.size_of<Lump>()))
-    if block == 0 { Engine.error("Couldn't grow the lump table") }
+    if block == 0 { stop_with("Couldn't grow the lump table") }
     let new = std.ffi.MutPtr.from_raw<Lump>(block)
     for i in 0u64..std.num.min(had, count).to_u64() {
         let lump: Lump = std.ffi.MutPtr.from_raw<Lump>(old).read_at(i)
@@ -149,30 +149,31 @@ priv fn grow_lumps(count: u32) needs { Engine, Libc, std.Unsafe } {
         }
     }
     Libc.free(old)
-    Engine.set_lumps(block, count)
+    set_lump_list(block)
+    set_lump_count(count)
 }
 
 /// Stops with a message when there's no lump `n`.
-priv fn need_lump(n: u32, who: str) needs { Engine } {
-    if n >= Engine.lump_count() { Engine.error("$who: ${n.to_i32()} >= numlumps") }
+priv fn need_lump(n: u32, who: str) needs { Engine, Vars, std.Unsafe } {
+    if n >= lump_count() { stop_with("$who: ${n.to_i32()} >= numlumps") }
 }
 
-priv fn read_lump(n: u32, into: std.ffi.MutPtr<u8>) needs { Engine, Libc, std.Unsafe } {
+priv fn read_lump(n: u32, into: std.ffi.MutPtr<u8>) needs { Engine, Libc, Vars, std.Unsafe } {
     need_lump(n, "W_ReadLump")
     let lump: Lump = lump_at(n.to_u64()).read()
     let got: i32 = read_file(lump.file, lump.position.to_u32().to_u64(), into, lump.size.to_i64().to_u64()).to_i32()
-    if got < lump.size { Engine.error("W_ReadLump: only read $got of ${lump.size} on lump $n") }
+    if got < lump.size { stop_with("W_ReadLump: only read $got of ${lump.size} on lump $n") }
 }
 
 /// The lump called what's at `name`; stops with a message when there's none.
-priv fn must_find(name: std.ffi.Ptr<u8>) -> i32 needs { Engine, std.Unsafe } {
+priv fn must_find(name: std.ffi.Ptr<u8>) -> i32 needs { Engine, Vars, std.Unsafe } {
     let n: i32 = find_lump(name_key(name))
-    if n < 0 { Engine.error("W_GetNumForName: ${text_at(name)} not found!") }
+    if n < 0 { stop_with("W_GetNumForName: ${text_at(name)} not found!") }
     n
 }
 
 /// Loads lump `n` unless it still is, and tags it `tag`.
-pub fn cache_lump(n: i32, tag: i32) -> std.ffi.MutPtr<u8> needs { Engine, Libc, std.Unsafe } {
+pub fn cache_lump(n: i32, tag: i32) -> std.ffi.MutPtr<u8> needs { Engine, Libc, Vars, std.Unsafe } {
     need_lump(n.to_u32(), "W_CacheLumpNum")
     let p = lump_at(n.to_u32().to_u64())
     let lump: Lump = p.read()
@@ -186,19 +187,19 @@ pub fn cache_lump(n: i32, tag: i32) -> std.ffi.MutPtr<u8> needs { Engine, Libc, 
     block
 }
 
-pub fn release_lump(n: i32) needs { Engine, std.Unsafe } {
+pub fn release_lump(n: i32) needs { Engine, Vars, std.Unsafe } {
     need_lump(n.to_u32(), "W_ReleaseLumpNum")
     set_block_tag(lump_at(n.to_u32().to_u64()).read().cache, PU_CACHE)
 }
 
-/// Whether the C string at `path` ends in "wad", in any case.
+/// Whether `path` ends in "wad", in any case.
 priv fn is_wad(path: str) -> bool {
     let n: u64 = path.len()
     n >= 3 && lower(path.byte(n - 3)) == 'w' && lower(path.byte(n - 2)) == 'a' && lower(path.byte(n - 1)) == 'd'
 }
 
 /// Adds a WAD's lumps to the table, or any other file as one lump named after it.
-pub fn add_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe } {
+pub fn add_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, Vars, std.Unsafe } {
     let file: u64 = open_file(path)
     let name: str = text_at(path)
     if file == 0 {
@@ -212,7 +213,7 @@ pub fn add_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe }
     if wad {
         let _ = read_file(file, 0, scratch, std.mem.size_of<Header>())
         let h: Header = std.ffi.MutPtr.from_raw<Header>(scratch.raw()).read()
-        if h.id != b"IWAD" && h.id != b"PWAD" { Engine.error("Wad file $name doesn't have IWAD or PWAD id\n") }
+        if h.id != b"IWAD" && h.id != b"PWAD" { stop_with("Wad file $name doesn't have IWAD or PWAD id\n") }
         count = h.count.to_u32()
         at = h.directory.to_u32().to_u64()
     }
@@ -226,7 +227,7 @@ pub fn add_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe }
         let length: u64 = std.ffi.MutPtr.from_raw<WadFile>(file).read().length
         entries.write(Entry { position: 0, size: length.to_i32(), name: lump_name_of(name) })
     }
-    let first: u32 = Engine.lump_count()
+    let first: u32 = lump_count()
     grow_lumps(first + count)
     for i in 0u64..count.to_u64() {
         let e: Entry = entries.read_at(i)
@@ -243,18 +244,18 @@ pub fn add_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe }
     file
 }
 
-priv fn drop_hash() needs { Engine, std.Unsafe } {
-    let table: u64 = Engine.hash()
+priv fn drop_hash() needs { Engine, Vars, std.Unsafe } {
+    let table: u64 = lump_hash()
     if table != 0 {
         free_block(table)
-        Engine.set_hash(0)
+        set_lump_hash(0)
     }
 }
 
 /// Makes the table that finds lumps by name quickly.
-pub fn make_hash() needs { Engine, std.Unsafe } {
+pub fn make_hash() needs { Engine, Vars, std.Unsafe } {
     drop_hash()
-    let count: u32 = Engine.lump_count()
+    let count: u32 = lump_count()
     if count == 0 { return }
     let table = std.ffi.MutPtr.from_raw<u64>(alloc((count.to_u64() * 8).to_i32(), PU_STATIC, 0))
     for i in 0u64..count.to_u64() { table.write_at(i, 0) }
@@ -266,59 +267,17 @@ pub fn make_hash() needs { Engine, std.Unsafe } {
         p.write(lump)
         table.write_at(slot, p.raw())
     }
-    Engine.set_hash(table.raw())
+    set_lump_hash(table.raw())
 }
 
 /// Stops with a message when the WAD belongs to a game that isn't Doom.
-pub fn check_iwad() needs { Engine, std.Unsafe } {
+pub fn check_iwad() needs { Engine, Vars, std.Unsafe } {
     // Each with a lump only it has.
     let others: [(str, u64); 3] = [("Heretic", key_of("IMPXA1")), ("Hexen", key_of("ETTNA1")), ("Strife", key_of("AGRDA1"))]
     for (game, key) in others {
-        if find_lump(key) >= 0 { Engine.error("\nThis is a $game IWAD file, and this is doom.\nThis isn't going to work.") }
+        if find_lump(key) >= 0 { stop_with("\nThis is a $game IWAD file, and this is doom.\nThis isn't going to work.") }
     }
 }
-
-// What C calls, under the names it knows.
-
-@c_fn("W_LumpNameHash")
-pub fn w_lump_name_hash(name: std.ffi.Ptr<u8>) -> u32 { provide { std.Unsafe } { hash_key(name_key(name)) } }
-
-@c_fn("W_AddFile")
-pub fn w_add_file(path: std.ffi.Ptr<u8>) -> u64 { provide { Engine, Libc, std.Unsafe } { add_file(path) } }
-
-@c_fn("W_NumLumps")
-pub fn w_num_lumps() -> i32 { provide { Engine } { Engine.lump_count().to_i32() } }
-
-@c_fn("W_CheckNumForName")
-pub fn w_check_num_for_name(name: std.ffi.Ptr<u8>) -> i32 { provide { Engine, std.Unsafe } { find_lump(name_key(name)) } }
-
-@c_fn("W_GetNumForName")
-pub fn w_get_num_for_name(name: std.ffi.Ptr<u8>) -> i32 { provide { Engine, std.Unsafe } { must_find(name) } }
-
-@c_fn("W_LumpLength")
-pub fn w_lump_length(n: u32) -> i32 {
-    provide { Engine, std.Unsafe } {
-        need_lump(n, "W_LumpLength")
-        lump_at(n.to_u64()).read().size
-    }
-}
-
-@c_fn("W_ReadLump")
-pub fn w_read_lump(n: u32, into: std.ffi.MutPtr<u8>) { provide { Engine, Libc, std.Unsafe } { read_lump(n, into) } }
-
-@c_fn("W_CacheLumpNum")
-pub fn w_cache_lump_num(n: i32, tag: i32) -> std.ffi.MutPtr<u8> { provide { Engine, Libc, std.Unsafe } { cache_lump(n, tag) } }
-
-@c_fn("W_CacheLumpName")
-pub fn w_cache_lump_name(name: std.ffi.Ptr<u8>, tag: i32) -> std.ffi.MutPtr<u8> {
-    provide { Engine, Libc, std.Unsafe } { cache_lump(must_find(name), tag) }
-}
-
-@c_fn("W_ReleaseLumpNum")
-pub fn w_release_lump_num(n: i32) { provide { Engine, std.Unsafe } { release_lump(n) } }
-
-@c_fn("W_ReleaseLumpName")
-pub fn w_release_lump_name(name: std.ffi.Ptr<u8>) { provide { Engine, std.Unsafe } { release_lump(must_find(name)) } }
 
 test "lump names" {
     assert key_of("playpal") == key_of("PLAYPAL")
