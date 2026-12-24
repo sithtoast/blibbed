@@ -2,7 +2,7 @@
 //   "60 down 13, 63 up 13, 70 tour 15, 200 shot /tmp/a.ppm, 210 quit"
 // Key numbers are SDL key codes, in decimal or 0x form.
 //
-// "tour" and "say" are in tour.c. DOOM_BLOOD_HASHES=FILE writes two hashes for each frame there, of the picture
+// "tour", "say" and "finish" are in tour.c. DOOM_BLOOD_HASHES=FILE writes two hashes for each frame there, of the picture
 // and of the state of the game, and opens no window. DOOM_BLOOD_SOUNDS=FILE writes a line for each
 // sound that starts, changes or stops, after the frame's number. DOOM_BLOOD_WAV=FILE records it all.
 // Either one replaces the clock with one that only moves when the engine sleeps or draws, so two
@@ -15,6 +15,7 @@
 void I_Quit(void);
 void tour_start(int what);
 void tour_say(const char *text);
+void tour_finish(const char *text);
 void tour_step(void);
 uint64_t tour_hash(void);
 static const char *next;
@@ -106,6 +107,7 @@ void replay_frame(const uint32_t *pixels, int w, int h) {
     tour_step();
     while (peek(&at, verb, arg, &used) && at <= frame) {
         if (!strcmp(verb, "tour")) { tour_start(atoi(arg)); step(); continue; }
+        if (!strcmp(verb, "finish")) { tour_finish(arg); step(); continue; }
         if (!strcmp(verb, "say")) { tour_say(arg); step(); continue; }
         if (!strcmp(verb, "quit")) { step(); I_Quit(); return; }
         if (strcmp(verb, "shot")) return;

@@ -60,6 +60,27 @@ static void speak(void) {
     if (say_out < say_in) { netcmds[said[say_out].player].chatchar = said[say_out].letter; say_out++; }
 }
 
+// The replay's "finish 1 77" ends the level, by the secret exit if the first number is 1. The second,
+// unless it's 0, makes up what everyone did in it: how much they killed and found, whom, and for how long.
+void tour_finish(const char *text) {
+    int secret = 0, made_up = 0;
+    if (sscanf(text, "%d %d", &secret, &made_up) < 1 || gamestate != GS_LEVEL) return;
+    if (made_up) {
+        seed = made_up * 7919;
+        if (pick(5) == 0) totalkills = 0;
+        for (int i = 0; i < MAXPLAYERS; i++) {
+            player_t *p = &players[i];
+            p->killcount = pick(4) ? pick(totalkills + 1) : totalkills;
+            p->itemcount = pick(4) ? pick(totalitems + 1) : totalitems;
+            p->secretcount = pick(4) ? pick(totalsecret + 1) : totalsecret;
+            p->didsecret = pick(2);
+            for (int j = 0; j < MAXPLAYERS; j++) p->frags[j] = made_up % 4 == 0 ? 0 : pick(3) ? pick(14) - 3 : pick(260) - 130;
+        }
+        leveltime = made_up % 5 == 0 ? TICRATE * (3585 + pick(30)) : TICRATE * pick(400);
+    }
+    if (secret) G_SecretExitLevel(); else G_ExitLevel();
+}
+
 static uint64_t h;
 static void mix(int64_t v) { h = (h ^ (uint64_t)v) * 0x100000001b3u; h ^= h >> 29; }
 
@@ -99,7 +120,9 @@ uint64_t tour_hash(void) {
         for (int j = 0; j < NUMAMMO; j++) { mix(p->ammo[j]); mix(p->maxammo[j]); }
         mix(p->readyweapon); mix(p->pendingweapon); mix(p->attackdown); mix(p->usedown); mix(p->cheats); mix(p->refire);
         mix(p->killcount); mix(p->itemcount); mix(p->secretcount); mix(p->damagecount); mix(p->bonuscount);
-        mix(p->extralight); mix(p->fixedcolormap); mix(place(p->attacker));
+        mix(p->extralight); mix(p->fixedcolormap);
+        // Whoever hurt the player last may have been in the level before this one, and be gone.
+        mix(p->damagecount ? place(p->attacker) : 1);
         for (const char *c = p->message; c && *c; c++) mix(*c);
         if (p->cmd.chatchar) mix(p->cmd.chatchar); // what the player sends to the others
         for (int j = 0; j < NUMPSPRITES; j++) {
