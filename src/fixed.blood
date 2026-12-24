@@ -1,0 +1,37 @@
+/// The engine's 16.16 fixed-point numbers, once `m_fixed.c`.
+namespace doom
+
+pub const FRACBITS: i32 = 16
+pub const FRACUNIT: i32 = 65536
+
+/// `a * b`, keeping the low 32 bits like the C did.
+@c_fn("FixedMul")
+pub fn fixed_mul(a: i32, b: i32) -> i32 {
+    ((a.to_i64() * b.to_i64()) >> 16).to_i32()
+}
+
+/// `a / b`, or the largest number of the right sign when that doesn't fit.
+@c_fn("FixedDiv")
+@overflow(wrap)
+pub fn fixed_div(a: i32, b: i32) -> i32 {
+    // Negating the lowest number leaves it negative, as C's abs() does here.
+    let aa: i32 = if a < 0 { -a } else { a }
+    let bb: i32 = if b < 0 { -b } else { b }
+    if (aa >> 14) >= bb {
+        if (a ^ b) < 0 { std.i32.MIN } else { std.i32.MAX }
+    } else {
+        ((a.to_i64() << 16) / b.to_i64()).to_i32()
+    }
+}
+
+test "fixed-point" {
+    assert fixed_mul(FRACUNIT, 5) == 5
+    assert fixed_mul(3 * FRACUNIT / 2, -2 * FRACUNIT) == -3 * FRACUNIT
+    assert fixed_mul(-1, 1) == -1
+    assert fixed_mul(std.i32.MIN, std.i32.MIN) == 0
+    assert fixed_div(FRACUNIT, 2 * FRACUNIT) == FRACUNIT / 2
+    assert fixed_div(-FRACUNIT, 3 * FRACUNIT) == -21845
+    assert fixed_div(FRACUNIT, 0) == std.i32.MAX
+    assert fixed_div(-FRACUNIT, 0) == std.i32.MIN
+    assert fixed_div(FRACUNIT, std.i32.MIN) == std.i32.MIN
+}

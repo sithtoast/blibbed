@@ -1,0 +1,71 @@
+/// What the Blood code still calls in C, and how C reaches the Blood code.
+namespace doom
+
+pub extern service Engine {
+    // Addresses that can be 0 cross as numbers: a pointer coming from C must not be null.
+    fn lumps() -> u64 = "glue_lumps"
+    fn lump_count() -> u32 = "glue_lump_count"
+    fn set_lumps(lumps: u64, count: u32) = "glue_set_lumps"
+    fn hash() -> u64 = "glue_hash"
+    fn set_hash(hash: u64) = "glue_set_hash"
+
+    /// Reports `text` and ends the program.
+    fn error(text: [u8]) = "glue_error"
+    fn print(text: [u8]) = "glue_print"
+
+    /// Zone memory. `user` is the address of a pointer the zone clears when it drops the block.
+    fn alloc(size: i32, tag: i32, user: u64) -> std.ffi.MutPtr<u8> = "Z_Malloc"
+    fn free(p: std.ffi.MutPtr<u8>) = "Z_Free"
+    fn change_tag(p: std.ffi.MutPtr<u8>, tag: i32) = "glue_change_tag"
+    fn change_user(p: std.ffi.MutPtr<u8>, user: u64) = "Z_ChangeUser"
+
+    fn file_base(path: std.ffi.Ptr<u8>, dest: std.ffi.MutPtr<u8>) = "M_ExtractFileBase"
+    fn suggest_game(mission: i32, mode: i32) -> std.ffi.Ptr<u8> = "D_SuggestGameName"
+    fn mission_name(mission: i32) -> std.ffi.Ptr<u8> = "D_GameMissionString"
+}
+
+/// The parts of the C library the WAD code uses.
+pub extern service Libc {
+    fn fopen(path: std.ffi.Ptr<u8>, mode: std.ffi.CStr) -> u64 = "fopen"
+    fn fclose(file: u64) -> i32 = "fclose"
+    fn fseek(file: u64, offset: std.ffi.CLong, whence: i32) -> i32 = "fseek"
+    fn ftell(file: u64) -> std.ffi.CLong = "ftell"
+    fn fread(into: std.ffi.MutPtr<u8>, size: std.ffi.CSize, count: std.ffi.CSize, file: u64) -> std.ffi.CSize = "fread"
+    fn calloc(count: std.ffi.CSize, size: std.ffi.CSize) -> u64 = "calloc"
+    fn free(p: u64) = "free"
+}
+
+/// Marks an address that is only taken to keep the function in the program.
+@derive(Copy)
+@repr(C, nopad)
+pub struct Kept { priv tag: u8 }
+
+/// The Blood functions C calls by name.
+pub extern service Exports {
+    fn keep(address: u64) = "glue_keep"
+    @c_symbol("FixedMul") fn fixed_mul() -> std.ffi.CFn<Kept>
+    @c_symbol("FixedDiv") fn fixed_div() -> std.ffi.CFn<Kept>
+    @c_symbol("W_LumpNameHash") fn name_hash() -> std.ffi.CFn<Kept>
+    @c_symbol("W_AddFile") fn add_file() -> std.ffi.CFn<Kept>
+    @c_symbol("W_NumLumps") fn num_lumps() -> std.ffi.CFn<Kept>
+    @c_symbol("W_CheckNumForName") fn check_num() -> std.ffi.CFn<Kept>
+    @c_symbol("W_GetNumForName") fn get_num() -> std.ffi.CFn<Kept>
+    @c_symbol("W_LumpLength") fn lump_length() -> std.ffi.CFn<Kept>
+    @c_symbol("W_ReadLump") fn read_lump() -> std.ffi.CFn<Kept>
+    @c_symbol("W_CacheLumpNum") fn cache_num() -> std.ffi.CFn<Kept>
+    @c_symbol("W_CacheLumpName") fn cache_name() -> std.ffi.CFn<Kept>
+    @c_symbol("W_ReleaseLumpNum") fn release_num() -> std.ffi.CFn<Kept>
+    @c_symbol("W_ReleaseLumpName") fn release_name() -> std.ffi.CFn<Kept>
+    @c_symbol("W_GenerateHashTable") fn make_hash() -> std.ffi.CFn<Kept>
+    @c_symbol("W_CheckCorrectIWAD") fn check_iwad() -> std.ffi.CFn<Kept>
+}
+
+/// Keeps every function in `Exports` in the program: Blood would drop them, as only C calls them.
+pub fn keep_exports() needs { Exports } {
+    let all: [std.ffi.CFn<Kept>; 15] = [
+        Exports.fixed_mul(), Exports.fixed_div(), Exports.name_hash(), Exports.add_file(), Exports.num_lumps(),
+        Exports.check_num(), Exports.get_num(), Exports.lump_length(), Exports.read_lump(), Exports.cache_num(),
+        Exports.cache_name(), Exports.release_num(), Exports.release_name(), Exports.make_hash(), Exports.check_iwad(),
+    ]
+    for f in all { Exports.keep(f.raw()) }
+}

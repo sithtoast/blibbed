@@ -40,7 +40,7 @@ priv fn find_wad(asked: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Host } {
+    provide { std.sys.Host, Host, Exports } {
         let c: Cli = try { cli.parse_versioned<Cli>("doom-blood", "0.1.0", std.os.args())? } catch { u => return cli.report(u) }
         let .Some(wad) = find_wad(c.wad) else {
             std.sys.Stdio.eprintln("doom-blood: no DOOM2.WAD found; give one with --wad FILE")
@@ -67,6 +67,7 @@ pub fn main() -> u8 {
         if c.skill.len() > 0 { Host.arg("-skill"); Host.arg(c.skill) }
         if c.demo.len() > 0 { Host.arg("-playdemo"); Host.arg(c.demo) }
         if Host.open(if c.fullscreen { 1 } else { 0 }) == 0 { return 2 }
+        keep_exports()
         // Asking for its address is what keeps `doom_key` in the program: only C calls it.
         Host.set_keys(Host.key_fn())
         Host.start()
