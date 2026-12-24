@@ -197,6 +197,7 @@ Z_Malloc
     memblock_t*	base;
     void *result;
 
+    int used = size; // doom-blood: where the gap below starts
     size = (size + MEM_ALIGN - 1) & ~(MEM_ALIGN - 1);
     
     // scan through the block list,
@@ -292,7 +293,7 @@ Z_Malloc
     mainzone->rover = base->next;	
 	
     base->id = ZONEID;
-    memset((byte *)result + size - sizeof(memblock_t) - GUARD, 0, GUARD);
+    memset((byte *) result + used, 0, base->size - sizeof(memblock_t) - used);
     
     return result;
 }

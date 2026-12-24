@@ -241,7 +241,9 @@ void R_GenerateComposite (int texnum)
 
     block = Z_Malloc (texturecompositesize[texnum],
 		      PU_STATIC, 
-		      &texturecomposite[texnum]);	
+		      &texturecomposite[texnum]);
+    // doom-blood: some textures have holes that no patch covers.
+    memset (block, 0, texturecompositesize[texnum]);	
 
     collump = texturecolumnlump[texnum];
     colofs = texturecolumnofs[texnum];
