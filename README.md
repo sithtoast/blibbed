@@ -32,7 +32,8 @@ Saved games are in `~/.local/share/doom-blood`.
    - [x] Fixed-point maths (`src/fixed.blood`)
    - [x] WAD files and lumps (`src/wad.blood`)
    - [x] Renderer (`src/view.blood` and the files it names)
-   - [ ] Game logic
+   - [x] Game logic: monsters, weapons, doors, damage, saved games and the rest of the rules (`src/play/`)
+   - [ ] Menus, status bar, map, the screens between levels, demos and start-up
 3. Sound and music.
 4. A Windows build.
 
@@ -45,23 +46,24 @@ tools/env blood test
 tools/compare
 ```
 
-`tools/compare` plays the same input through this tree and through the last version with the renderer in C (the tag `c-renderer`), and compares every frame. It uses the demos in each game WAD you have, plus scripted runs that save and load, go through every view size and detail, and play four players at once. Replays use a clock that only moves with the game, so they are exact and run faster than real time.
+`tools/compare` plays the same input through this tree and through the last version with the game logic in C (the tag `c-logic`), and compares every frame: the picture, and the state of every monster, door, player and so on. It uses the demos in each game WAD you have, plus scripted runs that save and load, go through every view size and detail, and play four players at once. In others, `host/tour.c` sets off every kind of switch, monster, item and weapon. Saved games must match too. Replays use a clock that only moves with the game, so they are exact and run faster than real time.
 
 ## Versions
 
-`./doom-blood --version` shows the version and build, such as `0.3.0 (build 6, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.3.0`.
+`./doom-blood --version` shows the version and build, such as `0.4.0 (build 12, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.4.0`.
 
 ## Layout
 
-- `src/`: the Blood program
-- `host/`: the SDL2 layer. `replay.c` runs scripted keys and saves or hashes frames, for tests.
-- `engine/`: what is still C (`b_glue.c` and `b_render.c` join it to the Blood code), from [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`
+- `src/`: the Blood program, with the game's rules in `src/play/`
+- `host/`: the SDL2 layer. For tests, `replay.c` runs scripted keys and saves or hashes frames, and `tour.c` sets things off.
+- `engine/`: what is still C (the files starting with `b_` join it to the Blood code), from [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`
 - `tools/build`: builds the game
+- `tools/layout`: writes the files that let Blood and C share the game's data and call each other: `src/play/layout.blood`, `src/play/bridge.blood`, `src/exports.blood`, `engine/b_layout.c`, `engine/b_actions.h`, and the list of symbols in `package.blood`. Its lists say what is shared. The C compiler checks that the layouts match.
 - `tools/env`: runs a command with the Clang that Blood needs
 
 ## Changes to the engine
 
-Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c` and the renderer (`r_*.c`) are now Blood. Other changes are each marked `doom-blood` in the source:
+Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c`, the renderer (`r_*.c`), `m_random.c` and the game logic (`p_*.c`) are now Blood. Other changes are each marked `doom-blood` in the source:
 
 - `i_system.c`: choosing Quit ends the program.
 - `i_system.c`: an error while quitting ends the program instead of repeating forever.
@@ -69,7 +71,10 @@ Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c` and the 
 - `i_video.c`: the screen starts black instead of with whatever was in memory.
 - `z_zone.c`: a gap of zeros after each block, so textures that read past their end don't flicker.
 - `r_data.c`, before it became `src/textures.blood`: holes in a texture are cleared, for the same reason.
-- `p_saveg.c`: saved games hold no memory addresses.
+- `p_saveg.c`, before it became `src/play/saves.blood`: saved games hold no memory addresses.
+- `z_zone.c`: memory for a level's moving parts starts as zeros, so runs can be compared.
+- `info.c`: what each state does is a number that `src/play/actions.blood` knows, not a function.
+- `p_enemy.c`, before it became `src/play/monsters.blood`: the last boss of Doom II no longer crashes on a map with nowhere to send its monsters.
 - `m_controls.c`: fire, use and strafe have their original keys again.
 
 ## Licence

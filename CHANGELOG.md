@@ -4,6 +4,15 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-23
+
+The game logic is now Blood: monsters, weapons, movement, doors and lifts, damage, items, level loading and saved games. Every frame matches the C version, and so does the state of the game behind it. Saved games from earlier versions still load.
+
+- `--warp` takes an episode and a map for the first Doom, as in `--warp '1 8'`.
+- The last boss of Doom II no longer crashes the game on a map with nowhere to send its monsters.
+- `tools/compare` also compares the state of the game and saved games, and sets off every kind of switch, monster, item and weapon.
+- `tools/layout` writes the code that joins the Blood and C halves.
+
 ## 0.3.0 - 2026-12-23
 
 The renderer is now Blood: walls, floors, sky, sprites, and the border around a small view. Every frame matches the C renderer.
