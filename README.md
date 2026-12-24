@@ -1,17 +1,19 @@
-# Doom Blood
+# Blibbed
 
-The Doom engine, ported from C to [Blood](https://github.com/anomalyco/blood) one stage at a time. It plays Doom II from your own copy of the game. No game data is included.
+Doom in Blood: the Doom engine, ported from C to [Blood](https://github.com/anomalyco/blood) one stage at a time. It plays Doom, Doom II and Final Doom from your own copy of the games. No game data is included.
+
+The name is blood and gibbed. Until version 0.18.0 it was called Doom Blood.
 
 ## Play
 
 ```sh
 tools/build
-./doom-blood
+./blibbed
 ```
 
-For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\doom-blood\app` in your Windows home, with `doom-blood.exe` and the `SDL2.dll` it needs beside it. The top of the script says what has to be installed.
+For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\blibbed\app` in your Windows home, with `blibbed.exe` and the `SDL2.dll` it needs beside it. The top of the script says what has to be installed.
 
-It finds the games you have from Steam, on Windows and on Linux (also Steam from Flatpak or Snap, and other library folders), and lets you pick one. `./doom-blood --help` lists the options, and `--list` the WADs it finds.
+It finds the games you have from Steam, on Windows and on Linux (also Steam from Flatpak or Snap, and other library folders), and lets you pick one. `./blibbed --help` lists the options, and `--list` the WADs it finds.
 
 ### Pick a game and add-ons
 
@@ -30,7 +32,7 @@ The mouse works too. The numbers beside the add-ons are the order they load in: 
 
 To pick another while you play, choose Quit Game (or press F10) and then C. Esc in the picker goes back to the game you were in. It ends when another starts, so save it first.
 
-Put WADs of your own, in folders or not, in `~/.local/share/doom-blood/wads`, or `%APPDATA%\Doom Blood\wads` on Windows. It also looks in `DOOMWADDIR` and `DOOMWADPATH`, which other Doom programs use, and where Linux distributions put games such as Freedoom.
+Put WADs of your own, in folders or not, in `~/.local/share/blibbed/wads`, or `%APPDATA%\Blibbed\wads` on Windows. It also looks in `DOOMWADDIR` and `DOOMWADPATH`, which other Doom programs use, and where Linux distributions put games such as Freedoom.
 
 To go past the picker, give the WADs: `--wad FILE` (or the variable `DOOM2_WAD`) for the game and `--add FILE` for each add-on.
 
@@ -66,7 +68,7 @@ On the map, `=` and `-` zoom, 0 shows the whole level, F stops it following you 
 
 Esc, then Options and Sound Volume, sets the volume of sounds and music.
 
-Saved games are in `~/.local/share/doom-blood`, or in `%APPDATA%\Doom Blood` on Windows. Those of games other than Doom II, or with add-on levels, are in a folder each below that, in `games`. Next to them is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed) and the brightness you set with F11. Delete it to go back to the usual settings.
+Saved games are in `~/.local/share/blibbed`, or in `%APPDATA%\Blibbed` on Windows. Those of games other than Doom II, or with add-on levels, are in a folder each below that, in `games`. Next to them is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed) and the brightness you set with F11. Delete it to go back to the usual settings. A folder from before 0.18.0, `doom-blood` or `Doom Blood`, gets the new name, with everything in it, the first time you play.
 
 ## Stages
 
@@ -102,7 +104,7 @@ The FM chip and the music player were also checked against their C originals, ou
 
 ## Versions
 
-`./doom-blood --version` shows the version and build, such as `0.17.0 (build 28, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.17.0`.
+`./blibbed --version` shows the version and build, such as `0.18.0 (build 29, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.18.0`.
 
 ## Layout
 

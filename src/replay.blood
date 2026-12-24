@@ -1,4 +1,4 @@
-/// Scripted input for tests, timed in drawn frames. Does nothing unless DOOM_BLOOD_REPLAY is set:
+/// Scripted input for tests, timed in drawn frames. Does nothing unless BLIBBED_REPLAY is set:
 ///   "60 down 13, 63 up 13, 70 tour 15, 200 shot /tmp/a.ppm, 210 quit"
 /// Key numbers are SDL key codes, in decimal or 0x form. For the mouse there are "60 move 40 -3" (right
 /// and down), "60 press 1", "62 release 1" (2 is the middle button and 3 the right) and "60 wheel 1" (up).
@@ -6,14 +6,14 @@
 /// "60 wait 200" makes the frame take that many ms more. "60 late 200 3" does so when the engine has looked at
 /// the clock 3 more times, which can be in the middle of anything.
 /// "60 change /a/doom2.wad;/a/add-on.wad" goes on with another game, without the picker.
-/// "tour", "say", "finish" and what `tour_do` knows are in `tour.blood`. DOOM_BLOOD_HASHES=FILE writes two hashes for each
-/// frame there, of the picture and of the state of the game, and opens no window. DOOM_BLOOD_SOUNDS=FILE writes a
-/// line for each sound that starts, changes or stops, after the frame's number. DOOM_BLOOD_WAV=FILE records it all.
+/// "tour", "say", "finish" and what `tour_do` knows are in `tour.blood`. BLIBBED_HASHES=FILE writes two hashes for each
+/// frame there, of the picture and of the state of the game, and opens no window. BLIBBED_SOUNDS=FILE writes a
+/// line for each sound that starts, changes or stops, after the frame's number. BLIBBED_WAV=FILE records it all.
 /// A replay or hashes replace the clock with one that only moves when the engine sleeps or draws, so two
 /// runs of the same input give the same frames however fast the machine is.
 namespace doom
 
-/// What DOOM_BLOOD_SOUNDS calls each `kind` of `note`.
+/// What BLIBBED_SOUNDS calls each `kind` of `note`.
 priv const NOTES: [str; 8] = ["", "start", "adjust", "stop", "volume", "music", "end-music", "pause"]
 
 priv const FIRST_HASH: u64 = 0xcbf29ce484222325
@@ -30,10 +30,10 @@ priv struct Order { frame: i32, verb: str, rest: str }
 
 /// Opens the files that the variables name.
 pub fn open_replay() needs { Engine, Libc, Vars, std.Unsafe } {
-    set_replay_next(Libc.getenv(c"DOOM_BLOOD_REPLAY"))
-    set_hash_file(open_named(Libc.getenv(c"DOOM_BLOOD_HASHES")))
-    set_note_file(open_named(Libc.getenv(c"DOOM_BLOOD_SOUNDS")))
-    set_wav_file(open_named(Libc.getenv(c"DOOM_BLOOD_WAV")))
+    set_replay_next(Libc.getenv(c"BLIBBED_REPLAY"))
+    set_hash_file(open_named(Libc.getenv(c"BLIBBED_HASHES")))
+    set_note_file(open_named(Libc.getenv(c"BLIBBED_SOUNDS")))
+    set_wav_file(open_named(Libc.getenv(c"BLIBBED_WAV")))
     if wav_file() != 0 { write_wav_header(0) }
     set_in_replay(replay_next() != 0 || hash_file() != 0)
 }
@@ -42,7 +42,7 @@ priv fn open_named(name: u64) -> u64 needs { Engine, Libc, std.Unsafe } {
     if name == 0 { return 0 }
     let path = std.ffi.Ptr.from_raw<u8>(name)
     let file: u64 = Libc.fopen(path, c"wb")
-    if file == 0 { Engine.warn("doom-blood: can't write ${text_at(path)}\n"); Libc.exit(2) }
+    if file == 0 { Engine.warn("blibbed: can't write ${text_at(path)}\n"); Libc.exit(2) }
     file
 }
 

@@ -2,12 +2,12 @@
 """Checks that a game is the same after another one as it is on its own: every frame, sound and saved game.
 
 Plays pairs of games in one run, changing from the first to the second as pressing C when the menu asks about quitting does, and
-the second by itself. Usage: tools/compare-change [PROGRAM]     (default: ./doom-blood; it can be the Windows one)
+the second by itself. Usage: tools/compare-change [PROGRAM]     (default: ./blibbed; it can be the Windows one)
 It uses the WADs in DOOM_WADS (default: Steam's). See src/change.blood."""
 import concurrent.futures, os, shutil, subprocess, sys, tempfile
 
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-program = os.path.realpath(sys.argv[1] if len(sys.argv) > 1 else "doom-blood")
+program = os.path.realpath(sys.argv[1] if len(sys.argv) > 1 else "blibbed")
 windows = program.endswith(".exe")
 base = os.environ.get("DOOM_WADS", "/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base")
 wads = {n: f"{base}/{p}" for n, p in dict(doom2="doom2/DOOM2.WAD", doom="DOOM.WAD", tnt="tnt/TNT.WAD", plutonia="plutonia/PLUTONIA.WAD",
@@ -36,9 +36,9 @@ def run(name, games):
         # One that's played again later doesn't save, as its saved game would show in the menu then.
         again = game in games[i + 1:]
         orders += [f"{i * LENGTH + at} {what}" for at, what in ORDERS if not (again and 430 <= at < 520)]
-    env = dict(os.environ, HOME=home, APPDATA=home, DOOM_BLOOD_REPLAY=", ".join(orders + [f"{len(games) * LENGTH} quit"]),
-               DOOM_BLOOD_HASHES=f"{home}/hashes", DOOM_BLOOD_SOUNDS=f"{home}/sounds",
-               WSLENV="APPDATA/p:DOOM_BLOOD_REPLAY:DOOM_BLOOD_HASHES/p:DOOM_BLOOD_SOUNDS/p")
+    env = dict(os.environ, HOME=home, APPDATA=home, BLIBBED_REPLAY=", ".join(orders + [f"{len(games) * LENGTH} quit"]),
+               BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds",
+               WSLENV="APPDATA/p:BLIBBED_REPLAY:BLIBBED_HASHES/p:BLIBBED_SOUNDS/p")
     first = ["--wad", path(wads[games[0][0]])] + [x for w in games[0][1:] for x in ("--add", path(wads[w]))]
     try: r = subprocess.run([program] + first, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=60)
     except subprocess.TimeoutExpired: return f"{name}: never ended" + " and is still running on Windows; stop it with taskkill.exe" * windows

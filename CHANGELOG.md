@@ -1,8 +1,16 @@
 # Changelog
 
-Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./doom-blood --version` shows both.
+Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
 ## Unreleased
+
+## 0.18.0 - 2026-12-24
+
+Doom Blood is now called Blibbed: blood and gibbed.
+
+- The program is `blibbed`, or `blibbed.exe`.
+- Your saved games, settings and WADs move with it. The first time you play, their folder gets the new name: `~/.local/share/blibbed`, or `%APPDATA%\Blibbed` on Windows. If it can't be renamed, because the old version is still running, it's used where it is until next time. Older versions won't find what is in the new folder.
+- The variables for tests start with `BLIBBED_`.
 
 ## 0.17.0 - 2026-12-24
 

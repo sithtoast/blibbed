@@ -5,7 +5,7 @@ The Doom engine, moved from C to Blood. GPL-2.0. See README.md for the layout an
 - After a change to `host/`, `src/main.blood`, `src/events.blood`, `src/engine.blood` or `package.blood`, also run `tools/build-windows` and `tools/compare windows` with the program it makes. Give that program a scratch `APPDATA` in tests. Stopping it from WSL with `timeout` leaves it running on Windows.
 - After a change to what the game keeps in memory of its own, or to `src/change.blood`, also run `tools/compare-change`: it starts one game after another in the same run. What isn't in the zone or in `Vars` must be given back in `forget_game`.
 - `tools/compare` never shows the picker, as a replay goes past it. Its tests are in `src/finder.blood` and `src/picker.blood`.
-- `tools/compare` never opens a window. After a change to `host/` or `src/events.blood`, also run a replay without `DOOM_BLOOD_HASHES`, with `SDL_VIDEODRIVER=offscreen` and `SDL_RENDER_DRIVER=software`.
+- `tools/compare` never opens a window. After a change to `host/` or `src/events.blood`, also run a replay without `BLIBBED_HASHES`, with `SDL_VIDEODRIVER=offscreen` and `SDL_RENDER_DRIVER=software`.
 - Blood has no variables outside functions. To add one that parts of the game share, or a field to a structure, or a call from one part to another (`src/links.blood`), add it to the lists in `tools/layout` and run that. Never edit the files it writes. Run it too after using a new state, thing, picture, sound, song or action, such as `MT_TROOP`.
 - Variables start as 0. `src/memory.blood` gives the others their first values.
 - `load` and `store` are slow in a loop over a whole picture. Pass the memory to a `@c_fn` as arrays there, as `show_screen` does.

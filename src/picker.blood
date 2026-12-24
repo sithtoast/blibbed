@@ -175,11 +175,11 @@ priv fn Picker.leaving(p: Picker) -> str { if p.playing { "back" } else { "quit"
 pub fn Picker.draw(p: Picker) -> Sheet {
     let s: Sheet = new_sheet()
     s.band(0, 0, SHEET_W, BAR)
-    s.write(2, 0, 40, "Doom Blood", BRIGHT_INK)
+    s.write(2, 0, 40, "Blibbed", BRIGHT_INK)
     s.write(SHEET_W - 2 - VERSION.len(), 0, 20, VERSION, PLAIN_INK)
     if p.games.is_empty() {
         s.write(4, 5, 72, "No games found.", BRIGHT_INK)
-        s.write(4, 7, 72, "Doom Blood needs a game's WAD, such as DOOM2.WAD. It looks for Steam's", PLAIN_INK)
+        s.write(4, 7, 72, "Blibbed needs a game's WAD, such as DOOM2.WAD. It looks for Steam's", PLAIN_INK)
         s.write(4, 8, 72, "copy, and in this folder:", PLAIN_INK)
         for i in 0u64..3 { s.write(4, 10 + i, 72, part_of(shown_path(p.folder), i, 72), ACCENT) }
         s.write(4, 14, 72, "Put a WAD there and press R.", PLAIN_INK)
@@ -270,9 +270,27 @@ pub fn load_picked(dir: str) -> Picked needs { std.sys.Fs } {
 pub fn save_picked(dir: str, game: Found, add_ons: Vec<Found>) needs { std.sys.Fs, std.sys.Stdio } {
     let p: Picked = Picked { game: game.path.clone() }
     for a in add_ons { p.add_ons.push(a.path.clone()) }
+    keep_picked(dir, p)
+}
+
+priv fn keep_picked(dir: str, p: Picked) needs { std.sys.Fs, std.sys.Stdio } {
     try { std.sys.Fs.write_atomic("$dir/$PICKED_FILE", "${std.json.encode(p)}\n")? } catch {
-        _ => std.sys.Stdio.eprintln("doom-blood: can't keep what you picked in $dir/$PICKED_FILE")
+        _ => std.sys.Stdio.eprintln("blibbed: can't keep what you picked in $dir/$PICKED_FILE")
     }
+}
+
+/// `path`, now that what was in the folder `was` is in `now`.
+priv fn moved(path: str, was: str, now: str) -> str {
+    let next: str = if path.len() > was.len() { path[was.len()..was.len() + 1].clone() } else { "" }
+    if path.starts_with(was) && (next == "/" || next == "\\") { "$now${path[was.len()..]}" } else { path.clone() }
+}
+
+/// Finds what was picked last again, after the folder `was`, which can hold WADs, became `now`.
+pub fn move_picked(now: str, was: str, whole: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let old: Picked = load_picked(now)
+    let p: Picked = Picked { game: moved(old.game, was, whole) }
+    for a in old.add_ons { p.add_ons.push(moved(a, was, whole)) }
+    if p != old { keep_picked(now, p) }
 }
 
 /// What came of showing the picker: play this, go back to the game that was on, or end the program.
@@ -297,7 +315,7 @@ pub fn pick_another(own: str, data: str, now: Found, add_ons: Vec<Found>) -> Cho
     let p: Picker = new_picker(found, last, own)
     p.playing = true
     p.unsaved = usergame()
-    Host.title("Doom Blood")
+    Host.title("Blibbed")
     let from: u32 = Host.ticks()
     if show_picker(mut p, playing) { return finish_picking(p, data) }
     if p.closed || !release_keys() { return .End }
@@ -505,4 +523,11 @@ test "picking another game" {
         p.let_go(97)
         assert next_key() == 97
     }
+}
+
+test "what was picked, after its folder moved" {
+    assert moved("/h/doom-blood/wads/a.wad", "/h/doom-blood", "/h/blibbed") == "/h/blibbed/wads/a.wad"
+    assert moved("C:\\d\\Doom Blood/wads/a.wad", "C:\\d\\Doom Blood", "C:\\d\\Blibbed") == "C:\\d\\Blibbed/wads/a.wad"
+    assert moved("/h/doom-bloody/a.wad", "/h/doom-blood", "/h/blibbed") == "/h/doom-bloody/a.wad"
+    assert moved("/steam/DOOM2.WAD", "/h/doom-blood", "/h/blibbed") == "/steam/DOOM2.WAD" && moved("", "/h", "/i") == ""
 }

@@ -1,4 +1,4 @@
-/// `doom-blood`: finds the WADs, lets you pick, opens the window and runs the game.
+/// `blibbed`: finds the WADs, lets you pick, opens the window and runs the game.
 namespace doom
 
 @derive(cli.Command)
@@ -15,10 +15,30 @@ pub struct Cli {
 
 pub fn on_windows() -> bool { std.os.target() is .Windows }
 
-/// Where saved games and settings go.
-priv fn data_dir() -> str needs { std.sys.Env } {
-    if on_windows() { return "${std.sys.Env.var("APPDATA") ?? "."}/Doom Blood" }
-    "${std.sys.Env.var("HOME") ?? "."}/.local/share/doom-blood"
+/// Where saved games and settings go, and where they went before 0.18.0, when this was called Doom Blood.
+priv fn data_dirs() -> (str, str) needs { std.sys.Env } {
+    let base: str = if on_windows() { std.sys.Env.var("APPDATA") ?? "." } else { "${std.sys.Env.var("HOME") ?? "."}/.local/share" }
+    if on_windows() { ("$base/Blibbed", "$base/Doom Blood") } else { ("$base/blibbed", "$base/doom-blood") }
+}
+
+/// The folder for saved games and settings: the old one if there is only that.
+priv fn data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let (dir, before) = data_dirs()
+    if !(std.sys.Fs.exists(dir) ?? true) && (std.sys.Fs.exists(before) ?? false) { before } else { dir }
+}
+
+/// Gives the folder from before 0.18.0 its new name, with everything in it. It stays in use as it is if that fails, as
+/// it does on Windows while the old version is running.
+priv fn rename_data() needs { Engine, Host, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let (dir, before) = data_dirs()
+    if data_dir() != before { return }
+    let was: str = whole_path(before) ?? before
+    try { std.sys.Fs.rename(before, dir)? } catch { std.sys.IoError { .. } => {
+        Engine.warn("blibbed: can't rename $before to $dir now, so using it as it is\n")
+        return
+    } }
+    move_picked(dir, was, whole_path(dir) ?? dir)
+    Engine.warn("blibbed: your saved games and settings are now in ${shown_path(dir)}\n")
 }
 
 /// Prints what `find_wads` found.
@@ -67,7 +87,7 @@ priv fn enter_folder(data: str, folder: str) -> bool needs { Engine, Host, std.s
 
 /// Says why the game can't start.
 priv fn complain(text: str) needs { Engine, Host } {
-    Engine.warn("doom-blood: $text\n")
+    Engine.warn("blibbed: $text\n")
     Host.alert(text)
 }
 
@@ -75,10 +95,11 @@ pub fn main() -> u8 {
     provide { std.sys.Host, Engine, Host, Libc, Parts, Vars, std.Unsafe } {
         Host.begin()
         open_memory()
-        let c: Cli = try { cli.parse_versioned<Cli>("doom-blood", full_version(), std.os.args())? } catch { u => return cli.report(u) }
+        let c: Cli = try { cli.parse_versioned<Cli>("blibbed", full_version(), std.os.args())? } catch { u => return cli.report(u) }
+        if c.list { list_wads("${data_dir()}/wads"); return 0 }
+        rename_data()
         let data: str = data_dir()
         let own: str = "$data/wads"
-        if c.list { list_wads(own); return 0 }
 
         let game: Option<Found> = .None
         let add_ons: Vec<Found> = []
@@ -128,7 +149,7 @@ pub fn main() -> u8 {
         let first: bool = true
         while true {
             if !enter_folder(data, folder_for(wad, add_ons)) { return 2 }
-            add_word("doom-blood")
+            add_word("blibbed")
             add_word("-iwad")
             add_word(wad.path)
             if !add_ons.is_empty() { add_word("-merge"); for a in add_ons { add_word(a.path) } }

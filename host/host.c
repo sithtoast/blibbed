@@ -63,7 +63,7 @@ void host_begin(void) {
 void host_alert(const uint8_t *text, size_t len) {
     if (!no_console) return;
     char *s = copy(text, len);
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Doom Blood", s, window);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Blibbed", s, window);
     free(s);
 }
 #else
@@ -95,7 +95,7 @@ int32_t host_open(int32_t fullscreen) {
     if (SDL_Init(SDL_INIT_VIDEO) != 0) goto fail;
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
     // Doom's 320x200 picture was made for a 4:3 screen, so its pixels are taller than wide.
-    window = SDL_CreateWindow("Doom Blood", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 720,
+    window = SDL_CreateWindow("Blibbed", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 720,
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     if (!window) goto fail;
     // As far as the mouse moved, whatever the size of the window. The renderer reads this as it starts.
@@ -109,7 +109,7 @@ int32_t host_open(int32_t fullscreen) {
     atexit(SDL_Quit);
     return 1;
 fail:
-    fprintf(stderr, "doom-blood: %s\n", SDL_GetError());
+    fprintf(stderr, "blibbed: %s\n", SDL_GetError());
     host_alert((const uint8_t *)SDL_GetError(), strlen(SDL_GetError()));
     return 0;
 }
@@ -183,7 +183,7 @@ int32_t host_pointer(int32_t *at, size_t len) {
 int32_t host_sound_open(void) {
     SDL_AudioSpec want = { .freq = SOUND_RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = 1024 };
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) speakers = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
-    if (!speakers) { fprintf(stderr, "doom-blood: no sound: %s\n", SDL_GetError()); return 0; }
+    if (!speakers) { fprintf(stderr, "blibbed: no sound: %s\n", SDL_GetError()); return 0; }
     SDL_PauseAudioDevice(speakers, 0);
     return 1;
 }

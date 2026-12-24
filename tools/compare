@@ -59,9 +59,11 @@ tools/build "$out/new" >"$out/build.log" 2>&1 || { cat "$out/build.log"; exit 1;
 
 old=$out/${ref:-}/doom-blood new=$out/new
 # Windows programs work best with files on a Windows drive.
-if [ -n "$windows" ]; then old=$out/new new=$(realpath "$windows"); out=$(dirname "$new"); fi
+# Before 0.18.0 this was called Doom Blood, and so were its folder and the variables that tests set.
+export olddata=doom-blood
+if [ -n "$windows" ]; then olddata=blibbed old=$out/new new=$(realpath "$windows"); out=$(dirname "$new"); fi
 run=$(mktemp -d "$out/run.XXXXXX")
-export WSLENV="${WSLENV:-}:DOOM_BLOOD_REPLAY:DOOM_BLOOD_SOUNDS/p:DOOM_BLOOD_HASHES/p:DOOM_BLOOD_WAV/p:APPDATA/p"
+export WSLENV="${WSLENV:-}:BLIBBED_REPLAY:BLIBBED_SOUNDS/p:BLIBBED_HASHES/p:BLIBBED_WAV/p:APPDATA/p"
 up=0x40000052 ctrl=0x400000e0 f2=0x4000003b f3=0x4000003c left=0x40000050 right=0x4000004f down=0x40000051
 keys="60 down $up, 200 up $up, 210 down $ctrl, 300 up $ctrl, 310 down $f2, 311 up $f2, 320 down 13, 321 up 13, 330 down 97, 331 up 97, 340 down 13, 341 up 13, 400 down $left, 500 up $left, 520 down $f3, 521 up $f3, 540 down 13, 541 up 13, 700 down 27, 701 up 27, 760 quit"
 
@@ -721,14 +723,14 @@ jobs=$(( ($(nproc) * 2 + 2) / 3 ))
 # The saved game of four players.
 if grep -q '^left-' "$run/list"; then
     mkdir -p "$run/seed"
-    HOME=$run/seed DOOM_BLOOD_REPLAY="400 quit" DOOM_BLOOD_HASHES=/dev/null timeout -k 2 50 "$old" --wad "$(sed -n 's/^left-loaded|\([^|]*\)|.*/\1/p' "$run/list")" --demo "$run/saved" >"$run/seed.log" 2>&1
-    seeds=$run/seed/.local/share/doom-blood/.savegame
+    HOME=$run/seed DOOM_BLOOD_REPLAY="400 quit" DOOM_BLOOD_HASHES=/dev/null BLIBBED_REPLAY="400 quit" BLIBBED_HASHES=/dev/null timeout -k 2 50 "$old" --wad "$(sed -n 's/^left-loaded|\([^|]*\)|.*/\1/p' "$run/list")" --demo "$run/saved" >"$run/seed.log" 2>&1
+    seeds=$run/seed/.local/share/$olddata/.savegame
     # And two spoilt ones: from another version, and with a wrong last byte.
     if [ -e "$seeds/doomsav0.dsg" ]; then
         sed '1s/version 109/version 107/' "$seeds/doomsav0.dsg" >"$seeds/doomsav1.dsg"
         { head -c -1 "$seeds/doomsav0.dsg"; printf x; } >"$seeds/doomsav2.dsg"
     fi
-    [ -e "$run/seed/.local/share/doom-blood/.savegame/doomsav0.dsg" ] || { echo "compare: no saved game was made"; cat "$run/seed.log"; exit 2; }
+    [ -e "$seeds/doomsav0.dsg" ] || { echo "compare: no saved game was made"; cat "$run/seed.log"; exit 2; }
 fi
 { sed "s#^#old|$old|#" "$run/list"; sed "s#^#new|$new|#" "$run/list"; } |
     tr '\n' '\0' | xargs -0 -P "$jobs" -n 1 sh -c '
@@ -744,13 +746,14 @@ L
             wad=$(wslpath -w "$wad"); export APPDATA="$home"
             case $demo in /*) set -- --demo "$(wslpath -w "$demo")" ;; esac
             case $map in *"$run"*) set -- --warp "$(printf %s "$map" | sed "s#$run#$(wslpath -m "$run")#g" | tr / "\\\\")" ;; esac
-            data="$home/Doom Blood" ;;
-        *) data=$home/.local/share/doom-blood ;;
+            data="$home/Blibbed" ;;
+        *) data=$home/.local/share/blibbed; [ $side = new ] || data=$home/.local/share/$olddata ;;
         esac
-        case $name in left-*) mkdir -p "$data"; cp -r "$run/seed/.local/share/doom-blood/.savegame" "$data/" ;; stuck) mkdir -p "$data/.savegame/temp.dsg" ;; esac
+        case $name in left-*) mkdir -p "$data"; cp -r "$run/seed/.local/share/$olddata/.savegame" "$data/" ;; stuck) mkdir -p "$data/.savegame/temp.dsg" ;; esac
         # Recording takes longer, so only two of the games make real sound.
-        case $name in sound|tour-guns) export DOOM_BLOOD_WAV="$run/$name.$side.wav" ;; esac
-        HOME=$home DOOM_BLOOD_REPLAY=$script DOOM_BLOOD_SOUNDS=$run/$name.$side.sounds DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>"$run/$name.$side.errors" || code=$?
+        case $name in sound|tour-guns) export BLIBBED_WAV="$run/$name.$side.wav" DOOM_BLOOD_WAV="$run/$name.$side.wav" ;; esac
+        export DOOM_BLOOD_REPLAY="$script" DOOM_BLOOD_SOUNDS="$run/$name.$side.sounds" DOOM_BLOOD_HASHES="$run/$name.$side"
+        HOME=$home BLIBBED_REPLAY=$script BLIBBED_SOUNDS=$run/$name.$side.sounds BLIBBED_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>"$run/$name.$side.errors" || code=$?
         # WSL passes on what a Windows program prints and its errors separately, and they can overwrite each other in one file.
         cat "$run/$name.$side.errors" >>"$run/$name.$side.log"
         echo "exit $code" >>"$run/$name.$side"' sh
@@ -769,7 +772,7 @@ done
 for f in "$run"/*.log; do
     case $f in *seed.log) continue ;; esac
     tr -d '\r' <"$f" | grep -v '^zone memory\|^Using \./\{0,1\}\(.savegame/\)\{0,1\} *for\|^Using \. for\|^M_LoadDefaults\|^saving config' |
-        sed "s#^\( adding \| couldn't open \|Playing demo \).*[/\\\\]#\1#; s#.[^ ]*recovery.dsg.#recovery.dsg#" | sed 's/^/says /' >>"${f%.log}"
+        sed "s#^\( adding \| couldn't open \|Playing demo \).*[/\\\\]#\1#; s#.[^ ]*recovery.dsg.#recovery.dsg#" | sed 's/^doom-blood: /blibbed: /; s/^/says /' >>"${f%.log}"
 done
 
 for f in "$run"/*.wav; do sha256sum <"$f" >>"${f%.wav}.sounds"; done 2>/dev/null
