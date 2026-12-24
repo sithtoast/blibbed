@@ -17,8 +17,10 @@ pub struct Cli {
 pub fn on_windows() -> bool { std.os.target() is .Windows }
 pub fn on_mac() -> bool { std.os.target() is .MacOs }
 
-/// Where saved games and settings go, and where they went before 0.18.0, when this was called Doom Blood.
+/// Where saved games and settings go, and where they went before 0.18.0, when this was called Doom Blood. That was before
+/// there was a macOS version.
 priv fn data_dirs() -> (str, str) needs { std.sys.Env } {
+    if on_mac() { return ("${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/Blibbed", "") }
     let base: str = if on_windows() { std.sys.Env.var("APPDATA") ?? "." } else { "${std.sys.Env.var("HOME") ?? "."}/.local/share" }
     if on_windows() { ("$base/Blibbed", "$base/Doom Blood") } else { ("$base/blibbed", "$base/doom-blood") }
 }
@@ -181,5 +183,19 @@ pub fn main() -> u8 {
             forget_game()
         }
         0
+    }
+}
+
+test "where saved games and settings go" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/me")
+        std.sys.Env.Test.set("APPDATA", "/home/me")
+        let here: str = if on_windows() { "/home/me/Blibbed" } else if on_mac() { "/home/me/Library/Application Support/Blibbed" } else { "/home/me/.local/share/blibbed" }
+        assert data_dir() == here
+        // Those from before 0.18.0 are used where they are, until there's a new folder.
+        let before: str = data_dirs().1
+        if !before.is_empty() { std.sys.Fs.make_dir_all(before)?; assert data_dir() == before }
+        std.sys.Fs.make_dir_all(here)?
+        assert data_dir() == here
     }
 }

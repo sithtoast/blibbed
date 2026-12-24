@@ -15,7 +15,7 @@ For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\blibbed\a
 
 On Linux it needs an X11 desktop, or a Wayland one with Xwayland, as nearly all have, and PulseAudio or PipeWire for sound. It uses no libraries but the C library.
 
-It finds the games you have from Steam, on Windows and on Linux (also Steam from Flatpak or Snap, and other library folders), and lets you pick one. `./blibbed --help` lists the options, and `--list` the WADs it finds.
+It finds the games you have from Steam, on Windows, on a Mac and on Linux (also Steam from Flatpak or Snap, and other library folders), and lets you pick one. `./blibbed --help` lists the options, and `--list` the WADs it finds.
 
 ### Pick a game and add-ons
 
@@ -35,7 +35,7 @@ The mouse works too. The numbers beside the add-ons are the order they load in: 
 
 To pick another while you play, choose Quit Game (or press F10) and then C. Esc in the picker goes back to the game you were in. It ends when another starts, so save it first.
 
-Put WADs of your own, in folders or not, in `~/.local/share/blibbed/wads`, or `%APPDATA%\Blibbed\wads` on Windows. It also looks in `DOOMWADDIR` and `DOOMWADPATH`, which other Doom programs use, and where Linux distributions put games such as Freedoom.
+Put WADs of your own, in folders or not, in `~/.local/share/blibbed/wads`, `%APPDATA%\Blibbed\wads` on Windows, or `~/Library/Application Support/Blibbed/wads` on a Mac. The Finder hides `Library`: choose Go to Folder in its Go menu, and type that. It also looks in `DOOMWADDIR` and `DOOMWADPATH`, which other Doom programs use, and where Linux distributions put games such as Freedoom.
 
 To go past the picker, give the WADs: `--wad FILE` (or the variable `DOOM2_WAD`) for the game and `--add FILE` for each add-on.
 
@@ -72,7 +72,7 @@ On the map, `=` and `-` zoom, 0 shows the whole level, F stops it following you 
 
 Esc, then Options and Sound Volume, sets the volume of sounds and music.
 
-Saved games are in `~/.local/share/blibbed`, or in `%APPDATA%\Blibbed` on Windows. Those of games other than Doom II, or with add-on levels, are in a folder each below that, in `games`. Next to them is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed), the brightness you set with F11, and Crispy mode. Delete it to go back to the usual settings. A folder from before 0.18.0, `doom-blood` or `Doom Blood`, gets the new name, with everything in it, the first time you play.
+Saved games are in `~/.local/share/blibbed`, in `%APPDATA%\Blibbed` on Windows, or in `~/Library/Application Support/Blibbed` on a Mac. Those of games other than Doom II, or with add-on levels, are in a folder each below that, in `games`. Next to them is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed), the brightness you set with F11, and Crispy mode. Delete it to go back to the usual settings. A folder from before 0.18.0, `doom-blood` or `Doom Blood`, gets the new name, with everything in it, the first time you play.
 
 ### Crispy mode
 
