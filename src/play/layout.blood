@@ -1,7 +1,7 @@
 /// The game's memory. Written by tools/layout; don't edit.
 ///
-/// The level, the things in it and the players are still C structures, because the automap, the
-/// status bar and the rest of the C engine read them. Each type here is the address of one.
+/// The level, the things in it and the players are still C structures, because the automap
+/// and the rest of the C engine read them. Each type here is the address of one.
 namespace doom
 
 /// The addresses of C's variables.
@@ -16,6 +16,13 @@ pub extern service Vars {
     @c_symbol("usegamma") fn usegamma() -> std.ffi.CFn<Kept>
     @c_symbol("S_sfx") fn sound_info() -> std.ffi.CFn<Kept>
     @c_symbol("S_music") fn song_info() -> std.ffi.CFn<Kept>
+    @c_symbol("inhelpscreens") fn inhelpscreens() -> std.ffi.CFn<Kept>
+    @c_symbol("hu_font") fn hu_font() -> std.ffi.CFn<Kept>
+    @c_symbol("chat_on") fn chat_on() -> std.ffi.CFn<Kept>
+    @c_symbol("message_dontfuckwithme") fn message_dontfuckwithme() -> std.ffi.CFn<Kept>
+    @c_symbol("usergame") fn usergame() -> std.ffi.CFn<Kept>
+    @c_symbol("gamestate") fn gamestate() -> std.ffi.CFn<Kept>
+    @c_symbol("gamemission") fn gamemission() -> std.ffi.CFn<Kept>
     @c_symbol("leveltime") fn leveltime() -> std.ffi.CFn<Kept>
     @c_symbol("gametic") fn gametic() -> std.ffi.CFn<Kept>
     @c_symbol("paused") fn paused() -> std.ffi.CFn<Kept>
@@ -148,7 +155,7 @@ pub extern service Vars {
 }
 
 /// What the engine knows about a sound. A `sfxinfo_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct SoundInfo { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct SoundInfo { at: u64 }
 pub const SOUNDINFO_SIZE: i32 = 64
 pub const NO_SOUNDINFO: SoundInfo = SoundInfo { at: 0 }
 @inline(always) pub fn SoundInfo.some(h: SoundInfo) -> bool { h.at != 0 }
@@ -161,8 +168,22 @@ pub const NO_SOUNDINFO: SoundInfo = SoundInfo { at: 0 }
 @inline(always) pub fn SoundInfo.volume(h: SoundInfo) -> i32 needs { std.Unsafe } { load<i32>(h.at + 36) }
 @inline(always) pub fn SoundInfo.set_volume(h: SoundInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at + 36, v) }
 
+/// A picture in the WAD. A `patch_t` in C's memory; 0 is none.
+@derive(Copy, Eq) @repr(C) pub struct Picture { at: u64 }
+pub const PICTURE_SIZE: i32 = 40
+pub const NO_PICTURE: Picture = Picture { at: 0 }
+@inline(always) pub fn Picture.some(h: Picture) -> bool { h.at != 0 }
+@inline(always) pub fn Picture.width(h: Picture) -> i32 needs { std.Unsafe } { load<i16>(h.at).to_i32() }
+@inline(always) pub fn Picture.set_width(h: Picture, v: i32) needs { std.Unsafe } { store<i16>(h.at, v.to_i16()) }
+@inline(always) pub fn Picture.height(h: Picture) -> i32 needs { std.Unsafe } { load<i16>(h.at + 2).to_i32() }
+@inline(always) pub fn Picture.set_height(h: Picture, v: i32) needs { std.Unsafe } { store<i16>(h.at + 2, v.to_i16()) }
+@inline(always) pub fn Picture.leftoffset(h: Picture) -> i32 needs { std.Unsafe } { load<i16>(h.at + 4).to_i32() }
+@inline(always) pub fn Picture.set_leftoffset(h: Picture, v: i32) needs { std.Unsafe } { store<i16>(h.at + 4, v.to_i16()) }
+@inline(always) pub fn Picture.topoffset(h: Picture) -> i32 needs { std.Unsafe } { load<i16>(h.at + 6).to_i32() }
+@inline(always) pub fn Picture.set_topoffset(h: Picture, v: i32) needs { std.Unsafe } { store<i16>(h.at + 6, v.to_i16()) }
+
 /// What it knows about a song. A `musicinfo_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct SongInfo { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct SongInfo { at: u64 }
 pub const SONGINFO_SIZE: i32 = 32
 pub const NO_SONGINFO: SongInfo = SongInfo { at: 0 }
 @inline(always) pub fn SongInfo.some(h: SongInfo) -> bool { h.at != 0 }
@@ -170,7 +191,7 @@ pub const NO_SONGINFO: SongInfo = SongInfo { at: 0 }
 @inline(always) pub fn SongInfo.set_name(h: SongInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at, v) }
 
 /// Something that acts on every tic, in a ring of them all. A `thinker_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Thinker { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Thinker { at: u64 }
 pub const THINKER_SIZE: i32 = 24
 pub const NO_THINKER: Thinker = Thinker { at: 0 }
 @inline(always) pub fn Thinker.some(h: Thinker) -> bool { h.at != 0 }
@@ -182,7 +203,7 @@ pub const NO_THINKER: Thinker = Thinker { at: 0 }
 @inline(always) pub fn Thinker.set_run(h: Thinker, v: u64) needs { std.Unsafe } { store<u64>(h.at + 16, v) }
 
 /// Where the level says to put a thing. A `mapthing_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct MapThing { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct MapThing { at: u64 }
 pub const MAPTHING_SIZE: i32 = 10
 pub const NO_MAPTHING: MapThing = MapThing { at: 0 }
 @inline(always) pub fn MapThing.some(h: MapThing) -> bool { h.at != 0 }
@@ -198,7 +219,7 @@ pub const NO_MAPTHING: MapThing = MapThing { at: 0 }
 @inline(always) pub fn MapThing.set_options(h: MapThing, v: i32) needs { std.Unsafe } { store<i16>(h.at + 8, v.to_i16()) }
 
 /// One picture in an animation, and what happens when it starts. A `state_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct State { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct State { at: u64 }
 pub const STATE_SIZE: i32 = 40
 pub const NO_STATE: State = State { at: 0 }
 @inline(always) pub fn State.some(h: State) -> bool { h.at != 0 }
@@ -218,7 +239,7 @@ pub const NO_STATE: State = State { at: 0 }
 @inline(always) pub fn State.set_misc2(h: State, v: i32) needs { std.Unsafe } { store<i32>(h.at + 32, v) }
 
 /// What every thing of one kind has in common. A `mobjinfo_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct MobjInfo { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct MobjInfo { at: u64 }
 pub const MOBJINFO_SIZE: i32 = 92
 pub const NO_MOBJINFO: MobjInfo = MobjInfo { at: 0 }
 @inline(always) pub fn MobjInfo.some(h: MobjInfo) -> bool { h.at != 0 }
@@ -270,7 +291,7 @@ pub const NO_MOBJINFO: MobjInfo = MobjInfo { at: 0 }
 @inline(always) pub fn MobjInfo.set_raisestate(h: MobjInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at + 88, v) }
 
 /// A thing in the level: a monster, item, missile or player. A `mobj_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Mobj { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Mobj { at: u64 }
 pub const MOBJ_SIZE: i32 = 224
 pub const NO_MOBJ: Mobj = Mobj { at: 0 }
 @inline(always) pub fn Mobj.some(h: Mobj) -> bool { h.at != 0 }
@@ -343,7 +364,7 @@ pub const NO_MOBJ: Mobj = Mobj { at: 0 }
 @inline(always) pub fn Mobj.set_tracer(h: Mobj, v: Mobj) needs { std.Unsafe } { store<u64>(h.at + 216, v.at) }
 
 /// The weapon in a player's hands, or its flash. A `pspdef_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Psp { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Psp { at: u64 }
 pub const PSP_SIZE: i32 = 24
 pub const NO_PSP: Psp = Psp { at: 0 }
 @inline(always) pub fn Psp.some(h: Psp) -> bool { h.at != 0 }
@@ -357,7 +378,7 @@ pub const NO_PSP: Psp = Psp { at: 0 }
 @inline(always) pub fn Psp.set_sy(h: Psp, v: i32) needs { std.Unsafe } { store<i32>(h.at + 16, v) }
 
 /// A player. A `player_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Player { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Player { at: u64 }
 pub const PLAYER_SIZE: i32 = 328
 pub const NO_PLAYER: Player = Player { at: 0 }
 @inline(always) pub fn Player.some(h: Player) -> bool { h.at != 0 }
@@ -442,7 +463,7 @@ pub const NO_PLAYER: Player = Player { at: 0 }
 @inline(always) pub fn Player.set_didsecret(h: Player, v: bool) needs { std.Unsafe } { store<u32>(h.at + 320, if v { 1 } else { 0 }) }
 
 /// What a kind of weapon uses and looks like. A `weaponinfo_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct WeaponInfo { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct WeaponInfo { at: u64 }
 pub const WEAPONINFO_SIZE: i32 = 24
 pub const NO_WEAPONINFO: WeaponInfo = WeaponInfo { at: 0 }
 @inline(always) pub fn WeaponInfo.some(h: WeaponInfo) -> bool { h.at != 0 }
@@ -460,7 +481,7 @@ pub const NO_WEAPONINFO: WeaponInfo = WeaponInfo { at: 0 }
 @inline(always) pub fn WeaponInfo.set_flashstate(h: WeaponInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at + 20, v) }
 
 /// A corner. A `vertex_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct VertexRef { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct VertexRef { at: u64 }
 pub const VERTEXREF_SIZE: i32 = 8
 pub const NO_VERTEXREF: VertexRef = VertexRef { at: 0 }
 @inline(always) pub fn VertexRef.some(h: VertexRef) -> bool { h.at != 0 }
@@ -470,7 +491,7 @@ pub const NO_VERTEXREF: VertexRef = VertexRef { at: 0 }
 @inline(always) pub fn VertexRef.set_y(h: VertexRef, v: i32) needs { std.Unsafe } { store<i32>(h.at + 4, v) }
 
 /// An area with one floor and ceiling. A `sector_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct SectorRef { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct SectorRef { at: u64 }
 pub const SECTORREF_SIZE: i32 = 128
 pub const NO_SECTORREF: SectorRef = SectorRef { at: 0 }
 @inline(always) pub fn SectorRef.some(h: SectorRef) -> bool { h.at != 0 }
@@ -507,7 +528,7 @@ pub const NO_SECTORREF: SectorRef = SectorRef { at: 0 }
 @inline(always) pub fn SectorRef.set_lines(h: SectorRef, v: u64) needs { std.Unsafe } { store<u64>(h.at + 120, v) }
 
 /// Where an area's sounds come from. A `degenmobj_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct SoundOrigin { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct SoundOrigin { at: u64 }
 pub const SOUNDORIGIN_SIZE: i32 = 40
 pub const NO_SOUNDORIGIN: SoundOrigin = SoundOrigin { at: 0 }
 @inline(always) pub fn SoundOrigin.some(h: SoundOrigin) -> bool { h.at != 0 }
@@ -517,7 +538,7 @@ pub const NO_SOUNDORIGIN: SoundOrigin = SoundOrigin { at: 0 }
 @inline(always) pub fn SoundOrigin.set_y(h: SoundOrigin, v: i32) needs { std.Unsafe } { store<i32>(h.at + 28, v) }
 
 /// One side of a line. A `side_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct SideRef { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct SideRef { at: u64 }
 pub const SIDEREF_SIZE: i32 = 24
 pub const NO_SIDEREF: SideRef = SideRef { at: 0 }
 @inline(always) pub fn SideRef.some(h: SideRef) -> bool { h.at != 0 }
@@ -535,7 +556,7 @@ pub const NO_SIDEREF: SideRef = SideRef { at: 0 }
 @inline(always) pub fn SideRef.set_sector(h: SideRef, v: SectorRef) needs { std.Unsafe } { store<u64>(h.at + 16, v.at) }
 
 /// A line: a wall, or an edge you can cross. A `line_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct LineRef { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct LineRef { at: u64 }
 pub const LINEREF_SIZE: i32 = 88
 pub const NO_LINEREF: LineRef = LineRef { at: 0 }
 @inline(always) pub fn LineRef.some(h: LineRef) -> bool { h.at != 0 }
@@ -567,7 +588,7 @@ pub const NO_LINEREF: LineRef = LineRef { at: 0 }
 @inline(always) pub fn LineRef.set_validcount(h: LineRef, v: i32) needs { std.Unsafe } { store<i32>(h.at + 72, v) }
 
 /// Part of a sector, with no inward corners. A `subsector_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct SubsectorRef { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct SubsectorRef { at: u64 }
 pub const SUBSECTORREF_SIZE: i32 = 16
 pub const NO_SUBSECTORREF: SubsectorRef = SubsectorRef { at: 0 }
 @inline(always) pub fn SubsectorRef.some(h: SubsectorRef) -> bool { h.at != 0 }
@@ -579,7 +600,7 @@ pub const NO_SUBSECTORREF: SubsectorRef = SubsectorRef { at: 0 }
 @inline(always) pub fn SubsectorRef.set_firstline(h: SubsectorRef, v: i32) needs { std.Unsafe } { store<i16>(h.at + 10, v.to_i16()) }
 
 /// Part of a side. A `seg_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct SegRef { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct SegRef { at: u64 }
 pub const SEGREF_SIZE: i32 = 56
 pub const NO_SEGREF: SegRef = SegRef { at: 0 }
 @inline(always) pub fn SegRef.some(h: SegRef) -> bool { h.at != 0 }
@@ -601,7 +622,7 @@ pub const NO_SEGREF: SegRef = SegRef { at: 0 }
 @inline(always) pub fn SegRef.set_backsector(h: SegRef, v: SectorRef) needs { std.Unsafe } { store<u64>(h.at + 48, v.at) }
 
 /// A line that splits the level in two. A `node_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct NodeRef { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct NodeRef { at: u64 }
 pub const NODEREF_SIZE: i32 = 52
 pub const NO_NODEREF: NodeRef = NodeRef { at: 0 }
 @inline(always) pub fn NodeRef.some(h: NodeRef) -> bool { h.at != 0 }
@@ -619,7 +640,7 @@ pub const NO_NODEREF: NodeRef = NodeRef { at: 0 }
 @inline(always) pub fn NodeRef.set_child(h: NodeRef, i: i32, v: i32) needs { std.Unsafe } { store<u16>(h.at + 48 + i.to_u64() * 2, v.to_u16()) }
 
 /// Something a traced line meets. A `intercept_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Intercept { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Intercept { at: u64 }
 pub const INTERCEPT_SIZE: i32 = 16
 pub const NO_INTERCEPT: Intercept = Intercept { at: 0 }
 @inline(always) pub fn Intercept.some(h: Intercept) -> bool { h.at != 0 }
@@ -633,7 +654,7 @@ pub const NO_INTERCEPT: Intercept = Intercept { at: 0 }
 @inline(always) pub fn Intercept.set_thing(h: Intercept, v: Mobj) needs { std.Unsafe } { store<u64>(h.at + 8, v.at) }
 
 /// A pressed switch that will pop back. A `button_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Button { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Button { at: u64 }
 pub const BUTTON_SIZE: i32 = 32
 pub const NO_BUTTON: Button = Button { at: 0 }
 @inline(always) pub fn Button.some(h: Button) -> bool { h.at != 0 }
@@ -649,7 +670,7 @@ pub const NO_BUTTON: Button = Button { at: 0 }
 @inline(always) pub fn Button.set_soundorg(h: Button, v: u64) needs { std.Unsafe } { store<u64>(h.at + 24, v) }
 
 /// A texture or flat that changes. A `anim_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Anim { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Anim { at: u64 }
 pub const ANIM_SIZE: i32 = 20
 pub const NO_ANIM: Anim = Anim { at: 0 }
 @inline(always) pub fn Anim.some(h: Anim) -> bool { h.at != 0 }
@@ -665,7 +686,7 @@ pub const NO_ANIM: Anim = Anim { at: 0 }
 @inline(always) pub fn Anim.set_speed(h: Anim, v: i32) needs { std.Unsafe } { store<i32>(h.at + 16, v) }
 
 /// A moving door. A `vldoor_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Door { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Door { at: u64 }
 pub const DOOR_SIZE: i32 = 64
 pub const NO_DOOR: Door = Door { at: 0 }
 @inline(always) pub fn Door.some(h: Door) -> bool { h.at != 0 }
@@ -685,7 +706,7 @@ pub const NO_DOOR: Door = Door { at: 0 }
 @inline(always) pub fn Door.set_topcountdown(h: Door, v: i32) needs { std.Unsafe } { store<i32>(h.at + 56, v) }
 
 /// A lift. A `plat_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Plat { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Plat { at: u64 }
 pub const PLAT_SIZE: i32 = 72
 pub const NO_PLAT: Plat = Plat { at: 0 }
 @inline(always) pub fn Plat.some(h: Plat) -> bool { h.at != 0 }
@@ -713,7 +734,7 @@ pub const NO_PLAT: Plat = Plat { at: 0 }
 @inline(always) pub fn Plat.set_kind(h: Plat, v: i32) needs { std.Unsafe } { store<i32>(h.at + 68, v) }
 
 /// A moving ceiling. A `ceiling_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Ceiling { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Ceiling { at: u64 }
 pub const CEILING_SIZE: i32 = 72
 pub const NO_CEILING: Ceiling = Ceiling { at: 0 }
 @inline(always) pub fn Ceiling.some(h: Ceiling) -> bool { h.at != 0 }
@@ -737,7 +758,7 @@ pub const NO_CEILING: Ceiling = Ceiling { at: 0 }
 @inline(always) pub fn Ceiling.set_olddirection(h: Ceiling, v: i32) needs { std.Unsafe } { store<i32>(h.at + 64, v) }
 
 /// A moving floor. A `floormove_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Floor { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Floor { at: u64 }
 pub const FLOOR_SIZE: i32 = 64
 pub const NO_FLOOR: Floor = Floor { at: 0 }
 @inline(always) pub fn Floor.some(h: Floor) -> bool { h.at != 0 }
@@ -759,7 +780,7 @@ pub const NO_FLOOR: Floor = Floor { at: 0 }
 @inline(always) pub fn Floor.set_speed(h: Floor, v: i32) needs { std.Unsafe } { store<i32>(h.at + 56, v) }
 
 /// Firelight. A `fireflicker_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Flicker { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Flicker { at: u64 }
 pub const FLICKER_SIZE: i32 = 48
 pub const NO_FLICKER: Flicker = Flicker { at: 0 }
 @inline(always) pub fn Flicker.some(h: Flicker) -> bool { h.at != 0 }
@@ -773,7 +794,7 @@ pub const NO_FLICKER: Flicker = Flicker { at: 0 }
 @inline(always) pub fn Flicker.set_minlight(h: Flicker, v: i32) needs { std.Unsafe } { store<i32>(h.at + 40, v) }
 
 /// A light that flashes now and then. A `lightflash_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Flash { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Flash { at: u64 }
 pub const FLASH_SIZE: i32 = 56
 pub const NO_FLASH: Flash = Flash { at: 0 }
 @inline(always) pub fn Flash.some(h: Flash) -> bool { h.at != 0 }
@@ -791,7 +812,7 @@ pub const NO_FLASH: Flash = Flash { at: 0 }
 @inline(always) pub fn Flash.set_mintime(h: Flash, v: i32) needs { std.Unsafe } { store<i32>(h.at + 48, v) }
 
 /// A light that blinks. A `strobe_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Strobe { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Strobe { at: u64 }
 pub const STROBE_SIZE: i32 = 56
 pub const NO_STROBE: Strobe = Strobe { at: 0 }
 @inline(always) pub fn Strobe.some(h: Strobe) -> bool { h.at != 0 }
@@ -809,7 +830,7 @@ pub const NO_STROBE: Strobe = Strobe { at: 0 }
 @inline(always) pub fn Strobe.set_brighttime(h: Strobe, v: i32) needs { std.Unsafe } { store<i32>(h.at + 48, v) }
 
 /// What the end of a level shows. A `wbstartstruct_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Outcome { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Outcome { at: u64 }
 pub const OUTCOME_SIZE: i32 = 200
 pub const NO_OUTCOME: Outcome = Outcome { at: 0 }
 @inline(always) pub fn Outcome.some(h: Outcome) -> bool { h.at != 0 }
@@ -819,7 +840,7 @@ pub const NO_OUTCOME: Outcome = Outcome { at: 0 }
 @inline(always) pub fn Outcome.set_partime(h: Outcome, v: i32) needs { std.Unsafe } { store<i32>(h.at + 32, v) }
 
 /// A light that fades up and down. A `glow_t` in C's memory; 0 is none.
-@derive(Copy, Eq) pub struct Glow { at: u64 }
+@derive(Copy, Eq) @repr(C) pub struct Glow { at: u64 }
 pub const GLOW_SIZE: i32 = 48
 pub const NO_GLOW: Glow = Glow { at: 0 }
 @inline(always) pub fn Glow.some(h: Glow) -> bool { h.at != 0 }
@@ -852,6 +873,20 @@ pub const NO_GLOW: Glow = Glow { at: 0 }
 @inline(always) @overflow(wrap) pub fn SoundInfo.index(h: SoundInfo) -> i32 needs { Vars, std.Unsafe } { ((h.at - Vars.sound_info().raw()).to_i64() / 64).to_i32() }
 @inline(always) @overflow(wrap) pub fn song_info(i: i32) -> SongInfo needs { Vars, std.Unsafe } { SongInfo { at: Vars.song_info().raw() + (i.to_i64() * 32).to_u64() } }
 @inline(always) @overflow(wrap) pub fn SongInfo.index(h: SongInfo) -> i32 needs { Vars, std.Unsafe } { ((h.at - Vars.song_info().raw()).to_i64() / 32).to_i32() }
+@inline(always) pub fn inhelpscreens() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.inhelpscreens().raw()) != 0 }
+@inline(always) pub fn set_inhelpscreens(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.inhelpscreens().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn hu_font(i: i32) -> u64 needs { Vars, std.Unsafe } { load<u64>(Vars.hu_font().raw() + i.to_u64() * 8) }
+@inline(always) pub fn set_hu_font(i: i32, v: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.hu_font().raw() + i.to_u64() * 8, v) }
+@inline(always) pub fn chat_on() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.chat_on().raw()) != 0 }
+@inline(always) pub fn set_chat_on(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.chat_on().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn message_dontfuckwithme() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.message_dontfuckwithme().raw()) != 0 }
+@inline(always) pub fn set_message_dontfuckwithme(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.message_dontfuckwithme().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn usergame() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.usergame().raw()) != 0 }
+@inline(always) pub fn set_usergame(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.usergame().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn gamestate() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.gamestate().raw()) }
+@inline(always) pub fn set_gamestate(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.gamestate().raw(), v) }
+@inline(always) pub fn gamemission() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.gamemission().raw()) }
+@inline(always) pub fn set_gamemission(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.gamemission().raw(), v) }
 @inline(always) pub fn leveltime() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.leveltime().raw()) }
 @inline(always) pub fn set_leveltime(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.leveltime().raw(), v) }
 @inline(always) pub fn gametic() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.gametic().raw()) }
@@ -1221,6 +1256,7 @@ pub const SONG_COUNT: i32 = 68
 pub const AM_CELL: i32 = 2
 pub const AM_CLIP: i32 = 0
 pub const AM_MISL: i32 = 3
+pub const AM_NOAMMO: i32 = 5
 pub const AM_SHELL: i32 = 1
 pub const BT_ATTACK: i32 = 1
 pub const BT_CHANGE: i32 = 4
@@ -1234,12 +1270,34 @@ pub const CF_NOMOMENTUM: i32 = 4
 pub const EXE_CHEX: i32 = 9
 pub const EXE_FINAL: i32 = 7
 pub const EXE_ULTIMATE: i32 = 6
+pub const GS_LEVEL: i32 = 0
 pub const IT_BLUECARD: i32 = 0
 pub const IT_BLUESKULL: i32 = 3
 pub const IT_REDCARD: i32 = 2
 pub const IT_REDSKULL: i32 = 5
 pub const IT_YELLOWCARD: i32 = 1
 pub const IT_YELLOWSKULL: i32 = 4
+pub const KEY_BACKSPACE: i32 = 127
+pub const KEY_DOWNARROW: i32 = 175
+pub const KEY_ENTER: i32 = 13
+pub const KEY_EQUALS: i32 = 61
+pub const KEY_ESCAPE: i32 = 27
+pub const KEY_F1: i32 = 187
+pub const KEY_F10: i32 = 196
+pub const KEY_F11: i32 = 215
+pub const KEY_F2: i32 = 188
+pub const KEY_F3: i32 = 189
+pub const KEY_F4: i32 = 190
+pub const KEY_F5: i32 = 191
+pub const KEY_F6: i32 = 192
+pub const KEY_F7: i32 = 193
+pub const KEY_F8: i32 = 194
+pub const KEY_F9: i32 = 195
+pub const KEY_LEFTARROW: i32 = 172
+pub const KEY_MINUS: i32 = 45
+pub const KEY_PAUSE: i32 = 255
+pub const KEY_RIGHTARROW: i32 = 174
+pub const KEY_UPARROW: i32 = 173
 pub const MF_AMBUSH: i32 = 32
 pub const MF_CORPSE: i32 = 1048576
 pub const MF_COUNTITEM: i32 = 8388608
@@ -1359,11 +1417,13 @@ pub const SFX_BOSDTH: i32 = 98
 pub const SFX_BOSPIT: i32 = 94
 pub const SFX_BOSPN: i32 = 97
 pub const SFX_BOSSIT: i32 = 96
+pub const SFX_BSPACT: i32 = 78
 pub const SFX_BSPWLK: i32 = 79
 pub const SFX_CLAW: i32 = 55
 pub const SFX_DBCLS: i32 = 6
 pub const SFX_DBLOAD: i32 = 7
 pub const SFX_DBOPN: i32 = 5
+pub const SFX_DMPAIN: i32 = 26
 pub const SFX_DORCLS: i32 = 21
 pub const SFX_DOROPN: i32 = 20
 pub const SFX_DSHTGN: i32 = 4
@@ -1373,6 +1433,7 @@ pub const SFX_GETPOW: i32 = 93
 pub const SFX_HOOF: i32 = 84
 pub const SFX_ITEMUP: i32 = 32
 pub const SFX_ITMBK: i32 = 90
+pub const SFX_KNTDTH: i32 = 72
 pub const SFX_MANATK: i32 = 99
 pub const SFX_METAL: i32 = 85
 pub const SFX_NOWAY: i32 = 81
@@ -1383,6 +1444,7 @@ pub const SFX_PLDETH: i32 = 57
 pub const SFX_PODTH1: i32 = 59
 pub const SFX_PODTH2: i32 = 60
 pub const SFX_PODTH3: i32 = 61
+pub const SFX_POPAIN: i32 = 27
 pub const SFX_POSIT1: i32 = 36
 pub const SFX_POSIT2: i32 = 37
 pub const SFX_POSIT3: i32 = 38
@@ -1393,13 +1455,16 @@ pub const SFX_SAWFUL: i32 = 12
 pub const SFX_SAWHIT: i32 = 13
 pub const SFX_SAWIDL: i32 = 11
 pub const SFX_SAWUP: i32 = 10
+pub const SFX_SGTATK: i32 = 52
 pub const SFX_SHOTGN: i32 = 2
 pub const SFX_SKEPCH: i32 = 53
 pub const SFX_SKESWG: i32 = 56
 pub const SFX_SLOP: i32 = 31
 pub const SFX_STNMOV: i32 = 22
 pub const SFX_SWTCHN: i32 = 23
+pub const SFX_SWTCHX: i32 = 24
 pub const SFX_TELEPT: i32 = 35
+pub const SFX_VILACT: i32 = 80
 pub const SFX_VILATK: i32 = 54
 pub const SFX_WPNUP: i32 = 33
 pub const SK_BABY: i32 = 0

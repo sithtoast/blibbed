@@ -94,33 +94,6 @@ extern int key_map_grid;
 extern int key_map_mark;
 extern int key_map_clearmark;
 
-// menu keys:
-
-extern int key_menu_activate;
-extern int key_menu_up;
-extern int key_menu_down;
-extern int key_menu_left;
-extern int key_menu_right;
-extern int key_menu_back;
-extern int key_menu_forward;
-extern int key_menu_confirm;
-extern int key_menu_abort;
-
-extern int key_menu_help;
-extern int key_menu_save;
-extern int key_menu_load;
-extern int key_menu_volume;
-extern int key_menu_detail;
-extern int key_menu_qsave;
-extern int key_menu_endgame;
-extern int key_menu_messages;
-extern int key_menu_qload;
-extern int key_menu_quit;
-extern int key_menu_gamma;
-
-extern int key_menu_incscreen;
-extern int key_menu_decscreen;
-extern int key_menu_screenshot;
 
 extern int mousebfire;
 extern int mousebstrafe;
@@ -149,10 +122,8 @@ extern int joybstraferight;
 extern int joybprevweapon;
 extern int joybnextweapon;
 
-extern int joybmenu;
 
 extern int dclick_use;
-
 
 
 #endif /* #ifndef __M_CONTROLS_H__ */

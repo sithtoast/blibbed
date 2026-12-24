@@ -1,0 +1,55 @@
+/// What the status bar and the menus share: pictures from the WAD, and what they ask of the engine.
+namespace doom
+
+pub bundle Screens = { Engine, Flow, Game, Kinds, Libc, Vars, std.Unsafe }
+
+/// What the menus and cheats make the rest of the game do.
+pub extern service Flow {
+    /// Copies part of the screen-wide picture at `source` onto the screen.
+    fn copy_rect(from_x: i32, from_y: i32, source: u64, width: i32, height: i32, x: i32, y: i32) = "V_CopyRect"
+    /// The colours of the screen: the address of 768 bytes.
+    fn set_palette(colours: u64) = "I_SetPalette"
+    /// A change of view waits for the next frame.
+    fn set_view(size: i32, low_detail: i32) = "R_SetViewSize"
+
+    // These wait for the next tic.
+    fn new_game(skill: i32, episode: i32, map: i32) = "G_DeferedInitNew"
+    fn load_game(path: u64) = "G_LoadGame"
+    fn save_game(slot: i32, name: u64) = "G_SaveGame"
+    /// The path of a saved game. The next call overwrites it.
+    fn save_path(slot: i32) -> u64 = "P_SaveGameFile"
+
+    fn show_title() = "D_StartTitle"
+    /// Waits, in seventieths of a second.
+    fn wait(count: i32) = "I_WaitVBL"
+    fn quit() = "I_Quit"
+
+    fn change_music(song: i32, looping: i32) = "S_ChangeMusic"
+    /// From 0 to 127.
+    fn sound_volume(volume: i32) = "S_SetSfxVolume"
+    fn song_volume(volume: i32) = "S_SetMusicVolume"
+}
+
+/// `gamemode()`: how much of the game the WAD has.
+pub const SHAREWARE: i32 = 0
+pub const REGISTERED: i32 = 1
+/// Doom II, and the games made from it.
+pub const COMMERCIAL: i32 = 2
+/// Doom with its fourth episode.
+pub const RETAIL: i32 = 3
+
+/// Whether this is the first Doom, or Chex Quest, which is made from it.
+pub fn first_doom() -> bool needs { Vars, std.Unsafe } { gamemission() == 0 || gamemission() == 4 }
+
+/// Loads the picture called `name` for good.
+pub fn keep_picture(name: str) -> Picture needs { Raw } { Picture { at: cache_lump(must_find_named(name), PU_STATIC).raw() } }
+
+pub fn Picture.draw(p: Picture, x: i32, y: i32) needs { Engine, std.Unsafe } { Engine.draw_patch(x, y, std.ffi.MutPtr.from_raw<u8>(p.at)) }
+
+/// Draws the picture called `name`, loading it if need be.
+pub fn draw_picture(x: i32, y: i32, name: str) needs { Raw } { Engine.draw_patch(x, y, cache_lump(must_find_named(name), PU_CACHE)) }
+
+/// Sets the screen's colours to number `n` of the WAD's palettes.
+pub fn use_palette(n: i32) needs { Engine, Flow, Libc, std.Unsafe } {
+    Flow.set_palette(cache_lump(must_find_named("PLAYPAL"), PU_CACHE).raw() + n.to_u64() * 768)
+}

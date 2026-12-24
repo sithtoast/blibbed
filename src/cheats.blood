@@ -1,0 +1,181 @@
+/// The cheats you type while playing. Once part of `st_stuff.c`, and `m_cheat.c`.
+namespace doom
+
+/// How far you are through typing a cheat.
+@derive(Copy)
+@repr(C)
+pub struct Typing {
+    /// How many letters are right so far, then how many of the characters after them have come.
+    right: i32, extra: i32,
+    /// Those characters.
+    first: i32, second: i32,
+}
+
+/// Every cheat's place in `Cheats`.
+priv const GOD: i32 = 0
+priv const ARSENAL: i32 = 1
+priv const ARSENAL_KEYS: i32 = 2
+priv const MUSIC: i32 = 3
+priv const THROUGH_WALLS: i32 = 4
+priv const POWER_UPS: i32 = 5 // six of them, by power
+priv const POWER_UP_HELP: i32 = 11
+priv const CHAINSAW: i32 = 12
+priv const PLACE: i32 = 13
+priv const WARP: i32 = 14
+
+@repr(C)
+pub struct Cheats {
+    typing: [Typing; 15],
+    /// Memory for the message that says where you are.
+    place: u64,
+}
+
+/// Room for "ang=0x12345678;x,y=(0x12345678,0x12345678)" and a zero.
+priv const PLACE_SIZE: i32 = 52
+
+/// The last letter of the cheat for each power.
+priv const POWER_LETTERS: [str; 6] = ["idbeholdv", "idbeholds", "idbeholdi", "idbeholdr", "idbeholda", "idbeholdl"]
+
+/// Takes a key towards `word` and `extra` more characters. Says whether that completes it.
+priv fn Typing.take(mut t: Typing, word: [u8], extra: i32, key: u8) -> bool {
+    if t.right.to_u64() < word.len() {
+        t.right = if word[t.right.to_u64()] == key { t.right + 1 } else { 0 }
+        t.extra = 0
+    } else if t.extra < extra {
+        // C's characters go from -128 to 127.
+        let c: i32 = if key < 128 { key.to_i32() } else { key.to_i32() - 256 }
+        if t.extra == 0 { t.first = c } else { t.second = c }
+        t.extra += 1
+    }
+    if t.right.to_u64() < word.len() || t.extra < extra { return false }
+    t.right = 0
+    t.extra = 0
+    true
+}
+
+priv fn Cheats.typed(mut c: Cheats, which: i32, word: [u8], extra: i32, key: u8) -> bool {
+    let t: Typing = c.typing[which.to_u64()]
+    let done: bool = t.take(word, extra, key)
+    c.typing[which.to_u64()] = t
+    done
+}
+
+pub fn Cheats.start(mut c: Cheats) needs { Engine, std.Unsafe } { c.place = Engine.alloc(PLACE_SIZE, PU_STATIC, 0).raw() }
+
+/// Takes a key you pressed while playing.
+pub fn Cheats.take(mut c: Cheats, key: u8) needs { Screens } {
+    let p: Player = player_at(consoleplayer())
+    if !netgame() && gameskill() != SK_NIGHTMARE {
+        // A key that completes one of these isn't seen by the ones after it.
+        if c.typed(GOD, "iddqd", 0, key) {
+            p.set_cheats(p.cheats() ^ CF_GODMODE)
+            if (p.cheats() & CF_GODMODE) != 0 {
+                if p.mo().some() { p.mo().set_health(100) }
+                p.set_health(100)
+                p.say(c"Degreelessness Mode On")
+            } else { p.say(c"Degreelessness Mode Off") }
+        } else if c.typed(ARSENAL, "idfa", 0, key) {
+            p.arm()
+            p.say(c"Ammo (no keys) Added")
+        } else if c.typed(ARSENAL_KEYS, "idkfa", 0, key) {
+            p.arm()
+            for i in 0i32..6 { p.set_card(i, true) }
+            p.say(c"Very Happy Ammo Added")
+        } else if c.typed(MUSIC, "idmus", 2, key) {
+            play_music(p, c.typing[MUSIC.to_u64()])
+        } else if c.typed(THROUGH_WALLS, if first_doom() { "idspispopd" } else { "idclip" }, 0, key) {
+            p.set_cheats(p.cheats() ^ CF_NOCLIP)
+            p.say(if (p.cheats() & CF_NOCLIP) != 0 { c"No Clipping Mode ON" } else { c"No Clipping Mode OFF" })
+        }
+        for i in 0i32..6 {
+            if !c.typed(POWER_UPS + i, POWER_LETTERS[i.to_u64()], 0, key) { continue }
+            if p.power(i) == 0 { let _ = give_power(p, i) }
+            else { p.set_power(i, if i != PW_STRENGTH { 1 } else { 0 }) }
+            p.say(c"Power-up Toggled")
+        }
+        if c.typed(POWER_UP_HELP, "idbehold", 0, key) {
+            p.say(c"inVuln, Str, Inviso, Rad, Allmap, or Lite-amp")
+        } else if c.typed(CHAINSAW, "idchoppers", 0, key) {
+            p.set_owns(WP_CHAINSAW, true)
+            p.set_power(PW_INVULNERABILITY, 1)
+            p.say(c"... doesn't suck - GM")
+        } else if c.typed(PLACE, "idmypos", 0, key) { c.tell_place(p) }
+    }
+    if !netgame() && c.typed(WARP, "idclev", 2, key) { warp(p, c.typing[WARP.to_u64()]) }
+}
+
+/// Every weapon, all the ammunition there's room for, and the best armour.
+priv fn Player.arm(p: Player) needs { std.Unsafe } {
+    p.set_armorpoints(200)
+    p.set_armortype(2)
+    for i in 0i32..9 { p.set_owns(i, true) }
+    for i in 0i32..4 { p.set_ammo(i, p.maxammo(i)) }
+}
+
+priv fn play_music(p: Player, t: Typing) needs { Screens } {
+    p.say(c"Music Change")
+    // Before the Ultimate Doom, the first game looked for Doom II's songs, which it hasn't got.
+    let second: bool = gamemode() == COMMERCIAL || gameversion() < EXE_ULTIMATE
+    let n: i32 = if second { t.number() } else { (t.first - 49) * 9 + t.second - 49 }
+    if n > (if second { 35 } else { 31 }) { p.say(c"IMPOSSIBLE SELECTION"); return }
+    Flow.change_music(if second { MUS_RUNNIN - 1 + n } else { MUS_E1M1 + n }, 1)
+}
+
+/// The two characters as a number, when they are digits.
+priv fn Typing.number(t: Typing) -> i32 { (t.first - 48) * 10 + t.second - 48 }
+
+priv fn warp(p: Player, t: Typing) needs { Screens } {
+    let mode: i32 = gamemode()
+    let episode: i32 = if mode == COMMERCIAL || gameversion() == EXE_CHEX { 1 } else { t.first - 48 }
+    let map: i32 = if mode == COMMERCIAL { t.number() } else { t.second - 48 }
+    let episodes: i32 = if mode == RETAIL { 4 } else if mode == REGISTERED { 3 } else { 1 }
+    // The original lets you ask for maps 33 to 40, and then stops as they aren't there.
+    if episode < 1 || map < 1 || episode > episodes || map > (if mode == COMMERCIAL { 40 } else { 9 }) { return }
+    p.say(c"Changing Level...")
+    Flow.new_game(gameskill(), episode, map)
+}
+
+/// `n` in hexadecimal, as C prints it.
+priv fn hex(n: u32) -> str {
+    let digits: str = "0123456789abcdef"
+    let out: str = ""
+    let shift: u32 = 28
+    while shift > 0 && (n >> shift) == 0 { shift -= 4 }
+    while true {
+        let digit: u64 = ((n >> shift) & 15).to_u64()
+        out = "$out${digits[digit..digit + 1]}"
+        if shift == 0 { return out }
+        shift -= 4
+    }
+    out
+}
+
+/// Where you are and which way you face, for reporting bugs.
+priv fn Cheats.tell_place(c: Cheats, p: Player) needs { std.Unsafe } {
+    let me: Mobj = p.mo()
+    put_text(c.place, "ang=0x${hex(me.angle())};x,y=(0x${hex(me.x().to_u32())},0x${hex(me.y().to_u32())})", PLACE_SIZE)
+    p.set_message(c.place)
+}
+
+/// Writes `text` and a zero at `at`, cutting it to fit in `size` bytes.
+pub fn put_text(at: u64, text: [u8], size: i32) needs { std.Unsafe } {
+    let n: i32 = std.num.min(text.len().to_i32(), size - 1)
+    for i in 0i32..n { store_at<u8>(at, i, text[i.to_u64()]) }
+    store_at<u8>(at, n, 0)
+}
+
+test "cheats" {
+    let t: Typing = Typing { right: 0, extra: 0, first: 0, second: 0 }
+    // A wrong letter starts it again, even when it's the first of the word.
+    for c in b"iddiddq" { assert !t.take("iddqd", 0, c) }
+    assert t.right == 0
+    for c in b"iddq" { assert !t.take("iddqd", 0, c) }
+    assert t.take("iddqd", 0, 'd')
+    for c in b"idclev1" { assert !t.take("idclev", 2, c) }
+    assert t.take("idclev", 2, '5')
+    assert t.number() == 15
+    assert hex(0) == "0"
+    assert hex(0x40000000) == "40000000"
+    assert hex(0xfa00beef) == "fa00beef"
+    assert hex(0x1f) == "1f"
+}

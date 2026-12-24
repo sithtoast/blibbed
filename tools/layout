@@ -14,6 +14,7 @@ os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 # pointer to one), @Name (one held inside), and TYPE*N for N of them.
 STRUCTS = [
     ("SoundInfo", "sfxinfo_t", "What the engine knows about a sound.", "name:u8*9 priority:i32 link:SoundInfo volume:i32"),
+    ("Picture", "patch_t", "A picture in the WAD.", "width:i16 height:i16 leftoffset:i16 topoffset:i16"),
     ("SongInfo", "musicinfo_t", "What it knows about a song.", "name:u64"),
     ("Thinker", "thinker_t", "Something that acts on every tic, in a ring of them all.",
      "prev:Thinker next:Thinker run=function:u64"),
@@ -84,6 +85,7 @@ STRUCTS = [
 GLOBALS = """
 sfxVolume:i32 musicVolume:i32 showMessages:i32 detailLevel:i32 screenblocks:i32 mouseSensitivity:i32 mouse_walk:i32 usegamma:i32
 sound_info=S_sfx:SoundInfo[] song_info=S_music:SongInfo[]
+inhelpscreens:bool hu_font:u64[] chat_on:bool message_dontfuckwithme:bool usergame:bool gamestate:i32 gamemission:i32
 leveltime:i32 gametic:i32 paused:i32 menuactive:bool netgame:bool deathmatch:i32 demoplayback:bool gameskill:i32
 gamemode:i32 gameversion:i32 gameepisode:i32 gamemap:i32 respawnmonsters:bool nomonsters:bool fastparm:bool
 consoleplayer:i32 automapactive:bool precaching=precache:bool timelimit:i32 validcount:i32 skyflatnum:i32
@@ -160,7 +162,7 @@ P_UnArchiveSpecials = read_moving()
 """
 
 HEADERS = ["doomdef.h", "doomstat.h", "doomdata.h", "d_loop.h", "d_items.h", "g_game.h", "info.h", "m_random.h", "p_local.h", "p_saveg.h",
-           "p_setup.h", "r_local.h", "r_sky.h", "s_sound.h", "sounds.h", "tables.h", "z_zone.h", "d_event.h", "am_map.h", "b_play.h"]
+           "p_setup.h", "r_local.h", "r_sky.h", "s_sound.h", "sounds.h", "tables.h", "z_zone.h", "d_event.h", "am_map.h", "doomkeys.h", "hu_stuff.h", "b_play.h"]
 SMALL = {"i8": "to_i8", "u8": "to_u8", "i16": "to_i16", "u16": "to_u16"}
 SIZES = {"i8": 1, "u8": 1, "i16": 2, "u16": 2, "i32": 4, "u32": 4, "bool": 4, "u64": 8}
 names = {s[0] for s in STRUCTS}
@@ -208,7 +210,7 @@ sizes = dict(zip(ctype, ask([f"sizeof({t})" for t in ctype.values()])))
 
 for s in STRUCTS:
     name = s[0]
-    out.append(f"\n/// {s[2]} A `{s[1]}` in C's memory; 0 is none.\n@derive(Copy, Eq) pub struct {name} {{ at: u64 }}")
+    out.append(f"\n/// {s[2]} A `{s[1]}` in C's memory; 0 is none.\n@derive(Copy, Eq) @repr(C) pub struct {name} {{ at: u64 }}")
     out.append(f"pub const {name.upper()}_SIZE: i32 = {sizes[name]}\npub const NO_{name.upper()}: {name} = {name} {{ at: 0 }}")
     out.append(f"@inline(always) pub fn {name}.some(h: {name}) -> bool {{ h.at != 0 }}")
     checks.append(f"SIZE({s[1]}, {sizes[name]});")
@@ -256,7 +258,7 @@ for name, c, kind in map(split, GLOBALS):
 
 # The C constants the Blood code uses, by prefix: some are lower case in C.
 PREFIXES = {"MT": "MT", "S": "S", "SPR": "SPR", "SFX": "sfx", "MF": "MF", "ML": "ML", "PST": "PST", "CF": "CF", "BT": "BT",
-            "WP": "wp", "AM": "am", "PW": "pw", "IT": "it", "SK": "sk", "MUS": "mus", "EXE": "exe", "ST": "ST"}
+            "WP": "wp", "AM": "am", "PW": "pw", "IT": "it", "SK": "sk", "MUS": "mus", "EXE": "exe", "ST": "ST", "KEY": "KEY", "GS": "GS"}
 # What states do. The numbers go by the order in the C table, so nothing should save them.
 actions = list(dict.fromkeys(re.findall(r"\{A_(\w+)\}", open("engine/info.c").read())))
 with open("engine/b_actions.h", "w") as f:
@@ -279,8 +281,8 @@ os.makedirs("src/play", exist_ok=True)
 with open("src/play/layout.blood", "w") as f:
     f.write("""/// The game's memory. Written by tools/layout; don't edit.
 ///
-/// The level, the things in it and the players are still C structures, because the automap, the
-/// status bar and the rest of the C engine read them. Each type here is the address of one.
+/// The level, the things in it and the players are still C structures, because the automap
+/// and the rest of the C engine read them. Each type here is the address of one.
 namespace doom
 
 /// The addresses of C's variables.

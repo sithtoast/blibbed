@@ -1,0 +1,673 @@
+/// The menus, the questions they ask, and the function keys. Once `m_menu.c`.
+namespace doom
+
+/// The menus. Each has its place in `Menu.last`.
+priv const MAIN: i32 = 0
+priv const EPISODES: i32 = 1
+priv const SKILLS: i32 = 2
+priv const OPTIONS: i32 = 3
+priv const HELP: i32 = 4
+priv const MORE_HELP: i32 = 5
+priv const VOLUMES: i32 = 6
+priv const LOADING: i32 = 7
+priv const SAVING: i32 = 8
+
+/// What an item does: nothing, as it's only a gap for a slider; nothing for now; something when you
+/// pick it; or slide.
+priv const GAP: i32 = -1
+priv const EMPTY: i32 = 0
+priv const PICK: i32 = 1
+priv const SLIDE: i32 = 2
+
+/// A line of a menu: the picture of its words, and the letter that jumps to it.
+priv struct Item { picture: str, does: i32, letter: i32 }
+
+priv const NO_ITEM: Item = Item { picture: "", does: GAP, letter: 0 }
+
+priv const MAIN_ITEMS: [Item; 6] = [
+    Item { picture: "M_NGAME", does: PICK, letter: 'n' }, Item { picture: "M_OPTION", does: PICK, letter: 'o' },
+    Item { picture: "M_LOADG", does: PICK, letter: 'l' }, Item { picture: "M_SAVEG", does: PICK, letter: 's' },
+    Item { picture: "M_RDTHIS", does: PICK, letter: 'r' }, Item { picture: "M_QUITG", does: PICK, letter: 'q' },
+]
+priv const READ_THIS: i32 = 4
+
+priv const EPISODE_ITEMS: [Item; 4] = [
+    Item { picture: "M_EPI1", does: PICK, letter: 'k' }, Item { picture: "M_EPI2", does: PICK, letter: 't' },
+    Item { picture: "M_EPI3", does: PICK, letter: 'i' }, Item { picture: "M_EPI4", does: PICK, letter: 't' },
+]
+
+priv const SKILL_ITEMS: [Item; 5] = [
+    Item { picture: "M_JKILL", does: PICK, letter: 'i' }, Item { picture: "M_ROUGH", does: PICK, letter: 'h' },
+    Item { picture: "M_HURT", does: PICK, letter: 'h' }, Item { picture: "M_ULTRA", does: PICK, letter: 'u' },
+    Item { picture: "M_NMARE", does: PICK, letter: 'n' },
+]
+
+priv const OPTION_ITEMS: [Item; 8] = [
+    Item { picture: "M_ENDGAM", does: PICK, letter: 'e' }, Item { picture: "M_MESSG", does: PICK, letter: 'm' },
+    Item { picture: "M_DETAIL", does: PICK, letter: 'g' }, Item { picture: "M_SCRNSZ", does: SLIDE, letter: 's' }, NO_ITEM,
+    Item { picture: "M_MSENS", does: SLIDE, letter: 'm' }, NO_ITEM, Item { picture: "M_SVOL", does: PICK, letter: 's' },
+]
+priv const MESSAGES: i32 = 1
+priv const DETAIL: i32 = 2
+priv const SCREEN_SIZE: i32 = 3
+priv const MOUSE_SPEED: i32 = 5
+
+priv const VOLUME_ITEMS: [Item; 4] = [
+    Item { picture: "M_SFXVOL", does: SLIDE, letter: 's' }, NO_ITEM,
+    Item { picture: "M_MUSVOL", does: SLIDE, letter: 'm' }, NO_ITEM,
+]
+
+/// How many games you can save.
+priv const SLOTS: i32 = 6
+/// Room for a saved game's name and its zero.
+priv const NAME_SIZE: i32 = 24
+priv const NO_NAME: str = "empty slot"
+
+/// How far down each line of a menu is from the last, and how far left of them the skull is.
+priv const LINE_H: i32 = 16
+priv const SKULL_X: i32 = -32
+
+/// The letters the small font has, from `!`.
+priv const FIRST_LETTER: i32 = 33
+priv const LETTERS: i32 = 63
+
+priv const YES: i32 = 'y'
+priv const NO: i32 = 'n'
+
+priv const ANY_KEY: str = "\n\npress a key."
+priv const YES_OR_NO: str = "\n\npress y or n."
+/// The longest question about a saved game, with its zero. The original cuts the end off longer ones.
+priv const QUICK_SIZE: i32 = 80
+priv const QUESTION_SIZE: i32 = 200
+
+priv const DOOM_GOODBYES: [str; 8] = [
+    "are you sure you want to\nquit this great game?",
+    "please don't leave, there's more\ndemons to toast!",
+    "let's beat it -- this is turning\ninto a bloodbath!",
+    "i wouldn't leave if i were you.\ndos is much worse.",
+    "you're trying to say you like dos\nbetter than me, right?",
+    "don't leave yet -- there's a\ndemon around that corner!",
+    "ya know, next time you come in here\ni'm gonna toast ya.",
+    "go ahead and leave. see if i care.",
+]
+priv const DOOM2_GOODBYES: [str; 8] = [
+    "are you sure you want to\nquit this great game?",
+    "you want to quit?\nthen, thou hast lost an eighth!",
+    "don't go now, there's a \ndimensional shambler waiting\nat the dos prompt!",
+    "get outta here and go back\nto your boring programs.",
+    "if i were your boss, i'd \n deathmatch ya in a minute!",
+    "look, bud. you leave now\nand you forfeit your body count!",
+    "just leave. when you come\nback, i'll be waiting with a bat.",
+    "you're lucky i don't smack\nyou for thinking about leaving.",
+]
+
+/// The last thing you hear.
+priv const DOOM_LAST_SOUNDS: [i32; 8] = [SFX_PLDETH, SFX_DMPAIN, SFX_POPAIN, SFX_SLOP, SFX_TELEPT, SFX_POSIT1, SFX_POSIT3, SFX_SGTATK]
+priv const DOOM2_LAST_SOUNDS: [i32; 8] = [SFX_VILACT, SFX_GETPOW, SFX_BOSCUB, SFX_SLOP, SFX_SKESWG, SFX_KNTDTH, SFX_BSPACT, SFX_SGTATK]
+
+/// What a question on the screen is about. `Telling` isn't a question: any key puts it away.
+@derive(Copy, Eq)
+@repr(u32)
+priv enum About { Telling, Nightmare, EndGame, Quit, QuickSave, QuickLoad }
+
+@repr(C)
+pub struct Menu {
+    /// The menu that's open, or was last, and the line the skull is on.
+    page: i32, line: i32,
+    /// The line it was on when you left each menu.
+    last: [i32; 9],
+    /// Which picture of the skull shows, and how many tics are left of it.
+    skull: i32, skull_tics: i32,
+    /// The episode you chose, from 1.
+    episode: i32,
+
+    /// Whether there is a message to put away, whether it's a question, what about, and whether a menu
+    /// was open behind it.
+    asking: bool, about: About, was_open: bool,
+
+    /// Whether you are typing a name, for which slot, and how long it is.
+    typing: bool, slot: i32, length: i32,
+    /// Which slots have a game.
+    saved: [bool; 6],
+    /// The slot F6 and F9 use, or one of these.
+    quick: i32,
+    /// C's memory: each slot's name, the name before you changed it, then the question.
+    names: u64,
+}
+
+/// No slot chosen yet, and the next one you save in will be it.
+priv const NO_SLOT: i32 = -1
+priv const NEXT_SLOT: i32 = -2
+
+priv fn Menu.name(m: Menu, slot: i32) -> u64 { m.names + (slot * NAME_SIZE).to_u64() }
+priv fn Menu.old_name(m: Menu) -> u64 { m.name(SLOTS) }
+priv fn Menu.question(m: Menu) -> u64 { m.name(SLOTS + 1) }
+
+pub fn Menu.open(mut m: Menu) needs { Engine, Libc, Vars, std.Unsafe } {
+    m.names = Libc.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(m.question() - m.names + QUESTION_SIZE.to_u64()))
+    if m.names == 0 { Engine.error("Menu.open: out of memory") }
+    m.last[SKILLS.to_u64()] = 2
+    m.skull_tics = 10
+    m.quick = NO_SLOT
+    m.episode = 1
+    m.about = .Telling
+    set_menuactive(false)
+}
+
+pub fn Menu.tic(mut m: Menu) {
+    m.skull_tics -= 1
+    if m.skull_tics <= 0 { m.skull = 1 - m.skull; m.skull_tics = 8 }
+}
+
+/// Opens the main menu, unless one is open.
+pub fn Menu.show(mut m: Menu) needs { Vars, std.Unsafe } {
+    if menuactive() { return }
+    set_menuactive(true)
+    m.go(MAIN)
+}
+
+priv fn Menu.go(mut m: Menu, page: i32) { m.page = page; m.line = m.last[page.to_u64()] }
+
+priv fn close() needs { Vars, std.Unsafe } { set_menuactive(false) }
+
+priv fn play(sound: i32) needs { Game } { Game.start_sound(0, sound) }
+
+/// How many lines a menu has.
+priv fn lines_of(page: i32) -> i32 needs { Vars, std.Unsafe } {
+    match page {
+        // Doom II has no "Read This!".
+        MAIN => if gamemode() == COMMERCIAL { 5 } else { 6 },
+        EPISODES => if gameversion() < EXE_ULTIMATE { 3 } else { 4 },
+        SKILLS => 5,
+        OPTIONS => 8,
+        VOLUMES => 4,
+        LOADING | SAVING => SLOTS,
+        _ => 1,
+    }
+}
+
+/// Which of `MAIN_ITEMS` a line of the main menu is.
+priv fn main_item(line: i32) -> i32 needs { Vars, std.Unsafe } {
+    if gamemode() == COMMERCIAL && line >= READ_THIS { line + 1 } else { line }
+}
+
+priv fn Menu.item(m: Menu, line: i32) -> Item needs { Vars, std.Unsafe } {
+    let i: u64 = line.to_u64()
+    match m.page {
+        MAIN => MAIN_ITEMS[main_item(line).to_u64()].clone(),
+        EPISODES => EPISODE_ITEMS[i].clone(),
+        SKILLS => SKILL_ITEMS[i].clone(),
+        OPTIONS => OPTION_ITEMS[i].clone(),
+        VOLUMES => VOLUME_ITEMS[i].clone(),
+        LOADING => Item { picture: "", does: if m.saved[i] { PICK } else { EMPTY }, letter: '1' + line },
+        SAVING => Item { picture: "", does: PICK, letter: '1' + line },
+        _ => Item { picture: "", does: PICK, letter: 0 },
+    }
+}
+
+/// The menu that Backspace goes to, or -1.
+priv fn back_from(page: i32) -> i32 needs { Vars, std.Unsafe } {
+    match page {
+        MAIN => -1,
+        SKILLS => if gamemode() == COMMERCIAL { MAIN } else { EPISODES },
+        MORE_HELP => HELP,
+        VOLUMES => OPTIONS,
+        _ => MAIN,
+    }
+}
+
+/// Where a menu's first line is.
+priv fn place_of(page: i32) -> (i32, i32) needs { Vars, std.Unsafe } {
+    match page {
+        MAIN => (97, if gamemode() == COMMERCIAL { 72 } else { 64 }),
+        EPISODES | SKILLS => (48, 63),
+        OPTIONS => (60, 37),
+        // These have only a skull, in the corner of the picture.
+        HELP => if gameversion() >= EXE_ULTIMATE { (330, 175) } else if gamemode() == COMMERCIAL { (330, 165) } else { (280, 185) },
+        MORE_HELP => (330, 175),
+        VOLUMES => (80, 64),
+        _ => (80, 54),
+    }
+}
+
+/// Does what the line under the skull is for. `right` is which way a slider goes.
+priv fn Menu.use_line(mut m: Menu, right: bool) needs { Screens } {
+    let line: i32 = m.line
+    match m.page {
+        MAIN => match main_item(line) {
+            0 => m.start_new(),
+            1 => m.go(OPTIONS),
+            2 => m.start_loading(),
+            3 => m.start_saving(),
+            READ_THIS => m.go(HELP),
+            _ => m.ask_to_quit(),
+        },
+        EPISODES => {
+            if gamemode() == SHAREWARE && line != 0 {
+                m.tell("this is the shareware version of doom.\n\nyou need to order the entire trilogy.")
+                m.go(HELP)
+            } else { m.episode = line + 1; m.go(SKILLS) }
+        },
+        SKILLS => {
+            if line == SK_NIGHTMARE {
+                m.ask(.Nightmare, "are you sure? this skill level\nisn't even remotely fair.$YES_OR_NO", QUESTION_SIZE)
+            } else { Flow.new_game(line, m.episode, 1); close() }
+        },
+        OPTIONS => match line {
+            0 => m.ask_to_end(),
+            MESSAGES => change_messages(),
+            DETAIL => change_detail(),
+            SCREEN_SIZE => change_size(right),
+            MOUSE_SPEED => set_mouse_sensitivity(slide(mouse_sensitivity(), right, 9)),
+            _ => m.go(VOLUMES),
+        },
+        // Doom 1.9 has two pages when it plays the first Doom.
+        HELP => m.go(if gameversion() < EXE_ULTIMATE && gamemode() != COMMERCIAL { MORE_HELP } else { MAIN }),
+        MORE_HELP => m.go(MAIN),
+        VOLUMES => {
+            if line == 0 {
+                set_sfx_volume(slide(sfx_volume(), right, 15))
+                Flow.sound_volume(sfx_volume() * 8)
+            } else {
+                set_music_volume(slide(music_volume(), right, 15))
+                Flow.song_volume(music_volume() * 8)
+            }
+        },
+        LOADING => load_slot(line),
+        _ => m.start_typing(line),
+    }
+}
+
+/// `value` one step along a slider that goes from 0 to `most`.
+priv fn slide(value: i32, right: bool, most: i32) -> i32 {
+    if right { if value < most { value + 1 } else { value } } else if value > 0 { value - 1 } else { value }
+}
+
+priv fn Menu.start_new(mut m: Menu) needs { Vars, std.Unsafe } {
+    if netgame() && !demoplayback() { m.tell("you can't start a new game\nwhile in a network game."); return }
+    // Chex Quest and Doom II have no episodes.
+    m.go(if gamemode() == COMMERCIAL || gameversion() == EXE_CHEX { SKILLS } else { EPISODES })
+}
+
+priv fn Menu.ask_to_end(mut m: Menu) needs { Game, Vars, std.Unsafe } {
+    if !usergame() { play(SFX_OOF) }
+    else if netgame() { m.tell("you can't end a netgame!") }
+    else { m.ask(.EndGame, "are you sure you want to end the game?$YES_OR_NO", QUESTION_SIZE) }
+}
+
+priv fn Menu.ask_to_quit(mut m: Menu) needs { Vars, std.Unsafe } {
+    let i: u64 = (gametic() % 8).to_u64()
+    m.ask(.Quit, "${if first_doom() { DOOM_GOODBYES[i] } else { DOOM2_GOODBYES[i] }}\n\n(press y to quit to dos.)", QUESTION_SIZE)
+}
+
+priv fn say(message: std.ffi.CStr) needs { Vars, std.Unsafe } { player_at(consoleplayer()).say(message) }
+
+priv fn change_messages() needs { Vars, std.Unsafe } {
+    set_show_messages(1 - show_messages())
+    say(if show_messages() == 0 { c"Messages OFF" } else { c"Messages ON" })
+    // Shows this one even so.
+    set_message_dontfuckwithme(true)
+}
+
+priv fn change_detail() needs { Flow, Vars, std.Unsafe } {
+    set_detail_level(1 - detail_level())
+    Flow.set_view(screenblocks(), detail_level())
+    say(if detail_level() == 0 { c"High detail" } else { c"Low detail" })
+}
+
+/// The size of the view goes from 3 to 11.
+priv fn change_size(bigger: bool) needs { Flow, Vars, std.Unsafe } {
+    set_screenblocks(slide(screenblocks() - 3, bigger, 8) + 3)
+    Flow.set_view(screenblocks(), detail_level())
+}
+
+priv fn change_brightness() needs { Screens } {
+    set_usegamma(if usegamma() >= 4 { 0 } else { usegamma() + 1 })
+    say(match usegamma() {
+        0 => c"Gamma correction OFF",
+        1 => c"Gamma correction level 1",
+        2 => c"Gamma correction level 2",
+        3 => c"Gamma correction level 3",
+        _ => c"Gamma correction level 4",
+    })
+    use_palette(0)
+}
+
+// Saved games.
+
+/// Reads the names of the saved games.
+priv fn Menu.read_names(mut m: Menu) needs { Flow, Libc, std.Unsafe } {
+    for i in 0i32..SLOTS {
+        let file: u64 = Libc.fopen(std.ffi.Ptr.from_raw<u8>(Flow.save_path(i)), c"rb")
+        m.saved[i.to_u64()] = file != 0
+        if file == 0 { put_text(m.name(i), NO_NAME, NAME_SIZE); continue }
+        let _ = Libc.fread(std.ffi.MutPtr.from_raw<u8>(m.name(i)), std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(NAME_SIZE.to_u64()), file)
+        let _ = Libc.fclose(file)
+    }
+}
+
+priv fn load_slot(slot: i32) needs { Flow, Vars, std.Unsafe } { Flow.load_game(Flow.save_path(slot)); close() }
+
+priv fn Menu.save_slot(mut m: Menu, slot: i32) needs { Flow, Vars, std.Unsafe } {
+    Flow.save_game(slot, m.name(slot))
+    close()
+    if m.quick == NEXT_SLOT { m.quick = slot }
+}
+
+priv fn Menu.start_loading(mut m: Menu) needs { Flow, Libc, Vars, std.Unsafe } {
+    if netgame() { m.tell("you can't do load while in a net game!"); return }
+    m.go(LOADING)
+    m.read_names()
+}
+
+priv fn Menu.start_saving(mut m: Menu) needs { Flow, Libc, Vars, std.Unsafe } {
+    if !usergame() { m.tell("you can't save if you aren't playing!"); return }
+    if gamestate() != GS_LEVEL { return }
+    m.go(SAVING)
+    m.read_names()
+}
+
+priv fn Menu.quick_save(mut m: Menu) needs { Flow, Game, Libc, Vars, std.Unsafe } {
+    if !usergame() { play(SFX_OOF); return }
+    if gamestate() != GS_LEVEL { return }
+    if m.quick >= 0 { m.ask(.QuickSave, "quicksave over your game named\n\n'${m.name_text(m.quick)}'?$YES_OR_NO", QUICK_SIZE); return }
+    m.show()
+    m.read_names()
+    m.go(SAVING)
+    m.quick = NEXT_SLOT
+}
+
+priv fn Menu.quick_load(mut m: Menu) needs { Vars, std.Unsafe } {
+    if netgame() { m.tell("you can't quickload during a netgame!") }
+    else if m.quick < 0 { m.tell("you haven't picked a quicksave slot yet!") }
+    else { m.ask(.QuickLoad, "do you want to quickload the game named\n\n'${m.name_text(m.quick)}'?$YES_OR_NO", QUICK_SIZE) }
+}
+
+priv fn Menu.name_text(m: Menu, slot: i32) -> str needs { std.Unsafe } { text_at(std.ffi.Ptr.from_raw<u8>(m.name(slot))) }
+
+priv fn copy_name(from: u64, to: u64) needs { std.Unsafe } {
+    for i in 0i32..NAME_SIZE { store_at<u8>(to, i, load_at<u8>(from, i)) }
+}
+
+priv fn Menu.start_typing(mut m: Menu, slot: i32) needs { std.Unsafe } {
+    m.typing = true
+    m.slot = slot
+    copy_name(m.name(slot), m.old_name())
+    if m.name_text(slot) == NO_NAME { store_at<u8>(m.name(slot), 0, 0) }
+    m.length = length_of(m.name(slot))
+}
+
+/// Takes a key while you type a saved game's name.
+priv fn Menu.type_name(mut m: Menu, key: i32) needs { Flow, Vars, std.Unsafe } {
+    let name: u64 = m.name(m.slot)
+    match key {
+        KEY_BACKSPACE => if m.length > 0 { m.length -= 1; store_at<u8>(name, m.length, 0) },
+        KEY_ESCAPE => { m.typing = false; copy_name(m.old_name(), name) },
+        KEY_ENTER => {
+            m.typing = false
+            if load_at<u8>(name, 0) != 0 { m.save_slot(m.slot) }
+        },
+        _ => {
+            // As in the original, this is the key and not what Shift makes of it.
+            let c: i32 = capital(key)
+            if c != 32 && !in_font(c) { return }
+            if m.length < NAME_SIZE - 1 && width_of(name, m.length) < (NAME_SIZE - 2) * 8 {
+                store_at<u8>(name, m.length, c.to_u8())
+                m.length += 1
+                store_at<u8>(name, m.length, 0)
+            }
+        },
+    }
+}
+
+// Questions.
+
+priv fn Menu.ask(mut m: Menu, about: About, text: str, size: i32) needs { Vars, std.Unsafe } {
+    m.was_open = menuactive()
+    m.asking = true
+    m.about = about
+    put_text(m.question(), text, size)
+    set_menuactive(true)
+}
+
+/// Says something that any key puts away.
+priv fn Menu.tell(mut m: Menu, text: str) needs { Vars, std.Unsafe } { m.ask(.Telling, "$text$ANY_KEY", QUESTION_SIZE) }
+
+/// Takes a key while a question shows. Says whether that answers it.
+priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { Screens } {
+    if m.about != .Telling && key != 32 && key != KEY_ESCAPE && key != YES && key != NO { return false }
+    set_menuactive(m.was_open)
+    m.asking = false
+    if key == YES {
+        match m.about {
+            .Telling => (),
+            .Nightmare => Flow.new_game(SK_NIGHTMARE, m.episode, 1),
+            .EndGame => { m.last[m.page.to_u64()] = m.line; Flow.show_title() },
+            .Quit => say_goodbye(),
+            .QuickSave => { m.save_slot(m.quick); play(SFX_SWTCHX) },
+            .QuickLoad => { load_slot(m.quick); play(SFX_SWTCHX) },
+        }
+    }
+    close()
+    play(SFX_SWTCHX)
+    true
+}
+
+priv fn say_goodbye() needs { Flow, Game, Vars, std.Unsafe } {
+    if !netgame() {
+        let i: u64 = ((gametic() >> 2) & 7).to_u64()
+        play(if gamemode() == COMMERCIAL { DOOM2_LAST_SOUNDS[i] } else { DOOM_LAST_SOUNDS[i] })
+        Flow.wait(105)
+    }
+    Flow.quit()
+}
+
+// Keys.
+
+/// Takes a key. `typed` is the letter it makes. Says whether the menus used it.
+pub fn Menu.take(mut m: Menu, key: i32, typed: i32) -> bool needs { Screens } {
+    if m.typing { m.type_name(key); return true }
+    if m.asking { return m.answer(key) }
+    if !menuactive() { return m.take_shortcut(key) }
+    let here: Item = m.item(m.line)
+    match key {
+        KEY_DOWNARROW => m.step(1),
+        KEY_UPARROW => m.step(-1),
+        KEY_LEFTARROW | KEY_RIGHTARROW => if here.does == SLIDE { play(SFX_STNMOV); m.use_line(key == KEY_RIGHTARROW) },
+        KEY_ENTER => if here.does > EMPTY {
+            m.last[m.page.to_u64()] = m.line
+            m.use_line(true)
+            play(if here.does == SLIDE { SFX_STNMOV } else { SFX_PISTOL })
+        },
+        KEY_ESCAPE => { m.last[m.page.to_u64()] = m.line; close(); play(SFX_SWTCHX) },
+        KEY_BACKSPACE => {
+            m.last[m.page.to_u64()] = m.line
+            let back: i32 = back_from(m.page)
+            if back >= 0 { m.go(back); play(SFX_SWTCHN) }
+        },
+        // Pause with Shift makes no letter, and jumps to a line that has none: a bug in the original.
+        _ => return (typed != 0 || key == KEY_PAUSE) && m.jump(typed),
+    }
+    true
+}
+
+/// Moves the skull up or down, past any gaps and round the ends.
+priv fn Menu.step(mut m: Menu, by: i32) needs { Game, Vars, std.Unsafe } {
+    let count: i32 = lines_of(m.page)
+    while true {
+        m.line = (m.line + by + count) % count
+        play(SFX_PSTOP)
+        if m.item(m.line).does != GAP { return }
+    }
+}
+
+/// Moves the skull to the next line with this letter, if there is one.
+priv fn Menu.jump(mut m: Menu, letter: i32) -> bool needs { Game, Vars, std.Unsafe } {
+    let count: i32 = lines_of(m.page)
+    for i in 1i32..count + 1 {
+        let line: i32 = (m.line + i) % count
+        if m.item(line).letter == letter { m.line = line; play(SFX_PSTOP); return true }
+    }
+    false
+}
+
+/// Opens a menu from the game.
+priv fn Menu.jump_to(mut m: Menu, page: i32) needs { Game, Vars, std.Unsafe } {
+    m.show()
+    m.page = page
+    m.line = 0
+    play(SFX_SWTCHN)
+}
+
+/// Takes a key while no menu is open: Esc and the function keys.
+priv fn Menu.take_shortcut(mut m: Menu, key: i32) -> bool needs { Screens } {
+    match key {
+        KEY_MINUS | KEY_EQUALS => {
+            // These are for the map and for messages to other players too.
+            if automapactive() || chat_on() { return false }
+            change_size(key == KEY_EQUALS)
+            play(SFX_STNMOV)
+        },
+        KEY_F1 => m.jump_to(if gamemode() == RETAIL { MORE_HELP } else { HELP }),
+        KEY_F2 => { m.show(); play(SFX_SWTCHN); m.start_saving() },
+        KEY_F3 => { m.show(); play(SFX_SWTCHN); m.start_loading() },
+        KEY_F4 => m.jump_to(VOLUMES),
+        KEY_F5 => { change_detail(); play(SFX_SWTCHN) },
+        KEY_F6 => { play(SFX_SWTCHN); m.quick_save() },
+        KEY_F7 => { play(SFX_SWTCHN); m.ask_to_end() },
+        KEY_F8 => { change_messages(); play(SFX_SWTCHN) },
+        KEY_F9 => { play(SFX_SWTCHN); m.quick_load() },
+        KEY_F10 => { play(SFX_SWTCHN); m.ask_to_quit() },
+        KEY_F11 => change_brightness(),
+        KEY_ESCAPE => { m.show(); play(SFX_SWTCHN) },
+        _ => return false,
+    }
+    true
+}
+
+// Drawing.
+
+pub fn Menu.draw(m: Menu) needs { Engine, Libc, Vars, std.Unsafe } {
+    set_inhelpscreens(false)
+    if m.asking { draw_question(m.question()); return }
+    if !menuactive() { return }
+    let (x, y) = place_of(m.page)
+    match m.page {
+        MAIN => draw_picture(94, 2, "M_DOOM"),
+        EPISODES => draw_picture(54, 38, "M_EPISOD"),
+        SKILLS => { draw_picture(96, 14, "M_NEWG"); draw_picture(54, 38, "M_SKILL") },
+        OPTIONS => {
+            draw_picture(108, 15, "M_OPTTTL")
+            draw_picture(x + 175, y + LINE_H * DETAIL, if detail_level() == 0 { "M_GDHIGH" } else { "M_GDLOW" })
+            draw_picture(x + 120, y + LINE_H * MESSAGES, if show_messages() == 0 { "M_MSGOFF" } else { "M_MSGON" })
+            draw_slider(x, y + LINE_H * (MOUSE_SPEED + 1), 10, mouse_sensitivity())
+            draw_slider(x, y + LINE_H * (SCREEN_SIZE + 1), 9, screenblocks() - 3)
+        },
+        HELP => {
+            set_inhelpscreens(true)
+            let version: i32 = gameversion()
+            draw_picture(0, 0, if version == EXE_ULTIMATE || version == EXE_CHEX { "HELP1" }
+                else if version > EXE_ULTIMATE || gamemode() == COMMERCIAL { "HELP" } else { "HELP2" })
+        },
+        MORE_HELP => { set_inhelpscreens(true); draw_picture(0, 0, "HELP1") },
+        VOLUMES => {
+            draw_picture(60, 38, "M_SVOL")
+            draw_slider(x, y + LINE_H, 16, sfx_volume())
+            draw_slider(x, y + LINE_H * 3, 16, music_volume())
+        },
+        _ => {
+            draw_picture(72, 28, if m.page == LOADING { "M_LOADG" } else { "M_SAVEG" })
+            for i in 0i32..SLOTS {
+                let row: i32 = y + LINE_H * i
+                draw_picture(x - 8, row + 7, "M_LSLEFT")
+                for part in 0i32..24 { draw_picture(x + part * 8, row + 7, "M_LSCNTR") }
+                draw_picture(x + 24 * 8, row + 7, "M_LSRGHT")
+                write(x, row, m.name(i), length_of(m.name(i)))
+            }
+            if m.page == SAVING && m.typing {
+                write(x + width_of(m.name(m.slot), m.length), y + LINE_H * m.slot, c"_".as_ptr(), 1)
+            }
+        },
+    }
+    for i in 0i32..lines_of(m.page) {
+        let picture: str = m.item(i).picture
+        if picture.len() > 0 { draw_picture(x, y + LINE_H * i, picture) }
+    }
+    draw_picture(x + SKULL_X, y - 5 + LINE_H * m.line, if m.skull == 0 { "M_SKULL1" } else { "M_SKULL2" })
+}
+
+priv fn draw_slider(x: i32, y: i32, wide: i32, at: i32) needs { Raw } {
+    draw_picture(x, y, "M_THERML")
+    for i in 0i32..wide { draw_picture(x + 8 + i * 8, y, "M_THERMM") }
+    draw_picture(x + 8 + wide * 8, y, "M_THERMR")
+    draw_picture(x + 8 + at * 8, y, "M_THERMO")
+}
+
+/// How many letters there are at `at`, which ends in a zero or fills a slot's name.
+priv fn length_of(at: u64) -> i32 needs { std.Unsafe } {
+    for i in 0i32..NAME_SIZE { if load_at<u8>(at, i) == 0 { return i } }
+    NAME_SIZE
+}
+
+priv fn capital(c: i32) -> i32 { if c >= 'a' && c <= 'z' { c - 32 } else { c } }
+
+priv fn in_font(c: i32) -> bool { c >= FIRST_LETTER && c < FIRST_LETTER + LETTERS }
+
+/// The picture of the letter at `at`, or none for a space or what the font hasn't got.
+priv fn letter_at(at: u64, i: i32) -> Picture needs { Vars, std.Unsafe } {
+    let c: i32 = capital(load_at<u8>(at, i).to_i32())
+    if in_font(c) { Picture { at: hu_font(c - FIRST_LETTER) } } else { NO_PICTURE }
+}
+
+priv const SPACE_W: i32 = 4
+
+priv fn width_of(at: u64, count: i32) -> i32 needs { Vars, std.Unsafe } {
+    let w: i32 = 0
+    for i in 0i32..count {
+        let letter: Picture = letter_at(at, i)
+        w += if letter.some() { letter.width() } else { SPACE_W }
+    }
+    w
+}
+
+/// Writes `count` letters, as far as the edge of the screen.
+priv fn write(x: i32, y: i32, at: u64, count: i32) needs { Engine, Vars, std.Unsafe } {
+    let to: i32 = x
+    for i in 0i32..count {
+        let letter: Picture = letter_at(at, i)
+        if !letter.some() { to += SPACE_W; continue }
+        if to + letter.width() > SCREEN_W { return }
+        letter.draw(to, y)
+        to += letter.width()
+    }
+}
+
+/// Writes the lines at `text` in the middle of the screen.
+priv fn draw_question(text: u64) needs { Engine, Vars, std.Unsafe } {
+    let high: i32 = Picture { at: hu_font(0) }.height()
+    let lines: i32 = 1
+    let size: i32 = 0
+    while load_at<u8>(text, size) != 0 {
+        if load_at<u8>(text, size) == 10 { lines += 1 }
+        size += 1
+    }
+    let y: i32 = SCREEN_H / 2 - lines * high / 2
+    let from: i32 = 0
+    for i in 0i32..size + 1 {
+        if i < size && load_at<u8>(text, i) != 10 { continue }
+        let line: u64 = text + from.to_u64()
+        write(SCREEN_W / 2 - width_of(line, i - from) / 2, y, line, i - from)
+        y += high
+        from = i + 1
+    }
+}
+
+test "menus" {
+    assert slide(0, false, 9) == 0
+    assert slide(9, true, 9) == 9
+    assert slide(4, true, 9) == 5
+    assert slide(4, false, 9) == 3
+    assert capital('a') == 'A'
+    assert capital('{') == '{'
+    assert in_font('!') && in_font('_') && !in_font(' ') && !in_font('`')
+}

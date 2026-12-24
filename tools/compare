@@ -10,6 +10,9 @@
 #   sound  shoots, changes both volumes, pauses, and changes the music and the level
 #   views  goes through every view size in high and low detail, nearly invisible, invulnerable and
 #          with light goggles
+#   menus  opens every menu and prompt, types names for saved games, and quits after every message
+#   mash   presses the menus' keys at random, in a game, a four-player demo and the title screen
+#   cheats types every cheat, right, wrong and at random
 #   coop   four players, each in their own colour
 #   tour   sets off every kind of switch, monster, item and weapon; see host/tour.c
 # It leaves its files in .compare/ when something differs.
@@ -64,6 +67,70 @@ press $((t + 60)) 0x40000048
 for c in 105 100 99 108 101 118 48 51; do press $((t + 100)) $c; t=$((t + 4)); done      # idclev03 while paused
 sound="${script}$((t + 260)) quit"
 
+# Presses keys from $keyset at random: the seed, then how many.
+mash() {
+    r=$1; i=0
+    set -- "$2" $keyset
+    count=$1; shift
+    while [ $i -lt "$count" ]; do
+        r=$(( (r * 1103515245 + 12345) & 0x7fffffff ))
+        eval "k=\${$(( (r >> 8) % $# + 1 ))}"
+        case $k in
+            id*) for c in $(spell "$k"); do press $t $c; t=$((t + 3)); done ;;
+            *) press $t $k; t=$((t + 4)) ;;
+        esac
+        i=$((i + 1))
+    done
+}
+# The codes of a word's letters.
+spell() { printf %s "$1" | od -An -tu1; }
+f1=0x4000003a f4=0x4000003d f5=0x4000003e f6=0x4000003f f7=0x40000040 f8=0x40000041 f9=0x40000042 f10=0x40000043 f11=0x40000044
+pause=0x40000048 shift=0x400000e1
+taps() { for k in "$@"; do press $t $k; t=$((t + 6)); done; }
+script=; t=60
+taps $f11 $f11 $f11 $f11 $f11 $f8 $f8 $f5 $f5 45 45 45 61 61 $f9 $f7 110 $f7 32                # quickload with no slot
+taps 27 $down $down $down $down $down $down $up $up $up $up $up $up 27                    # round the main menu
+taps 27 110 111 108 115 114 113 111 13 109 103 115 109 115 101 $down $down $down $down $down $down $down $down $up $up 8 8 27
+taps 27 111 13 $down 13 13 $down 13 13 $down $left $left $left $left $left $left $left $left $left $right $right $right $right $right $right $right $right $right $right $left 13
+taps $down $left $left $left $left $left $left $right $right $right $right $right $right $right $right $right $right $right 13 $left 97 $down 13 8 8 27
+taps $f4 $pause $pause
+script="$script$t down $shift, "; taps $pause $pause; script="$script$t up $shift, "; taps $left $right 8 8 8 27 # Shift and Pause jump
+taps $f3 13 $down 13 8 27 $f2 13 97 98 99 8 8 49 32 46 95 96 123 $up $f1 $pause 13                # a name, with keys that aren't in it
+t=$((t + 60)); taps $f2 $down 13 27 13 120 27 $down 13 13 27 8                              # leaves names alone
+taps $f2 50 $down 13; for i in 1 2 3 4 5 6 7 8 9; do taps 119 109 109 105; done; taps 13; t=$((t + 60)) # too long
+taps $f2 52 13; for i in 1 2 3 4 5 6 7 8 9; do taps 105 105 105 46; done; taps 13; t=$((t + 60))
+taps $f6 $down 13 113 119 101 114 116 121 32 113 119 101 114 116 121 13; t=$((t + 60))            # quicksave picks a slot
+taps $f6 120 110; t=$((t + 30)); taps $f6 121; t=$((t + 60)); taps $f9 27; taps $f9 121; t=$((t + 80))
+reset="27 110 $f4 27"                                                                         # whatever is open, closes it
+taps $reset $f3 49 13; t=$((t + 80)); taps $reset $f1 13 27 $f1 8 27 $f1 27 27 114 13 13 13 $reset      # help
+taps 27 110 13 13 13; t=$((t + 60)); taps $reset 27 110 13 $down 13 13; t=$((t + 60)); taps $reset 27 110 13 $up 13 13; t=$((t + 60))
+for answer in 110 121; do                                                                     # nightmare
+    taps $reset 27 110 13 110 13 $answer; t=$((t + 60)); taps $reset 27 110 13 13 110 13 $answer; t=$((t + 60))
+done
+taps $reset
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do taps $f10 110; t=$((t + i % 5)); done       # every way to ask
+taps 27 113 13 $reset $f7 121; t=$((t + 120)); taps $reset $f2 $reset $f6 $f7 $f9 $reset $f3 $reset 27 13; t=$((t + 60)) # the title
+taps $reset
+menus="${script}${t} down $f10, $((t + 3)) up $f10, $((t + 9)) down 121, $((t + 11)) up 121, $((t + 300)) quit"
+
+menukeys="27 27 27 27 $down $down $down $up $up $left $right $right 13 13 13 13 13 8 8 121 110 110 32 $f1 $f2 $f3 $f4 $f5 $f6 $f7 $f8 $f9 $f11
+    45 61 110 111 108 115 114 113 101 109 103 107 116 105 104 117 49 50 53 $pause 9 $ctrl $shift"
+# A script for list line $1, from seed $2, with $3 keys.
+mashed() { script=; t=60; keyset=$menukeys; mash "$2" "$3"; printf '%s|%s|4\n' "$(printf "$1" "$script$((t + 60)) quit")" "$4"; }
+cheats="iddqd iddqd idkfa idfa idspispopd idclip idbeholdv idbeholds idbeholdi idbeholdr idbeholda idbeholdl idbehold idchoppers idmypos idmus13 idmus21 idmus36 idmus99
+    idmus19 idmus27 idclev41 idclev00 idclev99 idd idk idbeh idclevx 9 9 $ctrl $up $pause $shift 49 51"
+# Types them all, but those for music if $1 is "quiet": the three-episode Doom looks for Doom II's songs.
+cheating() {
+    script=; t=60
+    for c in $cheats idclev12 iddqd idclev02; do
+        case $1-$c in quiet-idmus*) ;; *-id*) taps $(spell "$c"); t=$((t + 30)) ;; *) taps $c ;; esac
+    done
+    # Closing the map reaches the cheats as a letter.
+    taps 9 $(spell idclev0) 9 $(spell 5) $(spell iddq) 9 100
+    echo "$script$((t + 100)) quit"
+}
+cheated() { script=; t=60; keyset="$cheats idclev04 idclev07 idclev13 idclev21 idclev42"; mash "$1" 90; echo "$script$((t + 60)) quit"; }
+
 # Writes a demo of four players who walk in circles, each at their own pace, some shooting.
 # Arguments: name, then as octal digits the map, deathmatch and no-monsters settings, then its length.
 demo() {
@@ -79,6 +146,25 @@ demo coop 1 0 0 700 >"$run/coop.lmp"
 demo dm1 1 1 0 2000 >"$run/dm1.lmp"
 demo dm2 7 2 1 2000 >"$run/dm2.lmp"
 
+# Makes the shareware and three-episode Doom from the four-episode one, by hiding maps. Those show two
+# pages of help, so one is made from the credits.
+cut_down() {
+    for kind in registered shareware; do
+        mkdir -p "$run/$kind"
+        python3 -I - "$1" "$run/$kind/doom.wad" $kind <<'PY'
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+count, at = struct.unpack("<ii", data[4:12])
+gone = b"E4" if sys.argv[3] == "registered" else (b"E2", b"E3", b"E4")
+entries = [data[at + 16 * i:at + 16 * i + 16] for i in range(count)]
+entries = [e[:8] + b"HIDDEN\0\0" if e[8:].startswith(gone) and e[10:11] == b"M" else e for e in entries]
+entries = [e for e in entries if e[8:13] != b"HELP2"] + [next(e for e in entries if e[8:14] == b"CREDIT")[:8] + b"HELP2\0\0\0"]
+with open(sys.argv[2], "wb") as f:
+    f.write(data[:4] + struct.pack("<ii", len(entries), len(data)) + data[12:] + b"".join(entries))
+PY
+    done
+}
+
 # What the player does during a tour.
 walk="100 down $up, 160 down $ctrl, 300 down 32, 302 up 32, 400 down $left, 440 up $left, 700 down $left, 730 up $left, 900 up $ctrl, 1000 down $ctrl, 1300 up $up, 1400 down $up, 1900 down 32, 1902 up 32, 2200 down $left, 2240 up $left"
 # Adds a tour to the list. Arguments: name, kind (see host/tour.c), map, skill, frames.
@@ -90,13 +176,31 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
         base=$(basename "$wad" | tr 'A-Z' 'a-z'); base=${base%.wad}
         for d in 1 2 3; do printf '%s|%s|demo%s|||\n' "$base-demo$d" "$wad" $d; done
         if [ "$base" = doom ]; then
+            cut_down "$wad"
+            for d in doom registered shareware; do
+                w=$wad; [ $d = doom ] || w=$run/$d/doom.wad
+                printf 'menus-%s|%s||%s|1 2|4\n' $d "$w" "$menus"
+                for s in 1 2 3; do mashed "mash-$d$s|$w||%s" $((s * 77)) 300 '1 1'; done
+                mashed "title-$d|$w||%s" 5 300 ''
+                printf 'cheats-%s|%s||%s|1 1|3\n' $d "$w" "$(cheating all)"
+                printf 'cheats-%s-quiet|%s||%s|1 1|3\n' $d "$w" "$(cheating quiet)"
+            done
+            printf 'cheats-doom1|%s||%s|2 1|4\n' "$wad" "$(cheated 9)"
             tour guns 10 '1 1' 3 3600; tour e1m8 127 '1 8' 4 3600; tour e2m8 127 '2 8' 4 3600
             tour e4m6 127 '4 6' 4 3600
             continue
         fi
         printf 'coop-%s|%s|%s|||\n' "$base" "$wad" "$run/coop"
         for m in 1 7 15 28; do printf 'views-%s-%s|%s||%s|%s|4\n' "$base" $m "$wad" "$views" $m; done
+        printf 'menus-%s|%s||%s|2|4\n' "$base" "$wad" "$menus"
         [ "$base" = doom2 ] || continue
+        for s in 1 2 3 4 5 6; do mashed "mash-doom2$s|$wad||%s" $((s * 1001)) 300 1; done
+        mashed "mash-coop|$wad|$run/coop|%s" 3 150 ''; mashed "title-doom2|$wad||%s" 8 300 ''
+        printf 'cheats-doom2|%s||%s|1|4\ncheats-nightmare|%s||%s|1|5\n' "$wad" "$(cheating all)" "$wad" "$(cheating all)"
+        for s in 1 2 3; do printf 'cheats-doom2%s|%s||%s|1|3\n' $s "$wad" "$(cheated $s)"; done
+        script=; t=60; taps $(spell idclev3) $(spell 5); printf 'nolevel|%s||%s400 quit|1|3\n' "$wad" "$script"
+        script=; t=60; taps $(spell idmus) $up $up; printf 'nosong|%s||%s400 quit|1|3\n' "$wad" "$script"
+        script=; t=60; taps $(spell idmus00); printf 'badsong|%s||%s400 quit|1|3\n' "$wad" "$script"
         printf 'keys|%s||%s|1|4\nsound|%s||%s|1|4\n' "$wad" "$keys" "$wad" "$sound"
         tour lines1 33 1 4 2700; tour lines7 33 7 4 4500; tour lines15 33 15 4 4500; tour lines28 33 28 4 3000
         tour monsters7 50 7 4 4400; tour monsters15 18 15 5 3600; tour monsters2 98 2 1 3600
@@ -117,7 +221,8 @@ $1
 L
         home=$run/$name.$side.home; mkdir -p "$home"
         if [ -n "$demo" ]; then set -- --demo "$demo"
-        else set -- --warp "$map" --skill "$skill"; fi
+        elif [ -n "$map" ]; then set -- --warp "$map" --skill "$skill"
+        else set --; fi
         code=0
         case $program in *.exe)
             wad=$(wslpath -w "$wad"); export APPDATA="$home"

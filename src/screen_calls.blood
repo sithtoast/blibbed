@@ -1,0 +1,48 @@
+/// The status bar and the menus as `engine/b_screens.c` calls them.
+namespace doom
+
+@c_fn("blood_bar_size")
+pub fn blood_bar_size() -> u64 { std.mem.size_of<Bar>() }
+
+@c_fn("blood_bar_open")
+pub fn blood_bar_open(mut b: Bar) { provide { Engine, Libc, Vars, std.Unsafe } { b.open() } }
+
+@c_fn("blood_bar_start")
+pub fn blood_bar_start(mut b: Bar) { provide { Engine, Flow, Libc, Vars, std.Unsafe } { b.start() } }
+
+@c_fn("blood_bar_tic")
+pub fn blood_bar_tic(mut b: Bar) { provide { Vars, std.Unsafe } { b.tic() } }
+
+@c_fn("blood_bar_draw")
+pub fn blood_bar_draw(mut b: Bar, full: i32, refresh: i32) {
+    provide { Engine, Flow, Libc, Vars, std.Unsafe } { b.draw(full != 0, refresh != 0) }
+}
+
+/// The map has opened, so the bar must be drawn again.
+@c_fn("blood_bar_refresh")
+pub fn blood_bar_refresh(mut b: Bar) { b.stale = true }
+
+@c_fn("blood_bar_key")
+pub fn blood_bar_key(mut b: Bar, key: u8) {
+    provide { Engine, Flow, Game, Kinds, Libc, Vars, std.Unsafe } { b.cheats.take(key) }
+}
+
+@c_fn("blood_menu_size")
+pub fn blood_menu_size() -> u64 { std.mem.size_of<Menu>() }
+
+@c_fn("blood_menu_open")
+pub fn blood_menu_open(mut m: Menu) { provide { Engine, Libc, Vars, std.Unsafe } { m.open() } }
+
+@c_fn("blood_menu_tic")
+pub fn blood_menu_tic(mut m: Menu) { m.tic() }
+
+@c_fn("blood_menu_show")
+pub fn blood_menu_show(mut m: Menu) { provide { Vars, std.Unsafe } { m.show() } }
+
+@c_fn("blood_menu_draw")
+pub fn blood_menu_draw(m: Menu) { provide { Engine, Libc, Vars, std.Unsafe } { m.draw() } }
+
+@c_fn("blood_menu_key")
+pub fn blood_menu_key(mut m: Menu, key: i32, typed: i32) -> i32 {
+    provide { Engine, Flow, Game, Kinds, Libc, Vars, std.Unsafe } { if m.take(key, typed) { 1 } else { 0 } }
+}

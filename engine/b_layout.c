@@ -19,6 +19,8 @@
 #include "z_zone.h"
 #include "d_event.h"
 #include "am_map.h"
+#include "doomkeys.h"
+#include "hu_stuff.h"
 #include "b_play.h"
 #define SIZE(type, size) _Static_assert(sizeof(type) == size, #type)
 #define AT(type, field, offset, size) _Static_assert(offsetof(type, field) == offset && sizeof(((type *)0)->field) == size, #type "." #field)
@@ -27,6 +29,11 @@ AT(sfxinfo_t, name, 8, 9);
 AT(sfxinfo_t, priority, 20, 4);
 AT(sfxinfo_t, link, 24, 8);
 AT(sfxinfo_t, volume, 36, 4);
+SIZE(patch_t, 40);
+AT(patch_t, width, 0, 2);
+AT(patch_t, height, 2, 2);
+AT(patch_t, leftoffset, 4, 2);
+AT(patch_t, topoffset, 6, 2);
 SIZE(musicinfo_t, 32);
 AT(musicinfo_t, name, 0, 8);
 SIZE(thinker_t, 24);

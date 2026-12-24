@@ -4,6 +4,12 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-23
+
+The menus, the status bar and the cheats are now Blood. They look, sound and answer as they did in C, on Linux and on Windows.
+
+- `tools/compare` has 41 more runs, which go through every menu and question, name saved games, type the cheats, and press keys at random. They cover Doom, Doom II and Final Doom, and stand-ins for the shareware and three-episode versions of Doom.
+
 ## 0.8.0 - 2026-12-23
 
 Doom Blood runs on Windows, without WSL.
