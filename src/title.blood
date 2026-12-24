@@ -71,13 +71,13 @@ priv fn Title.show(mut t: Title, page: i32, tics: i32) needs { Engine, Vars, std
     set_gamestate(GS_DEMOSCREEN)
 }
 
-/// Says which players have left: those who aren't among `here`, the address of a flag for each. Only
-/// a saved game of several players, loaded by one, has any. Returns how many there are.
-pub fn miss_players(here: u64) -> i32 needs { Play } {
+/// Says which players have left: everyone but the first. Only a saved game of several players, loaded
+/// by one, has any. Returns how many there are.
+pub fn miss_players() -> i32 needs { Play } {
     let gone: i32 = 0
     if demoplayback() { return gone }
-    for i in 0i32..4 {
-        if !playing(i) || load_at<u32>(here, i) != 0 { continue }
+    for i in 1i32..MAX_PLAYERS {
+        if !playing(i) { continue }
         set_playing(i, false)
         player_at(consoleplayer()).set_message(c_text("Player ${i + 1} left the game").raw())
         gone += 1

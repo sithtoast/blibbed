@@ -3,8 +3,6 @@
 namespace doom
 
 pub extern service Demos {
-    /// Starts a level at once.
-    fn new_game(skill: i32, episode: i32, map: i32) = "G_InitNew"
     fn write_file(name: std.ffi.Ptr<u8>, data: u64, len: i32) -> i32 = "M_WriteFile"
 }
 
@@ -116,7 +114,7 @@ pub fn Demo.play(mut d: Demo) needs { Clock, Demos, Play } {
     }
     // The pictures can load as they're needed.
     set_precaching(false)
-    Demos.new_game(skill, episode, map)
+    begin_game(skill, episode, map)
     set_precaching(true)
     d.began = Clock.now()
     set_usergame(false)

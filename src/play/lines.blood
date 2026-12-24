@@ -53,8 +53,8 @@ pub fn cross_line(n: i32, side: i32, m: Mobj) needs { Play } {
         104 => lights_off(tag),
         39 | 97 => teleport(tag, side, m),
         125 | 126 => if !player { teleport(tag, side, m) },
-        52 => Game.exit_level(),
-        124 => Game.exit_secret(),
+        52 => exit_level(),
+        124 => exit_secret(),
         _ => {},
     }
     let once: bool = match special {
@@ -125,8 +125,8 @@ pub fn use_line(m: Mobj, line: LineRef, side: i32) -> bool needs { Play } {
             _ => false,
         }
         flip_switch(line, again)
-        if special == 11 { Game.exit_level() }
-        if special == 51 { Game.exit_secret() }
+        if special == 11 { exit_level() }
+        if special == 51 { exit_secret() }
     }
     true
 }
@@ -188,7 +188,7 @@ pub fn stand_in_special(p: Player) needs { Play } {
         11 => {
             p.set_cheats(p.cheats() & (CF_GODMODE ^ -1))
             if now { damage_mobj(m, NO_MOBJ, NO_MOBJ, 20) }
-            if p.health() <= 10 { Game.exit_level() }
+            if p.health() <= 10 { exit_level() }
         },
         n => Engine.error("P_PlayerInSpecialSector: unknown special $n"),
     }

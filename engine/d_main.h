@@ -34,6 +34,9 @@
 void D_PageTicker (void);
 void D_PageDrawer (void);
 void D_StartTitle (void);
+// doom-blood: once in d_loop.h.
+void NetUpdate (void);
+extern int gametic;
  
 //
 // GLOBAL VARIABLES

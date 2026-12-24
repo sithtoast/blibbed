@@ -8,6 +8,34 @@
 #include "p_local.h"
 #include "b_play.h"
 
+// g_game.c
+gameaction_t gameaction;
+gamestate_t gamestate;
+skill_t gameskill;
+int gameepisode, gamemap;
+int timelimit; // in minutes, or 0
+boolean respawnmonsters, paused, viewactive;
+boolean usergame; // it can be saved
+boolean netgame;
+int deathmatch;
+boolean playeringame[MAXPLAYERS];
+player_t players[MAXPLAYERS];
+int consoleplayer; // the one with the keyboard
+int displayplayer; // and the one whose eyes you see through
+int totalkills, totalitems, totalsecret;
+boolean demorecording, demoplayback, netdemo, singledemo, lowres_turn;
+boolean precache = true;
+wbstartstruct_t wminfo;
+fixed_t forwardmove[2] = { 0x19, 0x32 }, sidemove[2] = { 0x18, 0x28 }; // walking and running
+mobj_t *bodyque[32];
+int bodyqueslot;
+plans_t plans;
+
+// d_loop.c
+int gametic;
+boolean singletics; // one tic to a frame, for timing demos
+ticcmd_t commands[COMMANDS][MAXPLAYERS];
+
 // p_tick.c
 int leveltime;
 thinker_t thinkercap;

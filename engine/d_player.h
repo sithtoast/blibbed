@@ -36,8 +36,8 @@
 // is buffered within the player data struct,
 // as commands per game tick.
 #include "d_ticcmd.h"
+// doom-blood: net_defs.h was here.
 
-#include "net_defs.h"
 
 
 

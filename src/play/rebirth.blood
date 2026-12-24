@@ -1,0 +1,119 @@
+/// How players start afresh, finish a level, die and come back. Once part of `g_game.c`.
+namespace doom
+
+priv const FULL_HEALTH: i32 = 100
+priv const FIRST_BULLETS: i32 = 50
+/// How many bodies of players stay in the level.
+priv const BODY_ROOM: i32 = 32
+/// How many deathmatch starts to try before giving up.
+priv const TRIES: i32 = 20
+
+/// Takes away what doesn't last beyond a level.
+pub fn Player.finish_level(p: Player) needs { Vars, std.Unsafe } {
+    for i in 0i32..6 { p.set_power(i, 0); p.set_card(i, false) }
+    p.mo().turn_off(MF_SHADOW)
+    p.set_extralight(0)
+    p.set_fixedcolormap(0)
+    p.set_damagecount(0)
+    p.set_bonuscount(0)
+}
+
+/// Sets a player up afresh after dying. Only what the scores count stays.
+pub fn Player.reborn(p: Player) needs { Vars, std.Unsafe } {
+    let frags: [i32; 4] = [p.frags(0), p.frags(1), p.frags(2), p.frags(3)]
+    let kills: i32 = p.killcount()
+    let items: i32 = p.itemcount()
+    let secrets: i32 = p.secretcount()
+    clear(p.at, PLAYER_SIZE)
+    for i in 0i32..4 { p.set_frags(i, frags[i.to_u64()]) }
+    p.set_killcount(kills)
+    p.set_itemcount(items)
+    p.set_secretcount(secrets)
+    // The key that brought them back mustn't do anything else.
+    p.set_usedown(1)
+    p.set_attackdown(1)
+    p.set_playerstate(PST_LIVE)
+    p.set_health(FULL_HEALTH)
+    p.set_readyweapon(WP_PISTOL)
+    p.set_pendingweapon(WP_PISTOL)
+    p.set_owns(WP_FIST, true)
+    p.set_owns(WP_PISTOL, true)
+    p.set_ammo(AM_CLIP, FIRST_BULLETS)
+    for i in 0i32..4 { p.set_maxammo(i, maxammo(i)) }
+}
+
+/// Whether player `n` can start at `t`. If so, their body, which stays behind, is one of `BODY_ROOM`,
+/// and a fog shows where they will be.
+@overflow(wrap)
+priv fn claim(n: i32, t: MapThing) -> bool needs { Play } {
+    let body: Mobj = player_at(n).mo()
+    let x: i32 = t.x() << 16
+    let y: i32 = t.y() << 16
+    if !body.some() {
+        // The level is only starting. The original looked at players who weren't in the game too, and crashed.
+        for i in 0i32..n {
+            let other: Mobj = player_at(i).mo()
+            if other.some() && other.x() == x && other.y() == y { return false }
+        }
+        return true
+    }
+    if !check_position(body, x, y) { return false }
+    let slot: i32 = bodyqueslot() % BODY_ROOM
+    if bodyqueslot() >= BODY_ROOM { remove_mobj(body_at(slot)) }
+    set_body_at(slot, body)
+    set_bodyqueslot(bodyqueslot() + 1)
+
+    let floor: i32 = subsector_of(x, y).sector().floorheight()
+    // The original turned these angles below 0, and so read its sines from the table before them.
+    let (dx, dy) = match t.angle() / 45 {
+        0 => (cos_at(0), sin_at(0)),
+        1 => (cos_at(1024), sin_at(1024)),
+        2 => (cos_at(2048), sin_at(2048)),
+        3 => (cos_at(3072), sin_at(3072)),
+        4 => (finetangent(2048), finetangent(0)),
+        5 => (finetangent(3072), finetangent(1024)),
+        6 => (sin_at(0), finetangent(2048)),
+        7 => (sin_at(1024), finetangent(3072)),
+        odd => { Engine.error("G_CheckSpot: unexpected angle ${odd * 1024}\n"); (0i32, 0i32) }
+    }
+    let fog: Mobj = spawn_mobj(x + 20 * dx, y + 20 * dy, floor, MT_TFOG)
+    // Not in the first frame.
+    if player_at(consoleplayer()).viewz() != 1 { fog.sound(SFX_TELEPT) }
+    true
+}
+
+/// Puts player `n` at one of the deathmatch starts, as the level starts or after dying.
+pub fn place_in_deathmatch(n: i32) needs { Play } {
+    let spots: i32 = (deathmatch_p() - deathmatchstart(0).at).to_i32() / MAPTHING_SIZE
+    if spots < 4 { Engine.error("Only $spots deathmatch spots, 4 required") }
+    for i in 0i32..TRIES {
+        let t: MapThing = deathmatchstart(random() % spots)
+        if claim(n, t) {
+            t.set_kind(n + 1)
+            spawn_player(t)
+            return
+        }
+    }
+    // They will probably get stuck.
+    spawn_player(playerstart(n))
+}
+
+/// Brings player `n` back after dying: alone by starting the level again, else at a start that's free.
+pub fn revive(n: i32) needs { Play } {
+    if !netgame() { set_gameaction(GA_LOADLEVEL); return }
+    player_at(n).mo().set_player(NO_PLAYER)
+    if deathmatch() != 0 { place_in_deathmatch(n); return }
+    if claim(n, playerstart(n)) { spawn_player(playerstart(n)); return }
+    for i in 0i32..MAX_PLAYERS {
+        let t: MapThing = playerstart(i)
+        if claim(n, t) {
+            // It says whose start it is, so it's theirs for a moment.
+            t.set_kind(n + 1)
+            spawn_player(t)
+            t.set_kind(i + 1)
+            return
+        }
+    }
+    // Inside something. Too bad.
+    spawn_player(playerstart(n))
+}

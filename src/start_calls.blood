@@ -43,8 +43,23 @@ pub fn blood_title_draw(t: Title) { provide { Engine, Libc, std.Unsafe } { t.dra
 @c_fn("blood_title_next")
 pub fn blood_title_next(mut t: Title, mut d: Demo) { provide { Engine, Flow, Game, Kinds, Libc, Vars, std.Unsafe } { t.next(mut d) } }
 
-@c_fn("blood_miss_players")
-pub fn blood_miss_players(here: u64) -> i32 { provide { Engine, Game, Kinds, Libc, Vars, std.Unsafe } { miss_players(here) } }
+@c_fn("blood_loop_size")
+pub fn blood_loop_size() -> u64 { std.mem.size_of<Loop>() }
+
+@c_fn("blood_loop_start")
+pub fn blood_loop_start(mut t: Loop) { provide { Clock } { t.start() } }
+
+@c_fn("blood_loop_run")
+pub fn blood_loop_run(mut t: Loop) {
+    provide { Clock, Draws, Engine, Events, Flow, Game, Kinds, Libc, Parts, Vars, std.Unsafe } { t.run() }
+}
+
+@c_fn("blood_loop_catch_up")
+pub fn blood_loop_catch_up(mut t: Loop) { provide { Clock, Events, Parts, Vars, std.Unsafe } { t.catch_up() } }
+
+/// For tests, which leave the scores when told.
+@c_fn("G_WorldDone")
+pub fn c_leave_scores() { provide { Parts, Vars, std.Unsafe } { leave_scores() } }
 
 @c_fn("blood_display_size")
 pub fn blood_display_size() -> u64 { std.mem.size_of<Display>() }

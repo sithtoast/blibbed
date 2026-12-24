@@ -3,9 +3,7 @@
 #include "doomdef.h"
 #include "doomstat.h"
 #include "doomdata.h"
-#include "d_loop.h"
 #include "d_items.h"
-#include "g_game.h"
 #include "info.h"
 #include "m_random.h"
 #include "p_local.h"
@@ -116,7 +114,9 @@ SIZE(ticcmd_t, 16);
 AT(ticcmd_t, forwardmove, 0, 1);
 AT(ticcmd_t, sidemove, 1, 1);
 AT(ticcmd_t, angleturn, 2, 2);
+AT(ticcmd_t, chatchar, 4, 1);
 AT(ticcmd_t, buttons, 5, 1);
+AT(ticcmd_t, consistancy, 6, 1);
 SIZE(pspdef_t, 24);
 AT(pspdef_t, state, 0, 8);
 AT(pspdef_t, tics, 8, 4);
@@ -125,6 +125,7 @@ AT(pspdef_t, sy, 16, 4);
 SIZE(player_t, 328);
 AT(player_t, mo, 0, 8);
 AT(player_t, playerstate, 8, 4);
+AT(player_t, cmd, 12, 16);
 AT(player_t, cmd.forwardmove, 12, 1);
 AT(player_t, cmd.sidemove, 13, 1);
 AT(player_t, cmd.angleturn, 14, 2);
@@ -163,6 +164,21 @@ AT(player_t, fixedcolormap, 260, 4);
 AT(player_t, colormap, 264, 4);
 AT(player_t, psprites, 272, 48);
 AT(player_t, didsecret, 320, 4);
+SIZE(event_t, 20);
+AT(event_t, type, 0, 4);
+AT(event_t, data1, 4, 4);
+AT(event_t, data2, 8, 4);
+AT(event_t, data3, 12, 4);
+SIZE(plans_t, 64);
+AT(plans_t, skill, 0, 4);
+AT(plans_t, episode, 4, 4);
+AT(plans_t, map, 8, 4);
+AT(plans_t, load_slot, 12, 4);
+AT(plans_t, save_slot, 16, 4);
+AT(plans_t, saving, 20, 4);
+AT(plans_t, save_name, 24, 32);
+AT(plans_t, secret, 56, 4);
+AT(plans_t, started, 60, 4);
 SIZE(weaponinfo_t, 24);
 AT(weaponinfo_t, ammo, 0, 4);
 AT(weaponinfo_t, upstate, 4, 4);
@@ -322,6 +338,7 @@ AT(wbstartstruct_t, partime, 32, 4);
 AT(wbstartstruct_t, pnum, 36, 4);
 AT(wbstartstruct_t, plyr, 40, 160);
 SIZE(wbplayerstruct_t, 40);
+AT(wbplayerstruct_t, in, 0, 4);
 AT(wbplayerstruct_t, skills, 4, 4);
 AT(wbplayerstruct_t, sitems, 8, 4);
 AT(wbplayerstruct_t, ssecret, 12, 4);

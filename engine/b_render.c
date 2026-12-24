@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include "doomdef.h"
 #include "doomstat.h"
-#include "d_loop.h"
+#include "d_main.h"
 #include "m_menu.h"
 #include "p_local.h"
 #include "r_local.h"

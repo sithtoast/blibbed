@@ -1,0 +1,205 @@
+/// Turns keys and the mouse into what the player does in each tic. Once part of `g_game.c`.
+namespace doom
+
+/// The keys that play the game. The original could change them in its setup program.
+priv const KEY_ATTACK: i32 = KEY_RCTRL
+priv const KEY_OPEN: i32 = 32
+priv const KEY_RUN: i32 = KEY_RSHIFT
+/// Held, the arrows step sideways instead of turning.
+priv const KEY_SIDEWAYS: i32 = KEY_RALT
+priv const KEY_STEP_LEFT: i32 = ','
+priv const KEY_STEP_RIGHT: i32 = '.'
+priv const KEY_FIRST_WEAPON: i32 = '1'
+priv const KEY_STOP_DEMO: i32 = 'q'
+
+/// How far to turn in a tic: at first, walking and running.
+priv const TURN_SLOWLY: i32 = 320
+priv const TURN_WALKING: i32 = 640
+priv const TURN_RUNNING: i32 = 1280
+/// For how many tics a turn stays slow.
+priv const SLOW_TICS: i32 = 6
+/// Two clicks are one double click if they are this close, in tics.
+priv const CLICK_TICS: i32 = 20
+
+/// The weapons in the order the mouse wheel takes them, and the number of the key for each.
+priv const WEAPON_ORDER: [(i32, i32); 9] = [
+    (WP_FIST, WP_FIST), (WP_CHAINSAW, WP_FIST), (WP_PISTOL, WP_PISTOL), (WP_SHOTGUN, WP_SHOTGUN), (WP_SUPERSHOTGUN, WP_SHOTGUN),
+    (WP_CHAINGUN, WP_CHAINGUN), (WP_MISSILE, WP_MISSILE), (WP_PLASMA, WP_PLASMA), (WP_BFG, WP_BFG),
+]
+
+/// Watches a mouse button for double clicks, which open doors.
+@derive(Copy)
+@repr(C)
+pub struct Clicks {
+    /// Since the last change.
+    tics: i32,
+    held: bool,
+    count: i32,
+}
+
+/// What the player is doing with the keys and the mouse.
+@derive(Copy)
+@repr(C)
+pub struct Input {
+    keys: [bool; 256],
+    /// `FIRE`, `STRAFE` and so on.
+    buttons: i32,
+    /// How far the mouse has moved since the last tic: right, and forward.
+    right: i32,
+    forward: i32,
+    walk_clicks: Clicks,
+    strafe_clicks: Clicks,
+    /// For how many tics an arrow key has been turning the player.
+    turning: i32,
+    /// 1 for the next weapon and -1 for the last, once.
+    weapon: i32,
+    pausing: bool,
+    /// What `lowres_turn()` has rounded off so far.
+    rest: i32,
+}
+
+/// Lets go of everything, as a level starts.
+pub fn Input.let_go(mut i: Input) {
+    i.keys = [false; 256]
+    i.buttons = 0
+    i.right = 0
+    i.forward = 0
+    i.pausing = false
+}
+
+pub fn Input.stops_demo(i: Input) -> bool { i.holds(KEY_STOP_DEMO) }
+
+priv fn Input.holds(i: Input, key: i32) -> bool { i.keys[key.to_u64()] }
+
+pub fn Input.key(mut i: Input, key: i32, down: bool) {
+    if down && key == KEY_PAUSE { i.pausing = true } else if key >= 0 && key < 256 { i.keys[key.to_u64()] = down }
+}
+
+/// What the mouse did since the last time: it holds `buttons` and has moved `right` and `forward`.
+@overflow(wrap)
+pub fn Input.mouse(mut i: Input, buttons: i32, right: i32, forward: i32, speed: i32) {
+    let pressed: i32 = buttons & (i.buttons ^ -1)
+    if (pressed & WHEEL_UP) != 0 { i.weapon = 1 }
+    if (pressed & WHEEL_DOWN) != 0 { i.weapon = -1 }
+    i.buttons = buttons
+    // Added up, so that no movement is lost when a tic isn't made at once.
+    i.right += right * (speed + 5) / 10
+    i.forward += forward * (speed + 5) / 10
+}
+
+/// Counts a tic. Returns whether this is when a double click happens.
+priv fn Clicks.tic(mut c: Clicks, held: bool) -> bool {
+    if held != c.held && c.tics > 1 {
+        c.held = held
+        if held { c.count += 1 }
+        if c.count == 2 { c.count = 0; return true }
+        c.tics = 0
+        return false
+    }
+    c.tics += 1
+    if c.tics > CLICK_TICS { c.count = 0; c.held = false }
+    false
+}
+
+/// Whether the wheel may stop at `weapon`.
+priv fn can_take(p: Player, weapon: i32) -> bool needs { Vars, std.Unsafe } {
+    let first_doom: bool = gamemission() == DOOM
+    if weapon == WP_SUPERSHOTGUN && (first_doom || gamemission() == CHEX_QUEST) { return false }
+    if (weapon == WP_PLASMA || weapon == WP_BFG) && first_doom && gamemode() == SHAREWARE { return false }
+    // The chainsaw hides the fist, unless it's a strong one.
+    p.owns(weapon) && (weapon != WP_FIST || !p.owns(WP_CHAINSAW) || p.power(PW_STRENGTH) != 0)
+}
+
+/// The number of the key for the weapon after the player's, or before it if `by` is -1.
+priv fn other_weapon(p: Player, by: i32) -> i32 needs { Vars, std.Unsafe } {
+    let now: i32 = if p.pendingweapon() == WP_NOCHANGE { p.readyweapon() } else { p.pendingweapon() }
+    let start: i32 = 0
+    while start < 8 && WEAPON_ORDER[start.to_u64()].0 != now { start += 1 }
+    let i: i32 = (start + by + 9) % 9
+    while i != start && !can_take(p, WEAPON_ORDER[i.to_u64()].0) { i = (i + by + 9) % 9 }
+    WEAPON_ORDER[i.to_u64()].1
+}
+
+/// `v` as C would keep it in 16 bits.
+priv fn short(v: i32) -> i32 { v.to_i16().to_i32() }
+
+/// Writes down in `c` what the player does in one tic. `typed` is a letter they send to the others.
+@overflow(wrap)
+pub fn Input.command(mut i: Input, c: Command, typed: u8) needs { Vars, std.Unsafe } {
+    let strafes: bool = i.holds(KEY_SIDEWAYS) || (i.buttons & STRAFE) != 0
+    let runs: bool = i.holds(KEY_RUN)
+    let walk: i32 = forwardmove(if runs { 1 } else { 0 })
+    let step: i32 = sidemove(if runs { 1 } else { 0 })
+    // Up and down, right and left cancel each other out.
+    let ahead: i32 = if i.holds(KEY_UPARROW) { walk } else { 0 }
+    if i.holds(KEY_DOWNARROW) { ahead -= walk }
+    let right: i32 = if i.holds(KEY_RIGHTARROW) { 1 } else { 0 }
+    if i.holds(KEY_LEFTARROW) { right -= 1 }
+    i.turning = if i.holds(KEY_RIGHTARROW) || i.holds(KEY_LEFTARROW) { i.turning + 1 } else { 0 }
+    let side: i32 = if strafes { right * step } else { 0 }
+    let turn: i32 = if strafes { 0 } else {
+        0 - right * (if i.turning < SLOW_TICS { TURN_SLOWLY } else if runs { TURN_RUNNING } else { TURN_WALKING })
+    }
+    if i.holds(KEY_STEP_LEFT) { side -= step }
+    if i.holds(KEY_STEP_RIGHT) { side += step }
+
+    let buttons: i32 = 0
+    if i.holds(KEY_ATTACK) || (i.buttons & FIRE) != 0 { buttons |= BT_ATTACK }
+    if i.holds(KEY_OPEN) {
+        buttons |= BT_USE
+        i.walk_clicks.count = 0
+    }
+    if gamestate() == GS_LEVEL && i.weapon != 0 {
+        buttons |= BT_CHANGE | (other_weapon(player_at(consoleplayer()), i.weapon) << BT_WEAPONSHIFT)
+    } else {
+        for w in 0i32..8 {
+            if i.holds(KEY_FIRST_WEAPON + w) { buttons |= BT_CHANGE | (w << BT_WEAPONSHIFT); break }
+        }
+    }
+    i.weapon = 0
+
+    let walks: bool = (i.buttons & FORWARD) != 0
+    if walks { ahead += walk }
+    if i.walk_clicks.tic(walks) { buttons |= BT_USE }
+    if i.strafe_clicks.tic((i.buttons & STRAFE) != 0) { buttons |= BT_USE }
+    ahead += i.forward
+    if strafes { side += i.right * 2 } else { turn -= i.right * 8 }
+    i.right = 0
+    i.forward = 0
+
+    if i.pausing {
+        i.pausing = false
+        buttons = BT_SPECIAL | BTS_PAUSE
+    }
+    if plans().saving() {
+        plans().set_saving(false)
+        buttons = BT_SPECIAL | BTS_SAVEGAME | (plans().save_slot() << BTS_SAVESHIFT)
+    }
+
+    let most: i32 = forwardmove(1)
+    // Each is kept in one byte, so a turbo of more than 254% goes backwards, as it always has.
+    c.set_forward(std.num.clamp(ahead, 0 - most, most))
+    c.set_side(std.num.clamp(side, 0 - most, most))
+    if lowres_turn() {
+        // A recorded turn is one byte. What that leaves out is added to the next, so that small moves count too.
+        let wanted: i32 = short(turn + i.rest)
+        turn = short((wanted + 128) & 0xff00)
+        i.rest = short(wanted - turn)
+    }
+    c.set_turn(turn)
+    c.set_letter(typed.to_i32())
+    c.set_buttons(buttons)
+}
+
+test "double clicks" {
+    let c: Clicks = Clicks { tics: 0, held: false, count: 0 }
+    // Held for three tics, let go for three, then held again.
+    let when: i32 = 0
+    for t in 1i32..12 { if c.tic((t > 2 && t < 6) || t > 8) && when == 0 { when = t } }
+    assert when == 9
+    // Too slow.
+    c = Clicks { tics: 0, held: false, count: 0 }
+    when = 0
+    for t in 1i32..80 { if c.tic((t > 2 && t < 6) || t > 50) && when == 0 { when = t } }
+    assert when == 0
+}

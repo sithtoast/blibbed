@@ -28,15 +28,14 @@
 // We need globally shared data structures,
 //  for defining the global state variables.
 #include "doomdata.h"
-#include "d_loop.h"
 
 // We need the playr data structure as well.
+// doom-blood: d_loop.h and net_defs.h were here.
 #include "d_player.h"
 
 // Game mode/mission
 #include "d_mode.h"
 
-#include "net_defs.h"
 
 
 
@@ -161,7 +160,6 @@ extern	int	totalitems;
 extern	int	totalsecret;
 
 // Timer, for scores.
-extern  int	levelstarttic;	// gametic at level start
 extern  int	leveltime;	// tics in game play for par
 
 
@@ -262,7 +260,6 @@ extern int		skyflatnum;
 
 extern	int		rndindex;
 
-extern  ticcmd_t       *netcmds;
 
 
 #endif

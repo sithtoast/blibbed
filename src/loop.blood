@@ -1,0 +1,95 @@
+/// Runs the tics as time passes, 35 in a second, whatever the speed of drawing. Once `d_loop.c`.
+///
+/// It could also keep several computers in step. Nothing here connects any, so there is one player.
+namespace doom
+
+pub extern service Events {
+    /// Reads the keys and the mouse.
+    fn read() = "I_StartTic"
+    /// The next thing they did: the address of an `Event`, or 0.
+    fn next() -> u64 = "D_PopEvent"
+}
+
+/// How many tics of commands there is room for. Each is used again after as many.
+priv const KEPT: i32 = 128
+/// How many tics can wait, when they take longer to run than they should.
+priv const MOST_WAITING: i32 = 5
+
+/// The loop, and what the player is doing. C only holds a pointer to one.
+@derive(Copy)
+@repr(C)
+pub struct Loop {
+    input: Input,
+    /// Who has gone too fast lately.
+    fast: [bool; 4],
+    /// Where the player was in each of the last tics, a little of it, for other computers to check.
+    places: [i32; 128],
+    /// How many tics the player has given commands for. `gametic()` is how many have run.
+    made: i32,
+    /// `Clock.now()` when commands were last made.
+    seen: i32,
+    /// `Clock.now()` when tics were last run.
+    ran: i32,
+}
+
+/// What player `n` does in tic `tic`. Only the first does anything here, but the tests let the others speak.
+pub fn command_for(tic: i32, n: i32) -> Command needs { Vars, std.Unsafe } { command_at((tic & (KEPT - 1)) * MAX_PLAYERS + n) }
+
+pub fn Command.set_from(c: Command, from: Command) needs { std.Unsafe } {
+    for i in 0i32..COMMAND_SIZE / 8 { store_at<u64>(c.at, i, load_at<u64>(from.at, i)) }
+}
+
+/// Starts counting the time.
+pub fn Loop.start(mut t: Loop) needs { Clock } { t.seen = Clock.now() }
+
+/// Makes the player's commands for one more tic. False if enough are waiting.
+priv fn Loop.make(mut t: Loop) -> bool needs { Events, Parts, Vars, std.Unsafe } {
+    Events.read()
+    // Doom II without its first level is a demonstration for shops, and takes no input.
+    while !storedemo() {
+        let e: u64 = Events.next()
+        if e == 0 { break }
+        if Parts.menu_takes(e) == 0 { take_event(mut t.input, Event { at: e }) }
+    }
+    Parts.menu_tic()
+    if t.made - gametic() >= MOST_WAITING { return false }
+    let c: Command = command_for(t.made, 0)
+    c.set_consistancy(t.places[(t.made & (KEPT - 1)).to_u64()])
+    t.input.command(c, Parts.typed())
+    t.made += 1
+    true
+}
+
+/// Makes the commands for the tics that are due.
+pub fn Loop.catch_up(mut t: Loop) needs { Clock, Events, Parts, Vars, std.Unsafe } {
+    // Then each frame has one tic, and makes it itself.
+    if singletics() { return }
+    let now: i32 = Clock.now()
+    let due: i32 = now - t.seen
+    t.seen = now
+    for i in 0i32..due { if !t.make() { break } }
+}
+
+/// Runs the tics that are due. If none is, it waits for one.
+pub fn Loop.run(mut t: Loop) needs { Clock, Draws, Events, Flow, Parts, Play } {
+    let now: i32 = Clock.now()
+    let due: i32 = now - t.ran
+    t.ran = now
+    if singletics() { let _ = t.make() } else { t.catch_up() }
+    let ready: i32 = t.made - gametic()
+    let count: i32 = std.num.max(if due < ready - 1 { due + 1 } else { std.num.min(due, ready) }, 1)
+    while t.made < gametic() + count {
+        t.catch_up()
+        // The menu works even so, and may need drawing.
+        if Clock.now() > now { return }
+        Clock.sleep(1)
+    }
+    for i in 0i32..count {
+        if miss_players() > 0 && demorecording() { Parts.end_demo() }
+        if advancedemo() { Parts.next_title() }
+        game_tic(mut t)
+        for n in 0i32..MAX_PLAYERS { command_for(gametic(), n).set_letter(0) }
+        set_gametic(gametic() + 1)
+        t.catch_up()
+    }
+}

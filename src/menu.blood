@@ -247,7 +247,7 @@ priv fn Menu.use_line(mut m: Menu, right: bool) needs { Screens } {
         SKILLS => {
             if line == SK_NIGHTMARE {
                 m.ask(.Nightmare, "are you sure? this skill level\nisn't even remotely fair.$YES_OR_NO", QUESTION_SIZE)
-            } else { Flow.new_game(line, m.episode, 1); close() }
+            } else { plan_game(line, m.episode, 1); close() }
         },
         OPTIONS => match line {
             0 => m.ask_to_end(),
@@ -342,10 +342,10 @@ priv fn Menu.read_names(mut m: Menu) needs { Flow, Libc, std.Unsafe } {
     }
 }
 
-priv fn load_slot(slot: i32) needs { Flow, Vars, std.Unsafe } { Flow.load_game(Flow.save_path(slot)); close() }
+priv fn load_slot(slot: i32) needs { Flow, Vars, std.Unsafe } { plan_load(slot); close() }
 
 priv fn Menu.save_slot(mut m: Menu, slot: i32) needs { Flow, Vars, std.Unsafe } {
-    Flow.save_game(slot, m.name(slot))
+    plan_save(slot, m.name(slot))
     close()
     if m.quick == NEXT_SLOT { m.quick = slot }
 }
@@ -437,7 +437,7 @@ priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { Screens } {
     if key == YES {
         match m.about {
             .Telling => (),
-            .Nightmare => Flow.new_game(SK_NIGHTMARE, m.episode, 1),
+            .Nightmare => plan_game(SK_NIGHTMARE, m.episode, 1),
             .EndGame => { m.last[m.page.to_u64()] = m.line; Flow.show_title() },
             .Quit => say_goodbye(),
             .QuickSave => { m.save_slot(m.quick); play(SFX_SWTCHX) },

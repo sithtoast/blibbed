@@ -40,11 +40,11 @@
 #include "doomtype.h"
 #include "m_argv.h"
 #include "m_misc.h"
-#include "i_joystick.h"
 #include "i_sound.h"
 #include "i_timer.h"
 #include "i_video.h"
 
+// doom-blood: i_joystick.h was here.
 #include "i_system.h"
 
 #include "w_wad.h"

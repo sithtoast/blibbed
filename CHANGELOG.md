@@ -4,6 +4,16 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.13.0 - 2026-12-24
+
+The game itself is now Blood: starting, saving and loading games, the keys and the mouse, dying and coming back, and the loop that runs it all 35 times a second. It plays as it did in C, on Linux and on Windows.
+
+- The game no longer freezes after it has been running for 17 hours.
+- A deathmatch demo where one of the first players is missing no longer crashes.
+- `tools/compare` has 58 more runs. They play with the keys and the mouse at random while the clock jumps, have players die and come back in every way there is, start games of every difficulty from each other, and load saved games that are spoilt or missing. It now compares with the tag `c-game`.
+- `tools/compare windows` no longer loses part of what the Windows program prints.
+- Replays can stop the clock, kill and move players, block or turn their starts, and load any saved game.
+
 ## 0.12.0 - 2026-12-24
 
 The melt from one screen to the next, the title screen, demos and start-up are now Blood. They look, sound and answer as they did in C, on Linux and on Windows.

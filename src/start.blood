@@ -15,8 +15,6 @@ pub extern service Setup {
     fn prepare_sound(volume: i32, music_volume: i32) = "S_Init"
     fn open_messages() = "HU_Init"
     fn open_bar() = "ST_Init"
-    /// Gets the loop that runs the tics ready.
-    fn join() = "glue_join"
     fn make_dir(path: std.ffi.CStr) = "M_MakeDirectory"
     fn file_exists(path: u64) -> i32 = "M_FileExists"
 }
@@ -262,7 +260,6 @@ priv fn choose_place() -> Place needs { Starting } {
 
 /// Sets up a game of one player, on this computer.
 priv fn join(to: Place) needs { Starting } {
-    Setup.join()
     // While recording, the mouse must turn in the same steps as the demo has.
     set_lowres_turn(Game.option(c"-record") > 0 && Game.option(c"-longtics") == 0)
     if lowres_turn() {
@@ -365,11 +362,10 @@ pub fn start_up(mut d: Demo, mut t: Title) -> bool needs { Starting } {
         }
         d.play_later(name)
     } else if slot != 0 && to_number(argument(slot + 1)) >= 0 {
-        let path: u64 = Flow.save_path(to_number(argument(slot + 1)))
-        if Setup.file_exists(path) == 0 { Engine.error("There is no saved game ${argument(slot + 1)}") }
-        Flow.load_game(path)
+        if Setup.file_exists(Flow.save_path(to_number(argument(slot + 1)))) == 0 { Engine.error("There is no saved game ${argument(slot + 1)}") }
+        plan_load(to_number(argument(slot + 1)))
     } else if to.at_once {
-        Demos.new_game(to.skill, to.episode, to.map)
+        begin_game(to.skill, to.episode, to.map)
     } else {
         t.restart()
     }

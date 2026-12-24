@@ -18,7 +18,8 @@
 #include "../engine/doomdef.h"
 #include "../engine/doomstat.h"
 #include "../engine/d_player.h"
-#include "../engine/g_game.h"
+#include "../engine/b_play.h"
+#include "../engine/d_event.h"
 #include "../engine/m_random.h"
 #include "../engine/p_local.h"
 #include "../engine/p_mobj.h"
@@ -54,13 +55,14 @@ void tour_say(const char *text) {
 
 static void speak(void) {
     static int last;
-    if (!say_in || gametic == last || !netcmds) return;
+    if (!say_in || gametic == last || !gametic) return;
     last = gametic;
+    ticcmd_t *netcmds = commands[(gametic - 1) % COMMANDS];
     for (int i = 0; i < MAXPLAYERS; i++) if (i != consoleplayer) netcmds[i].chatchar = 0;
     if (say_out < say_in) { netcmds[said[say_out].player].chatchar = said[say_out].letter; say_out++; }
 }
 
-// The replay's "finish 1 77" ends the level, by the secret exit if the first number is 1. The second,
+// The replay's "finish 1 77" ends the level, by the secret exit if the first number is 1, or not if it's 2. The second,
 // unless it's 0, makes up what everyone did in it: how much they killed and found, whom, and for how long.
 void tour_finish(const char *text) {
     int secret = 0, made_up = 0;
@@ -78,6 +80,7 @@ void tour_finish(const char *text) {
         }
         leveltime = made_up % 5 == 0 ? TICRATE * (3585 + pick(30)) : TICRATE * pick(400);
     }
+    if (secret == 2) return;
     if (secret) G_SecretExitLevel(); else G_ExitLevel();
 }
 
@@ -89,7 +92,7 @@ void tour_finish(const char *text) {
 int tour_do(const char *verb, const char *text) {
     int a = 0, b = 0;
     sscanf(text, "%d %d", &a, &b);
-    if (!strcmp(verb, "load")) { G_LoadGame(P_SaveGameFile(a)); return 1; }
+    if (!strcmp(verb, "load")) { G_LoadGame(a); return 1; }
     int die = !strcmp(verb, "die"), stand = !strcmp(verb, "stand"), block = !strcmp(verb, "block"),
         aim = !strcmp(verb, "aim"), spots = !strcmp(verb, "spots"), crowd = !strcmp(verb, "crowd");
     if (!die && !stand && !block && !aim && !spots && !crowd) return 0;
@@ -397,5 +400,5 @@ void tour_step(void) {
     if ((modes & 128) && t % 40 == 20) rare(p, t / 40);
     if ((modes & 256) && t % 200 == 199) leave(p, t / 200);
     if ((modes & 64) && t % 300 == 200) G_SaveGame(5, "TOUR");
-    if ((modes & 64) && t % 300 == 280) G_LoadGame(P_SaveGameFile(5));
+    if ((modes & 64) && t % 300 == 280) G_LoadGame(5);
 }

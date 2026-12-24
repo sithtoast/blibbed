@@ -29,6 +29,7 @@
 #   demo   plays demos from other versions of the game
 #   start  the original's options, and WADs of other games, with other names or with parts missing
 #   coop   four players, each in their own colour
+#   clicks double clicks, or nearly
 #   jam    holds keys, moves the mouse and clicks at random, on a computer that keeps stopping for a moment
 #   again  dies and comes back, alone or among others, where starts are taken, turned or missing
 #   new    starts games of every difficulty from each other
@@ -413,8 +414,8 @@ import random, sys
 seed, length, first = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 random.seed(seed)
 up, down, left, right, ctrl, shift, alt, f12, pause = 0x40000052, 0x40000051, 0x40000050, 0x4000004f, 0x400000e0, 0x400000e1, 0x400000e6, 0x40000045, 0x40000048
-held = [up, up, down, left, right, ctrl, shift, alt, 32, 44, 46, 49, 50, 51, 52, 53, 54, 55, 56]
-taps = [f12, pause, 9, 113] + ([] if "calm" in sys.argv else [27, 27, 13, 45, 61, 0x4000003e])
+held = [up, up, down, left, right, ctrl, shift, alt, 32, 44, 46, 49, 50, 51, 52, 53, 54, 55, 56, 57]
+taps = [f12, pause, 9] + ([] if "calm" in sys.argv else [27, 27, 13, 45, 61, 0x4000003e])
 at, out = [], []
 t = 60
 for letter in first:
@@ -571,9 +572,12 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
         [ "$base" = doom2 ] || continue
         printf 'melt-doom2|%s||%s||\n' "$wad" "$(melts 755 '27 110 13 13')"
         for s in 1 2 3 4 5 6; do printf 'jam-doom2%s|%s||%s|%s|%s\n' $s "$wad" "$(jam $((s + 10)) 2600 "$(case $s in 1) echo iddqd ;; 2) echo iddqdidkfaidbeholds ;; 3) ;; *) echo iddqdidkfa ;; esac)")" $((s * 4 - 3)) $((s % 5 + 1)); done
+        for s in 1 2; do printf 'clicks%s|%s||%s|1|1\n' $s "$wad" "$(jam $((s + 40)) 2600 '' clicks)"; done
+        begin again-kills "$wad" '1 -solo-net' "$(echo "$(dying 13 12 1)" | sed 's/\([0-9]*\) die/\1 finish 2 \1, &/g')"
         begin jam-solo "$wad" '1 -solo-net -turbo 160' "$(jam 21 2600 idkfa calm)"; begin jam-turbo "$wad" '7 -turbo 255 -nomonsters' "$(jam 22 2000 idkfa calm)"
-        for s in 1 2; do begin record-jam$s "$wad" '7 -record rec' "$(jam $((s + 30)) 1500 iddqd calm)"; done
-        begin record-fine "$wad" '7 -longtics -record rec' "$(jam 33 1500 iddqd calm)"
+        printf 'jam-title|%s||%s||\njam-coop|%s|%s|%s||\n' "$wad" "$(jam 23 2600 '')" "$wad" "$run/long" "$(jam 24 2600 '' calm)"
+        for s in 1 2; do begin record-jam$s "$wad" '7 -record rec' "$(jam $((s + 30)) 1500 '' calm)"; done
+        begin record-fine "$wad" '7 -longtics -record rec' "$(jam 33 1500 '' calm)"
         begin again-solo "$wad" '1 -solo-net' "$(dying 1 45 1)"; begin again-aim "$wad" '1 -solo-net' "$(dying 2 16 1 aim)"
         begin again-block "$wad" '1 -solo-net' "$(dying 3 20 1 block)"; begin again-dm "$wad" '7 -solo-net -deathmatch' "$(dying 4 45 1)"
         begin again-dmaim "$wad" '1 -solo-net -deathmatch' "$(dying 5 24 1 aim)"; begin again-dmblock "$wad" '7 -solo-net -altdeath' "$(dying 6 24 1 block ten)"
@@ -590,7 +594,7 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
         printf 'saved|%s|%s|300 quit||\n' "$wad" "$run/saved"
         begin left-again "$wad" '1 -loadgame 0 -solo-net' "60 down $up, 200 up $up, 210 load 0, 338 load 0, 339 load 0, 700 quit"
         begin left-old "$wad" '3' '100 load 1, 300 quit'; begin left-bad "$wad" '3' '100 load 2, 300 quit'; begin left-none "$wad" '3' '100 load 6, 300 quit'
-        begin left-small "$wad" '3' '100 down 45, 100 load 0, 102 up 45, 200 down 27, 202 up 27, 203 load 0, 300 quit'
+        begin left-small "$wad" '3' '98 down 45, 100 load 0, 101 up 45, 129 down 61, 130 load 0, 132 up 61, 160 load 0, 160 down 45, 163 up 45, 190 load 0, 191 down 45, 194 up 45, 220 load 0, 222 down 61, 225 up 61, 300 quit'
         begin left-paused "$wad" '3' "100 down $pause, 102 up $pause, 150 load 0, 200 finish 0 0, 300 load 0, 500 quit"
         begin stuck "$wad" '1' "$keys"; begin crowd "$wad" '15' "60 crowd 1400, 100 down $f2, 102 up $f2, 110 down 13, 112 up 13, 120 down 97, 122 up 97, 130 down 13, 132 up 13, 300 quit"
         begin record-stop "$wad" '1 -skill 4 -record rec' "$recorded, 600 down 113, 602 up 113, 700 quit"
@@ -702,7 +706,9 @@ L
         case $name in left-*) mkdir -p "$data"; cp -r "$run/seed/.local/share/doom-blood/.savegame" "$data/" ;; stuck) mkdir -p "$data/.savegame/temp.dsg" ;; esac
         # Recording takes longer, so only two of the games make real sound.
         case $name in sound|tour-guns) export DOOM_BLOOD_WAV="$run/$name.$side.wav" ;; esac
-        HOME=$home DOOM_BLOOD_REPLAY=$script DOOM_BLOOD_SOUNDS=$run/$name.$side.sounds DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>&1 || code=$?
+        HOME=$home DOOM_BLOOD_REPLAY=$script DOOM_BLOOD_SOUNDS=$run/$name.$side.sounds DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>"$run/$name.$side.errors" || code=$?
+        # WSL passes on what a Windows program prints and its errors separately, and they can overwrite each other in one file.
+        cat "$run/$name.$side.errors" >>"$run/$name.$side.log"
         echo "exit $code" >>"$run/$name.$side"' sh
 # Saved games and recorded demos must match too.
 find "$run"/*.home -type f \( -name '*.dsg' -o -name '*.lmp' \) | sort | while read -r f; do
@@ -719,7 +725,7 @@ done
 for f in "$run"/*.log; do
     case $f in *seed.log) continue ;; esac
     tr -d '\r' <"$f" | grep -v '^zone memory\|^Using \./\{0,1\}\(.savegame/\)\{0,1\} *for\|^Using \. for\|^M_LoadDefaults\|^saving config' |
-        sed "s#^\( adding \| couldn't open \|Playing demo \).*[/\\\\]#\1#; s#'[^']*recovery.dsg'#recovery.dsg#" | sed 's/^/says /' >>"${f%.log}"
+        sed "s#^\( adding \| couldn't open \|Playing demo \).*[/\\\\]#\1#; s#.[^ ]*recovery.dsg.#recovery.dsg#" | sed 's/^/says /' >>"${f%.log}"
 done
 
 for f in "$run"/*.wav; do sha256sum <"$f" >>"${f%.wav}.sounds"; done 2>/dev/null

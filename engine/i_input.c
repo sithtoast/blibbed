@@ -25,7 +25,7 @@
 #include "deh_str.h"
 #include "doomtype.h"
 #include "doomkeys.h"
-#include "i_joystick.h"
+// doom-blood: i_joystick.h was here.
 #include "i_system.h"
 #include "i_swap.h"
 #include "i_timer.h"

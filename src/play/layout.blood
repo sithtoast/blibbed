@@ -33,6 +33,11 @@ pub extern service Vars {
     @c_symbol("sprites") fn sprites() -> std.ffi.CFn<Kept>
     @c_symbol("firstspritelump") fn firstspritelump() -> std.ffi.CFn<Kept>
     @c_symbol("gamemission") fn gamemission() -> std.ffi.CFn<Kept>
+    @c_symbol("plans") fn plans() -> std.ffi.CFn<Kept>
+    @c_symbol("commands") fn command_at() -> std.ffi.CFn<Kept>
+    @c_symbol("bodyque") fn body_at() -> std.ffi.CFn<Kept>
+    @c_symbol("skytexture") fn skytexture() -> std.ffi.CFn<Kept>
+    @c_symbol("finetangent") fn finetangent() -> std.ffi.CFn<Kept>
     @c_symbol("leveltime") fn leveltime() -> std.ffi.CFn<Kept>
     @c_symbol("gametic") fn gametic() -> std.ffi.CFn<Kept>
     @c_symbol("paused") fn paused() -> std.ffi.CFn<Kept>
@@ -399,8 +404,12 @@ pub const NO_COMMAND: Command = Command { at: 0 }
 @inline(always) pub fn Command.set_side(h: Command, v: i32) needs { std.Unsafe } { store<i8>(h.at + 1, v.to_i8()) }
 @inline(always) pub fn Command.turn(h: Command) -> i32 needs { std.Unsafe } { load<i16>(h.at + 2).to_i32() }
 @inline(always) pub fn Command.set_turn(h: Command, v: i32) needs { std.Unsafe } { store<i16>(h.at + 2, v.to_i16()) }
+@inline(always) pub fn Command.letter(h: Command) -> i32 needs { std.Unsafe } { load<u8>(h.at + 4).to_i32() }
+@inline(always) pub fn Command.set_letter(h: Command, v: i32) needs { std.Unsafe } { store<u8>(h.at + 4, v.to_u8()) }
 @inline(always) pub fn Command.buttons(h: Command) -> i32 needs { std.Unsafe } { load<u8>(h.at + 5).to_i32() }
 @inline(always) pub fn Command.set_buttons(h: Command, v: i32) needs { std.Unsafe } { store<u8>(h.at + 5, v.to_u8()) }
+@inline(always) pub fn Command.consistancy(h: Command) -> i32 needs { std.Unsafe } { load<u8>(h.at + 6).to_i32() }
+@inline(always) pub fn Command.set_consistancy(h: Command, v: i32) needs { std.Unsafe } { store<u8>(h.at + 6, v.to_u8()) }
 
 /// The weapon in a player's hands, or its flash. A `pspdef_t` in C's memory; 0 is none.
 @derive(Copy, Eq) @repr(C) pub struct Psp { at: u64 }
@@ -425,6 +434,7 @@ pub const NO_PLAYER: Player = Player { at: 0 }
 @inline(always) pub fn Player.set_mo(h: Player, v: Mobj) needs { std.Unsafe } { store<u64>(h.at, v.at) }
 @inline(always) pub fn Player.playerstate(h: Player) -> i32 needs { std.Unsafe } { load<i32>(h.at + 8) }
 @inline(always) pub fn Player.set_playerstate(h: Player, v: i32) needs { std.Unsafe } { store<i32>(h.at + 8, v) }
+@inline(always) pub fn Player.command(h: Player) -> Command { Command { at: h.at + 12 } }
 @inline(always) pub fn Player.forwardmove(h: Player) -> i32 needs { std.Unsafe } { load<i8>(h.at + 12).to_i32() }
 @inline(always) pub fn Player.set_forwardmove(h: Player, v: i32) needs { std.Unsafe } { store<i8>(h.at + 12, v.to_i8()) }
 @inline(always) pub fn Player.sidemove(h: Player) -> i32 needs { std.Unsafe } { load<i8>(h.at + 13).to_i32() }
@@ -500,6 +510,44 @@ pub const NO_PLAYER: Player = Player { at: 0 }
 @inline(always) pub fn Player.psprite(h: Player, i: i32) -> Psp { Psp { at: h.at + 272 + i.to_u64() * 24 } }
 @inline(always) pub fn Player.didsecret(h: Player) -> bool needs { std.Unsafe } { load<u32>(h.at + 320) != 0 }
 @inline(always) pub fn Player.set_didsecret(h: Player, v: bool) needs { std.Unsafe } { store<u32>(h.at + 320, if v { 1 } else { 0 }) }
+
+/// Something a key or the mouse did. A `event_t` in C's memory; 0 is none.
+@derive(Copy, Eq) @repr(C) pub struct Event { at: u64 }
+pub const EVENT_SIZE: i32 = 20
+pub const NO_EVENT: Event = Event { at: 0 }
+@inline(always) pub fn Event.some(h: Event) -> bool { h.at != 0 }
+@inline(always) pub fn Event.kind(h: Event) -> i32 needs { std.Unsafe } { load<i32>(h.at) }
+@inline(always) pub fn Event.set_kind(h: Event, v: i32) needs { std.Unsafe } { store<i32>(h.at, v) }
+@inline(always) pub fn Event.a(h: Event) -> i32 needs { std.Unsafe } { load<i32>(h.at + 4) }
+@inline(always) pub fn Event.set_a(h: Event, v: i32) needs { std.Unsafe } { store<i32>(h.at + 4, v) }
+@inline(always) pub fn Event.b(h: Event) -> i32 needs { std.Unsafe } { load<i32>(h.at + 8) }
+@inline(always) pub fn Event.set_b(h: Event, v: i32) needs { std.Unsafe } { store<i32>(h.at + 8, v) }
+@inline(always) pub fn Event.c(h: Event) -> i32 needs { std.Unsafe } { load<i32>(h.at + 12) }
+@inline(always) pub fn Event.set_c(h: Event, v: i32) needs { std.Unsafe } { store<i32>(h.at + 12, v) }
+
+/// What `gameaction()` is about, and what else waits for the next tic. A `plans_t` in C's memory; 0 is none.
+@derive(Copy, Eq) @repr(C) pub struct Plans { at: u64 }
+pub const PLANS_SIZE: i32 = 64
+pub const NO_PLANS: Plans = Plans { at: 0 }
+@inline(always) pub fn Plans.some(h: Plans) -> bool { h.at != 0 }
+@inline(always) pub fn Plans.skill(h: Plans) -> i32 needs { std.Unsafe } { load<i32>(h.at) }
+@inline(always) pub fn Plans.set_skill(h: Plans, v: i32) needs { std.Unsafe } { store<i32>(h.at, v) }
+@inline(always) pub fn Plans.episode(h: Plans) -> i32 needs { std.Unsafe } { load<i32>(h.at + 4) }
+@inline(always) pub fn Plans.set_episode(h: Plans, v: i32) needs { std.Unsafe } { store<i32>(h.at + 4, v) }
+@inline(always) pub fn Plans.map(h: Plans) -> i32 needs { std.Unsafe } { load<i32>(h.at + 8) }
+@inline(always) pub fn Plans.set_map(h: Plans, v: i32) needs { std.Unsafe } { store<i32>(h.at + 8, v) }
+@inline(always) pub fn Plans.load_slot(h: Plans) -> i32 needs { std.Unsafe } { load<i32>(h.at + 12) }
+@inline(always) pub fn Plans.set_load_slot(h: Plans, v: i32) needs { std.Unsafe } { store<i32>(h.at + 12, v) }
+@inline(always) pub fn Plans.save_slot(h: Plans) -> i32 needs { std.Unsafe } { load<i32>(h.at + 16) }
+@inline(always) pub fn Plans.set_save_slot(h: Plans, v: i32) needs { std.Unsafe } { store<i32>(h.at + 16, v) }
+@inline(always) pub fn Plans.saving(h: Plans) -> bool needs { std.Unsafe } { load<u32>(h.at + 20) != 0 }
+@inline(always) pub fn Plans.set_saving(h: Plans, v: bool) needs { std.Unsafe } { store<u32>(h.at + 20, if v { 1 } else { 0 }) }
+@inline(always) pub fn Plans.save_name(h: Plans, i: i32) -> i32 needs { std.Unsafe } { load<u8>(h.at + 24 + i.to_u64() * 1).to_i32() }
+@inline(always) pub fn Plans.set_save_name(h: Plans, i: i32, v: i32) needs { std.Unsafe } { store<u8>(h.at + 24 + i.to_u64() * 1, v.to_u8()) }
+@inline(always) pub fn Plans.secret(h: Plans) -> bool needs { std.Unsafe } { load<u32>(h.at + 56) != 0 }
+@inline(always) pub fn Plans.set_secret(h: Plans, v: bool) needs { std.Unsafe } { store<u32>(h.at + 56, if v { 1 } else { 0 }) }
+@inline(always) pub fn Plans.started(h: Plans) -> bool needs { std.Unsafe } { load<u32>(h.at + 60) != 0 }
+@inline(always) pub fn Plans.set_started(h: Plans, v: bool) needs { std.Unsafe } { store<u32>(h.at + 60, if v { 1 } else { 0 }) }
 
 /// What a kind of weapon uses and looks like. A `weaponinfo_t` in C's memory; 0 is none.
 @derive(Copy, Eq) @repr(C) pub struct WeaponInfo { at: u64 }
@@ -900,6 +948,8 @@ pub const NO_OUTCOME: Outcome = Outcome { at: 0 }
 pub const SCORE_SIZE: i32 = 40
 pub const NO_SCORE: Score = Score { at: 0 }
 @inline(always) pub fn Score.some(h: Score) -> bool { h.at != 0 }
+@inline(always) pub fn Score.here(h: Score) -> bool needs { std.Unsafe } { load<u32>(h.at) != 0 }
+@inline(always) pub fn Score.set_here(h: Score, v: bool) needs { std.Unsafe } { store<u32>(h.at, if v { 1 } else { 0 }) }
 @inline(always) pub fn Score.kills(h: Score) -> i32 needs { std.Unsafe } { load<i32>(h.at + 4) }
 @inline(always) pub fn Score.set_kills(h: Score, v: i32) needs { std.Unsafe } { store<i32>(h.at + 4, v) }
 @inline(always) pub fn Score.items(h: Score) -> i32 needs { std.Unsafe } { load<i32>(h.at + 8) }
@@ -979,6 +1029,15 @@ pub const NO_GLOW: Glow = Glow { at: 0 }
 @inline(always) pub fn set_firstspritelump(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.firstspritelump().raw(), v) }
 @inline(always) pub fn gamemission() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.gamemission().raw()) }
 @inline(always) pub fn set_gamemission(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.gamemission().raw(), v) }
+@inline(always) pub fn plans() -> Plans needs { Vars, std.Unsafe } { Plans { at: Vars.plans().raw() } }
+@inline(always) @overflow(wrap) pub fn command_at(i: i32) -> Command needs { Vars, std.Unsafe } { Command { at: Vars.command_at().raw() + (i.to_i64() * 16).to_u64() } }
+@inline(always) @overflow(wrap) pub fn Command.index(h: Command) -> i32 needs { Vars, std.Unsafe } { ((h.at - Vars.command_at().raw()).to_i64() / 16).to_i32() }
+@inline(always) pub fn body_at(i: i32) -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(Vars.body_at().raw() + i.to_u64() * 8) } }
+@inline(always) pub fn set_body_at(i: i32, v: Mobj) needs { Vars, std.Unsafe } { store<u64>(Vars.body_at().raw() + i.to_u64() * 8, v.at) }
+@inline(always) pub fn skytexture() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.skytexture().raw()) }
+@inline(always) pub fn set_skytexture(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.skytexture().raw(), v) }
+@inline(always) pub fn finetangent(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.finetangent().raw() + i.to_u64() * 4) }
+@inline(always) pub fn set_finetangent(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.finetangent().raw() + i.to_u64() * 4, v) }
 @inline(always) pub fn leveltime() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.leveltime().raw()) }
 @inline(always) pub fn set_leveltime(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.leveltime().raw(), v) }
 @inline(always) pub fn gametic() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.gametic().raw()) }
@@ -1296,6 +1355,7 @@ pub fn set_rejectmatrix_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(V
 pub const SOUNDINFO_AT_NAME: u64 = 8
 pub const PLAYER_AT_VIEWZ: u64 = 28
 pub const PLAYER_AT_SECRETCOUNT: u64 = 224
+pub const PLANS_AT_SAVE_NAME: u64 = 24
 pub const LINEREF_AT_FLAGS: u64 = 24
 pub const BUTTON_AT_SOUNDORG: u64 = 24
 pub const ACT_LIGHT0: i32 = 1
@@ -1380,15 +1440,23 @@ pub const AM_CLIP: i32 = 0
 pub const AM_MISL: i32 = 3
 pub const AM_NOAMMO: i32 = 5
 pub const AM_SHELL: i32 = 1
+pub const BTS_PAUSE: i32 = 1
+pub const BTS_SAVEGAME: i32 = 2
+pub const BTS_SAVEMASK: i32 = 28
+pub const BTS_SAVESHIFT: i32 = 2
 pub const BT_ATTACK: i32 = 1
 pub const BT_CHANGE: i32 = 4
 pub const BT_SPECIAL: i32 = 128
+pub const BT_SPECIALMASK: i32 = 3
 pub const BT_USE: i32 = 2
 pub const BT_WEAPONMASK: i32 = 56
 pub const BT_WEAPONSHIFT: i32 = 3
 pub const CF_GODMODE: i32 = 2
 pub const CF_NOCLIP: i32 = 1
 pub const CF_NOMOMENTUM: i32 = 4
+pub const EV_KEYDOWN: i32 = 0
+pub const EV_KEYUP: i32 = 1
+pub const EV_MOUSE: i32 = 2
 pub const EXE_CHEX: i32 = 9
 pub const EXE_DOOM_1_666: i32 = 1
 pub const EXE_DOOM_1_7: i32 = 2
@@ -1398,8 +1466,14 @@ pub const EXE_FINAL: i32 = 7
 pub const EXE_FINAL2: i32 = 8
 pub const EXE_HACX: i32 = 5
 pub const EXE_ULTIMATE: i32 = 6
+pub const GA_COMPLETED: i32 = 6
+pub const GA_LOADGAME: i32 = 3
+pub const GA_LOADLEVEL: i32 = 1
+pub const GA_NEWGAME: i32 = 2
 pub const GA_NOTHING: i32 = 0
 pub const GA_PLAYDEMO: i32 = 5
+pub const GA_SAVEGAME: i32 = 4
+pub const GA_VICTORY: i32 = 7
 pub const GA_WORLDDONE: i32 = 8
 pub const GS_DEMOSCREEN: i32 = 3
 pub const GS_FINALE: i32 = 2
@@ -1419,6 +1493,7 @@ pub const KEY_ESCAPE: i32 = 27
 pub const KEY_F1: i32 = 187
 pub const KEY_F10: i32 = 196
 pub const KEY_F11: i32 = 215
+pub const KEY_F12: i32 = 216
 pub const KEY_F2: i32 = 188
 pub const KEY_F3: i32 = 189
 pub const KEY_F4: i32 = 190
@@ -1431,6 +1506,8 @@ pub const KEY_LALT: i32 = 184
 pub const KEY_LEFTARROW: i32 = 172
 pub const KEY_MINUS: i32 = 45
 pub const KEY_PAUSE: i32 = 255
+pub const KEY_RALT: i32 = 184
+pub const KEY_RCTRL: i32 = 157
 pub const KEY_RIGHTARROW: i32 = 174
 pub const KEY_RSHIFT: i32 = 182
 pub const KEY_TAB: i32 = 9
@@ -1692,6 +1769,8 @@ pub const S_PLAY_RUN1: i32 = 150
 pub const S_POSS_ATK2: i32 = 185
 pub const S_PUFF3: i32 = 95
 pub const S_SARG_ATK2: i32 = 486
+pub const S_SARG_PAIN2: i32 = 489
+pub const S_SARG_RUN1: i32 = 477
 pub const S_SAW: i32 = 67
 pub const S_SKEL_FIST2: i32 = 336
 pub const S_SKEL_FIST4: i32 = 338
@@ -1708,6 +1787,7 @@ pub const WP_CHAINGUN: i32 = 3
 pub const WP_CHAINSAW: i32 = 7
 pub const WP_FIST: i32 = 0
 pub const WP_MISSILE: i32 = 4
+pub const WP_NOCHANGE: i32 = 10
 pub const WP_PISTOL: i32 = 1
 pub const WP_PLASMA: i32 = 5
 pub const WP_SHOTGUN: i32 = 2
