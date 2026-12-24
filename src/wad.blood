@@ -53,7 +53,7 @@ pub fn text_at(p: std.ffi.Ptr<u8>) -> str needs { std.Unsafe } {
     std.text.from_utf8_lossy(out.view_of())
 }
 
-priv fn lower(c: u8) -> u8 { if c >= 65 && c <= 90 { c + 32 } else { c } }
+pub fn lower(c: u8) -> u8 { if c >= 65 && c <= 90 { c + 32 } else { c } }
 priv fn upper(c: u8) -> u8 { if c >= 97 && c <= 122 { c - 32 } else { c } }
 
 /// A lump name as one number, so that names equal apart from case are equal numbers. Reads up to
@@ -193,7 +193,7 @@ pub fn release_lump(n: i32) needs { Engine, Vars, std.Unsafe } {
 }
 
 /// Whether `path` ends in "wad", in any case.
-priv fn is_wad(path: str) -> bool {
+pub fn is_wad(path: str) -> bool {
     let n: u64 = path.len()
     n >= 3 && lower(path.byte(n - 3)) == 'w' && lower(path.byte(n - 2)) == 'a' && lower(path.byte(n - 1)) == 'd'
 }
@@ -270,6 +270,76 @@ pub fn make_hash() needs { Engine, Vars, std.Unsafe } {
     set_lump_hash(table.raw())
 }
 
+/// Which list a lump of an add-on belongs in.
+@derive(std.Eq)
+priv enum Shelf { Sprites, Flats, Others }
+
+/// Where the last lump called `name` is among `lumps`, or -1.
+priv fn last_called(lumps: Vec<Lump>, name: str) -> i64 {
+    let key: u64 = key_of(name)
+    let i: i64 = lumps.len().to_i64() - 1
+    while i >= 0 { if key_in(lumps[i.to_u64()]) == key { return i }; i -= 1 }
+    -1
+}
+
+/// `name_key` of a lump that isn't in the table.
+priv fn key_in(lump: Lump) -> u64 {
+    let n: u64 = 0
+    while n < 8 && lump.name[n] != 0 { n += 1 }
+    key_of(lump.name[0..n])
+}
+
+/// Puts the lumps from `first` on, which an add-on brought, where the game looks for them. It finds sprites and floors
+/// by their places between two markers, so there an add-on's own take the places of those they replace, and new ones
+/// go to the end. What's between markers of the add-on's own, such as SS_START, or has the name of a sprite or
+/// a floor, counts as one. The rest stay at the end of the list, where they come before those with the same name.
+pub fn merge_lumps(first: u32) needs { Engine, Vars, std.Unsafe } {
+    let old: Vec<Lump> = []
+    for i in 0u64..first.to_u64() { old.push(lump_at(i).read()) }
+    let sprites: (i64, i64) = (last_called(old, "S_START"), last_called(old, "S_END"))
+    let flats: (i64, i64) = (last_called(old, "F_START"), last_called(old, "F_END"))
+    // Without those it isn't a game's WAD, and starting it will say so.
+    if sprites.0 < 0 || sprites.1 < sprites.0 || flats.0 < 0 || flats.1 < flats.0 { return }
+
+    let more_sprites: Vec<Lump> = []
+    let more_flats: Vec<Lump> = []
+    let others: Vec<Lump> = []
+    let shelf: Shelf = .Others
+    for i in first.to_u64()..lump_count().to_u64() {
+        let lump: Lump = lump_at(i).read()
+        lump.next = 0
+        let key: u64 = key_in(lump)
+        if key == key_of("s_start") || key == key_of("ss_start") { shelf = .Sprites; continue }
+        if key == key_of("f_start") || key == key_of("ff_start") { shelf = .Flats; continue }
+        if key == key_of("s_end") || key == key_of("ss_end") || key == key_of("f_end") || key == key_of("ff_end") { shelf = .Others; continue }
+        // Markers inside those, such as F1_START.
+        if shelf != .Others && lump.size == 0 { continue }
+        if shelf != .Flats && replace_lump(mut old, sprites, lump) { continue }
+        if shelf != .Sprites && replace_lump(mut old, flats, lump) { continue }
+        match shelf { .Sprites => more_sprites.push(lump), .Flats => more_flats.push(lump), .Others => others.push(lump) }
+    }
+
+    let n: u64 = 0
+    for i in 0u64..old.len() {
+        if i.to_i64() == sprites.1 { for l in more_sprites { lump_at(n).write(l); n += 1 } }
+        if i.to_i64() == flats.1 { for l in more_flats { lump_at(n).write(l); n += 1 } }
+        lump_at(n).write(old[i])
+        n += 1
+    }
+    for l in others { lump_at(n).write(l); n += 1 }
+    set_lump_count(n.to_u32())
+}
+
+/// Puts `lump` in place of the one with its name between two places in `lumps`, and says whether there was one.
+priv fn replace_lump(mut lumps: Vec<Lump>, between: (i64, i64), lump: Lump) -> bool {
+    let key: u64 = key_in(lump)
+    if lump.size == 0 { return false }
+    for i in (between.0 + 1).to_u64()..between.1.to_u64() {
+        if key_in(lumps[i]) == key { lumps[i] = lump; return true }
+    }
+    false
+}
+
 /// Stops with a message when the WAD belongs to a game that isn't Doom.
 pub fn check_iwad() needs { Engine, Vars, std.Unsafe } {
     // Each with a lump only it has.
@@ -289,4 +359,31 @@ test "lump names" {
     assert is_wad("x/DOOM2.WAD")
     assert !is_wad("demo.lmp")
     assert !is_wad("ad")
+}
+
+test "merging an add-on" {
+    provide { Engine, Libc, Vars, std.Unsafe } {
+        // Each lump's position says where it came from.
+        let names: [str; 21] = [
+            "PLAYPAL", "S_START", "TROOA1", "POSSA0", "S_END", "F_START", "F1_START", "FLAT1", "NUKAGE1", "F1_END", "F_END", "TITLEPIC",
+            "TITLEPIC", "SS_START", "POSSA0", "NEWSA0", "SS_END", "FF_START", "NUKAGE1", "FF_END", "TROOA1",
+        ]
+        set_lump_list(make_room(names.len() * std.mem.size_of<Lump>()))
+        set_lump_count(names.len().to_u32())
+        set_lump_hash(0)
+        for i in 0u64..names.len() {
+            let name: [u8; 8] = [0; 8]
+            for c in 0u64..names[i].len() { name[c] = names[i].byte(c) }
+            let marker: bool = names[i].ends_with("START") || names[i].ends_with("END")
+            lump_at(i).write(Lump { name, file: 0, position: i.to_i32(), size: if marker { 0 } else { 9 }, cache: 0, next: 0 })
+        }
+        merge_lumps(12)
+        let order: Vec<i32> = []
+        for i in 0u64..lump_count().to_u64() { order.push(lump_at(i).read().position) }
+        assert order == [0, 1, 20, 14, 15, 4, 5, 6, 7, 18, 9, 10, 11, 12]
+        assert find_lump(key_of("TITLEPIC")) == 13 && find_lump(key_of("NEWSA0")) == 4
+        Libc.free(lump_list())
+        set_lump_list(0)
+        set_lump_count(0)
+    }
 }

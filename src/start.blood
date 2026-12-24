@@ -44,7 +44,7 @@ priv fn digit(i: i32, from: i32) -> i32 needs { Engine, Vars, std.Unsafe } {
 }
 
 /// What follows the last slash of a path.
-priv fn file_name(path: str) -> str {
+pub fn file_name(path: str) -> str {
     let out = std.bytes.Bytes.new()
     for i in 0u64..path.len() {
         let c: u8 = path.byte(i)
@@ -53,7 +53,7 @@ priv fn file_name(path: str) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
-priv fn ends_with(text: str, end: str) -> bool {
+pub fn ends_with(text: str, end: str) -> bool {
     if text.len() < end.len() { return false }
     for i in 0u64..end.len() { if text.byte(text.len() - end.len() + i) != end.byte(i) { return false } }
     true
@@ -136,17 +136,35 @@ priv fn game_name() -> str needs { Engine, Vars, std.Unsafe } {
     match gamemission() { PLUTONIA => "DOOM 2: Plutonia Experiment", TNT => "DOOM 2: TNT - Evilution", _ => "DOOM 2: Hell on Earth" }
 }
 
-/// Adds the WADs after `-file`; says whether there were any.
-priv fn add_files() -> bool needs { Play } {
-    let p: i32 = option("-file", 1)
+/// Adds the WADs after `name`, merging each with what's there if `merge`; says whether there were any.
+priv fn add_files(name: str, merge: bool) -> bool needs { Play } {
+    let p: i32 = option(name, 1)
     if p == 0 { return false }
     p += 1
     while p != word_count() && word(p).read_at(0) != '-' {
-        Engine.print(" adding ${argument(p)}\n")
-        let _ = add_file(word(p))
+        let first: u32 = lump_count()
+        Engine.print(" ${if merge { "merging" } else { "adding" }} ${argument(p)}\n")
+        if add_file(word(p)) != 0 && merge { merge_lumps(first) }
         p += 1
     }
     true
+}
+
+/// Has New Game start at the first level that the add-ons bring, in each episode where that isn't the first there is.
+priv fn find_first_maps() needs { Engine, Vars, std.Unsafe } {
+    let game: u64 = lump_at(0).read().file
+    let lowest: [i32; 5] = [99; 5]
+    for i in 0u64..lump_count().to_u64() {
+        let p = lump_at(i)
+        if p.read().file == game { continue }
+        let key: u64 = name_key(std.ffi.Ptr.from_raw<u8>(p.raw()))
+        let map: i32 = map_number(key)
+        let place: i32 = episode_and_map(key)
+        // Doom II has one episode, and the menu calls it the first.
+        if gamemode() == COMMERCIAL && map >= 1 && map <= 32 { lowest[1] = std.num.min(lowest[1], map) }
+        if gamemode() != COMMERCIAL && place > 0 && place < 50 { lowest[(place / 10).to_u64()] = std.num.min(lowest[(place / 10).to_u64()], place % 10) }
+    }
+    for e in 1i32..5 { if lowest[e.to_u64()] != 99 { set_first_map(e, lowest[e.to_u64()]) } }
 }
 
 /// Opens the demo to play, if there is one, and returns its lump's name. A name with no file is that of
@@ -258,7 +276,10 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
         Engine.print("BFG Edition: Using workarounds as needed.\n")
         t.bfg = true
     }
-    set_modifiedgame(add_files())
+    let added: bool = add_files("-file", false)
+    let merged: bool = add_files("-merge", true)
+    set_modifiedgame(added || merged)
+    if merged { find_first_maps() }
     let demo: Option<[u8; 8]> = add_demo()
     make_hash()
     if modifiedgame() { check_added() }

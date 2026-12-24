@@ -176,7 +176,7 @@ int32_t host_pointer(int32_t *at, size_t len) {
     (void)len;
     if (SDL_GetKeyboardFocus() != window) return 0;
     SDL_GetMouseState(&at[0], &at[1]);
-    SDL_GetWindowSize(window, &at[2], NULL);
+    SDL_GetWindowSize(window, &at[2], &at[3]);
     return 1;
 }
 

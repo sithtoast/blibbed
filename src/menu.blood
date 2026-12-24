@@ -246,7 +246,7 @@ priv fn Menu.use_line(mut m: Menu, right: bool) needs { Play } {
         SKILLS => {
             if line == SK_NIGHTMARE {
                 m.ask(.Nightmare, "are you sure? this skill level\nisn't even remotely fair.$YES_OR_NO", QUESTION_SIZE)
-            } else { plan_game(line, m.episode, 1); close() }
+            } else { plan_game(line, m.episode, std.num.max(first_map(m.episode), 1)); close() }
         },
         OPTIONS => match line {
             0 => m.ask_to_end(),
@@ -436,7 +436,7 @@ priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { Play } {
     if key == YES {
         match m.about {
             .Telling => (),
-            .Nightmare => plan_game(SK_NIGHTMARE, m.episode, 1),
+            .Nightmare => plan_game(SK_NIGHTMARE, m.episode, std.num.max(first_map(m.episode), 1)),
             .EndGame => { m.last[m.page.to_u64()] = m.line; start_title() },
             .Quit => say_goodbye(),
             .QuickSave => { m.save_slot(m.quick); play(SFX_SWTCHX) },

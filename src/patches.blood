@@ -16,19 +16,25 @@ priv fn on_screen(x: i32, y: i32, width: i32, height: i32) -> bool {
 /// Draws the patch at `patch`, whose own offsets say what part of it goes to (`x`, `y`).
 pub fn draw_patch(x: i32, y: i32, patch: u64) needs { Engine, Vars, std.Unsafe } {
     let (left, top) = corner_of(x, y, patch)
+    let p: Picture = Picture { at: patch }
+    let extra: i32 = extra_width(p.width())
+    if extra > 0 && left == 0 && on_screen(0, top, SCREEN_W, p.height()) { draw_columns(0, top, patch, false, extra); return }
     if !can_draw(left, top, patch) {
-        let p: Picture = Picture { at: patch }
         stop_with("Bad V_DrawPatch x=$left y=$top patch.width=${p.width()} patch.height=${p.height()} topoffset=${p.topoffset()} leftoffset=${p.leftoffset()}")
     }
-    draw_columns(left, top, patch, false)
+    draw_columns(left, top, patch, false, 0)
 }
 
 /// Draws a patch the other way round.
 pub fn draw_mirrored(x: i32, y: i32, patch: u64) needs { Engine, Vars, std.Unsafe } {
     let (left, top) = corner_of(x, y, patch)
     if !can_draw(left, top, patch) { stop_with("Bad V_DrawPatchFlipped") }
-    draw_columns(left, top, patch, true)
+    draw_columns(left, top, patch, true, 0)
 }
+
+/// How much of a picture is off each side of the screen, when it's `width` wide. Newer versions of the games have some for
+/// wide screens, whose middle is what the original had.
+pub fn extra_width(width: i32) -> i32 { if width > SCREEN_W { (width - SCREEN_W) / 2 } else { 0 } }
 
 /// Where a patch's top left corner goes.
 priv fn corner_of(x: i32, y: i32, patch: u64) -> (i32, i32) needs { std.Unsafe } {
@@ -42,12 +48,12 @@ priv fn can_draw(left: i32, top: i32, patch: u64) -> bool needs { std.Unsafe } {
 }
 
 /// Each column of a patch is a list of posts with holes between them: the row, the length, a spare byte, the
-/// pixels and another spare byte. It ends with a row of 255.
-priv fn draw_columns(left: i32, top: i32, patch: u64, mirrored: bool) needs { Engine, Vars, std.Unsafe } {
+/// pixels and another spare byte. It ends with a row of 255. This leaves out `skip` columns on each side.
+priv fn draw_columns(left: i32, top: i32, patch: u64, mirrored: bool, skip: i32) needs { Engine, Vars, std.Unsafe } {
     let corner: u64 = canvas_at() + (top * SCREEN_W + left).to_u64()
     let width: i32 = Picture { at: patch }.width()
-    for i in 0i32..width {
-        let post: u64 = patch_column(patch, if mirrored { width - 1 - i } else { i })
+    for i in 0i32..width - skip * 2 {
+        let post: u64 = patch_column(patch, if mirrored { width - 1 - i } else { i + skip })
         let row: u8 = load<u8>(post)
         while row != 255 {
             let count: i32 = load<u8>(post + 1).to_i32()
@@ -70,6 +76,7 @@ pub fn copy_rect(from_x: i32, from_y: i32, from: u64, width: i32, height: i32, x
 }
 
 test "the edges of the screen" {
+    assert extra_width(320) == 0 && extra_width(56) == 0 && extra_width(426) == 53 && extra_width(560) == 120
     assert on_screen(0, 0, 320, 200) && on_screen(319, 199, 1, 1)
     assert !on_screen(-1, 0, 5, 5) && !on_screen(0, -1, 5, 5) && !on_screen(316, 0, 5, 5) && !on_screen(0, 196, 5, 5)
 }

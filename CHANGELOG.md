@@ -4,6 +4,17 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-24
+
+You can now pick what to play, and play add-ons.
+
+- A picker opens before the game when there's something to choose: the games you have, and the add-on WADs that go with each. It works with the keys and the mouse, and remembers what you picked.
+- It finds Steam's games on Linux, also with Steam from Flatpak or Snap, and in every library folder that Steam lists, on Windows too. It finds Doom, TNT, Plutonia and the Master Levels as well as Doom II, and WADs of your own in a new folder, `wads`, next to the saved games.
+- `--add FILE` adds an add-on without the picker, `--list` lists the WADs it finds, and `--pick` always shows the picker.
+- An add-on's sprites and floors take the places of the game's. When an add-on has no first level, New Game starts at the first it has.
+- Steam's newer versions of the games (in its `rerelease` folder) work. Their title pictures, made for wide screens, used to stop the game.
+- Each game has saved games of its own, and so does each set of add-ons with levels. Doom II's are where they were. If you saved in another game before, move those files from `.savegame` to `games/tnt/.savegame`, for example.
+
 ## 0.15.0 - 2026-12-24
 
 The whole game is now Blood. The variables and structures its parts share, what joins the parts, and the replays and test tour have moved, and the folder of C engine code is gone. The only C left is the SDL2 layer: 200 lines for the window, the keys and mouse, and the speakers. It plays as it did in C, on Linux and on Windows.

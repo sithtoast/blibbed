@@ -11,7 +11,30 @@ tools/build
 
 For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\doom-blood\app` in your Windows home, with `doom-blood.exe` and the `SDL2.dll` it needs beside it. The top of the script says what has to be installed.
 
-It uses Steam's `DOOM2.WAD` if it finds one. Otherwise pass `--wad FILE` or set `DOOM2_WAD`. `./doom-blood --help` lists the other options.
+It finds the games you have from Steam, on Windows and on Linux (also Steam from Flatpak or Snap, and other library folders), and lets you pick one. `./doom-blood --help` lists the options, and `--list` the WADs it finds.
+
+### Pick a game and add-ons
+
+If there's something to choose, a picker opens first: games on the left, and add-ons for the chosen game on the right. It starts on what you picked last time, so Enter is enough to play that again.
+
+| Key | Does |
+|---|---|
+| Up, Down | move |
+| Left, Right, Tab | go to the games or the add-ons |
+| Space | add an add-on, or take it off |
+| Enter | play |
+| R | look for WADs again |
+| Esc | quit |
+
+The mouse works too. The numbers beside the add-ons are the order they load in: where two change the same thing, the later one wins.
+
+Put WADs of your own, in folders or not, in `~/.local/share/doom-blood/wads`, or `%APPDATA%\Doom Blood\wads` on Windows. It also looks in `DOOMWADDIR` and `DOOMWADPATH`, which other Doom programs use, and where Linux distributions put games such as Freedoom.
+
+To go past the picker, give the WADs: `--wad FILE` (or the variable `DOOM2_WAD`) for the game and `--add FILE` for each add-on.
+
+Add-ons for the original Doom and Doom II work: levels, pictures, sprites, floors, sounds and music. If one has no first level, New Game starts at the first it has. Those that need a newer engine, such as Legacy of Rust and Sigil, are shown dimmed. Not every such add-on says so. One that the game can't play stops it with a message.
+
+### Keys and mouse
 
 | Key | Does |
 |---|---|
@@ -41,7 +64,7 @@ On the map, `=` and `-` zoom, 0 shows the whole level, F stops it following you 
 
 Esc, then Options and Sound Volume, sets the volume of sounds and music.
 
-Saved games are in `~/.local/share/doom-blood`, or in `%APPDATA%\Doom Blood` on Windows. So is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed) and the brightness you set with F11. Delete it to go back to the usual settings.
+Saved games are in `~/.local/share/doom-blood`, or in `%APPDATA%\Doom Blood` on Windows. Those of games other than Doom II, or with add-on levels, are in a folder each below that, in `games`. Next to them is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed) and the brightness you set with F11. Delete it to go back to the usual settings.
 
 ## Stages
 
@@ -77,11 +100,12 @@ The FM chip and the music player were also checked against their C originals, ou
 
 ## Versions
 
-`./doom-blood --version` shows the version and build, such as `0.15.0 (build 25, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.15.0`.
+`./doom-blood --version` shows the version and build, such as `0.16.0 (build 27, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.16.0`.
 
 ## Layout
 
 - `src/`: the Blood program, with the game's rules in `src/play/` and its sound in `src/sound/`. For tests, `src/replay.blood` runs scripted keys and saves or hashes frames and records sound, and `src/tour.blood` sets things off.
+- `src/finder.blood` finds the WADs, and `src/picker.blood` shows the picker, with the letters in `src/letters.blood`.
 - `host/`: the SDL2 layer, in C: the window, the keys and the mouse, the speakers, and the one block of memory that holds the game's variables, as Blood has none outside functions
 - `tools/build`: builds the game
 - `tools/build-windows`: tests and builds the Windows version, from WSL
@@ -97,6 +121,9 @@ The engine is [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`. 
 - `i_system.c`, too: on Windows, an error shows in a box only if there is no console to print it in.
 - `d_main.c`, before it became `src/start.blood`: a demo's name is kept, so the game no longer crashes when the demo ends.
 - `i_video.c`, before it became `src/video.blood`: the screen starts black instead of with whatever was in memory. The option `-gfxmode` is gone, as its only other choice garbled the window. `-scaling` takes 1 or 2 and stops at anything else, instead of writing past the end of the window's picture.
+- `w_wad.c`, before it became `src/wad.blood`: the option `-merge`, which `--add` and the picker use, puts an add-on's sprites and floors among the game's. `-file` works as it did.
+- `m_menu.c`, too: with those add-ons, New Game starts at the first level they have in the episode.
+- `v_video.c`, before it became `src/patches.blood`: pictures for wide screens, as in Steam's newer versions of the games, show their middle instead of stopping the game.
 - `z_zone.c`, before it became `src/zone.blood`: a gap of zeros after each block, so textures that read past their end don't flicker.
 - `r_data.c`, before it became `src/textures.blood`: holes in a texture are cleared, for the same reason.
 - `p_saveg.c`, before it became `src/play/saves.blood`: saved games hold no memory addresses.
@@ -121,4 +148,5 @@ The engine is [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`. 
 GPL-2.0, like the Doom source it comes from. See [LICENSE](LICENSE).
 
 - `src/sound/music.blood` follows `i_oplmusic.c` from [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom) by Simon Howard and others, GPL-2.0 or later.
+- The letters of the picker, in `src/letters.blood`, are from font8x8 by Daniel Hepper and Marcel Sondaar, which is in the public domain.
 - `src/sound/opl.blood` follows [Nuked OPL3](https://github.com/nukeykt/Nuked-OPL3) 1.8 by Nuke.YKT, LGPL-2.1 or later.

@@ -1,0 +1,440 @@
+/// Finds WADs on this computer: Steam's copies, those in the player's own folder, and where Linux keeps games. Says
+/// what each is, from its list of lumps.
+namespace doom
+
+/// Which games an add-on can go with.
+pub const ANY_GAME: i32 = 0
+pub const FIRST_GAME: i32 = 1
+pub const SECOND_GAME: i32 = 2
+
+/// A WAD that was found.
+@derive(std.Eq, std.Show)
+pub struct Found {
+    path: str,
+    /// What to call it.
+    title: str,
+    /// The file's name, in small letters.
+    file: str,
+    /// Whether it's a whole game rather than an add-on.
+    whole: bool = false,
+    /// `FIRST_GAME` for Doom and what's made from it, `SECOND_GAME` for Doom II, or `ANY_GAME`.
+    goes_with: i32 = ANY_GAME,
+    /// The levels it has, such as "MAP01-09", or nothing.
+    levels: str = "",
+    /// Whether this is the first episode only, which takes no add-ons.
+    shareware: bool = false,
+    /// Why it can't be played here, or nothing.
+    trouble: str = "",
+    size: i64 = 0,
+}
+
+/// Where Steam puts games with WADs, inside a library's `steamapps/common`. The original versions come first.
+priv const STEAM_FOLDERS: [str; 14] = [
+    "Ultimate Doom/base/doom2", "Ultimate Doom/base", "Ultimate Doom/base/tnt", "Ultimate Doom/base/plutonia", "Ultimate Doom/base/master/wads",
+    "Doom 2/base", "Doom 2/masterbase/doom2", "Doom 2/finaldoombase", "Final Doom/base", "Master Levels of Doom/doom2", "Master Levels of Doom/master/wads",
+    "Ultimate Doom/rerelease", "Doom 2/rerelease", "Doom 2/rerelease/DOOM II_Data/StreamingAssets",
+]
+
+/// Where Steam itself can be, in a home folder on Linux: on its own, or from Flatpak or Snap.
+priv const LINUX_STEAMS: [str; 6] = [
+    ".local/share/Steam", ".steam/steam", ".steam/root", ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+    ".var/app/com.valvesoftware.Steam/data/Steam", "snap/steam/common/.local/share/Steam",
+]
+
+/// Where Linux distributions put games' WADs, such as Freedoom's.
+priv const LINUX_FOLDERS: [str; 5] = [
+    "/usr/share/games/doom", "/usr/share/doom", "/usr/local/share/games/doom", "/usr/local/share/doom", "/usr/share/games/freedoom",
+]
+
+/// The names of the games that people have, by file.
+priv const TITLES: [(str, str); 9] = [
+    ("doom2.wad", "Doom II: Hell on Earth"), ("doom.wad", "Doom"), ("doom1.wad", "Doom"), ("tnt.wad", "Final Doom: TNT Evilution"),
+    ("plutonia.wad", "Final Doom: Plutonia"), ("freedoom1.wad", "Freedoom: Phase 1"), ("freedoom2.wad", "Freedoom: Phase 2"),
+    ("freedm.wad", "FreeDM"), ("hacx.wad", "HACX"),
+]
+
+/// Lumps that only add-ons for newer engines have.
+priv const NEWER: [str; 6] = ["TEXTMAP", "BEHAVIOR", "COMPLVL", "SBARDEF", "ANIMATED", "SWITCHES"]
+
+/// The most lumps to read about. No WAD has nearly as many.
+priv const MOST_LUMPS: u64 = 200000
+
+/// How far down the player's own folder to look.
+priv const FOLDERS_DEEP: i32 = 3
+
+/// `name` in the folder `dir`, however its capitals are, as Linux cares about those and Steam's games don't.
+priv fn child_of(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(dir) ?? [] { if alike(e.name, name) { return .Some("$dir/${e.name}") } }
+    .None
+}
+
+/// The folder at `path` below `dir`, however its capitals are.
+priv fn below(dir: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let at: str = dir.clone()
+    for part in path.split("/") {
+        let .Some(next) = child_of(at, part) else { return .None }
+        at = next
+    }
+    .Some(at)
+}
+
+/// The libraries in the text of Steam's `libraryfolders.vdf`: each `"path"  "..."`, where a backslash is doubled.
+priv fn libraries_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let words: Vec<str> = []
+        for w in line.trim().split("\"") { words.push(w.clone()) }
+        if words.len() == 5 && words[1] == "path" { out.push(words[3].replace("\\\\", "\\")) }
+    }
+    out
+}
+
+/// A path as Steam for Windows writes it, for the Linux program under WSL. Others stay as they are.
+priv fn seen_from_here(path: str) -> str {
+    if on_windows() || path.len() < 3 || path.byte(1) != ':' { return path.clone() }
+    let drive: u8 = lower(path.byte(0))
+    let rest: str = path[3..].clone()
+    "/mnt/${std.text.from_utf8_lossy([drive])}/${rest.replace("\\", "/")}"
+}
+
+/// Every Steam library: those Steam lists, and those where it usually is.
+priv fn steam_libraries() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let steams: Vec<str> = []
+    if !on_windows() {
+        let home: str = std.sys.Env.var("HOME") ?? ""
+        for place in LINUX_STEAMS { steams.push("$home/$place") }
+    }
+    for drive in ["c", "d", "e", "f", "g", "h", "i"] {
+        for place in ["Program Files (x86)/Steam", "SteamLibrary"] {
+            steams.push(if on_windows() { "$drive:/$place" } else { "/mnt/$drive/$place" })
+        }
+    }
+    let out: Vec<str> = []
+    for steam in steams {
+        let .Some(apps) = child_of(steam, "steamapps") else { continue }
+        add_new(mut out, steam)
+        for library in libraries_in(std.sys.Fs.read_text("$apps/libraryfolders.vdf") ?? "") { add_new(mut out, seen_from_here(library)) }
+    }
+    out
+}
+
+priv fn add_new(mut list: Vec<str>, text: str) {
+    for t in list { if t == text { return } }
+    list.push(text.clone())
+}
+
+/// The folders to look in, and how far down each: the player's own first, then Steam's.
+priv fn places_to_look(own: str) -> Vec<(str, i32)> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<(str, i32)> = [(own.clone(), FOLDERS_DEEP)]
+    // What other Doom programs go by.
+    if std.sys.Env.var_non_empty("DOOMWADDIR") is .Some(dir) { out.push((dir.clone(), 1)) }
+    if std.sys.Env.var_non_empty("DOOMWADPATH") is .Some(list) {
+        for dir in list.split(if on_windows() { ";" } else { ":" }) { if dir.len() > 0 { out.push((dir.clone(), 1)) } }
+    }
+    for library in steam_libraries() {
+        let .Some(common) = below(library, "steamapps/common") else { continue }
+        for folder in STEAM_FOLDERS { if below(common, folder) is .Some(dir) { out.push((dir, 1)) } }
+    }
+    if !on_windows() { for dir in LINUX_FOLDERS { out.push((dir.clone(), 1)) } }
+    out
+}
+
+/// The paths of the WADs in `dir`, and in folders inside it if `deep` is more than 1.
+priv fn wads_in(dir: str, deep: i32, mut out: Vec<str>) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(dir) ?? [] {
+        let path: str = "$dir/${e.name}"
+        if e.name.len() > 4 && is_wad(e.name) && e.name.byte(e.name.len() - 4) == '.' { out.push(path) }
+        else if deep > 1 && !(e.kind is .File) { wads_in(path, deep - 1, mut out) }
+    }
+}
+
+/// All the WADs on this computer that it can find, whole games first. `own` is the player's folder.
+pub fn find_wads(own: str) -> Vec<Found> needs { std.sys.Env, std.sys.Fs } {
+    let paths: Vec<str> = []
+    for (dir, deep) in places_to_look(own) { wads_in(dir, deep, mut paths) }
+    let games: Vec<Found> = []
+    let others: Vec<Found> = []
+    for path in paths {
+        let .Some(wad) = look_into(path) else { continue }
+        // Two copies of a game are one, and so are two of an add-on.
+        if wad.whole {
+            if !games.any({ g => g.file == wad.file }) { games.push(wad) }
+        } else if !others.any({ o => o.file == wad.file && o.size == wad.size }) { others.push(wad) }
+    }
+    games.sort_by { a, b => rank_of(a).cmp(rank_of(b)) }
+    others.sort_by { a, b => if a.trouble.is_empty() != b.trouble.is_empty() { b.trouble.is_empty().cmp(a.trouble.is_empty()) } else { small(a.title).cmp(small(b.title)) } }
+    for o in others { games.push(o.clone()) }
+    games
+}
+
+/// Doom II comes first, as it did before there was a choice.
+priv fn rank_of(w: Found) -> i32 {
+    let i: i32 = 0
+    for (file, _) in TITLES { if w.file == file { return i }; i += 1 }
+    i
+}
+
+pub fn small(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..text.len() { out.push_byte(lower(text.byte(i))) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// What's in the part of a file.
+priv fn piece_of(path: str, at: u64, len: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    try {
+        let file = std.sys.Fs.open(path, .Read)?
+        let _ = std.sys.Fs.read_at(file, at, len, mut out) ?? 0
+        std.sys.Fs.close(move file)?
+    } catch { _ => () }
+    out
+}
+
+/// How long a file is, or the one that a link leads to.
+priv fn size_of_file(path: str) -> i64 needs { std.sys.Fs } {
+    try {
+        let file = std.sys.Fs.open(path, .Read)?
+        let size: u64 = std.sys.Fs.size(file) ?? 0
+        std.sys.Fs.close(move file)?
+        size.to_i64()
+    } catch { _ => 0 }
+}
+
+/// What the WAD at `path` is, or nothing if it isn't one.
+pub fn look_into(path: str) -> Option<Found> needs { std.sys.Fs } {
+    let head = piece_of(path, 0, 12)
+    if head.len() < 12 { return .None }
+    let h: [u8] = head.view_of()
+    let count: u64 = std.bytes.load_u32_le(h, 4).to_u64()
+    if !(h[1..4].eq(b"WAD") && (h[0] == 'I' || h[0] == 'P')) || count > MOST_LUMPS { return .None }
+    let list = piece_of(path, std.bytes.load_u32_le(h, 8).to_u64(), count * 16)
+    if list.len() < count * 16 { return .None }
+    let wad: Found = describe(path, h[0] == 'I', list.view_of())
+    wad.size = size_of_file(path)
+    // Newer ones say what they're called.
+    if !wad.whole { if find_entry(list.view_of(), "GAMECONF") is .Some(e) { if title_in(piece_of(path, e.0, std.num.min(e.1, 65536)).view_of()) is .Some(t) { wad.title = t } } }
+    .Some(wad)
+}
+
+/// A path as this system writes it, to show.
+pub fn shown_path(path: str) -> str { if on_windows() { path.replace("/", "\\") } else { path.clone() } }
+
+/// Where in the file the lump called `name` is, and how long, from the WAD's list.
+priv fn find_entry(list: [u8], name: str) -> Option<(u64, u64)> {
+    for i in 0u64..list.len() / 16 {
+        if entry_key(list, i) == key_of(name) {
+            return .Some((std.bytes.load_u32_le(list, i * 16).to_u64(), std.bytes.load_u32_le(list, i * 16 + 4).to_u64()))
+        }
+    }
+    .None
+}
+
+/// `key_of` the name of entry `i` in a WAD's list.
+priv fn entry_key(list: [u8], i: u64) -> u64 {
+    let n: u64 = 0
+    while n < 8 && list[i * 16 + 8 + n] != 0 { n += 1 }
+    key_of(list[i * 16 + 8..i * 16 + 8 + n])
+}
+
+@derive(std.Json)
+priv struct AboutGame { title: str = "" }
+@derive(std.Json)
+priv struct AboutWad { data: AboutGame = AboutGame {} }
+
+/// The title in a GAMECONF lump.
+priv fn title_in(text: [u8]) -> Option<str> {
+    let about: AboutWad = try { std.json.Cursor.new(text).decode<AboutWad>()? } catch { _ => AboutWad {} }
+    if about.data.title.is_empty() { .None } else { .Some(about.data.title.clone()) }
+}
+
+/// The number of a level of Doom II, such as 7 for MAP07, or 0.
+pub fn map_number(key: u64) -> i32 {
+    if (key & 0xffffff) != key_of("map") || (key >> 40) != 0 { return 0 }
+    let tens: i32 = ((key >> 24) & 255).to_i32() - '0'
+    let ones: i32 = ((key >> 32) & 255).to_i32() - '0'
+    if tens < 0 || tens > 9 || ones < 0 || ones > 9 { 0 } else { tens * 10 + ones }
+}
+
+/// The episode and number of a level of Doom, such as 14 for E1M4, or 0.
+pub fn episode_and_map(key: u64) -> i32 {
+    if (key & 255) != 'e' || ((key >> 16) & 255) != 'm' || (key >> 32) != 0 { return 0 }
+    let episode: i32 = ((key >> 8) & 255).to_i32() - '0'
+    let map: i32 = ((key >> 24) & 255).to_i32() - '0'
+    if episode < 1 || episode > 9 || map < 1 || map > 9 { 0 } else { episode * 10 + map }
+}
+
+/// What a WAD with this list of lumps is.
+priv fn describe(path: str, whole: bool, list: [u8]) -> Found {
+    let file: str = small(file_name(path))
+    let w: Found = Found { path: path.clone(), title: file_name(path), file: file.clone(), whole }
+    let second: Vec<i32> = []
+    let first: Vec<i32> = []
+    let palette: bool = false
+    let newer: bool = false
+    let changes: bool = false
+    for i in 0u64..list.len() / 16 {
+        let key: u64 = entry_key(list, i)
+        let map: i32 = map_number(key)
+        if map >= 1 && map <= 32 { second.push(map) }
+        let place: i32 = episode_and_map(key)
+        if place != 0 { first.push(place) }
+        if key == key_of("playpal") { palette = true }
+        // Other id games are known by a lump that only they have.
+        for other in ["IMPXA1", "ETTNA1", "AGRDA1"] { if whole && key == key_of(other) { w.trouble = "not a Doom game" } }
+        for name in NEWER { if key == key_of(name) { newer = true } }
+        if key == key_of("dehacked") { changes = true }
+    }
+    if whole && !(palette && (second.len() > 0 || first.len() > 0)) { w.whole = false }
+    if second.len() > 0 { w.goes_with = SECOND_GAME } else if first.len() > 0 { w.goes_with = FIRST_GAME }
+    second.sort()
+    first.sort()
+    let playable: u64 = first.count { p => p < 50 }
+    w.levels = if second.len() > 0 { span("MAP", second) } else if playable > 0 { span("E", first) } else { "" }
+    if w.whole {
+        w.shareware = second.is_empty() && !first.any { p => p > 20 }
+        for (name, title) in TITLES { if file == name { w.title = title.clone() } }
+        if file == "doom.wad" && first.any({ p => p > 40 }) { w.title = "The Ultimate Doom" } else if w.shareware { w.title = "${w.title} (first episode)" }
+        return w
+    }
+    if newer { w.trouble = "needs a newer engine" }
+    else if w.goes_with == FIRST_GAME && playable == 0 { w.trouble = "needs a fifth episode" }
+    else if w.goes_with == ANY_GAME && changes && list.len() < 16 * 16 { w.trouble = "needs a newer engine" }
+    w
+}
+
+/// Levels in a few letters: "MAP07", "MAP01-09", or "MAP01.." when there are gaps. `sorted` is in order.
+priv fn span(kind: str, sorted: Vec<i32>) -> str {
+    let a: i32 = sorted[0]
+    let z: i32 = sorted[sorted.len() - 1]
+    if kind == "E" {
+        let e: str = "E${a / 10}M${a % 10}"
+        return if a == z { e } else if a / 10 == z / 10 { "$e-${z % 10}" } else { "$e-E${z / 10}M${z % 10}" }
+    }
+    if a == z { "MAP${two(a)}" } else { "MAP${two(a)}-${two(z)}" }
+}
+
+priv fn two(n: i32) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// The game to play when nothing says which: the first that goes with the add-ons.
+pub fn usual_game(found: Vec<Found>, add_ons: Vec<Found>) -> Option<Found> {
+    let kind: i32 = SECOND_GAME
+    for a in add_ons { if a.goes_with != ANY_GAME { kind = a.goes_with; break } }
+    for w in found { if w.whole && w.trouble.is_empty() && w.goes_with == kind && !w.shareware { return .Some(w.clone()) } }
+    if !add_ons.is_empty() { return .None }
+    for w in found { if w.whole && w.trouble.is_empty() { return .Some(w.clone()) } }
+    .None
+}
+
+/// A file's name without its ".wad".
+priv fn bare(file: str) -> str { if ends_with(file, ".wad") { file[0..file.len() - 4].clone() } else { file.clone() } }
+
+/// The folder for a game's saves, below the one for Doom II's. A saved game only makes sense with the levels it was
+/// saved with, so each game has its own, and so does each set of add-ons that has levels.
+pub fn folder_for(game: Found, add_ons: Vec<Found>) -> str {
+    let name: str = bare(game.file)
+    let plain: bool = name == "doom2"
+    for a in add_ons { if !a.levels.is_empty() { name = "$name+${bare(a.file)}"; plain = false } }
+    if plain { return "" }
+    let out = std.bytes.Bytes.new()
+    let sum: u32 = 5381
+    for i in 0u64..name.len() {
+        let c: u8 = name.byte(i)
+        sum = (sum ^ (sum << 5)) ^ c.to_u32()
+        let fine: bool = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '+'
+        if i < 100 { out.push_byte(if fine { c } else { '_' }) }
+    }
+    let short: str = std.text.from_utf8_lossy(out.view_of())
+    "games/${if name.len() > 100 { "$short-$sum" } else { short }}"
+}
+
+/// A WAD with these lumps, all empty, for tests.
+priv fn made_wad(kind: str, names: Vec<str>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0u64..kind.len() { out.push(kind.byte(i)) }
+    for n in [names.len().to_u32(), 12u32] { for i in 0u32..4 { out.push(((n >> (i * 8)) & 255).to_u8()) } }
+    for name in names {
+        for i in 0u64..8 { out.push(if i == 0 { 12 } else { 0 }) }
+        for i in 0u64..8 { out.push(if i < name.len() { name.byte(i) } else { 0 }) }
+    }
+    out
+}
+
+priv fn look_at_made(kind: str, names: Vec<str>) -> Option<Found> {
+    provide { std.sys.MemFs } {
+        try { std.sys.Fs.write("/Some.WAD", made_wad(kind, names))? } catch { _ => () }
+        look_into("/Some.WAD")
+    }
+}
+
+test "what a WAD is" {
+    let .Some(game) = look_at_made("IWAD", ["PLAYPAL", "MAP01", "THINGS", "MAP02"]) else { assert false; return }
+    assert game.whole && game.goes_with == SECOND_GAME && game.levels == "MAP01-02" && !game.shareware && game.trouble == "" && game.file == "some.wad"
+    let .Some(first) = look_at_made("IWAD", ["PLAYPAL", "E1M1", "E1M9"]) else { assert false; return }
+    assert first.whole && first.goes_with == FIRST_GAME && first.levels == "E1M1-9" && first.shareware
+    let .Some(add) = look_at_made("PWAD", ["map07", "THINGS"]) else { assert false; return }
+    assert !add.whole && add.goes_with == SECOND_GAME && add.levels == "MAP07" && add.trouble == "" && add.title == "Some.WAD"
+    let .Some(episodes) = look_at_made("PWAD", ["E2M1", "E3M4"]) else { assert false; return }
+    assert episodes.levels == "E2M1-E3M4" && episodes.goes_with == FIRST_GAME
+    let .Some(fifth) = look_at_made("PWAD", ["E5M1"]) else { assert false; return }
+    assert fifth.trouble == "needs a fifth episode" && fifth.levels == ""
+    let .Some(newer) = look_at_made("PWAD", ["MAP01", "TEXTMAP"]) else { assert false; return }
+    assert newer.trouble == "needs a newer engine"
+    let .Some(music) = look_at_made("PWAD", ["D_RUNNIN"]) else { assert false; return }
+    assert music.goes_with == ANY_GAME && music.trouble == "" && music.levels == ""
+    // One called a game that has no levels or colours is only an add-on, and other games aren't Doom.
+    let .Some(half) = look_at_made("IWAD", ["MAP01"]) else { assert false; return }
+    assert !half.whole
+    let .Some(heretic) = look_at_made("IWAD", ["PLAYPAL", "E1M1", "IMPXA1"]) else { assert false; return }
+    assert heretic.trouble == "not a Doom game"
+    assert look_at_made("ZWAD", ["MAP01"]) is .None
+}
+
+test "finding WADs" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        assert find_wads("/own").is_empty()
+        std.sys.Env.Test.set("HOME", "/home/me")
+        std.sys.Env.Test.set("DOOMWADDIR", "/other")
+        let steam: str = if on_windows() { "c:/Program Files (x86)/Steam" } else { "/home/me/.local/share/Steam" }
+        for dir in ["$steam/steamapps", "/big disk/lib/steamapps/common/Ultimate Doom/Base/doom2", "/own/packs", "/other"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.write_atomic("$steam/steamapps/libraryfolders.vdf", "\"libraryfolders\"\n{\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"/big disk/lib\"\n\t\t\"label\"\t\t\"\"\n\t}\n}\n")?
+        let doom2: Vec<u8> = made_wad("IWAD", ["PLAYPAL", "MAP01"])
+        std.sys.Fs.write("/big disk/lib/steamapps/common/Ultimate Doom/Base/doom2/DOOM2.WAD", doom2)?
+        std.sys.Fs.write("/other/doom2.wad", doom2)?
+        std.sys.Fs.write("/other/TNT.wad", doom2)?
+        std.sys.Fs.write("/own/packs/new.wad", made_wad("PWAD", ["MAP02"]))?
+        std.sys.Fs.write_atomic("/own/bad.wad", "not one")?
+        std.sys.Fs.write("/own/doom2.txt", doom2)?
+        let found: Vec<Found> = find_wads("/own")
+        assert found.len() == 3
+        assert found[0].path == "/other/doom2.wad" && found[0].title == "Doom II: Hell on Earth" && found[1].file == "tnt.wad" && found[2].path == "/own/packs/new.wad"
+        std.sys.Env.Test.set("DOOMWADDIR", "/none")
+        assert find_wads("/own")[0].path == "/big disk/lib/steamapps/common/Ultimate Doom/Base/doom2/DOOM2.WAD"
+    }
+}
+
+test "Steam's list of libraries" {
+    assert libraries_in("\"0\"\n{\n\t\"path\"\t\t\"D:\\\\Steam Library\"\n\t\"label\"\t\t\"path\"\n}") == ["D:\\Steam Library"]
+    assert libraries_in("") == [] && libraries_in("\"path\"") == []
+    if !on_windows() { assert seen_from_here("D:\\Steam Library\\x") == "/mnt/d/Steam Library/x" && seen_from_here("/home/a") == "/home/a" }
+}
+
+test "names of levels" {
+    assert map_number(key_of("MAP07")) == 7 && map_number(key_of("map32")) == 32 && map_number(key_of("MAP7")) == 0 && map_number(key_of("MAP070")) == 0
+    assert episode_and_map(key_of("E1M4")) == 14 && episode_and_map(key_of("E1M0")) == 0 && episode_and_map(key_of("E1M10")) == 0 && episode_and_map(key_of("ENDOOM")) == 0
+}
+
+test "where saved games go" {
+    let game: Found = Found { path: "", title: "", file: "doom2.wad", whole: true }
+    let levels: Found = Found { path: "", title: "", file: "my pack.wad", levels: "MAP01" }
+    let music: Found = Found { path: "", title: "", file: "songs.wad" }
+    assert folder_for(game, []) == "" && folder_for(game, [music.clone()]) == ""
+    assert folder_for(game, [music, levels.clone()]) == "games/doom2+my_pack"
+    game.file = "tnt.wad"
+    assert folder_for(game, []) == "games/tnt"
+    // A long one is cut, and still differs from others that start the same.
+    levels.file = "a_very_long_name_that_goes_on_and_on_and_on_and_on_and_on_and_on_and_on_and_on_and_on_and_on_and_on_and_on_1.wad"
+    let one: str = folder_for(game, [levels.clone()])
+    levels.file = "a_very_long_name_that_goes_on_and_on_and_on_and_on_and_on_and_on_and_on_and_on_and_on_and_on_and_on_and_on_2.wad"
+    assert one != folder_for(game, [levels]) && one.len() < 130
+}

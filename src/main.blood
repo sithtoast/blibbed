@@ -1,17 +1,17 @@
-/// `doom-blood`: finds a WAD, opens the window and runs the game.
+/// `doom-blood`: finds the WADs, lets you pick, opens the window and runs the game.
 namespace doom
 
 @derive(cli.Command)
 pub struct Cli {
-    @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "the game's WAD (default: the DOOM2_WAD variable, then Steam's DOOM2.WAD)") wad: str,
+    @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "the game's WAD (default: the DOOM2_WAD variable, then what you pick)") wad: str,
+    @cli.Command(value_name: "FILE", help: "an add-on's WAD; give this again for more") add: Vec<str>,
+    @cli.Command(help: "show the picker even if there's nothing to choose") pick: bool,
+    @cli.Command(help: "list the WADs it finds, then quit") list: bool,
     @cli.Command(last_wins: true, default: "", value_name: "MAP", help: "start on this map, such as 1, or '1 8' for Doom's episode 1, map 8") warp: str,
     @cli.Command(last_wins: true, default: "", value_name: "1-5", help: "difficulty, with --warp") skill: str,
     @cli.Command(last_wins: true, default: "", value_name: "NAME", help: "play a recorded demo, such as demo1, then quit") demo: str,
     @cli.Command(help: "fill the screen (Alt+Enter switches)") fullscreen: bool,
 }
-
-/// Where Steam keeps Doom II, inside a Steam library.
-priv const STEAM_WAD: str = "steamapps/common/Ultimate Doom/base/doom2/DOOM2.WAD"
 
 pub fn on_windows() -> bool { std.os.target() is .Windows }
 
@@ -21,17 +21,29 @@ priv fn data_dir() -> str needs { std.sys.Env } {
     "${std.sys.Env.var("HOME") ?? "."}/.local/share/doom-blood"
 }
 
-/// The WAD to play: the one asked for, else `DOOM2_WAD`, else the first Steam copy.
-priv fn find_wad(asked: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    if asked.len() > 0 { return .Some(asked.clone()) }
-    if std.sys.Env.var_non_empty("DOOM2_WAD") is .Some(w) { return .Some(w.clone()) }
-    for drive in ["c", "d", "e", "f", "g", "h", "i"] {
-        for library in ["Program Files (x86)/Steam", "SteamLibrary"] {
-            let path: str = if on_windows() { "$drive:/$library/$STEAM_WAD" } else { "/mnt/$drive/$library/$STEAM_WAD" }
-            if std.sys.Fs.exists(path) ?? false { return .Some(path) }
-        }
+/// Prints what `find_wads` found.
+priv fn list_wads(own: str) needs { Engine, std.sys.Env, std.sys.Fs } {
+    let found: Vec<Found> = find_wads(own)
+    if found.is_empty() { Engine.print("No WADs found.\n") }
+    for w in found {
+        let about: str = if !w.trouble.is_empty() { "  (${w.trouble})" } else if w.levels.is_empty() { "" } else { "  ${w.levels}" }
+        Engine.print("${if w.whole { "game  " } else { "add-on" }}  ${w.title}$about\n        ${shown_path(w.path)}\n")
     }
-    .None
+    Engine.print("Your own WADs go in ${shown_path(own)}\n")
+}
+
+/// The full path of `path`, before `Host.data_dir` changes what a relative one means.
+priv fn whole_path(path: str) -> Option<str> needs { Host } {
+    let full: Vec<u8> = std.Vec.filled(4096, 0u8)
+    let n: i32 = Host.resolve(path, mut full)
+    if n <= 0 { .None } else { .Some(std.text.from_utf8_lossy(full[0..n.to_u64()])) }
+}
+
+/// What a WAD given by name is. The game itself says so if it isn't one.
+priv fn given(path: str, whole: bool) -> Found needs { std.sys.Fs } {
+    let w: Found = look_into(path) ?? Found { path: path.clone(), title: "", file: small(file_name(path)) }
+    w.whole = whole
+    w
 }
 
 /// Says why the game can't start.
@@ -45,34 +57,66 @@ pub fn main() -> u8 {
         Host.begin()
         open_memory()
         let c: Cli = try { cli.parse_versioned<Cli>("doom-blood", full_version(), std.os.args())? } catch { u => return cli.report(u) }
-        let .Some(wad) = find_wad(c.wad) else {
-            complain("no DOOM2.WAD found; give one with --wad FILE")
-            return 2
-        }
-        let full: Vec<u8> = std.Vec.filled(4096, 0u8)
-        let n: i32 = Host.resolve(wad, mut full)
-        if n <= 0 {
-            complain("can't open $wad")
-            return 2
-        }
         let data: str = data_dir()
-        try { std.sys.Fs.make_dir_all("$data/$SAVE_FOLDER")? } catch { std.sys.IoError { .. } => () }
+        let own: str = "$data/wads"
+        if c.list { list_wads(own); return 0 }
+
+        let game: Option<Found> = .None
+        let add_ons: Vec<Found> = []
+        if c.add.len() > MOST_ADD_ONS { complain("there's room for $MOST_ADD_ONS add-ons at once"); return 2 }
+        for path in c.add {
+            let .Some(full) = whole_path(path) else { complain("can't open $path"); return 2 }
+            add_ons.push(given(full, false))
+        }
+        let asked: str = if c.wad.is_empty() { std.sys.Env.var_non_empty("DOOM2_WAD") ?? "" } else { c.wad.clone() }
+        if !asked.is_empty() {
+            let .Some(full) = whole_path(asked) else { complain("can't open $asked"); return 2 }
+            game = .Some(given(full, true))
+        }
+        open_replay()
+        // Asking for a level, a demo or an add-on says enough, and nobody is there to pick in a test.
+        let picking: bool = game is .None && !replaying() && (c.pick || (c.warp.is_empty() && c.demo.is_empty() && add_ons.is_empty()))
+        if game is .None && !picking {
+            game = usual_game(find_wads(own), add_ons)
+            if game is .None {
+                complain(if add_ons.is_empty() { "no DOOM2.WAD found; give one with --wad FILE" } else { "didn't find the game that goes with ${add_ons[0].path}; give it with --wad FILE" })
+                return 2
+            }
+        }
+
+        try { std.sys.Fs.make_dir_all("$data/$SAVE_FOLDER")?; std.sys.Fs.make_dir_all(own)? } catch { std.sys.IoError { .. } => () }
         if Host.data_dir(data) == 0 {
             complain("can't use $data")
             return 2
         }
-        add_word("doom-blood")
-        add_word("-iwad")
-        add_word(std.text.from_utf8_lossy(full[0..n.to_u64()]))
-        if c.warp.len() > 0 { add_word("-warp"); for part in c.warp.split(" ") { add_word(part) } }
-        if c.skill.len() > 0 { add_word("-skill"); add_word(c.skill) }
-        if c.demo.len() > 0 { add_word("-playdemo"); add_word(c.demo) }
-        open_replay()
         if !hidden() {
             if Host.open(if c.fullscreen { 1 } else { 0 }) == 0 { return 2 }
             // There, the window is on Windows' screen.
             set_follows(!on_windows() && (std.sys.Fs.exists("/mnt/wslg") ?? false))
         }
+        if picking {
+            let .Some(picked) = pick_game(own, data, c.pick) else { return 0 }
+            game = .Some(picked.0.clone())
+            add_ons = picked.1.clone()
+        }
+        let .Some(wad) = game else { return 2 }
+        // Doom II's saves stay where they always were.
+        let folder: str = folder_for(wad, add_ons)
+        if !folder.is_empty() {
+            try { std.sys.Fs.make_dir_all("$data/$folder/$SAVE_FOLDER")? } catch { std.sys.IoError { .. } => () }
+            if Host.data_dir("$data/$folder") == 0 {
+                complain("can't use $data/$folder")
+                return 2
+            }
+        }
+
+        add_word("doom-blood")
+        add_word("-iwad")
+        add_word(wad.path)
+        if !add_ons.is_empty() { add_word("-merge"); for a in add_ons { add_word(a.path) } }
+        if c.warp.len() > 0 { add_word("-warp"); for part in c.warp.split(" ") { add_word(part) } }
+        if c.skill.len() > 0 { add_word("-skill"); add_word(c.skill) }
+        if c.demo.len() > 0 { add_word("-playdemo"); add_word(c.demo) }
         let kept: Settings = load_settings(data)
         kept.apply()
         let can_keep: bool = true

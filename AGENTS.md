@@ -3,6 +3,7 @@ The Doom engine, moved from C to Blood. GPL-2.0. See README.md for the layout an
 - Build with `tools/build`. Run other Blood commands through `tools/env`, as in `tools/env blood check`.
 - After a change to `src/` or `host/`, run `tools/env blood test` and `tools/compare`. Every frame and sound, and all it prints, must match the C engine, unless the change is meant to be seen.
 - After a change to `host/`, `src/main.blood`, `src/events.blood`, `src/engine.blood` or `package.blood`, also run `tools/build-windows` and `tools/compare windows` with the program it makes. Give that program a scratch `APPDATA` in tests. Stopping it from WSL with `timeout` leaves it running on Windows.
+- `tools/compare` never shows the picker, as a replay goes past it. Its tests are in `src/finder.blood` and `src/picker.blood`.
 - `tools/compare` never opens a window. After a change to `host/` or `src/events.blood`, also run a replay without `DOOM_BLOOD_HASHES`, with `SDL_VIDEODRIVER=offscreen` and `SDL_RENDER_DRIVER=software`.
 - Blood has no variables outside functions. To add one that parts of the game share, or a field to a structure, or a call from one part to another (`src/links.blood`), add it to the lists in `tools/layout` and run that. Never edit the files it writes. Run it too after using a new state, thing, picture, sound, song or action, such as `MT_TROOP`.
 - Variables start as 0. `src/memory.blood` gives the others their first values.

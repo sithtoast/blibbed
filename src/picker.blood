@@ -1,0 +1,406 @@
+/// The picker: which game to play, and with which add-ons. It shows before the game starts, when there's a choice.
+namespace doom
+
+/// The rows and columns of the two lists.
+priv const LIST_Y: u64 = 4
+priv const LIST_ROWS: u64 = 15
+priv const GAMES_X: u64 = 2
+priv const GAMES_W: u64 = 32
+priv const ADDS_X: u64 = 37
+priv const ADDS_W: u64 = 41
+/// Where the button to play is, for the mouse.
+priv const BUTTON_X: u64 = 68
+priv const BUTTON_W: u64 = 10
+priv const BUTTON_Y: u64 = 24
+/// The most add-ons at once.
+pub const MOST_ADD_ONS: u64 = 40
+
+/// What to do after a key.
+@derive(std.Eq, std.Show)
+pub enum Next { Stay, Play, Quit, Look }
+
+pub struct Picker {
+    games: Vec<Found>,
+    add_ons: Vec<Found>,
+    /// Which game is chosen.
+    game: u64 = 0,
+    /// The paths of the chosen add-ons, in the order they'll load.
+    chosen: Vec<str> = [],
+    /// Whether the keys are for the add-ons, which of those shown they're at, and the first of those on the screen.
+    right: bool = false,
+    at: u64 = 0,
+    top: u64 = 0,
+    /// The folder for the player's own.
+    folder: str,
+}
+
+pub fn new_picker(found: Vec<Found>, last: Picked, folder: str) -> Picker {
+    let p: Picker = Picker { games: [], add_ons: [], folder: folder.clone() }
+    for w in found { if !w.whole { p.add_ons.push(w.clone()) } else if w.trouble.is_empty() { p.games.push(w.clone()) } }
+    for i in 0u64..p.games.len() { if p.games[i].path == last.game { p.game = i } }
+    for path in last.add_ons { if p.add_ons.any({ a => a.path == path && a.trouble.is_empty() }) { p.chosen.push(path.clone()) } }
+    p
+}
+
+/// Whether there's anything to choose.
+pub fn Picker.has_choice(p: Picker) -> bool { p.games.len() != 1 || p.add_ons.any({ a => goes_with_game(p.games[0], a) && a.trouble.is_empty() }) }
+
+/// Whether an add-on is for this game, whether it works or not.
+priv fn goes_with_game(game: Found, add_on: Found) -> bool { !game.shareware && (add_on.goes_with == ANY_GAME || add_on.goes_with == game.goes_with) }
+
+/// Which add-ons are for the chosen game.
+priv fn Picker.shown(p: Picker) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if p.games.is_empty() { return out }
+    for i in 0u64..p.add_ons.len() { if goes_with_game(p.games[p.game], p.add_ons[i]) { out.push(i) } }
+    out
+}
+
+/// The chosen add-ons that are for the chosen game, in order.
+pub fn Picker.picked(p: Picker) -> Vec<Found> {
+    let out: Vec<Found> = []
+    let shown: Vec<u64> = p.shown()
+    for path in p.chosen { for i in shown { if p.add_ons[i].path == path { out.push(p.add_ons[i].clone()) } } }
+    out
+}
+
+priv fn Picker.choose_game(mut p: Picker, i: u64) {
+    if i == p.game { return }
+    p.game = i
+    p.at = 0
+    p.top = 0
+}
+
+/// Chooses the add-on that the keys are at, or stops choosing it.
+priv fn Picker.toggle(mut p: Picker) {
+    let shown: Vec<u64> = p.shown()
+    if p.at >= shown.len() { return }
+    let add_on: Found = p.add_ons[shown[p.at]].clone()
+    if !add_on.trouble.is_empty() { return }
+    let kept: Vec<str> = []
+    for path in p.chosen { if path != add_on.path { kept.push(path.clone()) } }
+    if kept.len() == p.chosen.len() && p.picked().len() < MOST_ADD_ONS { kept.push(add_on.path.clone()) }
+    p.chosen = kept
+}
+
+/// Moves up or down the list that the keys are for.
+priv fn Picker.move_by(mut p: Picker, by: i64) {
+    let count: u64 = if p.right { p.shown().len() } else { p.games.len() }
+    if count == 0 { return }
+    let from: u64 = if p.right { p.at } else { p.game }
+    let to: u64 = std.num.clamp(from.to_i64() + by, 0, count.to_i64() - 1).to_u64()
+    if !p.right { p.choose_game(to); return }
+    p.at = to
+    if to < p.top { p.top = to }
+    if to >= p.top + LIST_ROWS { p.top = to + 1 - LIST_ROWS }
+}
+
+/// A key was pressed, by SDL's number.
+pub fn Picker.press(mut p: Picker, key: i32) -> Next {
+    match key {
+        27 => return .Quit,
+        'r' => return .Look,
+        13 | 0x40000058 => return if p.games.is_empty() { .Stay } else { .Play },
+        32 => if p.right { p.toggle() },
+        9 => p.turn(!p.right),
+        0x4000004f => p.turn(true),
+        0x40000050 => p.turn(false),
+        0x40000051 => p.move_by(1),
+        0x40000052 => p.move_by(-1),
+        0x4000004e => p.move_by(LIST_ROWS.to_i64()),
+        0x4000004b => p.move_by(-LIST_ROWS.to_i64()),
+        0x4000004a => p.move_by(-100000),
+        0x4000004d => p.move_by(100000),
+        _ => (),
+    }
+    .Stay
+}
+
+/// Moves the keys to the other list, if there's anything in it.
+priv fn Picker.turn(mut p: Picker, right: bool) { p.right = right && !p.shown().is_empty() }
+
+/// The mouse was clicked at this letter.
+pub fn Picker.click(mut p: Picker, x: u64, y: u64) -> Next {
+    if y == BUTTON_Y && x >= BUTTON_X && x < BUTTON_X + BUTTON_W && !p.games.is_empty() { return .Play }
+    if y < LIST_Y || y >= LIST_Y + LIST_ROWS { return .Stay }
+    let row: u64 = y - LIST_Y
+    if x >= GAMES_X - 1 && x < GAMES_X + GAMES_W {
+        if row < p.games.len() { p.right = false; p.choose_game(row) }
+    } else if x >= ADDS_X - 1 && x <= ADDS_X + ADDS_W && p.top + row < p.shown().len() {
+        p.right = true
+        p.at = p.top + row
+        p.toggle()
+    }
+    .Stay
+}
+
+/// The wheel was turned with the mouse at column `x`: it moves along the list there.
+pub fn Picker.roll(mut p: Picker, x: u64, up: bool) {
+    p.turn(x >= ADDS_X - 1)
+    let by: i64 = if p.right { 3 } else { 1 }
+    p.move_by(if up { -by } else { by })
+}
+
+/// Which letter is under the pointer, when the window is `w` by `h` and shows the sheet at four to three in the middle.
+pub fn letter_under(x: i32, y: i32, w: i32, h: i32) -> Option<(u64, u64)> {
+    if w <= 0 || h <= 0 { return .None }
+    // How wide and high the picture is there.
+    let wide: i32 = std.num.min(w, h * 4 / 3)
+    let high: i32 = std.num.min(h, w * 3 / 4)
+    let left: i32 = x - (w - wide) / 2
+    let down: i32 = y - (h - high) / 2
+    if left < 0 || down < 0 || left >= wide || down >= high { return .None }
+    .Some(((left * SHEET_W.to_i32() / wide).to_u64(), (down * SHEET_H.to_i32() / high).to_u64()))
+}
+
+pub fn Picker.draw(p: Picker) -> Sheet {
+    let s: Sheet = new_sheet()
+    s.band(0, 0, SHEET_W, BAR)
+    s.write(2, 0, 40, "Doom Blood", BRIGHT_INK)
+    s.write(SHEET_W - 2 - VERSION.len(), 0, 20, VERSION, PLAIN_INK)
+    if p.games.is_empty() {
+        s.write(4, 5, 72, "No games found.", BRIGHT_INK)
+        s.write(4, 7, 72, "Doom Blood needs a game's WAD, such as DOOM2.WAD. It looks for Steam's", PLAIN_INK)
+        s.write(4, 8, 72, "copy, and in this folder:", PLAIN_INK)
+        for i in 0u64..3 { s.write(4, 10 + i, 72, part_of(shown_path(p.folder), i, 72), ACCENT) }
+        s.write(4, 14, 72, "Put a WAD there and press R.", PLAIN_INK)
+        s.band(0, 24, SHEET_W, BAR)
+        s.write(2, 24, 60, "R: look again   Esc: quit", PLAIN_INK)
+        return s
+    }
+    let game: Found = p.games[p.game].clone()
+    s.write(GAMES_X, 2, GAMES_W, "Game", ACCENT)
+    s.write(ADDS_X, 2, ADDS_W, "Add-ons", ACCENT)
+    for i in 0u64..std.num.min(p.games.len(), LIST_ROWS) {
+        let on: bool = i == p.game
+        if on { s.band(GAMES_X - 1, LIST_Y + i, GAMES_W + 2, if p.right { CHOSEN } else { CURSOR }) }
+        s.write(GAMES_X, LIST_Y + i, GAMES_W, p.games[i].title, if on { BRIGHT_INK } else { PLAIN_INK })
+    }
+
+    let shown: Vec<u64> = p.shown()
+    let picked: Vec<Found> = p.picked()
+    if shown.is_empty() {
+        s.write(ADDS_X, LIST_Y, ADDS_W, if game.shareware { "The first episode alone can't have any." } else { "None for this game." }, DIM)
+    }
+    for row in 0u64..LIST_ROWS {
+        let i: u64 = p.top + row
+        if i >= shown.len() { break }
+        let a: Found = p.add_ons[shown[i]].clone()
+        let y: u64 = LIST_Y + row
+        let here: bool = p.right && i == p.at
+        if here { s.band(ADDS_X - 1, y, ADDS_W + 2, CURSOR) }
+        let number: u64 = 0
+        for n in 0u64..picked.len() { if picked[n].path == a.path { number = n + 1 } }
+        let ink: u8 = if !a.trouble.is_empty() { if here { PLAIN_INK } else { DIM } } else if here || number > 0 { BRIGHT_INK } else { PLAIN_INK }
+        if a.trouble.is_empty() { s.write(ADDS_X, y, 4, if number > 0 { "[$number]" } else { "[ ]" }, ink) }
+        let room: u64 = if a.levels.is_empty() { ADDS_W - 5 } else { ADDS_W - 6 - a.levels.len() }
+        s.write(ADDS_X + 5, y, room, a.title, ink)
+        s.write(ADDS_X + ADDS_W - a.levels.len(), y, 12, a.levels, ink)
+    }
+    if p.top > 0 { s.write(ADDS_X + ADDS_W - 7, 2, 7, "more ^", DIM) }
+    if p.top + LIST_ROWS < shown.len() { s.write(ADDS_X + ADDS_W - 7, LIST_Y + LIST_ROWS, 7, "more v", DIM) }
+
+    let about: Found = if p.right && p.at < shown.len() { p.add_ons[shown[p.at]].clone() } else { game }
+    if !about.trouble.is_empty() { s.write(2, 21, 76, "Can't be played here: it ${about.trouble}.", ACCENT) }
+    else { s.write(2, 21, 76, end_of(shown_path(about.path), 76), PLAIN_INK) }
+    s.write(2, 22, 76, "Your own WADs go in ${end_of(shown_path(p.folder), 56)}", DIM)
+    s.band(0, 24, SHEET_W, BAR)
+    s.write(2, 24, 64, if p.right { "Arrows: move   Space: add or remove   R: look again   Esc: quit" } else { "Arrows: move   Right: add-ons   R: look again   Esc: quit" }, PLAIN_INK)
+    s.band(BUTTON_X, BUTTON_Y, BUTTON_W, CURSOR)
+    s.write(BUTTON_X, BUTTON_Y, BUTTON_W, "Enter:Play", BRIGHT_INK)
+    s
+}
+
+/// The end of a path that's too long to show, which says more than its start.
+priv fn end_of(path: str, width: u64) -> str {
+    let skip: u64 = letters_in(path)
+    if skip <= width { return path.clone() }
+    skip -= width - 2
+    let out = std.bytes.Bytes.new()
+    let n: u64 = 0
+    for i in 0u64..path.len() {
+        if path.byte(i) < 128 || path.byte(i) >= 192 { n += 1 }
+        if n > skip { out.push_byte(path.byte(i)) }
+    }
+    "..${std.text.from_utf8_lossy(out.view_of())}"
+}
+
+/// Line `line` of `text`, when it's shown `width` letters to a line.
+priv fn part_of(text: str, line: u64, width: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let n: u64 = 0
+    for i in 0u64..text.len() {
+        if text.byte(i) < 128 || text.byte(i) >= 192 { n += 1 }
+        if n > line * width && n <= (line + 1) * width { out.push_byte(text.byte(i)) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// What was picked last time, kept in `last_game.json` beside the settings.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Picked { game: str = "", add_ons: Vec<str> = [] }
+
+priv const PICKED_FILE: str = "last_game.json"
+
+pub fn load_picked(dir: str) -> Picked needs { std.sys.Fs } {
+    // One that's missing or damaged is only a list with nothing chosen yet.
+    try { std.json.Cursor.new(std.sys.Fs.read_text("$dir/$PICKED_FILE")?).decode<Picked>()? } catch { _ => Picked {} }
+}
+
+pub fn save_picked(dir: str, game: Found, add_ons: Vec<Found>) needs { std.sys.Fs, std.sys.Stdio } {
+    let p: Picked = Picked { game: game.path.clone() }
+    for a in add_ons { p.add_ons.push(a.path.clone()) }
+    try { std.sys.Fs.write_atomic("$dir/$PICKED_FILE", "${std.json.encode(p)}\n")? } catch {
+        _ => std.sys.Stdio.eprintln("doom-blood: can't keep what you picked in $dir/$PICKED_FILE")
+    }
+}
+
+/// Shows the picker until something is picked, or returns nothing to quit. `always` shows it even with no choice.
+pub fn pick_game(own: str, data: str, always: bool) -> Option<(Found, Vec<Found>)> needs { Host, Vars, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let p: Picker = new_picker(find_wads(own), load_picked(data), own)
+    if always || p.has_choice() {
+        p.draw().show()
+        while true {
+            match wait_for_player(mut p) {
+                .Play => break,
+                .Quit => return .None,
+                .Look => { p = new_picker(find_wads(own), remembered(p), own); p.draw().show() },
+                .Stay => p.draw().show(),
+            }
+        }
+    }
+    let s: Sheet = new_sheet()
+    s.write(32, 12, 40, "Starting...", PLAIN_INK)
+    s.show()
+    let game: Found = p.games[p.game].clone()
+    let add_ons: Vec<Found> = p.picked()
+    save_picked(data, game, add_ons)
+    if !release_keys() { return .None }
+    clear(pixel_at_address(), PIXELS_W * PIXELS_H * 4)
+    .Some((game, add_ons))
+}
+
+/// What's chosen now, to choose again after looking.
+priv fn remembered(p: Picker) -> Picked {
+    let r: Picked = Picked {}
+    if !p.games.is_empty() { r.game = p.games[p.game].path.clone() }
+    for path in p.chosen { r.add_ons.push(path.clone()) }
+    r
+}
+
+/// Which letter the pointer is over.
+priv fn under_pointer() -> Option<(u64, u64)> needs { Host } {
+    let at: [i32; 4] = [0; 4]
+    if Host.pointer(mut at) == 0 { .None } else { letter_under(at[0], at[1], at[2], at[3]) }
+}
+
+/// Waits until the player does something, and does it.
+priv fn wait_for_player(mut p: Picker) -> Next needs { Host, std.Unsafe } {
+    let what: [i32; 2] = [0; 2]
+    while true {
+        match Host.event(mut what) {
+            CLOSED => return .Quit,
+            KEY => if what[0] != 0 { return p.press(what[1]) },
+            BUTTON => if what[0] == 1 && what[1] != 0 { if under_pointer() is .Some(l) { return p.click(l.0, l.1) } },
+            WHEEL => if what[0] != 0 { if under_pointer() is .Some(l) { p.roll(l.0, what[0] > 0); return .Stay } },
+            0 => Host.sleep(10),
+            _ => (),
+        }
+    }
+    .Quit
+}
+
+/// Waits a moment for the key that started the game to be let go, so that the game doesn't see it. False if the window
+/// was closed.
+priv fn release_keys() -> bool needs { Host } {
+    let what: [i32; 2] = [0; 2]
+    let from: u32 = Host.ticks()
+    while Host.ticks() - from < 400 {
+        let kind: i32 = Host.event(mut what)
+        if kind == CLOSED { return false }
+        if kind == KEY && what[0] == 0 { return true }
+        if kind == 0 { Host.sleep(5) }
+    }
+    true
+}
+
+priv fn some_wads() -> Vec<Found> {
+    let wads: Vec<Found> = [
+        Found { path: "/doom2.wad", title: "Doom II", file: "doom2.wad", whole: true, goes_with: SECOND_GAME },
+        Found { path: "/doom.wad", title: "Doom", file: "doom.wad", whole: true, goes_with: FIRST_GAME },
+        Found { path: "/doom1.wad", title: "Shareware", file: "doom1.wad", whole: true, goes_with: FIRST_GAME, shareware: true },
+    ]
+    for i in 1i32..21 { wads.push(Found { path: "/a$i", title: "Pack $i", file: "a$i.wad", goes_with: SECOND_GAME, levels: "MAP01" }) }
+    wads.push(Found { path: "/songs", title: "Songs", file: "songs.wad" })
+    wads.push(Found { path: "/new", title: "New", file: "new.wad", goes_with: SECOND_GAME, trouble: "needs a newer engine" })
+    wads
+}
+
+priv fn paths_of(wads: Vec<Found>) -> str { let out: str = ""; for w in wads { out = "$out${w.path} " }; out }
+
+test "picking with the keys" {
+    let p: Picker = new_picker(some_wads(), Picked {}, "/own")
+    assert p.has_choice() && p.press(32) == .Stay && p.picked().is_empty()
+    // The third, then the first: they load in that order.
+    let _ = p.press(0x4000004f); let _ = p.press(0x40000051); let _ = p.press(0x40000051); let _ = p.press(32)
+    let _ = p.press(0x4000004a); let _ = p.press(32)
+    assert paths_of(p.picked()) == "/a3 /a1 "
+    let s: Sheet = p.draw()
+    assert s.row(LIST_Y).ends_with("[2]  Pack 1                         MAP01") && s.row(LIST_Y + 2).starts_with("Shareware") && s.row(LIST_Y + 2).contains("[1]  Pack 3")
+    // The last can't be played. The list moves along to show it.
+    let _ = p.press(0x4000004d); let _ = p.press(32)
+    assert p.top == 22 - LIST_ROWS && p.draw().row(21) == "Can't be played here: it needs a newer engine." && p.picked().len() == 2
+    let _ = p.press(0x40000052); let _ = p.press(32)
+    assert paths_of(p.picked()) == "/a3 /a1 /songs "
+    // Those for Doom II wait until it's chosen again.
+    let _ = p.press(9); let _ = p.press(0x40000051)
+    assert paths_of(p.picked()) == "/songs " && p.at == 0 && p.top == 0
+    let _ = p.press(0x40000051); let _ = p.press(0x40000051)
+    assert p.picked().is_empty() && !p.right && p.press(9) == .Stay && !p.right
+    let _ = p.press(0x4000004a)
+    assert paths_of(p.picked()) == "/a3 /a1 /songs "
+    let _ = p.press(9); let _ = p.press(32)
+    assert paths_of(p.picked()) == "/a3 /songs "
+    assert p.press(13) == .Play && p.press(27) == .Quit && p.press('r') == .Look
+}
+
+test "picking with the mouse" {
+    let p: Picker = new_picker(some_wads(), Picked {}, "/own")
+    assert p.click(ADDS_X + 8, LIST_Y + 1) == .Stay && paths_of(p.picked()) == "/a2 "
+    assert p.click(ADDS_X + 8, LIST_Y + 1) == .Stay && p.picked().is_empty()
+    assert p.click(GAMES_X, LIST_Y + 1) == .Stay && p.game == 1 && p.click(GAMES_X, LIST_Y + 9) == .Stay && p.game == 1
+    p.roll(GAMES_X, true)
+    assert p.game == 0
+    p.roll(ADDS_X, false)
+    assert p.right && p.at == 3
+    assert p.click(BUTTON_X, BUTTON_Y) == .Play && p.click(BUTTON_X - 1, BUTTON_Y) == .Stay
+    assert letter_under(0, 0, 960, 720) == .Some((0, 0)) && letter_under(959, 719, 960, 720) == .Some((79, 24)) && letter_under(960, 0, 960, 720) is .None
+    // A wide window has empty sides, and a tall one an empty top and bottom.
+    assert letter_under(319, 5, 1600, 720) is .None && letter_under(320, 5, 1600, 720) == .Some((0, 0)) && letter_under(5, 119, 960, 960) is .None && letter_under(5, 120, 960, 960) == .Some((0, 0))
+}
+
+test "remembering what was picked" {
+    let last: Picked = Picked { game: "/doom2.wad", add_ons: ["/a4", "/gone", "/a2", "/new"] }
+    assert paths_of(new_picker(some_wads(), last, "/own").picked()) == "/a4 /a2 "
+    last.game = "/gone"
+    assert new_picker(some_wads(), last, "/own").game == 0
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/data")?
+        assert load_picked("/data") == Picked {}
+        let wads: Vec<Found> = some_wads()
+        save_picked("/data", wads[1], [wads[4].clone()])
+        assert load_picked("/data") == Picked { game: "/doom.wad", add_ons: ["/a2"] }
+        std.sys.Fs.write_atomic("/data/$PICKED_FILE", "{\"game\": 3")?
+        assert load_picked("/data") == Picked {}
+    }
+}
+
+test "when there's nothing to pick" {
+    let wads: Vec<Found> = some_wads()
+    let p: Picker = new_picker([], Picked {}, "/a folder")
+    assert p.has_choice() && p.press(13) == .Stay && p.press(0x40000051) == .Stay && p.press(32) == .Stay && p.click(BUTTON_X, BUTTON_Y) == .Stay
+    assert p.draw().row(5) == "No games found." && p.draw().row(10) == shown_path("/a folder")
+    assert !new_picker([wads[0].clone()], Picked {}, "").has_choice() && !new_picker([wads[1].clone(), wads[5].clone()], Picked {}, "").has_choice()
+    assert new_picker([wads[0].clone(), wads[5].clone()], Picked {}, "").has_choice() && !new_picker([wads[2].clone(), wads[23].clone()], Picked {}, "").has_choice()
+    assert end_of("/some/long/path", 9) == "../path" || end_of("/some/long/path", 9) == "..ng/path"
+}

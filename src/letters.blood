@@ -1,0 +1,111 @@
+/// Letters for the picker (`src/picker.blood`), which shows before there's a WAD to take Doom's from: a screen of text
+/// like those of DOS, 80 letters across and 25 down.
+namespace doom
+
+pub const SHEET_W: u64 = 80
+pub const SHEET_H: u64 = 25
+
+/// The colours of the sheet.
+pub const BACK: u8 = 0
+pub const BAR: u8 = 1
+pub const PLAIN_INK: u8 = 2
+pub const BRIGHT_INK: u8 = 3
+pub const DIM: u8 = 4
+pub const ACCENT: u8 = 5
+pub const CURSOR: u8 = 6
+pub const CHOSEN: u8 = 7
+priv const SHEET_COLOURS: [u32; 8] = [0x180c0c, 0x7a0c0c, 0xc8b8a8, 0xffffff, 0x7c6660, 0xf0a030, 0xa01818, 0x4a1e1e]
+
+/// A screen of text: for each place a letter, its colour and the colour behind it.
+pub struct Sheet { letters: Vec<u8>, inks: Vec<u8>, papers: Vec<u8> }
+
+pub fn new_sheet() -> Sheet {
+    let size: u64 = SHEET_W * SHEET_H
+    Sheet { letters: std.Vec.filled(size, 32u8), inks: std.Vec.filled(size, PLAIN_INK), papers: std.Vec.filled(size, BACK) }
+}
+
+/// Fills a stretch of a row with spaces.
+pub fn Sheet.band(mut s: Sheet, x: u64, y: u64, width: u64, paper: u8) {
+    for i in y * SHEET_W + x..y * SHEET_W + std.num.min(x + width, SHEET_W) { s.letters[i] = 32; s.papers[i] = paper }
+}
+
+/// Writes `text` at a place, in at most `width` letters. What doesn't fit ends in two dots.
+pub fn Sheet.write(mut s: Sheet, x: u64, y: u64, width: u64, text: str, ink: u8) {
+    let i: u64 = 0
+    let long: bool = letters_in(text) > width
+    for at in 0u64..text.len() {
+        let c: u8 = text.byte(at)
+        // The bytes after the first of a letter that takes more than one.
+        if c >= 128 && c < 192 { continue }
+        if i >= width || x + i >= SHEET_W { return }
+        let to: u64 = y * SHEET_W + x + i
+        s.letters[to] = if long && i + 2 >= width { '.' } else if c < 32 || c > 126 { '?' } else { c }
+        s.inks[to] = ink
+        i += 1
+    }
+}
+
+/// How many letters `text` has.
+pub fn letters_in(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0u64..text.len() { if text.byte(i) < 128 || text.byte(i) >= 192 { n += 1 } }
+    n
+}
+
+/// A row as text, for tests.
+pub fn Sheet.row(s: Sheet, y: u64) -> str { std.text.from_utf8_lossy(s.letters[y * SHEET_W..(y + 1) * SHEET_W]).trim().clone() }
+
+/// Puts the sheet in the picture for the window. Each letter is 8 pixels wide and 16 high.
+pub fn Sheet.show(s: Sheet) needs { Host, Vars, std.Unsafe } {
+    for i in 0u64..SHEET_W * SHEET_H {
+        let shape: u64 = SHAPES[(s.letters[i] - 32).to_u64()]
+        let ink: u32 = SHEET_COLOURS[s.inks[i].to_u64()]
+        let paper: u32 = SHEET_COLOURS[s.papers[i].to_u64()]
+        let corner: u64 = i / SHEET_W * 16 * PIXELS_W.to_u64() + i % SHEET_W * 8
+        for y in 0u64..16 {
+            let row: u64 = shape >> (y / 2 * 8)
+            for x in 0u64..8 {
+                store_at<u32>(pixel_at_address(), (corner + y * PIXELS_W.to_u64() + x).to_i32(), if ((row >> x) & 1) != 0 { ink } else { paper })
+            }
+        }
+    }
+    Host.show(pixel_at_address())
+}
+
+/// The letters from the space to "~", from the font8x8 of Daniel Hepper and Marcel Sondaar, which is in the public domain.
+/// Each is eight rows of eight pixels, from the lowest byte and the lowest bit on.
+priv const SHAPES: [u64; 95] = [
+    0x0000000000000000, 0x00180018183c3c18, 0x0000000000003636, 0x0036367f367f3636, 0x000c1f301e033e0c,
+    0x0063660c18336300, 0x006e333b6e1c361c, 0x0000000000030606, 0x00180c0606060c18, 0x00060c1818180c06,
+    0x0000663cff3c6600, 0x00000c0c3f0c0c00, 0x060c0c0000000000, 0x000000003f000000, 0x000c0c0000000000,
+    0x000103060c183060, 0x003e676f7b73633e, 0x003f0c0c0c0c0e0c, 0x003f33061c30331e, 0x001e33301c30331e,
+    0x0078307f33363c38, 0x001e3330301f033f, 0x001e33331f03061c, 0x000c0c0c1830333f, 0x001e33331e33331e,
+    0x000e18303e33331e, 0x000c0c00000c0c00, 0x060c0c00000c0c00, 0x00180c0603060c18, 0x00003f00003f0000,
+    0x00060c1830180c06, 0x000c000c1830331e, 0x001e037b7b7b633e, 0x0033333f33331e0c, 0x003f66663e66663f,
+    0x003c66030303663c, 0x001f36666666361f, 0x007f46161e16467f, 0x000f06161e16467f, 0x007c66730303663c,
+    0x003333333f333333, 0x001e0c0c0c0c0c1e, 0x001e333330303078, 0x006766361e366667, 0x007f66460606060f,
+    0x0063636b7f7f7763, 0x006363737b6f6763, 0x001c36636363361c, 0x000f06063e66663f, 0x00381e3b3333331e,
+    0x006766363e66663f, 0x001e33380e07331e, 0x001e0c0c0c0c2d3f, 0x003f333333333333, 0x000c1e3333333333,
+    0x0063777f6b636363, 0x0063361c1c366363, 0x001e0c0c1e333333, 0x007f664c1831637f, 0x001e06060606061e,
+    0x00406030180c0603, 0x001e18181818181e, 0x0000000063361c08, 0xff00000000000000, 0x0000000000180c0c,
+    0x006e333e301e0000, 0x003b66663e060607, 0x001e3303331e0000, 0x006e33333e303038, 0x001e033f331e0000,
+    0x000f06060f06361c, 0x1f303e33336e0000, 0x006766666e360607, 0x001e0c0c0c0e000c, 0x1e33333030300030,
+    0x0067361e36660607, 0x001e0c0c0c0c0c0e, 0x00636b7f7f330000, 0x00333333331f0000, 0x001e3333331e0000,
+    0x0f063e66663b0000, 0x78303e33336e0000, 0x000f06666e3b0000, 0x001f301e033e0000, 0x00182c0c0c3e0c08,
+    0x006e333333330000, 0x000c1e3333330000, 0x00367f7f6b630000, 0x0063361c36630000, 0x1f303e3333330000,
+    0x003f260c193f0000, 0x00380c0c070c0c38, 0x0018181800181818, 0x00070c0c380c0c07, 0x0000000000003b6e,
+]
+
+test "a sheet of text" {
+    let s: Sheet = new_sheet()
+    s.write(2, 1, 10, "Doom", PLAIN_INK)
+    assert s.row(1) == "Doom" && s.letters[SHEET_W + 2] == 'D'
+    s.write(0, 2, 6, "Hell on Earth", DIM)
+    assert s.row(2) == "Hell.." && s.inks[2 * SHEET_W] == DIM
+    s.write(0, 3, 9, "caf\u{e9} \tx", PLAIN_INK)
+    assert s.row(3) == "caf? ?x"
+    s.write(78, 4, 9, "long", PLAIN_INK)
+    assert s.row(4) == "lo"
+    s.band(0, 1, SHEET_W, BAR)
+    assert s.row(1) == "" && s.papers[SHEET_W] == BAR
+}
