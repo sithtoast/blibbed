@@ -107,11 +107,10 @@ char *P_SaveGameFile(int slot)
     return name;
 }
 
-// p_enemy.c still looks for bodies with this.
-boolean P_BlockThingsIterator(int x, int y, boolean (*func)(mobj_t *))
-{
-    if (x < 0 || y < 0 || x >= bmapwidth || y >= bmapheight) return true;
-    for (mobj_t *m = blocklinks[y * bmapwidth + x]; m; m = m->bnext)
-        if (!func(m)) return false;
-    return true;
-}
+// p_enemy.c
+mobj_t *soundtarget, *braintargets[32];
+int numbraintargets, braintargeton, brain_rests;
+
+// p_pspr.c and p_user.c
+fixed_t bulletslope;
+boolean onground;

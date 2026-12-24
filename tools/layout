@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes src/play/layout.blood, which is how the game logic reads and changes the engine's memory,
-engine/b_layout.c, which stops the build if a C structure no longer matches it, src/play/bridge.blood,
+engine/b_actions.h, which numbers what states do, engine/b_layout.c, which stops the build if a C structure no longer matches it, src/play/bridge.blood,
 where C and the game logic call each other, and src/exports.blood, which keeps what C calls.
 
 Run it after changing the lists below, a C structure they name, or which C constants the Blood
@@ -102,7 +102,7 @@ active_plat=activeplats:Plat[]@ active_ceiling=activeceilings:Ceiling[]@ button_
 switchlist:i32[] numswitches:i32 anim_at=anims:Anim[] lastanim:u64 levelTimer:bool levelTimeCount:i32
 numlinespecials:i16 linespecial=linespeciallist:LineRef[]@ maxammo:i32[] clipammo:i32[]
 soundtarget:Mobj braintarget=braintargets:Mobj[]@ numbraintargets:i32 braintargeton:i32
-corpsehit:Mobj viletryx:i32 viletryy:i32 save_stream:u64 savegame_error:bool
+brain_rests:i32 save_stream:u64 savegame_error:bool
 """.split()
 
 # Blood functions that C calls, as "C name = blood_name(types) result".
@@ -110,24 +110,11 @@ CALLED = """
 P_Random = random() i32
 M_Random = other_random() i32
 M_ClearRandom = clear_random()
-P_InitThinkers = init_thinkers()
-P_AddThinker = add_thinker(Thinker)
-P_RemoveThinker = remove_thinker(Thinker)
 P_Ticker = play_tic()
-P_AproxDistance = distance(i32 i32) i32
-P_LineOpening = line_opening(LineRef)
-P_SetThingPosition = place(Mobj)
-P_UnsetThingPosition = unplace(Mobj)
 P_CheckSight = can_see(Mobj Mobj) bool
 P_CheckPosition = check_position(Mobj i32 i32) bool
 P_TryMove = try_move(Mobj i32 i32) bool
-P_TeleportMove = teleport_move(Mobj i32 i32) bool
-P_SlideMove = slide_move(Mobj)
 P_AimLineAttack = aim(Mobj u32 i32) i32
-P_LineAttack = shoot(Mobj u32 i32 i32 i32)
-P_UseLines = use_lines(Player)
-P_RadiusAttack = explode(Mobj Mobj i32)
-P_ChangeSector = change_sector(SectorRef bool) u32
 T_VerticalDoor = door_think(Door)
 T_PlatRaise = lift_think(Plat)
 T_MoveCeiling = ceiling_think(Ceiling)
@@ -145,18 +132,11 @@ P_SpawnDoorRaiseIn5Mins = spawn_late_door(SectorRef)
 P_CrossSpecialLine = cross_line(i32 i32 Mobj)
 P_ShootSpecialLine = shoot_line(Mobj LineRef)
 P_UseSpecialLine = use_line(Mobj LineRef i32) bool
-P_PlayerInSpecialSector = stand_in_special(Player)
-EV_DoFloor = move_floors(LineRef i32) bool
-EV_DoDoor = work_doors(LineRef i32) bool
 P_SetMobjState = start_state(Mobj i32) bool
 P_MobjThinker = mobj_think(Mobj)
 P_SpawnMobj = spawn_mobj(i32 i32 i32 i32) Mobj
 P_RemoveMobj = remove_mobj(Mobj)
 P_SpawnPlayer = spawn_player(MapThing)
-P_SpawnPuff = spawn_puff(i32 i32 i32)
-P_SubstNullMobj = somebody(Mobj) Mobj
-P_SpawnMissile = spawn_missile(Mobj Mobj i32) Mobj
-P_SpawnPlayerMissile = spawn_player_missile(Mobj i32)
 P_DamageMobj = damage_mobj(Mobj Mobj Mobj i32)
 P_GivePower = give_power(Player i32) bool
 P_Init = init_play()
@@ -173,13 +153,6 @@ P_ArchiveThinkers = write_things()
 P_UnArchiveThinkers = read_things()
 P_ArchiveSpecials = write_moving()
 P_UnArchiveSpecials = read_moving()
-"""
-
-# C functions of the game logic that Blood still calls.
-OLD = """
-P_PlayerThink = player_think(Player)
-P_SetupPsprites = raise_first_weapon(Player)
-P_DropWeapon = drop_weapon(Player)
 """
 
 HEADERS = ["doomdef.h", "doomstat.h", "doomdata.h", "d_loop.h", "d_items.h", "g_game.h", "info.h", "m_random.h", "p_local.h", "p_saveg.h",
@@ -280,6 +253,12 @@ for name, c, kind in map(split, GLOBALS):
 # The C constants the Blood code uses, by prefix: some are lower case in C.
 PREFIXES = {"MT": "MT", "S": "S", "SPR": "SPR", "SFX": "sfx", "MF": "MF", "ML": "ML", "PST": "PST", "CF": "CF", "BT": "BT",
             "WP": "wp", "AM": "am", "PW": "pw", "IT": "it", "SK": "sk", "EXE": "exe", "ST": "ST"}
+# What states do. The numbers go by the order in the C table, so nothing should save them.
+actions = list(dict.fromkeys(re.findall(r"\{A_(\w+)\}", open("engine/info.c").read())))
+with open("engine/b_actions.h", "w") as f:
+    f.write("// doom-blood: new file, written by tools/layout.\n")
+    for i, a in enumerate(actions): f.write(f"#define A_{a} ((actionf_v){i + 1})\n")
+
 used, defined, at = set(), set(), set()
 for folder, _, files in os.walk("src"):
     for f in files:
@@ -308,6 +287,7 @@ pub extern service Vars {
     for (t, name, _, _), o in zip(fields, offsets):
         n = f"{t[0].upper()}_AT_{name.upper()}"
         if n in at: f.write(f"pub const {n}: u64 = {o}\n")
+    for i, a in enumerate(actions): f.write(f"pub const ACT_{a.upper()}: i32 = {i + 1}\n")
     f.write(f"pub const MOBJ_KINDS: i32 = {ask(['NUMMOBJTYPES'])[0]}\n")
     for n, v in zip(used, values): f.write(f"pub const {n}: i32 = {v}\n")
 with open("engine/b_layout.c", "w") as f:
@@ -336,15 +316,7 @@ namespace doom
         passed = ", ".join(f"{a} {{ at: a{i} }}" if a in names else f"a{i} != 0" if a == "bool" else f"a{i}" for i, a in enumerate(args))
         call = f"{name}({passed})"
         call = f"if {call} {{ 1 }} else {{ 0 }}" if result == "bool" else call + ".at" if result in names else call
-        f.write(f'\n@c_fn("{c}")\npub fn c_{name}({given}){" -> " + raw(result) if result else ""} {{ provide {{ Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe }} {{ {call} }} }}\n')
-    f.write("\npub extern service Old {\n    @c_symbol(\"P_Ticker\") fn none() -> std.ffi.CFn<Kept>\n")
-    for c, name, args, result in calls(OLD):
-        f.write(f"    fn {name}({', '.join(f'a{i}: {raw(a)}' for i, a in enumerate(args))}){' -> ' + raw(result) if result else ''} = \"{c}\"\n")
-    f.write("}\n\n")
-    for c, name, args, result in calls(OLD):
-        call = f"Old.{name}({', '.join(f'a{i}.at' if a in names else f'if a{i} {{ 1 }} else {{ 0 }}' if a == 'bool' else f'a{i}' for i, a in enumerate(args))})"
-        call = f"{call} != 0" if result == "bool" else f"{result} {{ at: {call} }}" if result in names else call
-        f.write(f"pub fn {name}({', '.join(f'a{i}: {a}' for i, a in enumerate(args))}){' -> ' + result if result else ''} needs {{ Old }} {{ {call} }}\n")
+        f.write(f'\n@c_fn("{c}")\npub fn c_{name}({given}){" -> " + raw(result) if result else ""} {{ provide {{ Engine, Libc, Vars, Game, Kinds, std.Unsafe }} {{ {call} }} }}\n')
 
 exports = []
 for folder, _, files in sorted(os.walk("src")):
@@ -362,7 +334,7 @@ pub extern service Exports {
     f.write("}\n\npub fn keep_exports() needs { Exports } {\n")
     for i, c in enumerate(exports): f.write(f"    Exports.keep(Exports.e{i}().raw())\n")
     f.write("}\n")
-symbols += [(n, c) for c, n, _, _ in calls(CALLED + OLD)]
+symbols += [(n, c) for c, n, _, _ in calls(CALLED)]
 
 # package.blood lists the variables, as Blood won't use a C symbol that isn't there.
 text = open("package.blood").read()

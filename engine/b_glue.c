@@ -28,8 +28,6 @@ void glue_change_tag(void *ptr, int32_t tag) { Z_ChangeTag(ptr, tag); }
 // Blood drops a function that only C calls unless something asks for its address.
 void glue_keep(uint64_t address) { (void)address; }
 
-void glue_call(void (*f)(void *), void *on) { f(on); }
-
 // What the original found in memory when it read or wrote past the end of something, or what
 // -donut and -spechit say it did.
 static int donut[2] = { 0, 0x16 };

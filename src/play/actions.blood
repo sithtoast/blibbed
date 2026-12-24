@@ -1,0 +1,100 @@
+/// What each state of a thing or a weapon does as it starts. The table of states is still C's, in
+/// `info.c`; there each action is one of these numbers, which `tools/layout` gives out.
+namespace doom
+
+/// Does a thing's action.
+@overflow(wrap)
+pub fn act(n: i32, m: Mobj) needs { Play } {
+    match n {
+        ACT_LOOK => look(m),
+        ACT_CHASE => chase(m),
+        ACT_FACETARGET => face_target(m),
+        ACT_PAIN => if m.info().painsound() != 0 { m.sound(m.info().painsound()) },
+        ACT_FALL => m.turn_off(MF_SOLID),
+        ACT_SCREAM => scream(m),
+        ACT_XSCREAM => m.sound(SFX_SLOP),
+        ACT_PLAYERSCREAM => m.sound(if gamemode() == 2 && m.health() < -50 { SFX_PDIEHI } else { SFX_PLDETH }),
+        ACT_EXPLODE => explode(m, m.target(), 128),
+        ACT_BFGSPRAY => spray_bfg(m),
+        ACT_POSATTACK => pistol_attack(m),
+        ACT_SPOSATTACK => gun_attack(m, 3),
+        ACT_CPOSATTACK => gun_attack(m, 1),
+        ACT_CPOSREFIRE => keep_firing(m, 40),
+        ACT_SPIDREFIRE => keep_firing(m, 10),
+        ACT_BSPIATTACK => missile_attack(m, MT_ARACHPLAZ),
+        ACT_CYBERATTACK => missile_attack(m, MT_ROCKET),
+        ACT_TROOPATTACK => imp_attack(m),
+        ACT_SARGATTACK => demon_attack(m),
+        ACT_HEADATTACK => cacodemon_attack(m),
+        ACT_BRUISATTACK => baron_attack(m),
+        ACT_SKELMISSILE => revenant_missile(m),
+        ACT_TRACER => follow(m),
+        ACT_SKELWHOOSH => if m.target().some() { face_target(m); m.sound(SFX_SKESWG) },
+        ACT_SKELFIST => revenant_punch(m),
+        ACT_VILECHASE => vile_chase(m),
+        ACT_VILESTART => m.sound(SFX_VILATK),
+        ACT_VILETARGET => vile_target(m),
+        ACT_VILEATTACK => vile_attack(m),
+        ACT_STARTFIRE => { m.sound(SFX_FLAMST); burn(m) },
+        ACT_FIRECRACKLE => { m.sound(SFX_FLAME); burn(m) },
+        ACT_FIRE => burn(m),
+        ACT_FATRAISE => { face_target(m); m.sound(SFX_MANATK) },
+        ACT_FATATTACK1 => mancubus_attack(m, FAT_SPREAD, 0, FAT_SPREAD),
+        ACT_FATATTACK2 => mancubus_attack(m, 0 - FAT_SPREAD, 0, 0 - FAT_SPREAD * 2),
+        ACT_FATATTACK3 => mancubus_attack(m, 0, 0 - FAT_SPREAD / 2, FAT_SPREAD / 2),
+        ACT_SKULLATTACK => skull_attack(m),
+        ACT_PAINATTACK => if m.target().some() { face_target(m); shoot_skull(m, m.angle()) },
+        ACT_PAINDIE => {
+            m.turn_off(MF_SOLID)
+            shoot_skull(m, m.angle() + ANG90)
+            shoot_skull(m, m.angle() + ANG180)
+            shoot_skull(m, m.angle() + ANG270)
+        },
+        ACT_KEENDIE => { m.turn_off(MF_SOLID); if last_of_kind(m) { let _ = move_doors(666, DOOR_OPEN) } },
+        ACT_BOSSDEATH => boss_death(m),
+        ACT_HOOF => { m.sound(SFX_HOOF); chase(m) },
+        ACT_METAL => { m.sound(SFX_METAL); chase(m) },
+        ACT_BABYMETAL => { m.sound(SFX_BSPWLK); chase(m) },
+        ACT_BRAINAWAKE => wake_brain(),
+        ACT_BRAINPAIN => Game.start_sound(0, SFX_BOSPN),
+        ACT_BRAINSCREAM => brain_scream(m),
+        ACT_BRAINEXPLODE => brain_explode(m),
+        ACT_BRAINDIE => Game.exit_level(),
+        ACT_BRAINSPIT => brain_spit(m),
+        ACT_SPAWNSOUND => { m.sound(SFX_BOSCUB); spawn_fly(m) },
+        ACT_SPAWNFLY => spawn_fly(m),
+        _ => Engine.error("act: $n isn't an action for a thing"),
+    }
+}
+
+/// Does a weapon's action.
+pub fn act_weapon(n: i32, p: Player, w: Psp) needs { Play } {
+    match n {
+        ACT_WEAPONREADY => weapon_ready(p, w),
+        ACT_LOWER => lower_weapon(p, w),
+        ACT_RAISE => raise_weapon(p, w),
+        ACT_REFIRE => refire(p),
+        ACT_CHECKRELOAD => { let _ = check_ammo(p) },
+        ACT_GUNFLASH => {
+            let _ = start_state(p.mo(), S_PLAY_ATK2)
+            set_sprite_state(p, FLASH, weapon_info(p.readyweapon()).flashstate())
+        },
+        ACT_PUNCH => punch(p),
+        ACT_SAW => saw(p),
+        ACT_FIREPISTOL => fire_pistol(p),
+        ACT_FIRESHOTGUN => fire_shotgun(p),
+        ACT_FIRESHOTGUN2 => fire_super_shotgun(p),
+        ACT_FIRECGUN => fire_chaingun(p, w),
+        ACT_FIREMISSILE => fire_missile(p, MT_ROCKET, 1),
+        ACT_FIREBFG => fire_missile(p, MT_BFG, BFG_CELLS),
+        ACT_FIREPLASMA => fire_plasma(p),
+        ACT_BFGSOUND => p.mo().sound(SFX_BFG),
+        ACT_OPENSHOTGUN2 => p.mo().sound(SFX_DBOPN),
+        ACT_LOADSHOTGUN2 => p.mo().sound(SFX_DBLOAD),
+        ACT_CLOSESHOTGUN2 => { p.mo().sound(SFX_DBCLS); refire(p) },
+        ACT_LIGHT0 => p.set_extralight(0),
+        ACT_LIGHT1 => p.set_extralight(1),
+        ACT_LIGHT2 => p.set_extralight(2),
+        _ => Engine.error("act_weapon: $n isn't an action for a weapon"),
+    }
+}

@@ -41,7 +41,7 @@ pub fn start_state(m: Mobj, first: i32) -> bool needs { Play } {
         m.set_tics(state.tics())
         m.set_sprite(state.sprite())
         m.set_frame(state.frame())
-        if state.action() != 0 { Engine.call(state.action(), m.at) }
+        if state.action() != 0 { act(state.action().to_i32(), m) }
         n = state.next()
         if m.tics() != 0 { return true }
     }
@@ -50,7 +50,7 @@ pub fn start_state(m: Mobj, first: i32) -> bool needs { Play } {
 
 /// Takes up to 3 tics off a thing's state, so that things started together don't stay in step.
 @overflow(wrap)
-priv fn unstep(m: Mobj) needs { Vars, std.Unsafe } { m.set_tics(std.num.max(m.tics() - (random() & 3), 1)) }
+pub fn unstep(m: Mobj) needs { Vars, std.Unsafe } { m.set_tics(std.num.max(m.tics() - (random() & 3), 1)) }
 
 pub fn explode_missile(m: Mobj) needs { Play } {
     m.stop()
@@ -418,7 +418,8 @@ priv fn new_missile(from: Mobj, kind: i32) -> Mobj needs { Play } {
     m
 }
 
-priv fn point(m: Mobj, angle: u32) needs { Vars, std.Unsafe } {
+/// Turns a missile, and sends it that way.
+pub fn point(m: Mobj, angle: u32) needs { Vars, std.Unsafe } {
     let speed: i32 = m.info().speed()
     m.set_angle(angle)
     m.set_momx(mul(speed, cos_at(fine(angle))))

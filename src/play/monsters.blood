@@ -1,0 +1,670 @@
+/// How monsters look, chase and attack. Once `p_enemy.c`.
+namespace doom
+
+/// `Mobj.movedir`: eighths of a turn from the east, or 8 for standing still.
+priv const EAST: i32 = 0
+priv const NORTH: i32 = 2
+priv const WEST: i32 = 4
+priv const SOUTH: i32 = 6
+priv const NOWHERE: i32 = 8
+
+/// How far a step in each direction goes, for each unit of speed. 47000 is about FRACUNIT / 1.4.
+priv const STEP_X: [i32; 8] = [65536, 47000, 0, -47000, -65536, -47000, 0, 47000]
+priv const STEP_Y: [i32; 8] = [0, 47000, 65536, 47000, 0, -47000, -65536, -47000]
+
+/// The angle between a mancubus's missiles.
+pub const FAT_SPREAD: u32 = 0x40000000u32 / 8
+/// How far a revenant's missile turns at a time.
+priv const TURN: u32 = 0xc000000
+priv const SKULL_SPEED: i32 = 20 * FRACUNIT
+priv const MAX_TARGETS: i32 = 32
+
+/// Spreads a noise through openings. It gets through one line that blocks sound, but not two.
+@overflow(wrap)
+priv fn spread_noise(s: SectorRef, blocks: i32) needs { Vars, std.Unsafe } {
+    if s.validcount() == validcount() && s.soundtraversed() <= blocks + 1 { return }
+    s.set_validcount(validcount())
+    s.set_soundtraversed(blocks + 1)
+    s.set_soundtarget(soundtarget())
+    for i in 0i32..s.linecount() {
+        let line: LineRef = s.line(i)
+        if !line.two_sided() { continue }
+        line_opening(line)
+        // A closed door.
+        if openrange() <= 0 { continue }
+        let front: SectorRef = line.side(0).sector()
+        let other: SectorRef = if front == s { line.side(1).sector() } else { front }
+        if (line.flags() & ML_SOUNDBLOCK) == 0 { spread_noise(other, blocks) }
+        else if blocks == 0 { spread_noise(other, 1) }
+    }
+}
+
+/// Lets monsters hear `from`, and go after `who`.
+@overflow(wrap)
+pub fn make_noise(who: Mobj, from: Mobj) needs { Vars, std.Unsafe } {
+    set_soundtarget(who)
+    set_validcount(validcount() + 1)
+    spread_noise(from.sector(), 0)
+}
+
+@overflow(wrap)
+priv fn in_reach(m: Mobj) -> bool needs { Vars, std.Unsafe } {
+    let target: Mobj = m.target()
+    target.some()
+        && distance(target.x() - m.x(), target.y() - m.y()) < MELEE_RANGE - 20 * FRACUNIT + target.info().radius()
+        && can_see(m, target)
+}
+
+/// Whether to fire now: always when just hurt, otherwise more likely when near.
+@overflow(wrap)
+priv fn wants_to_fire(m: Mobj) -> bool needs { Vars, std.Unsafe } {
+    let target: Mobj = m.target()
+    if !can_see(m, target) { return false }
+    if m.has(MF_JUSTHIT) { m.turn_off(MF_JUSTHIT); return true }
+    if m.reactiontime() != 0 { return false }
+    let kind: i32 = m.kind()
+    let far: i32 = distance(m.x() - target.x(), m.y() - target.y()) - 64 * FRACUNIT
+    // Those who can't fight close up fire more.
+    if m.info().meleestate() == 0 { far -= 128 * FRACUNIT }
+    far = far >> 16
+    if kind == MT_VILE && far > 14 * 64 { return false }
+    if kind == MT_UNDEAD {
+        if far < 196 { return false }
+        far = far >> 1
+    }
+    if kind == MT_CYBORG || kind == MT_SPIDER || kind == MT_SKULL { far = far >> 1 }
+    far = std.num.min(far, if kind == MT_CYBORG { 160 } else { 200 })
+    random() >= far
+}
+
+@overflow(wrap)
+priv fn step_x(m: Mobj) -> i32 needs { std.Unsafe } { m.x() + m.info().speed() * STEP_X[m.movedir().to_u64()] }
+@overflow(wrap)
+priv fn step_y(m: Mobj) -> i32 needs { std.Unsafe } { m.y() + m.info().speed() * STEP_Y[m.movedir().to_u64()] }
+
+/// Takes a step the way a monster is going, opening doors. False when it can't.
+@overflow(wrap)
+priv fn walk(m: Mobj) -> bool needs { Play } {
+    let way: i32 = m.movedir()
+    if way == NOWHERE { return false }
+    if way < 0 || way > 8 { Engine.error("Weird actor->movedir!") }
+    if try_move(m, step_x(m), step_y(m)) {
+        m.turn_off(MF_INFLOAT)
+        if !m.has(MF_FLOAT) { m.set_z(m.floorz()) }
+        return true
+    }
+    if m.has(MF_FLOAT) && floatok() {
+        // Rise or sink to get there.
+        m.set_z(if m.z() < tmfloorz() { m.z() + FLOAT_SPEED } else { m.z() - FLOAT_SPEED })
+        m.turn_on(MF_INFLOAT)
+        return true
+    }
+    if numspechit() == 0 { return false }
+    m.set_movedir(NOWHERE)
+    let opened: bool = false
+    let line: LineRef = next_touched()
+    while line.some() {
+        if use_line(m, line, 0) { opened = true }
+        line = next_touched()
+    }
+    opened
+}
+
+/// Tries walking a way, and keeps to it for a while if that works.
+priv fn try_way(m: Mobj, way: i32) -> bool needs { Play } {
+    m.set_movedir(way)
+    if !walk(m) { return false }
+    m.set_movecount(random() & 15)
+    true
+}
+
+/// Finds a new way to walk: towards the target if it can, and not straight back if it can help it.
+@overflow(wrap)
+priv fn choose_way(m: Mobj) needs { Play } {
+    let target: Mobj = m.target()
+    if !target.some() { Engine.error("P_NewChaseDir: called with no target") }
+    let old: i32 = m.movedir()
+    let back: i32 = if old == NOWHERE { NOWHERE } else { old ^ 4 }
+    let dx: i32 = target.x() - m.x()
+    let dy: i32 = target.y() - m.y()
+    let first: i32 = if dx > 10 * FRACUNIT { EAST } else if dx < -10 * FRACUNIT { WEST } else { NOWHERE }
+    let second: i32 = if dy < -10 * FRACUNIT { SOUTH } else if dy > 10 * FRACUNIT { NORTH } else { NOWHERE }
+    if first != NOWHERE && second != NOWHERE {
+        let way: i32 = if dy < 0 { if dx > 0 { 7 } else { 5 } } else { if dx > 0 { 1 } else { 3 } }
+        // It turns even if it doesn't walk.
+        m.set_movedir(way)
+        if way != back && try_way(m, way) { return }
+    }
+    if random() > 200 || abs(dy) > abs(dx) {
+        let was: i32 = first
+        first = second
+        second = was
+    }
+    if first != back && first != NOWHERE && try_way(m, first) { return }
+    if second != back && second != NOWHERE && try_way(m, second) { return }
+    if old != NOWHERE && try_way(m, old) { return }
+    let up: bool = (random() & 1) != 0
+    for i in 0i32..8 {
+        let way: i32 = if up { i } else { 7 - i }
+        if way != back && try_way(m, way) { return }
+    }
+    if back != NOWHERE && try_way(m, back) { return }
+    m.set_movedir(NOWHERE)
+}
+
+/// Finds a player to go after, looking in front or `around`. Checks at most two each time.
+@overflow(wrap)
+priv fn find_player(m: Mobj, around: bool) -> bool needs { Vars, std.Unsafe } {
+    let stop: i32 = (m.lastlook() - 1) & 3
+    let looked: i32 = 0
+    while true {
+        let n: i32 = m.lastlook()
+        if playing(n) {
+            if looked == 2 || n == stop { return false }
+            looked += 1
+            let p: Player = player_at(n)
+            if p.health() > 0 && can_see(m, p.mo()) && (around || notices(m, p.mo())) {
+                m.set_target(p.mo())
+                return true
+            }
+        }
+        m.set_lastlook((n + 1) & 3)
+    }
+    false
+}
+
+/// Whether `other` is in front of `m`, or near enough behind.
+@overflow(wrap)
+priv fn notices(m: Mobj, other: Mobj) -> bool needs { Vars, std.Unsafe } {
+    let turn: u32 = angle_to(m.x(), m.y(), other.x(), other.y()) - m.angle()
+    if turn <= ANG90 || turn >= ANG270 { return true }
+    distance(other.x() - m.x(), other.y() - m.y()) <= MELEE_RANGE
+}
+
+/// Makes a monster's sound. The two biggest are heard everywhere.
+priv fn cry(m: Mobj, sound: i32) needs { Game, std.Unsafe } {
+    let everywhere: bool = m.kind() == MT_SPIDER || m.kind() == MT_CYBORG
+    Game.start_sound(if everywhere { 0 } else { m.at }, sound)
+}
+
+priv fn set_state(m: Mobj, state: i32) needs { Play } { let _ = start_state(m, state) }
+
+/// Waits until it sees or hears a player.
+@overflow(wrap)
+pub fn look(m: Mobj) needs { Play } {
+    m.set_threshold(0)
+    let heard: Mobj = m.sector().soundtarget()
+    let found: bool = false
+    if heard.some() && heard.has(MF_SHOOTABLE) {
+        m.set_target(heard)
+        // Those in ambush wait until they see it.
+        found = !m.has(MF_AMBUSH) || can_see(m, heard)
+    }
+    if !found && !find_player(m, false) { return }
+    let sound: i32 = m.info().seesound()
+    if sound != 0 {
+        cry(m, match sound {
+            SFX_POSIT1 | SFX_POSIT2 | SFX_POSIT3 => SFX_POSIT1 + random() % 3,
+            SFX_BGSIT1 | SFX_BGSIT2 => SFX_BGSIT1 + random() % 2,
+            _ => sound,
+        })
+    }
+    set_state(m, m.info().seestate())
+}
+
+/// Goes after its target, and attacks when it can.
+@overflow(wrap)
+pub fn chase(m: Mobj) needs { Play } {
+    let info: MobjInfo = m.info()
+    if m.reactiontime() != 0 { m.set_reactiontime(m.reactiontime() - 1) }
+    if m.threshold() != 0 {
+        if !m.target().some() || m.target().health() <= 0 { m.set_threshold(0) }
+        else { m.set_threshold(m.threshold() - 1) }
+    }
+    // Turn towards the way it's going.
+    if m.movedir() < 8 {
+        m.set_angle(m.angle() & 0xe0000000)
+        let turn: i32 = (m.angle() - (m.movedir().to_u32() << 29)).to_i32()
+        if turn > 0 { m.set_angle(m.angle() - ANG45) }
+        else if turn < 0 { m.set_angle(m.angle() + ANG45) }
+    }
+    if !m.target().some() || !m.target().has(MF_SHOOTABLE) {
+        if !find_player(m, true) { set_state(m, info.spawnstate()) }
+        return
+    }
+    let fast: bool = gameskill() >= SK_NIGHTMARE || fastparm()
+    // Don't attack twice in a row.
+    if m.has(MF_JUSTATTACKED) {
+        m.turn_off(MF_JUSTATTACKED)
+        if !fast { choose_way(m) }
+        return
+    }
+    if info.meleestate() != 0 && in_reach(m) {
+        if info.attacksound() != 0 { m.sound(info.attacksound()) }
+        set_state(m, info.meleestate())
+        return
+    }
+    if info.missilestate() != 0 && (fast || m.movecount() == 0) && wants_to_fire(m) {
+        set_state(m, info.missilestate())
+        m.turn_on(MF_JUSTATTACKED)
+        return
+    }
+    // With several players, one of the others may be in sight.
+    if netgame() && m.threshold() == 0 && !can_see(m, m.target()) && find_player(m, true) { return }
+    m.set_movecount(m.movecount() - 1)
+    if m.movecount() < 0 || !walk(m) { choose_way(m) }
+    if info.activesound() != 0 && random() < 3 { m.sound(info.activesound()) }
+}
+
+@overflow(wrap)
+pub fn face_target(m: Mobj) needs { Vars, std.Unsafe } {
+    let target: Mobj = m.target()
+    if !target.some() { return }
+    m.turn_off(MF_AMBUSH)
+    let angle: u32 = angle_to(m.x(), m.y(), target.x(), target.y())
+    if target.has(MF_SHADOW) { angle += (random_spread() << 21).to_u32() }
+    m.set_angle(angle)
+}
+
+@overflow(wrap)
+priv fn monster_bullet(m: Mobj, slope: i32) needs { Play } {
+    let angle: u32 = m.angle() + (random_spread() << 20).to_u32()
+    let damage: i32 = (random() % 5 + 1) * 3
+    shoot(m, angle, MISSILE_RANGE, slope, damage)
+}
+
+pub fn pistol_attack(m: Mobj) needs { Play } {
+    if !m.target().some() { return }
+    face_target(m)
+    let slope: i32 = aim(m, m.angle(), MISSILE_RANGE)
+    m.sound(SFX_PISTOL)
+    monster_bullet(m, slope)
+}
+
+/// The shotgun and chaingun men, and the spider.
+pub fn gun_attack(m: Mobj, bullets: i32) needs { Play } {
+    if !m.target().some() { return }
+    m.sound(SFX_SHOTGN)
+    face_target(m)
+    let slope: i32 = aim(m, m.angle(), MISSILE_RANGE)
+    for i in 0i32..bullets { monster_bullet(m, slope) }
+}
+
+/// Goes on firing until the target is dead or out of sight, and `chance` in 256 of the time after that.
+pub fn keep_firing(m: Mobj, chance: i32) needs { Play } {
+    face_target(m)
+    if random() < chance { return }
+    let target: Mobj = m.target()
+    if !target.some() || target.health() <= 0 || !can_see(m, target) { set_state(m, m.info().seestate()) }
+}
+
+pub fn missile_attack(m: Mobj, kind: i32) needs { Play } {
+    if !m.target().some() { return }
+    face_target(m)
+    let _ = spawn_missile(m, m.target(), kind)
+}
+
+/// Hits the target close up: from 1 to `sides`, times `times`.
+@overflow(wrap)
+priv fn hit(m: Mobj, sides: i32, times: i32) needs { Play } {
+    let damage: i32 = (random() % sides + 1) * times
+    damage_mobj(m.target(), m, m, damage)
+}
+
+pub fn imp_attack(m: Mobj) needs { Play } {
+    if !m.target().some() { return }
+    face_target(m)
+    if in_reach(m) { m.sound(SFX_CLAW); hit(m, 8, 3) }
+    else { let _ = spawn_missile(m, m.target(), MT_TROOPSHOT) }
+}
+
+pub fn demon_attack(m: Mobj) needs { Play } {
+    if !m.target().some() { return }
+    face_target(m)
+    if in_reach(m) { hit(m, 10, 4) }
+}
+
+pub fn cacodemon_attack(m: Mobj) needs { Play } {
+    if !m.target().some() { return }
+    face_target(m)
+    if in_reach(m) { hit(m, 6, 10) }
+    else { let _ = spawn_missile(m, m.target(), MT_HEADSHOT) }
+}
+
+/// Barons and knights. They don't turn to the target first.
+pub fn baron_attack(m: Mobj) needs { Play } {
+    if !m.target().some() { return }
+    if in_reach(m) { m.sound(SFX_CLAW); hit(m, 8, 10) }
+    else { let _ = spawn_missile(m, m.target(), MT_BRUISERSHOT) }
+}
+
+pub fn revenant_punch(m: Mobj) needs { Play } {
+    if !m.target().some() { return }
+    face_target(m)
+    if in_reach(m) { m.sound(SFX_SKEPCH); hit(m, 10, 6) }
+}
+
+@overflow(wrap)
+pub fn revenant_missile(m: Mobj) needs { Play } {
+    if !m.target().some() { return }
+    face_target(m)
+    // From higher up than most.
+    m.set_z(m.z() + 16 * FRACUNIT)
+    let missile: Mobj = spawn_missile(m, m.target(), MT_TRACER)
+    m.set_z(m.z() - 16 * FRACUNIT)
+    missile.set_x(missile.x() + missile.momx())
+    missile.set_y(missile.y() + missile.momy())
+    missile.set_tracer(m.target())
+}
+
+/// Turns a revenant's missile after its target. It goes by the program's tics, not the level's, so
+/// only some of them follow.
+@overflow(wrap)
+pub fn follow(m: Mobj) needs { Play } {
+    if (gametic() & 3) != 0 { return }
+    spawn_puff(m.x(), m.y(), m.z())
+    let smoke: Mobj = spawn_mobj(m.x() - m.momx(), m.y() - m.momy(), m.z(), MT_SMOKE)
+    smoke.set_momz(FRACUNIT)
+    unstep(smoke)
+    let target: Mobj = m.tracer()
+    if !target.some() || target.health() <= 0 { return }
+    let exact: u32 = angle_to(m.x(), m.y(), target.x(), target.y())
+    let angle: u32 = m.angle()
+    if exact != angle {
+        if exact - angle > ANG180 {
+            angle -= TURN
+            if exact - angle < ANG180 { angle = exact }
+        } else {
+            angle += TURN
+            if exact - angle > ANG180 { angle = exact }
+        }
+    }
+    point(m, angle)
+    let tics: i32 = std.num.max(distance(target.x() - m.x(), target.y() - m.y()) / m.info().speed(), 1)
+    let slope: i32 = (target.z() + 40 * FRACUNIT - m.z()) / tics
+    m.set_momz(if slope < m.momz() { m.momz() - FRACUNIT / 8 } else { m.momz() + FRACUNIT / 8 })
+}
+
+/// Whether `body` can be brought back by an arch-vile going to (`x`, `y`).
+@overflow(wrap)
+priv fn can_raise(body: Mobj, x: i32, y: i32) -> bool needs { Play } {
+    if !body.has(MF_CORPSE) || body.tics() != -1 || body.info().raisestate() == S_NULL { return false }
+    let reach: i32 = body.info().radius() + info_at(MT_VILE).radius()
+    if abs(body.x() - x) > reach || abs(body.y() - y) > reach { return false }
+    body.set_momx(0)
+    body.set_momy(0)
+    // Bodies are a quarter as high as the living.
+    body.set_height(body.height() << 2)
+    let fits: bool = check_position(body, body.x(), body.y())
+    body.set_height(body.height() >> 2)
+    fits
+}
+
+@overflow(wrap)
+priv fn raise(m: Mobj, body: Mobj) needs { Play } {
+    let target: Mobj = m.target()
+    m.set_target(body)
+    face_target(m)
+    m.set_target(target)
+    set_state(m, S_VILE_HEAL1)
+    body.sound(SFX_SLOP)
+    let info: MobjInfo = body.info()
+    set_state(body, info.raisestate())
+    body.set_height(body.height() << 2)
+    body.set_flags(info.flags())
+    body.set_health(info.spawnhealth())
+    body.set_target(NO_MOBJ)
+}
+
+/// An arch-vile looks for bodies to bring back as it goes.
+@overflow(wrap)
+pub fn vile_chase(m: Mobj) needs { Play } {
+    if m.movedir() != NOWHERE {
+        let x: i32 = step_x(m)
+        let y: i32 = step_y(m)
+        for bx in (x - bmaporgx() - MAX_RADIUS * 2) >> BLOCK_SHIFT..((x - bmaporgx() + MAX_RADIUS * 2) >> BLOCK_SHIFT) + 1 {
+            for by in (y - bmaporgy() - MAX_RADIUS * 2) >> BLOCK_SHIFT..((y - bmaporgy() + MAX_RADIUS * 2) >> BLOCK_SHIFT) + 1 {
+                let body: Mobj = first_in_block(bx, by)
+                while body.some() {
+                    if can_raise(body, x, y) { raise(m, body); return }
+                    body = body.bnext()
+                }
+            }
+        }
+    }
+    chase(m)
+}
+
+/// Keeps an arch-vile's fire in front of its target, while the arch-vile sees it.
+@overflow(wrap)
+pub fn burn(m: Mobj) needs { Play } {
+    let target: Mobj = m.tracer()
+    if !target.some() || !can_see(somebody(m.target()), target) { return }
+    let angle: i32 = fine(target.angle())
+    unplace(m)
+    m.set_x(target.x() + mul(24 * FRACUNIT, cos_at(angle)))
+    m.set_y(target.y() + mul(24 * FRACUNIT, sin_at(angle)))
+    m.set_z(target.z())
+    place(m)
+}
+
+pub fn vile_target(m: Mobj) needs { Play } {
+    let target: Mobj = m.target()
+    if !target.some() { return }
+    face_target(m)
+    // The original gives x twice. It only matters until `burn` moves the fire.
+    let fire_: Mobj = spawn_mobj(target.x(), target.x(), target.z(), MT_FIRE)
+    m.set_tracer(fire_)
+    fire_.set_target(m)
+    fire_.set_tracer(target)
+    burn(fire_)
+}
+
+@overflow(wrap)
+pub fn vile_attack(m: Mobj) needs { Play } {
+    let target: Mobj = m.target()
+    if !target.some() { return }
+    face_target(m)
+    if !can_see(m, target) { return }
+    m.sound(SFX_BAREXP)
+    damage_mobj(target, m, m, 20)
+    m.target().set_momz(1000 * FRACUNIT / m.target().info().mass())
+    let fire_: Mobj = m.tracer()
+    if !fire_.some() { return }
+    // Move the fire between them, then blow it up.
+    let angle: i32 = fine(m.angle())
+    fire_.set_x(m.target().x() - mul(24 * FRACUNIT, cos_at(angle)))
+    fire_.set_y(m.target().y() - mul(24 * FRACUNIT, sin_at(angle)))
+    explode(fire_, m, 70)
+}
+
+/// Turns, then fires two missiles, each this far off the target.
+@overflow(wrap)
+pub fn mancubus_attack(m: Mobj, turn: u32, first: u32, second: u32) needs { Play } {
+    face_target(m)
+    m.set_angle(m.angle() + turn)
+    let target: Mobj = somebody(m.target())
+    for off in [first, second] {
+        let missile: Mobj = spawn_missile(m, target, MT_FATSHOT)
+        if off != 0 { point(missile, missile.angle() + off) }
+    }
+}
+
+/// A skull flies at its target.
+@overflow(wrap)
+pub fn skull_attack(m: Mobj) needs { Play } {
+    let target: Mobj = m.target()
+    if !target.some() { return }
+    m.turn_on(MF_SKULLFLY)
+    m.sound(m.info().attacksound())
+    face_target(m)
+    let angle: i32 = fine(m.angle())
+    m.set_momx(mul(SKULL_SPEED, cos_at(angle)))
+    m.set_momy(mul(SKULL_SPEED, sin_at(angle)))
+    let tics: i32 = std.num.max(distance(target.x() - m.x(), target.y() - m.y()) / SKULL_SPEED, 1)
+    m.set_momz((target.z() + (target.height() >> 1) - m.z()) / tics)
+}
+
+/// The next thing in the ring of thinkers after `t`, or none.
+priv fn next_mobj(t: Thinker) -> Mobj needs { Vars, Kinds, std.Unsafe } {
+    let next: Thinker = t.next()
+    while next != thinkercap() {
+        if next.run() == Kinds.mobj().raw() { return Mobj { at: next.at } }
+        next = next.next()
+    }
+    NO_MOBJ
+}
+
+priv fn first_mobj() -> Mobj needs { Vars, Kinds, std.Unsafe } { next_mobj(thinkercap()) }
+
+/// Sends out a skull, unless there are more than 20 already.
+@overflow(wrap)
+pub fn shoot_skull(m: Mobj, angle: u32) needs { Play } {
+    let count: i32 = 0
+    let other: Mobj = first_mobj()
+    while other.some() {
+        if other.kind() == MT_SKULL { count += 1 }
+        other = next_mobj(Thinker { at: other.at })
+    }
+    if count > 20 { return }
+    let ahead: i32 = 4 * FRACUNIT + 3 * (m.info().radius() + info_at(MT_SKULL).radius()) / 2
+    let x: i32 = m.x() + mul(ahead, cos_at(fine(angle)))
+    let y: i32 = m.y() + mul(ahead, sin_at(fine(angle)))
+    let skull: Mobj = spawn_mobj(x, y, m.z() + 8 * FRACUNIT, MT_SKULL)
+    if !try_move(skull, x, y) {
+        // No room for it.
+        damage_mobj(skull, m, m, 10000)
+        return
+    }
+    skull.set_target(m.target())
+    skull_attack(skull)
+}
+
+@overflow(wrap)
+pub fn scream(m: Mobj) needs { Play } {
+    let sound: i32 = m.info().deathsound()
+    if sound == 0 { return }
+    cry(m, match sound {
+        SFX_PODTH1 | SFX_PODTH2 | SFX_PODTH3 => SFX_PODTH1 + random() % 3,
+        SFX_BGDTH1 | SFX_BGDTH2 => SFX_BGDTH1 + random() % 2,
+        _ => sound,
+    })
+}
+
+/// Whether every other monster like `m` is dead.
+pub fn last_of_kind(m: Mobj) -> bool needs { Vars, Kinds, std.Unsafe } {
+    let other: Mobj = first_mobj()
+    while other.some() {
+        if other != m && other.kind() == m.kind() && other.health() > 0 { return false }
+        other = next_mobj(Thinker { at: other.at })
+    }
+    true
+}
+
+/// Whether killing all of a kind ends this level, in Doom.
+priv fn ends_level(kind: i32) -> bool needs { Vars, std.Unsafe } {
+    let map: i32 = gamemap()
+    let episode: i32 = gameepisode()
+    if gameversion() < EXE_ULTIMATE { return map == 8 && (kind != MT_BRUISER || episode == 1) }
+    match episode {
+        1 => map == 8 && kind == MT_BRUISER,
+        2 => map == 8 && kind == MT_CYBORG,
+        3 => map == 8 && kind == MT_SPIDER,
+        4 => (map == 6 && kind == MT_CYBORG) || (map == 8 && kind == MT_SPIDER),
+        _ => map == 8,
+    }
+}
+
+/// When the last boss dies, opens the way out or ends the level.
+pub fn boss_death(m: Mobj) needs { Play } {
+    let kind: i32 = m.kind()
+    let two: bool = gamemode() == 2
+    if two { if gamemap() != 7 || (kind != MT_FATSO && kind != MT_BABY) { return } }
+    else if !ends_level(kind) { return }
+    let alive: bool = false
+    for i in 0i32..MAX_PLAYERS { if playing(i) && player_at(i).health() > 0 { alive = true } }
+    if !alive || !last_of_kind(m) { return }
+    if two {
+        let _ = if kind == MT_FATSO { move_tagged_floors(666, FLOOR_TO_LOWEST, NO_SECTORREF) }
+            else { move_tagged_floors(667, FLOOR_TO_TEXTURE, NO_SECTORREF) }
+        return
+    }
+    let episode: i32 = gameepisode()
+    if episode == 1 || (episode == 4 && gamemap() == 8) { let _ = move_tagged_floors(666, FLOOR_TO_LOWEST, NO_SECTORREF); return }
+    if episode == 4 && gamemap() == 6 { let _ = move_doors(666, DOOR_FAST_OPEN); return }
+    Game.exit_level()
+}
+
+/// The last boss of Doom II finds the places to send monsters to.
+@overflow(wrap)
+pub fn wake_brain() needs { Play } {
+    set_numbraintargets(0)
+    set_braintargeton(0)
+    let m: Mobj = first_mobj()
+    while m.some() {
+        if m.kind() == MT_BOSSTARGET {
+            let n: i32 = numbraintargets()
+            // The original wrote past the end.
+            if n == MAX_TARGETS { Engine.error("A_BrainAwake: more than 32 places for monsters") }
+            set_braintarget(n, m)
+            set_numbraintargets(n + 1)
+        }
+        m = next_mobj(Thinker { at: m.at })
+    }
+    Game.start_sound(0, SFX_BOSSIT)
+}
+
+/// An explosion somewhere on the wall in front of the brain.
+@overflow(wrap)
+priv fn wall_explosion(x: i32, y: i32) needs { Play } {
+    let z: i32 = 128 + random() * 2 * FRACUNIT
+    let m: Mobj = spawn_mobj(x, y, z, MT_ROCKET)
+    m.set_momz(random() * 512)
+    set_state(m, S_BRAINEXPLODE1)
+    m.set_tics(std.num.max(m.tics() - (random() & 7), 1))
+}
+
+@overflow(wrap)
+pub fn brain_scream(m: Mobj) needs { Play } {
+    let x: i32 = m.x() - 196 * FRACUNIT
+    while x < m.x() + 320 * FRACUNIT {
+        wall_explosion(x, m.y() - 320 * FRACUNIT)
+        x += 8 * FRACUNIT
+    }
+    Game.start_sound(0, SFX_BOSDTH)
+}
+
+@overflow(wrap)
+pub fn brain_explode(m: Mobj) needs { Play } { wall_explosion(m.x() + random_spread() * 2048, m.y()) }
+
+/// Sends a monster to the next place. Every other time on the two easiest skills.
+@overflow(wrap)
+pub fn brain_spit(m: Mobj) needs { Play } {
+    set_brain_rests(brain_rests() ^ 1)
+    if gameskill() <= SK_EASY && brain_rests() == 0 { return }
+    // With nowhere to send it, the original stopped with a division by zero.
+    if numbraintargets() == 0 { return }
+    let target: Mobj = braintarget(braintargeton())
+    set_braintargeton((braintargeton() + 1) % numbraintargets())
+    let cube: Mobj = spawn_missile(m, target, MT_SPAWNSHOT)
+    cube.set_target(target)
+    cube.set_reactiontime((target.y() - m.y()) / cube.momy() / cube.state().tics())
+    Game.start_sound(0, SFX_BOSPIT)
+}
+
+/// Turns into a monster on arriving.
+@overflow(wrap)
+pub fn spawn_fly(m: Mobj) needs { Play } {
+    m.set_reactiontime(m.reactiontime() - 1)
+    if m.reactiontime() != 0 { return }
+    let target: Mobj = somebody(m.target())
+    spawn_mobj(target.x(), target.y(), target.z(), MT_SPAWNFIRE).sound(SFX_TELEPT)
+    let r: i32 = random()
+    let kind: i32 = if r < 50 { MT_TROOP } else if r < 90 { MT_SERGEANT } else if r < 120 { MT_SHADOWS }
+        else if r < 130 { MT_PAIN } else if r < 160 { MT_HEAD } else if r < 162 { MT_VILE } else if r < 172 { MT_UNDEAD }
+        else if r < 192 { MT_BABY } else if r < 222 { MT_FATSO } else if r < 246 { MT_KNIGHT } else { MT_BRUISER }
+    let new: Mobj = spawn_mobj(target.x(), target.y(), target.z(), kind)
+    if find_player(new, true) { set_state(new, new.info().seestate()) }
+    let _ = teleport_move(new, new.x(), new.y())
+    remove_mobj(m)
+}

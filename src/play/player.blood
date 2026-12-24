@@ -1,0 +1,150 @@
+/// What players do on every tic. Once `p_user.c`.
+namespace doom
+
+/// The most the view goes up and down with the player's steps.
+priv const MAX_BOB: i32 = 16 * FRACUNIT
+/// The colours for a player who can't be hurt, and for one who sees in the dark.
+priv const WHITE_COLOURS: i32 = 32
+priv const BRIGHT_COLOURS: i32 = 1
+priv const ANG5: u32 = 0x40000000u32 / 18
+
+@overflow(wrap)
+priv fn thrust(m: Mobj, angle: u32, move_: i32) needs { Vars, std.Unsafe } {
+    m.set_momx(m.momx() + mul(move_, cos_at(fine(angle))))
+    m.set_momy(m.momy() + mul(move_, sin_at(fine(angle))))
+}
+
+/// Works out how high the player's eyes are.
+@overflow(wrap)
+priv fn set_view_height(p: Player) needs { Vars, std.Unsafe } {
+    let m: Mobj = p.mo()
+    p.set_bob(std.num.min((mul(m.momx(), m.momx()) + mul(m.momy(), m.momy())) >> 2, MAX_BOB))
+    if (p.cheats() & CF_NOMOMENTUM) != 0 || !onground() {
+        p.set_viewz(m.z() + p.viewheight())
+        return
+    }
+    let step: i32 = mul(p.bob() / 2, sin_at((8192 / 20 * leveltime()) & 8191))
+    if p.playerstate() == PST_LIVE {
+        // Come back up after a landing or a step.
+        p.set_viewheight(p.viewheight() + p.deltaviewheight())
+        if p.viewheight() > VIEW_HEIGHT {
+            p.set_viewheight(VIEW_HEIGHT)
+            p.set_deltaviewheight(0)
+        }
+        if p.viewheight() < VIEW_HEIGHT / 2 {
+            p.set_viewheight(VIEW_HEIGHT / 2)
+            if p.deltaviewheight() <= 0 { p.set_deltaviewheight(1) }
+        }
+        if p.deltaviewheight() != 0 {
+            p.set_deltaviewheight(p.deltaviewheight() + FRACUNIT / 4)
+            if p.deltaviewheight() == 0 { p.set_deltaviewheight(1) }
+        }
+    }
+    p.set_viewz(std.num.min(m.z() + p.viewheight() + step, m.ceilingz() - 4 * FRACUNIT))
+}
+
+/// Turns and moves a player as the keys say.
+@overflow(wrap)
+priv fn move_player(p: Player) needs { Play } {
+    let m: Mobj = p.mo()
+    m.set_angle(m.angle() + (p.angleturn() << 16).to_u32())
+    // There's no steering in the air.
+    set_onground(m.z() <= m.floorz())
+    if p.forwardmove() != 0 && onground() { thrust(m, m.angle(), p.forwardmove() * 2048) }
+    if p.sidemove() != 0 && onground() { thrust(m, m.angle() - ANG90, p.sidemove() * 2048) }
+    if (p.forwardmove() != 0 || p.sidemove() != 0) && m.state() == state_at(S_PLAY) { let _ = start_state(m, S_PLAY_RUN1) }
+}
+
+@overflow(wrap)
+priv fn fade_damage(p: Player) needs { std.Unsafe } { if p.damagecount() != 0 { p.set_damagecount(p.damagecount() - 1) } }
+
+/// A dead player sinks to the floor and turns to whoever did it, until a key starts them again.
+@overflow(wrap)
+priv fn think_dead(p: Player) needs { Play } {
+    let m: Mobj = p.mo()
+    move_weapon(p)
+    if p.viewheight() > 6 * FRACUNIT { p.set_viewheight(p.viewheight() - FRACUNIT) }
+    if p.viewheight() < 6 * FRACUNIT { p.set_viewheight(6 * FRACUNIT) }
+    p.set_deltaviewheight(0)
+    set_onground(m.z() <= m.floorz())
+    set_view_height(p)
+    let killer: Mobj = p.attacker()
+    if killer.some() && killer != m {
+        let angle: u32 = angle_to(m.x(), m.y(), killer.x(), killer.y())
+        let turn: u32 = angle - m.angle()
+        if turn < ANG5 || turn > 0 - ANG5 {
+            // Looking at the killer: let the red fade.
+            m.set_angle(angle)
+            fade_damage(p)
+        } else {
+            m.set_angle(if turn < ANG180 { m.angle() + ANG5 } else { m.angle() - ANG5 })
+        }
+    } else {
+        fade_damage(p)
+    }
+    if (p.buttons() & BT_USE) != 0 { p.set_playerstate(PST_REBORN) }
+}
+
+/// Starts changing to the weapon a key asks for. Two of the keys have two weapons.
+priv fn change_weapon(p: Player) needs { Vars, std.Unsafe } {
+    let new: i32 = (p.buttons() & BT_WEAPONMASK) >> BT_WEAPONSHIFT
+    let ready: i32 = p.readyweapon()
+    if new == WP_FIST && p.owns(WP_CHAINSAW) && !(ready == WP_CHAINSAW && p.power(PW_STRENGTH) != 0) { new = WP_CHAINSAW }
+    if gamemode() == 2 && new == WP_SHOTGUN && p.owns(WP_SUPERSHOTGUN) && ready != WP_SUPERSHOTGUN { new = WP_SUPERSHOTGUN }
+    if !p.owns(new) || new == ready { return }
+    // The shareware has no pictures of these.
+    if (new == WP_PLASMA || new == WP_BFG) && gamemode() == 0 { return }
+    p.set_pendingweapon(new)
+}
+
+/// Counts a power down, if the player has it.
+@overflow(wrap)
+priv fn wear_off(p: Player, power: i32) needs { std.Unsafe } {
+    if p.power(power) != 0 { p.set_power(power, p.power(power) - 1) }
+}
+
+/// Whether a power shows: all the time, then flickering as it runs out.
+@overflow(wrap)
+priv fn shows(tics: i32) -> bool { tics > 4 * 32 || (tics & 8) != 0 }
+
+/// A player's turn.
+@overflow(wrap)
+pub fn player_think(p: Player) needs { Play } {
+    let m: Mobj = p.mo()
+    if (p.cheats() & CF_NOCLIP) != 0 { m.turn_on(MF_NOCLIP) } else { m.turn_off(MF_NOCLIP) }
+    if m.has(MF_JUSTATTACKED) {
+        // The chainsaw pulls forwards.
+        p.set_angleturn(0)
+        p.set_forwardmove(100)
+        p.set_sidemove(0)
+        m.turn_off(MF_JUSTATTACKED)
+    }
+    if p.playerstate() == PST_DEAD { think_dead(p); return }
+    if m.reactiontime() != 0 { m.set_reactiontime(m.reactiontime() - 1) } else { move_player(p) }
+    set_view_height(p)
+    if m.sector().special() != 0 { stand_in_special(p) }
+
+    if (p.buttons() & BT_SPECIAL) != 0 { p.set_buttons(0) }
+    if (p.buttons() & BT_CHANGE) != 0 { change_weapon(p) }
+    if (p.buttons() & BT_USE) == 0 { p.set_usedown(0) }
+    else if p.usedown() == 0 {
+        use_lines(p)
+        p.set_usedown(1)
+    }
+    move_weapon(p)
+
+    // Strength counts up, as it only makes the screen red at first.
+    if p.power(PW_STRENGTH) != 0 { p.set_power(PW_STRENGTH, p.power(PW_STRENGTH) + 1) }
+    wear_off(p, PW_INVULNERABILITY)
+    if p.power(PW_INVISIBILITY) != 0 {
+        wear_off(p, PW_INVISIBILITY)
+        if p.power(PW_INVISIBILITY) == 0 { m.turn_off(MF_SHADOW) }
+    }
+    wear_off(p, PW_INFRARED)
+    wear_off(p, PW_IRONFEET)
+    fade_damage(p)
+    if p.bonuscount() != 0 { p.set_bonuscount(p.bonuscount() - 1) }
+    let safe: i32 = p.power(PW_INVULNERABILITY)
+    let sees: i32 = p.power(PW_INFRARED)
+    p.set_fixedcolormap(if safe != 0 { if shows(safe) { WHITE_COLOURS } else { 0 } } else if shows(sees) { BRIGHT_COLOURS } else { 0 })
+}

@@ -1,0 +1,294 @@
+/// The player's weapons. Once `p_pspr.c`.
+namespace doom
+
+/// The places of a player's weapon and of its flash in `Player.psprite`.
+pub const WEAPON: i32 = 0
+pub const FLASH: i32 = 1
+
+/// No weapon to change to.
+pub const NO_CHANGE: i32 = 10
+/// The cells the BFG uses for a shot.
+pub const BFG_CELLS: i32 = 40
+
+/// How fast weapons go up and down, and where they stop.
+priv const RAISE_SPEED: i32 = 6 * FRACUNIT
+priv const LOW: i32 = 128 * FRACUNIT
+priv const HIGH: i32 = 32 * FRACUNIT
+
+/// How far players can aim missiles and bullets by themselves.
+priv const AIM_RANGE: i32 = 1024 * FRACUNIT
+
+/// Starts a state of a weapon or its flash: its picture, and what it does.
+@overflow(wrap)
+pub fn set_sprite_state(p: Player, place: i32, first: i32) needs { Play } {
+    let w: Psp = p.psprite(place)
+    let n: i32 = first
+    while true {
+        if n == S_NULL { w.set_state(NO_STATE); return }
+        let state: State = state_at(n)
+        w.set_state(state)
+        w.set_tics(state.tics())
+        if state.misc1() != 0 {
+            w.set_sx(state.misc1() << 16)
+            w.set_sy(state.misc2() << 16)
+        }
+        if state.action() != 0 {
+            act_weapon(state.action().to_i32(), p, w)
+            // The action may have started another state, or put the weapon away.
+            if !w.state().some() { return }
+        }
+        n = w.state().next()
+        if w.tics() != 0 { return }
+    }
+}
+
+priv fn info_of(p: Player) -> WeaponInfo needs { Vars, std.Unsafe } { weapon_info(p.readyweapon()) }
+
+/// Starts raising the weapon the player is changing to.
+priv fn bring_up(p: Player) needs { Play } {
+    if p.pendingweapon() == NO_CHANGE { p.set_pendingweapon(p.readyweapon()) }
+    if p.pendingweapon() == WP_CHAINSAW { p.mo().sound(SFX_SAWUP) }
+    let up: i32 = weapon_info(p.pendingweapon()).upstate()
+    p.set_pendingweapon(NO_CHANGE)
+    p.psprite(WEAPON).set_sy(LOW)
+    set_sprite_state(p, WEAPON, up)
+}
+
+/// Whether there's enough ammunition for a shot. If not, starts changing to the best weapon that has some.
+pub fn check_ammo(p: Player) -> bool needs { Play } {
+    let ready: i32 = p.readyweapon()
+    let kind: i32 = info_of(p).ammo()
+    let need: i32 = match ready { WP_BFG => BFG_CELLS, WP_SUPERSHOTGUN => 2, _ => 1 }
+    if kind == NO_AMMO || p.ammo(kind) >= need { return true }
+    let shareware: bool = gamemode() == 0
+    let best: i32 = if p.owns(WP_PLASMA) && p.ammo(AM_CELL) != 0 && !shareware { WP_PLASMA }
+        else if p.owns(WP_SUPERSHOTGUN) && p.ammo(AM_SHELL) > 2 && gamemode() == 2 { WP_SUPERSHOTGUN }
+        else if p.owns(WP_CHAINGUN) && p.ammo(AM_CLIP) != 0 { WP_CHAINGUN }
+        else if p.owns(WP_SHOTGUN) && p.ammo(AM_SHELL) != 0 { WP_SHOTGUN }
+        else if p.ammo(AM_CLIP) != 0 { WP_PISTOL }
+        else if p.owns(WP_CHAINSAW) { WP_CHAINSAW }
+        else if p.owns(WP_MISSILE) && p.ammo(AM_MISL) != 0 { WP_MISSILE }
+        else if p.owns(WP_BFG) && p.ammo(AM_CELL) > 40 && !shareware { WP_BFG }
+        else { WP_FIST }
+    p.set_pendingweapon(best)
+    drop_weapon(p)
+    false
+}
+
+priv fn fire(p: Player) needs { Play } {
+    if !check_ammo(p) { return }
+    let _ = start_state(p.mo(), S_PLAY_ATK1)
+    set_sprite_state(p, WEAPON, info_of(p).atkstate())
+    make_noise(p.mo(), p.mo())
+}
+
+/// Starts lowering the weapon, to change it or because the player died.
+pub fn drop_weapon(p: Player) needs { Play } { set_sprite_state(p, WEAPON, info_of(p).downstate()) }
+
+/// The weapon is up: it can fire, change, or sway with the player's steps.
+@overflow(wrap)
+pub fn weapon_ready(p: Player, w: Psp) needs { Play } {
+    let m: Mobj = p.mo()
+    if m.state() == state_at(S_PLAY_ATK1) || m.state() == state_at(S_PLAY_ATK2) { let _ = start_state(m, S_PLAY) }
+    let ready: i32 = p.readyweapon()
+    if ready == WP_CHAINSAW && w.state() == state_at(S_SAW) { m.sound(SFX_SAWIDL) }
+    if p.pendingweapon() != NO_CHANGE || p.health() == 0 { drop_weapon(p); return }
+    if (p.buttons() & BT_ATTACK) != 0 {
+        // These two wait for the button to be let go.
+        if p.attackdown() == 0 || (ready != WP_MISSILE && ready != WP_BFG) {
+            p.set_attackdown(1)
+            fire(p)
+            return
+        }
+    } else {
+        p.set_attackdown(0)
+    }
+    let angle: i32 = (128 * leveltime()) & 8191
+    w.set_sx(FRACUNIT + mul(p.bob(), cos_at(angle)))
+    w.set_sy(HIGH + mul(p.bob(), sin_at(angle & 4095)))
+}
+
+/// Fires again if the button is still down.
+@overflow(wrap)
+pub fn refire(p: Player) needs { Play } {
+    if (p.buttons() & BT_ATTACK) != 0 && p.pendingweapon() == NO_CHANGE && p.health() != 0 {
+        p.set_refire(p.refire() + 1)
+        fire(p)
+    } else {
+        p.set_refire(0)
+        let _ = check_ammo(p)
+    }
+}
+
+@overflow(wrap)
+pub fn lower_weapon(p: Player, w: Psp) needs { Play } {
+    w.set_sy(w.sy() + RAISE_SPEED)
+    if w.sy() < LOW { return }
+    if p.playerstate() == PST_DEAD { w.set_sy(LOW); return }
+    if p.health() == 0 { set_sprite_state(p, WEAPON, S_NULL); return }
+    p.set_readyweapon(p.pendingweapon())
+    bring_up(p)
+}
+
+@overflow(wrap)
+pub fn raise_weapon(p: Player, w: Psp) needs { Play } {
+    w.set_sy(w.sy() - RAISE_SPEED)
+    if w.sy() > HIGH { return }
+    w.set_sy(HIGH)
+    set_sprite_state(p, WEAPON, info_of(p).readystate())
+}
+
+priv fn face(m: Mobj, at: Mobj) -> u32 needs { Vars, std.Unsafe } { angle_to(m.x(), m.y(), at.x(), at.y()) }
+
+@overflow(wrap)
+pub fn punch(p: Player) needs { Play } {
+    let m: Mobj = p.mo()
+    let damage: i32 = (random() % 10 + 1) << 1
+    if p.power(PW_STRENGTH) != 0 { damage *= 10 }
+    let angle: u32 = m.angle() + (random_spread() << 18).to_u32()
+    let slope: i32 = aim(m, angle, MELEE_RANGE)
+    shoot(m, angle, MELEE_RANGE, slope, damage)
+    if linetarget().some() {
+        m.sound(SFX_PUNCH)
+        m.set_angle(face(m, linetarget()))
+    }
+}
+
+@overflow(wrap)
+pub fn saw(p: Player) needs { Play } {
+    let m: Mobj = p.mo()
+    let damage: i32 = 2 * (random() % 10 + 1)
+    let angle: u32 = m.angle() + (random_spread() << 18).to_u32()
+    // A little farther than the fist, so that `spawn_puff` sparks.
+    let slope: i32 = aim(m, angle, MELEE_RANGE + 1)
+    shoot(m, angle, MELEE_RANGE + 1, slope, damage)
+    if !linetarget().some() { m.sound(SFX_SAWFUL); return }
+    m.sound(SFX_SAWHIT)
+    // Pull towards what's being cut, with a wobble.
+    let to: u32 = face(m, linetarget())
+    let turn: u32 = to - m.angle()
+    if turn > ANG180 {
+        m.set_angle(if turn.to_i32() < -((ANG90 / 20).to_i32()) { to + ANG90 / 21 } else { m.angle() - ANG90 / 20 })
+    } else {
+        m.set_angle(if turn > ANG90 / 20 { to - ANG90 / 21 } else { m.angle() + ANG90 / 20 })
+    }
+    m.turn_on(MF_JUSTATTACKED)
+}
+
+/// Uses ammunition of the weapon in hand. The original counted the saw's and fists', which have
+/// none, against the room for other kinds, and a hacked game can depend on that.
+@overflow(wrap)
+priv fn use_ammo(p: Player, amount: i32) needs { Vars, std.Unsafe } {
+    let kind: i32 = info_of(p).ammo()
+    if kind < 4 { p.set_ammo(kind, p.ammo(kind) - amount) }
+    else { p.set_maxammo(kind - 4, p.maxammo(kind - 4) - amount) }
+}
+
+pub fn fire_missile(p: Player, kind: i32, amount: i32) needs { Play } {
+    use_ammo(p, amount)
+    spawn_player_missile(p.mo(), kind)
+}
+
+@overflow(wrap)
+pub fn fire_plasma(p: Player) needs { Play } {
+    use_ammo(p, 1)
+    set_sprite_state(p, FLASH, info_of(p).flashstate() + (random() & 1))
+    spawn_player_missile(p.mo(), MT_PLASMA)
+}
+
+/// Finds the slope for a player's bullets, to what's in front or a little to either side.
+@overflow(wrap)
+priv fn aim_bullets(m: Mobj) needs { Play } {
+    let angle: u32 = m.angle()
+    set_bulletslope(aim(m, angle, AIM_RANGE))
+    if linetarget().some() { return }
+    angle += 1u32 << 26
+    set_bulletslope(aim(m, angle, AIM_RANGE))
+    if linetarget().some() { return }
+    angle -= 2u32 << 26
+    set_bulletslope(aim(m, angle, AIM_RANGE))
+}
+
+@overflow(wrap)
+priv fn bullet(m: Mobj, accurate: bool) needs { Play } {
+    let damage: i32 = 5 * (random() % 3 + 1)
+    let angle: u32 = m.angle()
+    if !accurate { angle += (random_spread() << 18).to_u32() }
+    shoot(m, angle, MISSILE_RANGE, bulletslope(), damage)
+}
+
+/// What every gun does before its bullets go. `flash` is how far into the flash's pictures to start.
+@overflow(wrap)
+priv fn start_gun(p: Player, amount: i32, flash: i32) needs { Play } {
+    let _ = start_state(p.mo(), S_PLAY_ATK2)
+    use_ammo(p, amount)
+    set_sprite_state(p, FLASH, info_of(p).flashstate() + flash)
+    aim_bullets(p.mo())
+}
+
+pub fn fire_pistol(p: Player) needs { Play } {
+    p.mo().sound(SFX_PISTOL)
+    start_gun(p, 1, 0)
+    bullet(p.mo(), p.refire() == 0)
+}
+
+pub fn fire_shotgun(p: Player) needs { Play } {
+    p.mo().sound(SFX_SHOTGN)
+    start_gun(p, 1, 0)
+    for i in 0i32..7 { bullet(p.mo(), false) }
+}
+
+@overflow(wrap)
+pub fn fire_super_shotgun(p: Player) needs { Play } {
+    let m: Mobj = p.mo()
+    m.sound(SFX_DSHTGN)
+    start_gun(p, 2, 0)
+    for i in 0i32..20 {
+        let damage: i32 = 5 * (random() % 3 + 1)
+        let angle: u32 = m.angle() + (random_spread() << 19).to_u32()
+        shoot(m, angle, MISSILE_RANGE, bulletslope() + (random_spread() << 5), damage)
+    }
+}
+
+@overflow(wrap)
+pub fn fire_chaingun(p: Player, w: Psp) needs { Play } {
+    p.mo().sound(SFX_PISTOL)
+    if p.ammo(info_of(p).ammo()) == 0 { return }
+    start_gun(p, 1, w.state().index() - S_CHAIN1)
+    bullet(p.mo(), p.refire() == 0)
+}
+
+/// Hurts everything in front of whoever fired a BFG, when its ball hits.
+@overflow(wrap)
+pub fn spray_bfg(ball: Mobj) needs { Play } {
+    for i in 0u32..40 {
+        let _ = aim(ball.target(), ball.angle() - ANG90 / 2 + ANG90 / 40 * i, AIM_RANGE)
+        let hit: Mobj = linetarget()
+        if !hit.some() { continue }
+        let _ = spawn_mobj(hit.x(), hit.y(), hit.z() + (hit.height() >> 2), MT_EXTRABFG)
+        let damage: i32 = 0
+        for j in 0i32..15 { damage += (random() & 7) + 1 }
+        damage_mobj(hit, ball.target(), ball.target(), damage)
+    }
+}
+
+/// Starts a player's weapon, on a new level or after dying.
+pub fn raise_first_weapon(p: Player) needs { Play } {
+    p.psprite(WEAPON).set_state(NO_STATE)
+    p.psprite(FLASH).set_state(NO_STATE)
+    p.set_pendingweapon(p.readyweapon())
+    bring_up(p)
+}
+
+/// The weapon's and the flash's turn.
+@overflow(wrap)
+pub fn move_weapon(p: Player) needs { Play } {
+    for i in 0i32..2 {
+        let w: Psp = p.psprite(i)
+        if !w.state().some() || w.tics() == -1 { continue }
+        w.set_tics(w.tics() - 1)
+        if w.tics() == 0 { set_sprite_state(p, i, w.state().next()) }
+    }
+    p.psprite(FLASH).set_sx(p.psprite(WEAPON).sx())
+    p.psprite(FLASH).set_sy(p.psprite(WEAPON).sy())
+}
