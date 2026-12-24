@@ -4,6 +4,14 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-24
+
+The screens between levels and the endings are now Blood: the scores, the maps of each episode, the story after each chapter, the rabbit and Doom II's parade of monsters. They look, sound and answer as they did in C, on Linux and on Windows.
+
+- `tools/compare` has 53 more runs. They play through all four episodes of Doom and all of Doom II, let the scores count up, tell every story in Doom, Doom II and Final Doom, and show the whole parade. Four players' scores are covered too, together and in deathmatches.
+- Replays can end a level with a made-up score, with `finish`.
+- `tools/compare` no longer reports a false difference when whoever hurt the player last was in an earlier level.
+
 ## 0.10.0 - 2026-12-23
 
 The map, the messages at the top of the screen and the chat between players are now Blood. They look, sound and answer as they did in C, on Linux and on Windows.

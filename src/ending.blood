@@ -1,0 +1,321 @@
+/// The story between chapters, and how each game ends: a picture, the rabbit, or Doom II's parade of
+/// monsters. Once `f_finale.c`.
+namespace doom
+
+/// What shows: the story, then a picture. After Doom II's last story, the cast.
+@derive(Copy, Eq)
+@repr(u32)
+priv enum Act { Tale, Curtain, Cast }
+
+/// How many tics each letter takes, and the first of them after how many.
+priv const LETTER_TICS: i32 = 3
+priv const FIRST_LETTER_TIC: i32 = 10
+/// How long the whole story stays, and how soon a button skips it in Doom II.
+priv const TALE_WAIT: i32 = 250
+priv const TALE_SKIP: i32 = 50
+priv const TALE_X: i32 = 10
+priv const TALE_Y: i32 = 10
+priv const TALE_LINE_H: i32 = 11
+
+/// When the view starts to move to the rabbit, when "The End" comes up, and when it's shot at.
+priv const SCROLL_TIC: i32 = 230
+priv const END_TIC: i32 = 1130
+priv const SHOTS_TIC: i32 = 1180
+priv const SHOTS: i32 = 6
+
+/// Forces the picture to melt into the next one.
+priv const MELT: i32 = -1
+
+/// The levels of Doom II after which the cast comes on.
+priv const LAST_DOOM2_LEVEL: i32 = 30
+
+/// In this many steps a monster attacks, and in this many more it goes back to walking.
+priv const ATTACK_AT: i32 = 12
+priv const ATTACK_ENDS: i32 = 24
+priv const CAST_X: i32 = 160
+priv const CAST_Y: i32 = 170
+priv const CAST_NAME_Y: i32 = 180
+
+priv struct Role { name: str, kind: i32 }
+priv const CAST: [Role; 17] = [
+    Role { name: "ZOMBIEMAN", kind: MT_POSSESSED }, Role { name: "SHOTGUN GUY", kind: MT_SHOTGUY },
+    Role { name: "HEAVY WEAPON DUDE", kind: MT_CHAINGUY }, Role { name: "IMP", kind: MT_TROOP },
+    Role { name: "DEMON", kind: MT_SERGEANT }, Role { name: "LOST SOUL", kind: MT_SKULL },
+    Role { name: "CACODEMON", kind: MT_HEAD }, Role { name: "HELL KNIGHT", kind: MT_KNIGHT },
+    Role { name: "BARON OF HELL", kind: MT_BRUISER }, Role { name: "ARACHNOTRON", kind: MT_BABY },
+    Role { name: "PAIN ELEMENTAL", kind: MT_PAIN }, Role { name: "REVENANT", kind: MT_UNDEAD },
+    Role { name: "MANCUBUS", kind: MT_FATSO }, Role { name: "ARCH-VILE", kind: MT_VILE },
+    Role { name: "THE SPIDER MASTERMIND", kind: MT_SPIDER }, Role { name: "THE CYBERDEMON", kind: MT_CYBORG },
+    Role { name: "OUR HERO", kind: MT_PLAYER },
+]
+
+@repr(C)
+pub struct Ending {
+    act: Act,
+    /// Tics since the story or the picture started.
+    age: i32,
+    /// Which of `STORIES` it is.
+    story: i32,
+    /// How often "The End" was shot.
+    shots: i32,
+
+    /// Who is on, the state they are in and for how long, and how many steps they took.
+    role: i32, state: i32, left: i32, steps: i32,
+    dying: bool, attacking: bool,
+    /// Whether they last attacked from close by: they take turns.
+    close: bool,
+}
+
+/// The game whose story to tell: some games are made from others.
+priv fn story_game() -> i32 needs { Vars, std.Unsafe } {
+    match gamemission() { CHEX_QUEST => DOOM, HACX => DOOM_2, _ => gamemission() }
+}
+
+/// The story for a level, or -1. Chex Quest ends after five levels.
+priv fn find_story(game: i32, episode: i32, map: i32, chex: bool) -> i32 {
+    let found: i32 = -1
+    for i in 0i32..STORIES.len().to_i32() {
+        let s: Story = STORIES[i.to_u64()]
+        let level: i32 = if chex && s.game == DOOM { 5 } else { s.level }
+        if s.game == game && (game != DOOM || s.episode == episode) && level == map { found = i }
+    }
+    found
+}
+
+/// Starts the story for the level that ended.
+pub fn Ending.start(mut e: Ending) needs { Flow, Vars, std.Unsafe } {
+    set_gameaction(GA_NOTHING)
+    set_gamestate(GS_FINALE)
+    set_viewactive(false)
+    set_automapactive(false)
+    let game: i32 = story_game()
+    Flow.change_music(if game == DOOM { MUS_VICTOR } else { MUS_READ_M }, 1)
+    let story: i32 = find_story(game, gameepisode(), gamemap(), gameversion() == EXE_CHEX)
+    if story >= 0 { e.story = story }
+    e.act = .Tale
+    e.age = 0
+}
+
+/// Whether any player holds a button.
+priv fn anyone_holds() -> bool needs { Vars, std.Unsafe } {
+    for i in 0i32..MAX_PLAYERS { if player_at(i).buttons() != 0 { return true } }
+    false
+}
+
+pub fn Ending.tic(mut e: Ending) needs { Flow, Game, Vars, std.Unsafe } {
+    let doom2: bool = gamemode() == COMMERCIAL
+    if doom2 && e.age > TALE_SKIP && anyone_holds() {
+        // This starts the cast over when they are already on.
+        if gamemap() == LAST_DOOM2_LEVEL { start_cast(mut e) } else { set_gameaction(GA_WORLDDONE) }
+    }
+    e.age += 1
+    if e.act == .Cast { move_cast(mut e); return }
+    if doom2 || e.act != .Tale { return }
+    if e.age > STORIES[e.story.to_u64()].text.len().to_i32() * LETTER_TICS + TALE_WAIT {
+        e.age = 0
+        e.act = .Curtain
+        set_wipegamestate(MELT)
+        if gameepisode() == 3 { Flow.change_music(MUS_BUNNY, 0) }
+    }
+}
+
+/// Takes a key: any one kills who's on.
+pub fn Ending.take(mut e: Ending) -> bool needs { Game, Vars, std.Unsafe } {
+    if e.act != .Cast { return false }
+    if e.dying { return true }
+    let who: MobjInfo = actor(e)
+    e.dying = true
+    e.attacking = false
+    e.steps = 0
+    e.state = who.deathstate()
+    e.left = state_at(e.state).tics()
+    if who.deathsound() != 0 { Game.start_sound(0, who.deathsound()) }
+    true
+}
+
+pub fn Ending.draw(mut e: Ending, mut screen: [u8]) needs { Flow, Game, Raw, Vars } {
+    match e.act {
+        .Tale => { draw_tale(e, mut screen) }
+        .Curtain => {
+            match gameepisode() {
+                1 => { draw_picture(0, 0, if gamemode() == RETAIL { "CREDIT" } else { "HELP2" }) }
+                2 => { draw_picture(0, 0, "VICTORY2") }
+                3 => { draw_rabbit(mut e, mut screen) }
+                4 => { draw_picture(0, 0, "ENDPIC") }
+                _ => {}
+            }
+        }
+        .Cast => { draw_cast(e) }
+    }
+}
+
+/// Draws as much of the story as there's been time for, over tiles of its floor.
+priv fn draw_tale(e: Ending, mut screen: [u8]) needs { Raw, Vars } {
+    let story: Story = STORIES[e.story.to_u64()]
+    let floor: u64 = cache_lump(must_find_named(story.floor), PU_CACHE).raw()
+    for y in 0u64..SCREEN_H.to_u64() {
+        for x in 0u64..SCREEN_W.to_u64() { screen[y * SCREEN_W.to_u64() + x] = load<u8>(floor + (y & 63) * 64 + (x & 63)) }
+    }
+    let count: i32 = std.num.min(std.num.max((e.age - FIRST_LETTER_TIC) / LETTER_TICS, 0), story.text.len().to_i32())
+    let x: i32 = TALE_X
+    let y: i32 = TALE_Y
+    for i in 0u64..count.to_u64() {
+        let c: u8 = story.text.byte(i)
+        if c == '\n' { x = TALE_X; y += TALE_LINE_H; continue }
+        let picture: Picture = letter(c)
+        if !picture.some() { x += SPACE_W; continue }
+        if x + picture.width() > SCREEN_W { break }
+        picture.draw(x, y)
+        x += picture.width()
+    }
+}
+
+/// Draws column `from` of a picture the size of the screen at column `x`.
+priv fn draw_strip(mut screen: [u8], x: i32, picture: u64, from: i32) needs { std.Unsafe } {
+    let post: u64 = patch_column(picture, from)
+    loop {
+        let top: u64 = load<u8>(post).to_u64()
+        if top == 255 { return }
+        let length: u64 = load<u8>(post + 1).to_u64()
+        for i in 0u64..length { screen[(top + i) * SCREEN_W.to_u64() + x.to_u64()] = load<u8>(post + 3 + i) }
+        post += length + 4
+    }
+}
+
+/// How far the view still is from the rabbit.
+priv fn scroll(age: i32) -> i32 { std.num.max(0, std.num.min(SCREEN_W, SCREEN_W - (age - SCROLL_TIC) / 2)) }
+
+/// Two pictures side by side scroll past, and then someone shoots "The End".
+priv fn draw_rabbit(mut e: Ending, mut screen: [u8]) needs { Game, Raw } {
+    // Both must stay loaded.
+    let left: u64 = cache_lump(must_find_named("PFUB2"), PU_LEVEL).raw()
+    let right: u64 = cache_lump(must_find_named("PFUB1"), PU_LEVEL).raw()
+    let gone: i32 = scroll(e.age)
+    for x in 0i32..SCREEN_W {
+        if x + gone < SCREEN_W { draw_strip(mut screen, x, left, x + gone) }
+        else { draw_strip(mut screen, x, right, x + gone - SCREEN_W) }
+    }
+    if e.age < END_TIC { return }
+    let stage: i32 = 0
+    if e.age < SHOTS_TIC { e.shots = 0 }
+    else {
+        stage = std.num.min((e.age - SHOTS_TIC) / 5, SHOTS)
+        if stage > e.shots {
+            Game.start_sound(0, SFX_PISTOL)
+            e.shots = stage
+        }
+    }
+    draw_picture((SCREEN_W - 13 * 8) / 2, (SCREEN_H - 8 * 8) / 2, "END$stage")
+}
+
+priv fn actor(e: Ending) -> MobjInfo needs { Vars, std.Unsafe } { info_at(CAST[e.role.to_u64()].kind) }
+
+priv fn start_cast(mut e: Ending) needs { Flow, Vars, std.Unsafe } {
+    set_wipegamestate(MELT)
+    e.act = .Cast
+    e.role = 0
+    e.state = actor(e).seestate()
+    e.left = state_at(e.state).tics()
+    e.dying = false
+    e.steps = 0
+    e.close = false
+    e.attacking = false
+    Flow.change_music(MUS_EVIL, 1)
+}
+
+/// The sound for a state in which the game would shoot or bite, or 0.
+priv fn state_sound(state: i32) -> i32 {
+    match state {
+        S_PLAY_ATK1 => SFX_DSHTGN,
+        S_POSS_ATK2 => SFX_PISTOL,
+        S_SPOS_ATK2 | S_CPOS_ATK2 | S_CPOS_ATK3 | S_CPOS_ATK4 | S_SPID_ATK2 | S_SPID_ATK3 => SFX_SHOTGN,
+        S_VILE_ATK2 => SFX_VILATK,
+        S_SKEL_FIST2 => SFX_SKESWG,
+        S_SKEL_FIST4 => SFX_SKEPCH,
+        S_SKEL_MISS2 => SFX_SKEATK,
+        S_FATT_ATK2 | S_FATT_ATK5 | S_FATT_ATK8 | S_BOSS_ATK2 | S_BOS2_ATK2 | S_HEAD_ATK2 => SFX_FIRSHT,
+        S_TROO_ATK3 => SFX_CLAW,
+        S_SARG_ATK2 => SFX_SGTATK,
+        S_SKULL_ATK2 | S_PAIN_ATK3 => SFX_SKLATK,
+        S_BSPI_ATK2 => SFX_PLASMA,
+        S_CYBER_ATK2 | S_CYBER_ATK4 | S_CYBER_ATK6 => SFX_RLAUNC,
+        _ => 0,
+    }
+}
+
+priv fn go_back_to_walking(mut e: Ending) needs { Vars, std.Unsafe } {
+    e.attacking = false
+    e.steps = 0
+    e.state = actor(e).seestate()
+}
+
+priv fn move_cast(mut e: Ending) needs { Game, Vars, std.Unsafe } {
+    e.left -= 1
+    if e.left > 0 { return }
+    let now: State = state_at(e.state)
+    let ended: bool = now.tics() == -1 || now.next() == S_NULL
+    // The hero only shoots once.
+    if e.state == S_PLAY_ATK1 && !ended { go_back_to_walking(mut e) }
+    else {
+        if ended {
+            // Dead: the next one comes on.
+            e.role = (e.role + 1) % CAST.len().to_i32()
+            e.dying = false
+            e.steps = 0
+            if actor(e).seesound() != 0 { Game.start_sound(0, actor(e).seesound()) }
+            e.state = actor(e).seestate()
+        } else {
+            e.state = now.next()
+            e.steps += 1
+            if state_sound(e.state) != 0 { Game.start_sound(0, state_sound(e.state)) }
+        }
+        if e.steps == ATTACK_AT {
+            e.attacking = true
+            e.state = attack(e, e.close)
+            e.close = !e.close
+            // Those with only one kind of attack use it every time.
+            if e.state == S_NULL { e.state = attack(e, e.close) }
+        }
+        if e.attacking && (e.steps == ATTACK_ENDS || e.state == actor(e).seestate()) { go_back_to_walking(mut e) }
+    }
+    let tics: i32 = state_at(e.state).tics()
+    e.left = if tics == -1 { 15 } else { tics }
+}
+
+priv fn attack(e: Ending, close: bool) -> i32 needs { Vars, std.Unsafe } {
+    if close { actor(e).meleestate() } else { actor(e).missilestate() }
+}
+
+priv fn letter_width(c: u8) -> i32 needs { Vars, std.Unsafe } {
+    let picture: Picture = letter(c)
+    if picture.some() { picture.width() } else { SPACE_W }
+}
+
+/// Draws who is on, over the last boss's face, with their name.
+priv fn draw_cast(e: Ending) needs { Flow, Raw, Vars } {
+    draw_picture(0, 0, "BOSSBACK")
+    let name: str = CAST[e.role.to_u64()].name.clone()
+    let width: i32 = 0
+    for i in 0u64..name.len() { width += letter_width(name.byte(i)) }
+    let x: i32 = CAST_X - width / 2
+    for i in 0u64..name.len() {
+        let picture: Picture = letter(name.byte(i))
+        if picture.some() { picture.draw(x, CAST_NAME_Y) }
+        x += letter_width(name.byte(i))
+    }
+    let state: State = state_at(e.state)
+    let frames: u64 = load_at<SpriteDef>(sprites(), state.sprite()).frames
+    let frame: Frame = load_at<Frame>(frames, state.frame() & 0x7fff)
+    let patch: u64 = cache_lump(firstspritelump() + frame.lumps[0].to_i32(), PU_CACHE).raw()
+    if frame.mirrored[0] != 0 { Flow.draw_mirrored(CAST_X, CAST_Y, patch) } else { Picture { at: patch }.draw(CAST_X, CAST_Y) }
+}
+
+test "endings" {
+    assert find_story(DOOM, 1, 8, false) == 0 && find_story(DOOM, 4, 8, false) == 3
+    assert find_story(DOOM, 1, 5, true) == 0 && find_story(DOOM, 1, 5, false) == -1
+    // Outside the first Doom the episode doesn't matter.
+    assert find_story(DOOM_2, 3, 30, false) == 7 && find_story(TNT, 1, 31, false) == 15 && find_story(PLUTONIA, 1, 6, false) == 16
+    assert find_story(DOOM_2, 1, 7, false) == -1
+    assert scroll(0) == 320 && scroll(230) == 320 && scroll(232) == 319 && scroll(870) == 0 && scroll(2000) == 0
+    assert state_sound(S_PLAY_ATK1) == SFX_DSHTGN && state_sound(S_NULL) == 0
+}

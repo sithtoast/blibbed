@@ -93,3 +93,30 @@ pub fn blood_messages_key(mut m: Messages, key: i32, typed: u8, down: i32) -> i3
 /// The next letter you typed for other players, or 0.
 @c_fn("blood_messages_next")
 pub fn blood_messages_next(mut m: Messages) -> u8 { m.next_letter() }
+
+@c_fn("blood_scores_size")
+pub fn blood_scores_size() -> u64 { std.mem.size_of<Scores>() }
+
+@c_fn("blood_scores_start")
+pub fn blood_scores_start(mut s: Scores) { provide { Engine, Libc, Vars, std.Unsafe } { s.start() } }
+
+@c_fn("blood_scores_tic")
+pub fn blood_scores_tic(mut s: Scores) { provide { Flow, Game, Vars, std.Unsafe } { s.tic() } }
+
+@c_fn("blood_scores_draw")
+pub fn blood_scores_draw(s: Scores) { provide { Engine, Libc, Vars, std.Unsafe } { s.draw() } }
+
+@c_fn("blood_ending_size")
+pub fn blood_ending_size() -> u64 { std.mem.size_of<Ending>() }
+
+@c_fn("blood_ending_start")
+pub fn blood_ending_start(mut e: Ending) { provide { Flow, Vars, std.Unsafe } { e.start() } }
+
+@c_fn("blood_ending_tic")
+pub fn blood_ending_tic(mut e: Ending) { provide { Flow, Game, Vars, std.Unsafe } { e.tic() } }
+
+@c_fn("blood_ending_draw")
+pub fn blood_ending_draw(mut e: Ending, mut screen: [u8]) { provide { Engine, Flow, Game, Libc, Vars, std.Unsafe } { e.draw(mut screen) } }
+
+@c_fn("blood_ending_key")
+pub fn blood_ending_key(mut e: Ending) -> i32 { provide { Game, Vars, std.Unsafe } { if e.take() { 1 } else { 0 } } }

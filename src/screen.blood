@@ -1,10 +1,10 @@
-/// What the status bar, the menus, the map and the messages share: pictures from the WAD, the small
+/// What the status bar, the menus, the map, the messages and the screens between levels share: pictures from the WAD, the small
 /// font, and what they ask of the engine.
 namespace doom
 
 pub bundle Screens = { Engine, Flow, Game, Kinds, Libc, Vars, std.Unsafe }
 
-/// What the menus and cheats make the rest of the game do.
+/// What the menus, the cheats and these screens make the rest of the game do.
 pub extern service Flow {
     /// Copies part of the screen-wide picture at `source` onto the screen.
     fn copy_rect(from_x: i32, from_y: i32, source: u64, width: i32, height: i32, x: i32, y: i32) = "V_CopyRect"
@@ -25,6 +25,11 @@ pub extern service Flow {
     /// The status bar needs drawing again when the map opens, and closing it disturbs a cheat being typed.
     fn map_opened() = "screens_map_opened"
     fn map_closed() = "screens_map_closed"
+
+    /// Ends the screens between levels: the next level starts, or the story does.
+    fn next_level() = "G_WorldDone"
+    /// Draws a patch the other way round.
+    fn draw_mirrored(x: i32, y: i32, patch: u64) = "V_DrawPatchFlipped"
 
     fn show_title() = "D_StartTitle"
     /// Waits, in seventieths of a second.

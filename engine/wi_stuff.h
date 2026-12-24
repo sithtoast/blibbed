@@ -23,15 +23,6 @@
 
 #include "doomdef.h"
 
-// States for the intermission
-
-typedef enum
-{
-    NoState = -1,
-    StatCount,
-    ShowNextLoc,
-} stateenum_t;
-
 // Called by main loop, animate the intermission.
 void WI_Ticker (void);
 
@@ -40,9 +31,7 @@ void WI_Ticker (void);
 void WI_Drawer (void);
 
 // Setup for an intermission screen.
-void WI_Start(wbstartstruct_t*	 wbstartstruct);
-
-// Shut down the intermission screen
-void WI_End(void);
+// doom-blood: it shows wminfo, and there is no WI_End, as src/scores.blood keeps nothing loaded.
+void WI_Start (void);
 
 #endif

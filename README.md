@@ -54,7 +54,8 @@ Saved games are in `~/.local/share/doom-blood`, or in `%APPDATA%\Doom Blood` on 
    - [x] Settings (`src/settings.blood`)
    - [x] Menus, status bar and cheats (`src/menu.blood`, `src/bar.blood`, `src/cheats.blood`)
    - [x] Map and messages (`src/map.blood`, `src/messages.blood`, `src/names.blood`)
-   - [ ] The screens between levels, the ending, demos and start-up
+   - [x] The screens between levels and the endings (`src/scores.blood`, `src/ending.blood`, `src/stories.blood`)
+   - [ ] The melt from one screen to the next, demos and start-up
 3. **Done:** sound and music, all in Blood (`src/sound/`): the mixer, the music player, and a copy of the FM chip in a Sound Blaster, so the music sounds as it did in 1994. SDL2 only sends the result to the speakers.
 4. **Done:** a Windows version (`tools/build-windows`).
 
@@ -65,7 +66,7 @@ tools/env blood test
 tools/compare
 ```
 
-`tools/compare` plays the same input through this tree and through an earlier version, and compares every frame (the picture, and the state of every monster, door, player and so on) and every sound that starts, changes or stops. The earlier version is the tag `c-screens`, the last with the sound rules, menus, status bar, map and messages in C. It has a commit of its own that lets the tests send chat to the player. `tools/compare c-logic` uses the last with the game logic in C, which has no sound and gets stuck in the chat runs. It uses the demos in each game WAD you have, plus scripted runs that save and load, go through every view size and detail, and play four players at once. Some open every menu, answer every question, name saved games and type the cheats, or press those keys at random. Others move, zoom and mark the map, open it on every level, and have four players talk to each other. For some of these it also makes the shareware and three-episode versions of Doom, by hiding maps in a copy of the four-episode one, which it deletes afterwards. In others, `host/tour.c` sets off every kind of switch, monster, item and weapon. Saved games must match too, and in two of the runs, everything the speakers would play. Replays use a clock that only moves with the game, so they are exact and run faster than real time. They play nothing aloud.
+`tools/compare` plays the same input through this tree and through an earlier version, and compares every frame (the picture, and the state of every monster, door, player and so on) and every sound that starts, changes or stops. The earlier version is the tag `c-screens`, the last with the sound rules, menus, status bar, map, messages, scores and endings in C. It has commits of its own that let the tests send chat to the player and end a level. `tools/compare c-logic` uses the last with the game logic in C, which has no sound and gets stuck in the runs that do those. It uses the demos in each game WAD you have, plus scripted runs that save and load, go through every view size and detail, and play four players at once. Some open every menu, answer every question, name saved games and type the cheats, or press those keys at random. Others move, zoom and mark the map, open it on every level, and have four players talk to each other. Others finish level after level with made-up scores, and sit through every ending. For some of these it also makes the shareware and three-episode versions of Doom, by hiding maps in a copy of the four-episode one, which it deletes afterwards. In others, `host/tour.c` sets off every kind of switch, monster, item and weapon. Saved games must match too, and in two of the runs, everything the speakers would play. Replays use a clock that only moves with the game, so they are exact and run faster than real time. They play nothing aloud.
 
 `tools/compare windows EXE` plays the same games through the Windows program and this tree's Linux one. Run it straight after `tools/build-windows`.
 
@@ -73,7 +74,7 @@ The FM chip and the music player were also checked against their C originals, ou
 
 ## Versions
 
-`./doom-blood --version` shows the version and build, such as `0.10.0 (build 19, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.10.0`.
+`./doom-blood --version` shows the version and build, such as `0.11.0 (build 20, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.11.0`.
 
 ## Layout
 
@@ -87,7 +88,7 @@ The FM chip and the music player were also checked against their C originals, ou
 
 ## Changes to the engine
 
-Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c`, the renderer (`r_*.c`), `m_random.c`, the game logic (`p_*.c`), sound (`s_sound.c`, `i_sound.c`), the menus (`m_menu.c`), the status bar (`st_stuff.c`, `st_lib.c`), the map (`am_map.c`), the messages (`hu_stuff.c`, `hu_lib.c`) and the cheats (`m_cheat.c`) are now Blood. So are the settings, in place of `m_config.c` and the code in `m_controls.c`, `i_joystick.c`, `d_main.c` and `d_iwad.c` that fed it. `dstrings.c` is gone, as its words are in `src/menu.blood`. `mus2mid.c` and `memio.c` are gone, as nothing uses them. Other changes are each marked `doom-blood` in the source:
+Made on 2026-12-23 and 2026-12-24. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c`, the renderer (`r_*.c`), `m_random.c`, the game logic (`p_*.c`), sound (`s_sound.c`, `i_sound.c`), the menus (`m_menu.c`), the status bar (`st_stuff.c`, `st_lib.c`), the map (`am_map.c`), the messages (`hu_stuff.c`, `hu_lib.c`), the cheats (`m_cheat.c`), the screens between levels (`wi_stuff.c`) and the endings (`f_finale.c`) are now Blood. So are the settings, in place of `m_config.c` and the code in `m_controls.c`, `i_joystick.c`, `d_main.c` and `d_iwad.c` that fed it. `dstrings.c` is gone, as its words are in `src/menu.blood`. `mus2mid.c` and `memio.c` are gone, as nothing uses them. Other changes are each marked `doom-blood` in the source:
 
 - `i_system.c`: choosing Quit ends the program.
 - `i_system.c`: an error while quitting ends the program instead of repeating forever.
@@ -105,6 +106,7 @@ Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c`, the ren
 - `i_input.c`, `g_game.c`: the mouse works, one event for each tic, with none of its movement lost. `src/mouse.blood` makes the events.
 - `m_menu.c`, before it became `src/menu.blood`: the mouse doesn't work the menu. The Blood menu also has no joystick, no choice of keys and no mode for testing the controls, as nothing here could turn those on.
 - `g_game.c`: the players' names for its "is turbo!" message are its own, as `hu_stuff.c` is gone.
+- `g_game.c`, `wi_stuff.h`: nothing frees the pictures of the screens between levels, as `src/scores.blood` loads each one when it draws it.
 - `m_controls.c`: the mouse wheel changes weapons.
 - `m_controls.c`: fire, use and strafe have their original keys again.
 

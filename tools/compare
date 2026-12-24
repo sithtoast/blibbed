@@ -3,8 +3,8 @@
 # picture, the state of the game (every monster, door, player and so on) and every sound. Two of them
 # also record what would come out of the speakers.
 # Usage: tools/compare [REF]     (default: the tag c-screens, the last with the sound rules, menus,
-#        status bar, map and messages in C; c-logic is the last with the game logic in C. Tags before
-#        c-screens can't receive chat, so they get stuck in the chat runs)
+#        status bar, map, messages, scores and endings in C; c-logic is the last with the game logic in C. Tags before
+#        c-screens can't receive chat or end a level when told, so they get stuck in some runs)
 # Or: tools/compare windows EXE     (this tree against the program tools/build-windows made from it)
 # It uses the demos in each game WAD found in DOOM_WADS (default: Steam's), and scripted runs:
 #   keys   walks, shoots, saves and loads
@@ -17,6 +17,12 @@
 #   map    moves and zooms the map, marks it, cheats, and changes the level and the view with it open
 #   names  opens the map on every level, for its name
 #   chat   four players talk to each other
+#   levels plays through an episode or half of Doom II, ending each level with a made-up score
+#   count  lets the scores count up
+#   ending shows each of the texts between chapters, and what follows them
+#   cast   Doom II's curtain call
+#   scores four players' scores after each level, together and in deathmatches
+#   hurry  presses keys at random between levels and in the endings
 #   coop   four players, each in their own colour
 #   tour   sets off every kind of switch, monster, item and weapon; see host/tour.c
 # It leaves its files in .compare/ when something differs.
@@ -206,6 +212,49 @@ chatter() {
     echo "$script$((t + 60)) quit"
 }
 
+# Ends a level, then hurries through the scores after $3 frames. Arguments: 1 for the secret exit, a seed.
+finish() {
+    script="$script$t finish $1 $2, "; t=$((t + 45 + $3)); taps 32; t=$((t + 14)); taps $ctrl; t=$((t + 55)); taps 32; t=$((t + 75))
+}
+# An episode of Doom, with its secret level after level $1, then its ending for $2 frames.
+episode() {
+    script=; t=60; n=0
+    for level in 1 2 3 4 5 6 7 8 9; do
+        n=$((n + 1))
+        if [ $level = 8 ]; then script="$script$((t + 400)) finish 0 3, "; t=$((t + 400))
+        elif [ $level = "$1" ]; then finish 1 $n 500; finish 0 $((n + 20)) 20
+        else [ $level = 9 ] || finish 0 $((n + $1)) $((level * level * 53 % 420)); fi
+    done
+    echo "$script$((t + $2)) quit"
+}
+# Levels of Doom II from this one on, by the codes "0" for the way out and "1" for the secret one.
+levels() {
+    script=; t=60; n=$1; shift
+    for exit in "$@"; do n=$((n + 1)); finish $exit $n $((n * 97 % 260)); taps $ctrl; t=$((t + 60)); taps 32; t=$((t + 60)); done
+    echo "$script$t quit"
+}
+# Ends the level and waits through the text. Arguments: 1 for the secret exit, how long.
+ending() { script=; t=60; finish $1 $2 5; t=$((t + $3)); taps 32; t=$((t + 150)); echo "$script$t quit"; }
+# Watches the scores count up to the end, from seed $1, for $2 levels.
+count() { script=; t=60; n=0; while [ $n -lt "$2" ]; do finish 0 $(($1 + n)) $((n == 0 ? 2600 : 1300)); n=$((n + 1)); done; echo "$script$t quit"; }
+# Doom II's cast: hurries past some, then watches the others.
+cast() {
+    script=; t=60; finish 0 2 5; t=$((t + 100)); taps 32; t=$((t + 130)); i=0
+    while [ $i -lt "$2" ]; do
+        i=$((i + 1))
+        if [ $i -gt "$1" ]; then t=$((t + 300)); else t=$((t + 3)); fi
+        taps 97; t=$((t + 140))
+        [ $i != 12 ] || taps $f11 $f11 $f5 $pause $pause # these aren't for the cast
+    done
+    echo "$script$t quit"
+}
+# Random keys, with levels ending all the time. Arguments: seed, times, frames between.
+hurry() {
+    script=; t=60; keyset="$ctrl $ctrl 32 32 32 $pause $tab $f11 $f2 $f5 45 61 27 27 $f1 97 $up"; n=0
+    while [ $n -lt "$2" ]; do n=$((n + 1)); script="$script$t finish $((n % 7 == 6)) $((n + $1)), "; mash $(($1 * 50 + n)) 25; t=$((t + $3)); done
+    echo "$script$((t + 60)) quit"
+}
+
 # Writes a demo of four players who walk in circles, each at their own pace, some shooting.
 # Arguments: name, then as octal digits the map, deathmatch and no-monsters settings, then its length.
 demo() {
@@ -223,6 +272,21 @@ demo dm2 7 2 1 2000 >"$run/dm2.lmp"
 demo long 1 0 0 3400 >"$run/long.lmp"
 demo far 7 1 0 3400 >"$run/far.lmp"
 # Running faster than anyone can.
+# Four players who stand still, but now and then one presses use. Arguments: name, map, deathmatch, whose
+# screen it is, how many tics between, its length.
+wait_for() {
+    python3 -I - "$run/$1.lmp" "$2" "$3" "$4" "$5" "$6" <<'PY'
+import sys
+level, deathmatch, who, every, length = map(int, sys.argv[2:])
+tics = (bytes([0, 0, 0, 2 if i == 1 and n % every == 0 else 0]) for n in range(length) for i in range(4))
+with open(sys.argv[1], "wb") as f:
+    f.write(bytes([109, 3, 1, level, deathmatch, 0, 0, 1, who, 1, 1, 1, 1]) + b"".join(tics) + b"\x80")
+PY
+}
+wait_for slow 1 0 2 390 4300; wait_for quick 4 0 0 70 2600; wait_for slowdm 2 1 3 390 4300; wait_for quickdm 5 2 1 70 2600
+wait_for chapter 5 0 0 170 3000; wait_for last 29 0 1 170 3000
+# Ends their levels. Arguments: seed, frames between, times.
+ends() { script=; t=60; n=0; while [ $n -lt "$3" ]; do n=$((n + 1)); script="$script$t finish 0 $((n + $1)), "; t=$((t + $2)); done; echo "$script$t quit"; }
 # Two players: the first two of four flags stay set.
 { demo two 1 0 0 0 | head -c 11; printf '\000\000'; i=0; while [ $i -lt 700 ]; do printf '\000\000\002\000\031\000\003\000'; i=$((i + 1)); done; printf '\200'; } >"$run/two.lmp"
 demo turbo 1 0 0 700 | tr '\031' '\144' >"$run/turbo.lmp"
@@ -270,6 +334,15 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
             printf 'cheats-doom1|%s||%s|2 1|4\n' "$wad" "$(cheated 9)"
             for e in 1 2 3 4; do printf 'names-doom%s|%s||%s|1 1|1\n' $e "$wad" "$(named ${e}1 ${e}2 ${e}3 ${e}4 ${e}5 ${e}6 ${e}7 ${e}8 ${e}9)"; done
             for s in 1 2; do printf 'wander-doom%s|%s||%s|%s 3|4\n' $s "$wad" "$(wander $((s * 31)) 160 27)" $s; done
+            e=0; for level in 3 5 6 2; do e=$((e + 1)); printf 'levels-doom-%s|%s||%s|%s 1|1\n' $e "$wad" "$(episode $level $((e == 3 ? 7000 : 3900)))" $e; done
+            for d in registered shareware; do printf 'ending-%s|%s||60 finish 0 0, 3600 quit|1 8|1\n' $d "$run/$d/doom.wad"; done
+            printf 'count-none|%s||60 finish 0 0, 200 down 32, 202 up 32, 300 quit|1 1|1\n' "$wad"      # in no time
+            printf 'count-doom|%s||%s|1 1|1\ncount-doom4|%s||%s|4 1|1\n' "$wad" "$(count 1 4)" "$wad" "$(count 5 4)"
+            for s in 1 2 3; do printf 'hurry-doom%s|%s||%s|%s 6|1\n' $s "$wad" "$(hurry $s 9 220)" $s; done
+            printf 'hurry-registered|%s||%s|2 7|1\n' "$run/registered/doom.wad" "$(hurry 4 9 220)"
+            printf 'scores-doom-peace|%s|%s|%s||\n' "$wad" "$run/quick" "$(ends 3 420 4)"                # nobody killed anybody, at first
+            printf 'scores-doom-slow|%s|%s|%s||\nscores-doom-quick|%s|%s|%s||\nscores-doom-dm|%s|%s|%s||\n' "$wad" "$run/slow" "$(ends 0 700 6)" \
+                "$wad" "$run/quick" "$(ends 6 420 6)" "$wad" "$run/slowdm" "$(ends 3 700 6)"
             printf 'chat-doom|%s|%s|%s||\n' "$wad" "$run/long" "$chat"
             tour guns 10 '1 1' 3 3600; tour e1m8 127 '1 8' 4 3600; tour e2m8 127 '2 8' 4 3600
             tour e4m6 127 '4 6' 4 3600
@@ -281,7 +354,21 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
         printf 'names-%s-a|%s||%s|1|1\nnames-%s-b|%s||%s|1|1\n' "$base" "$wad" "$(named 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16)" \
             "$base" "$wad" "$(named 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32)"
         printf 'map-%s|%s||%s|1|4\nmap-%s-28|%s||%s|28|4\n' "$base" "$wad" "$maps" "$base" "$wad" "$maps"
+        for m in 6 11 20 30 15 31; do
+            secret=0; [ $m != 15 ] && [ $m != 31 ] || secret=1
+            printf 'ending-%s-%s|%s||%s|%s|1\n' "$base" $m "$wad" "$(ending $secret $m 3400)" $m
+        done
         [ "$base" = doom2 ] || continue
+        printf 'levels-doom2-a|%s||%s|1|1\nlevels-doom2-b|%s||%s|16|1\n' "$wad" "$(levels 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 0)" "$wad" "$(levels 15 0 0 0 0 0 0 0 0 0 0 0 0 0 0)"
+        printf 'ending-held|%s||60 finish 0 6, 110 down 32, 112 up 32, 126 down %s, 600 quit|6|1\n' "$wad" "$ctrl"      # never lets go
+        printf 'count-doom2|%s||%s|2|1\n' "$wad" "$(count 11 4)"
+        for s in 0 6 12; do printf 'cast-%s|%s||%s|30|1\n' $s "$wad" "$(cast $s $((s + 7)))"; done
+        for s in 1 2 3; do printf 'hurry-doom2%s|%s||%s|%s|1\n' $s "$wad" "$(hurry $((s + 10)) 9 220)" $((s * 5)); done
+        printf 'hurry-cast|%s||%s|30|1\n' "$wad" "$(hurry 20 4 700)"
+        printf 'scores-doom2-peace|%s|%s|%s||\n' "$wad" "$run/slow" "$(ends 7 700 4)"
+        printf 'scores-doom2-slow|%s|%s|%s||\nscores-doom2-quick|%s|%s|%s||\nscores-doom2-dm|%s|%s|%s||\nscores-doom2-quickdm|%s|%s|%s||\n' "$wad" "$run/slow" "$(ends 10 700 6)" \
+            "$wad" "$run/quick" "$(ends 16 420 6)" "$wad" "$run/slowdm" "$(ends 13 700 6)" "$wad" "$run/quickdm" "$(ends 23 420 6)"
+        printf 'scores-chapter|%s|%s|%s||\nscores-last|%s|%s|%s||\n' "$wad" "$run/chapter" "$(ends 30 900 3)" "$wad" "$run/last" "$(ends 40 900 3)"
         for s in 1 2 3 4; do printf 'wander-doom2%s|%s||%s|%s|4\n' $s "$wad" "$(wander $((s * 17)) 160 27)" $((s * 7)); done
         printf 'wander-coop|%s|%s|%s||\nwander-dm|%s|%s|%s||\n' "$wad" "$run/long" "$(wander 5 120)" "$wad" "$run/far" "$(wander 6 120)"
         printf 'chat-two|%s|%s|%s||\n' "$wad" "$run/two" "$twochat"

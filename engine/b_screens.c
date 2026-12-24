@@ -1,14 +1,16 @@
-// doom-blood: new file. The status bar, menus, map and messages are Blood (src/bar.blood, src/menu.blood,
-// src/map.blood, src/messages.blood). This is where the engine calls them, and what it shares with them.
+// doom-blood: new file. The status bar, menus, map, messages and the screens after a level are Blood (src/bar.blood,
+// src/menu.blood, src/map.blood, src/messages.blood, src/scores.blood, src/ending.blood). This is where the engine calls them, and what it shares with them.
 #include <stdint.h>
 #include <stdlib.h>
 #include "am_map.h"
+#include "f_finale.h"
 #include "hu_stuff.h"
 #include "i_system.h"
 #include "i_video.h"
 #include "m_menu.h"
 #include "st_stuff.h"
 #include "v_patch.h"
+#include "wi_stuff.h"
 
 extern uint64_t blood_bar_size(void);
 extern void blood_bar_open(void *b);
@@ -37,8 +39,17 @@ extern void blood_messages_draw(void *m);
 extern void blood_messages_erase(void *m);
 extern int blood_messages_key(void *m, int key, uint8_t typed, int down);
 extern uint8_t blood_messages_next(void *m);
+extern uint64_t blood_scores_size(void);
+extern void blood_scores_start(void *s);
+extern void blood_scores_tic(void *s);
+extern void blood_scores_draw(void *s);
+extern uint64_t blood_ending_size(void);
+extern void blood_ending_start(void *e);
+extern void blood_ending_tic(void *e);
+extern void blood_ending_draw(void *e, uint8_t *screen, uint64_t size);
+extern int blood_ending_key(void *e);
 
-static void *bar, *menu, *map, *messages;
+static void *bar, *menu, *map, *messages, *scores, *ending;
 
 // What you choose in the menus, and whether one is open.
 int mouseSensitivity = 5, showMessages = 1, detailLevel = 0, screenblocks = 10;
@@ -97,3 +108,12 @@ void HU_Drawer(void) { blood_messages_draw(messages); }
 void HU_Erase(void) { blood_messages_erase(messages); }
 char HU_dequeueChatChar(void) { return blood_messages_next(messages); }
 boolean HU_Responder(event_t *ev) { return is_key(ev) && blood_messages_key(messages, ev->data1, (uint8_t)ev->data2, ev->type == ev_keydown); }
+
+void WI_Start(void) { if (!scores) scores = make(blood_scores_size()); blood_scores_start(scores); }
+void WI_Ticker(void) { blood_scores_tic(scores); }
+void WI_Drawer(void) { blood_scores_draw(scores); }
+
+void F_StartFinale(void) { if (!ending) ending = make(blood_ending_size()); blood_ending_start(ending); }
+void F_Ticker(void) { blood_ending_tic(ending); }
+void F_Drawer(void) { blood_ending_draw(ending, I_VideoBuffer, SCREENWIDTH * SCREENHEIGHT); }
+boolean F_Responder(event_t *ev) { return ev->type == ev_keydown && blood_ending_key(ending); }
