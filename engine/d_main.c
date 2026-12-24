@@ -340,7 +340,6 @@ void D_BindVariables(void)
 
     I_BindVideoVariables();
     I_BindJoystickVariables();
-    I_BindSoundVariables();
 
     M_BindBaseControls();
     M_BindWeaponControls();
@@ -363,7 +362,7 @@ void D_BindVariables(void)
     M_BindVariable("show_messages",          &showMessages);
     M_BindVariable("screenblocks",           &screenblocks);
     M_BindVariable("detaillevel",            &detailLevel);
-    M_BindVariable("snd_channels",           &snd_channels);
+    // doom-blood: the sound settings aren't here, as src/sound/ has none.
     M_BindVariable("vanilla_savegame_limit", &vanilla_savegame_limit);
     M_BindVariable("vanilla_demo_limit",     &vanilla_demo_limit);
     M_BindVariable("show_endoom",            &show_endoom);
@@ -1612,8 +1611,7 @@ void D_DoomMain (void)
     I_CheckIsScreensaver();
     I_InitTimer();
     I_InitJoystick();
-    I_InitSound(true);
-    I_InitMusic();
+    I_InitSound(true); // doom-blood: this opens music too, in b_sound.c.
 
 #ifdef FEATURE_MULTIPLAYER
     printf ("NET_Init: Init network subsystem.\n");

@@ -4,6 +4,17 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-23
+
+Doom has sound and music, all written in Blood.
+
+- Sounds get quieter with distance and come from the side they are on, by the same rules as the C engine.
+- Music plays on a copy of the FM chip in a Sound Blaster, with the instruments in the WAD. It matches the C original to the last sample.
+- The Sound Volume menu works. The volumes aren't kept when you quit.
+- Quitting waits for the last sound.
+- Without speakers, the game says so and plays on in silence.
+- `tools/compare` also compares every sound, and has a run that changes volumes and pauses.
+
 ## 0.4.0 - 2026-12-23
 
 The game logic is now Blood: monsters, weapons, movement, doors and lifts, damage, items, level loading and saved games. Every frame matches the C version, and so does the state of the game behind it. Saved games from earlier versions still load.

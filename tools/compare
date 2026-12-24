@@ -2,9 +2,11 @@
 # Plays the same input through this tree and through the commit REF, and compares every frame: the
 # picture, the state of the game (every monster, door, player and so on) and every sound. Two of them
 # also record what would come out of the speakers.
-# Usage: tools/compare [REF]     (default: the tag c-logic, the last with the game logic in C)
+# Usage: tools/compare [REF]     (default: the tag c-sound, the last with the sound rules in C;
+#        c-logic is the last with the game logic in C, and has no sound)
 # It uses the demos in each game WAD found in DOOM_WADS (default: Steam's), and scripted runs:
 #   keys   walks, shoots, saves and loads
+#   sound  shoots, changes both volumes, pauses, and changes the music and the level
 #   views  goes through every view size in high and low detail, nearly invisible, invulnerable and
 #          with light goggles
 #   coop   four players, each in their own colour
@@ -12,7 +14,7 @@
 # It leaves its files in .compare/ when something differs.
 set -eu
 cd "$(dirname "$0")/.."
-ref=$(git rev-parse --verify "${1:-c-logic}^{commit}")
+ref=$(git rev-parse --verify "${1:-c-sound}^{commit}")
 wads=${DOOM_WADS:-"/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base"}
 out=$PWD/.compare
 mkdir -p "$out"
@@ -24,7 +26,7 @@ fi
 tools/build "$out/new" >"$out/build.log" 2>&1 || { cat "$out/build.log"; exit 1; }
 
 run=$(mktemp -d "$out/run.XXXXXX")
-up=0x40000052 ctrl=0x400000e0 f2=0x4000003b f3=0x4000003c left=0x40000050
+up=0x40000052 ctrl=0x400000e0 f2=0x4000003b f3=0x4000003c left=0x40000050 right=0x4000004f down=0x40000051
 keys="60 down $up, 200 up $up, 210 down $ctrl, 300 up $ctrl, 310 down $f2, 311 up $f2, 320 down 13, 321 up 13, 330 down 97, 331 up 97, 340 down 13, 341 up 13, 400 down $left, 500 up $left, 520 down $f3, 521 up $f3, 540 down 13, 541 up 13, 700 down 27, 701 up 27, 760 quit"
 
 # Adds to $script: press the key $2 for two frames from frame $1.
@@ -43,6 +45,18 @@ for power in 105 118 108; do                                                    
     done
 done
 views="${script}$t quit"
+script="20 down $ctrl, "; t=60                                                          # volumes, then pause twice
+for k in 27 $down 13 $up 13 $left $left $left $down $left $left $right 27; do press $t $k; t=$((t + 8)); done
+press $t 0x40000048; press $((t + 60)) 0x40000048; t=$((t + 120))
+for k in 27 13 13 $left $left $left $left $left $left $left $left $left $up $left $left $left $left $left $left; do press $t $k; t=$((t + 8)); done
+for k in $right $right $right $down $right $right 27; do press $t $k; t=$((t + 40)); done
+press $t 0x40000048; t=$((t + 30))
+for c in 105 100 109 117 115 48 53; do press $t $c; t=$((t + 4)); done                   # idmus05 while paused
+press $((t + 60)) 0x40000048; t=$((t + 100))
+for c in 105 100 99 108 101 118 48 55; do press $t $c; t=$((t + 4)); done                # idclev07
+press $((t + 60)) 0x40000048
+for c in 105 100 99 108 101 118 48 51; do press $((t + 100)) $c; t=$((t + 4)); done      # idclev03 while paused
+sound="${script}$((t + 260)) quit"
 
 # Writes a demo of four players who walk in circles, each at their own pace, some shooting.
 # Arguments: name, then as octal digits the map, deathmatch and no-monsters settings, then its length.
@@ -77,7 +91,7 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
         printf 'coop-%s|%s|%s|||\n' "$base" "$wad" "$run/coop"
         for m in 1 7 15 28; do printf 'views-%s-%s|%s||%s|%s|4\n' "$base" $m "$wad" "$views" $m; done
         [ "$base" = doom2 ] || continue
-        printf 'keys|%s||%s|1|4\n' "$wad" "$keys"
+        printf 'keys|%s||%s|1|4\nsound|%s||%s|1|4\n' "$wad" "$keys" "$wad" "$sound"
         tour lines1 33 1 4 2700; tour lines7 33 7 4 4500; tour lines15 33 15 4 4500; tour lines28 33 28 4 3000
         tour monsters7 50 7 4 4400; tour monsters15 18 15 5 3600; tour monsters2 98 2 1 3600
         tour items 4 1 3 3600; tour weapons 10 1 3 3600; tour rare30 255 30 4 3600; tour rare4 194 4 4 3600
@@ -100,7 +114,7 @@ L
         else set -- --warp "$map" --skill "$skill"; fi
         code=0
         # Recording takes longer, so only two of the games make real sound.
-        case $name in doom2-demo1|tour-guns) export DOOM_BLOOD_WAV="$run/$name.$side.wav" ;; esac
+        case $name in sound|tour-guns) export DOOM_BLOOD_WAV="$run/$name.$side.wav" ;; esac
         HOME=$home DOOM_BLOOD_REPLAY=$script DOOM_BLOOD_SOUNDS=$run/$name.$side.sounds DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>&1 || code=$?
         echo "exit $code" >>"$run/$name.$side"' sh
 # Saved games must match too.

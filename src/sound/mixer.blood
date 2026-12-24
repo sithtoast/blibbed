@@ -29,6 +29,11 @@ pub struct Sound {
     slots: [Slot; 8],
     /// The song's lump, or 0.
     song: u64,
+
+    /// What `sounds.blood` keeps: what each slot is for, the volume of sounds, and the song or 0.
+    noises: [Noise; 8],
+    volume: i32,
+    playing_song: i32, paused: i32,
 }
 
 /// Before a sound's samples: 3 as 16 bits, the rate as 16 bits and the length as 32.
@@ -151,4 +156,16 @@ pub fn Sound.stop_music(mut s: Sound) needs { Host, Libc } {
 pub fn Sound.pause_music(mut s: Sound, paused: bool) needs { Host } {
     Host.note(7, if paused { 1 } else { 0 }, 0, 0, 0)
     if paused { s.music.pause() } else { s.music.go_on() }
+}
+
+test "sides of a sound" {
+    // In the middle a sound is as loud in both ears; at the ends it's only in one.
+    let (left, right) = sides(127, 127)
+    assert left == 127 && right == 127
+    let (left, right) = sides(127, 0)
+    assert left == 254 && right == 0
+    let (left, right) = sides(200, 300)
+    assert left == 0 && right == 254
+    assert clip(40000) == 32767
+    assert clip(-40000) == -32768
 }

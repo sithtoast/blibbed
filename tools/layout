@@ -13,6 +13,8 @@ os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 # Types: i32 u32 u64 bool, i16 and smaller (which Blood sees as i32), a name from this list (a
 # pointer to one), @Name (one held inside), and TYPE*N for N of them.
 STRUCTS = [
+    ("SoundInfo", "sfxinfo_t", "What the engine knows about a sound.", "name:u8*9 priority:i32 link:SoundInfo volume:i32"),
+    ("SongInfo", "musicinfo_t", "What it knows about a song.", "name:u64"),
     ("Thinker", "thinker_t", "Something that acts on every tic, in a ring of them all.",
      "prev:Thinker next:Thinker run=function:u64"),
     ("MapThing", "mapthing_t", "Where the level says to put a thing.",
@@ -80,6 +82,7 @@ STRUCTS = [
 # C variables, as "blood_name[=c_name]:type". TYPE[] is an array and TYPE^ a pointer to the first
 # of many; both are read with an index, and for a Name from above the index gives that one.
 GLOBALS = """
+sound_info=S_sfx:SoundInfo[] song_info=S_music:SongInfo[]
 leveltime:i32 gametic:i32 paused:i32 menuactive:bool netgame:bool deathmatch:i32 demoplayback:bool gameskill:i32
 gamemode:i32 gameversion:i32 gameepisode:i32 gamemap:i32 respawnmonsters:bool nomonsters:bool fastparm:bool
 consoleplayer:i32 automapactive:bool precaching=precache:bool timelimit:i32 validcount:i32 skyflatnum:i32
@@ -252,7 +255,7 @@ for name, c, kind in map(split, GLOBALS):
 
 # The C constants the Blood code uses, by prefix: some are lower case in C.
 PREFIXES = {"MT": "MT", "S": "S", "SPR": "SPR", "SFX": "sfx", "MF": "MF", "ML": "ML", "PST": "PST", "CF": "CF", "BT": "BT",
-            "WP": "wp", "AM": "am", "PW": "pw", "IT": "it", "SK": "sk", "EXE": "exe", "ST": "ST"}
+            "WP": "wp", "AM": "am", "PW": "pw", "IT": "it", "SK": "sk", "MUS": "mus", "EXE": "exe", "ST": "ST"}
 # What states do. The numbers go by the order in the C table, so nothing should save them.
 actions = list(dict.fromkeys(re.findall(r"\{A_(\w+)\}", open("engine/info.c").read())))
 with open("engine/b_actions.h", "w") as f:
@@ -288,7 +291,7 @@ pub extern service Vars {
         n = f"{t[0].upper()}_AT_{name.upper()}"
         if n in at: f.write(f"pub const {n}: u64 = {o}\n")
     for i, a in enumerate(actions): f.write(f"pub const ACT_{a.upper()}: i32 = {i + 1}\n")
-    f.write(f"pub const MOBJ_KINDS: i32 = {ask(['NUMMOBJTYPES'])[0]}\n")
+    for n, c in (("MOBJ_KINDS", "NUMMOBJTYPES"), ("SOUND_COUNT", "NUMSFX"), ("SONG_COUNT", "NUMMUSIC")): f.write(f"pub const {n}: i32 = {ask([c])[0]}\n")
     for n, v in zip(used, values): f.write(f"pub const {n}: i32 = {v}\n")
 with open("engine/b_layout.c", "w") as f:
     f.write("// doom-blood: new file, written by tools/layout. Checks the C structures match src/play/layout.blood.\n#include <stddef.h>\n")

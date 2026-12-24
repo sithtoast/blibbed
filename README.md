@@ -23,6 +23,8 @@ It uses Steam's `DOOM2.WAD` if it finds one. Otherwise pass `--wad FILE` or set 
 | Esc | menu |
 | Alt+Enter | full screen |
 
+Esc, then Options and Sound Volume, sets the volume of sounds and music.
+
 Saved games are in `~/.local/share/doom-blood`.
 
 ## Stages
@@ -34,10 +36,10 @@ Saved games are in `~/.local/share/doom-blood`.
    - [x] Renderer (`src/view.blood` and the files it names)
    - [x] Game logic: monsters, weapons, doors, damage, saved games and the rest of the rules (`src/play/`)
    - [ ] Menus, status bar, map, the screens between levels, demos and start-up
-3. Sound and music.
+3. **Done:** sound and music, all in Blood (`src/sound/`): the mixer, the music player, and a copy of the FM chip in a Sound Blaster, so the music sounds as it did in 1994. SDL2 only sends the result to the speakers.
 4. A Windows build.
 
-There is no sound or mouse support yet, and settings changed in the menu aren't kept.
+There is no mouse support yet, and settings changed in the menu, volumes included, aren't kept.
 
 ## Check a change
 
@@ -46,16 +48,18 @@ tools/env blood test
 tools/compare
 ```
 
-`tools/compare` plays the same input through this tree and through the last version with the game logic in C (the tag `c-logic`), and compares every frame: the picture, and the state of every monster, door, player and so on. It uses the demos in each game WAD you have, plus scripted runs that save and load, go through every view size and detail, and play four players at once. In others, `host/tour.c` sets off every kind of switch, monster, item and weapon. Saved games must match too. Replays use a clock that only moves with the game, so they are exact and run faster than real time.
+`tools/compare` plays the same input through this tree and through an earlier version, and compares every frame (the picture, and the state of every monster, door, player and so on) and every sound that starts, changes or stops. The earlier version is the last with the sound rules in C, the tag `c-sound`. `tools/compare c-logic` uses the last with the game logic in C, which has no sound. It uses the demos in each game WAD you have, plus scripted runs that save and load, go through every view size and detail, and play four players at once. In others, `host/tour.c` sets off every kind of switch, monster, item and weapon. Saved games must match too, and in two of the runs, everything the speakers would play. Replays use a clock that only moves with the game, so they are exact and run faster than real time. They play nothing aloud.
+
+The FM chip and the music player were also checked against their C originals, outside this repository: four minutes of each of the 137 songs in Doom, Doom II, TNT and Plutonia, with volume changes and pauses, came out the same to the last sample.
 
 ## Versions
 
-`./doom-blood --version` shows the version and build, such as `0.4.0 (build 12, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.4.0`.
+`./doom-blood --version` shows the version and build, such as `0.5.0 (build 14, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.5.0`.
 
 ## Layout
 
-- `src/`: the Blood program, with the game's rules in `src/play/`
-- `host/`: the SDL2 layer. For tests, `replay.c` runs scripted keys and saves or hashes frames, and `tour.c` sets things off.
+- `src/`: the Blood program, with the game's rules in `src/play/` and its sound in `src/sound/`
+- `host/`: the SDL2 layer. For tests, `replay.c` runs scripted keys and saves or hashes frames and records sound, and `tour.c` sets things off.
 - `engine/`: what is still C (the files starting with `b_` join it to the Blood code), from [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`
 - `tools/build`: builds the game
 - `tools/layout`: writes the files that let Blood and C share the game's data and call each other: `src/play/layout.blood`, `src/play/bridge.blood`, `src/exports.blood`, `engine/b_layout.c`, `engine/b_actions.h`, and the list of symbols in `package.blood`. Its lists say what is shared. The C compiler checks that the layouts match.
@@ -63,7 +67,7 @@ tools/compare
 
 ## Changes to the engine
 
-Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c`, the renderer (`r_*.c`), `m_random.c` and the game logic (`p_*.c`) are now Blood. Other changes are each marked `doom-blood` in the source:
+Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c`, the renderer (`r_*.c`), `m_random.c` the game logic (`p_*.c`) and sound (`s_sound.c`, `i_sound.c`) are now Blood. `mus2mid.c` and `memio.c` are gone, as nothing uses them. Other changes are each marked `doom-blood` in the source:
 
 - `i_system.c`: choosing Quit ends the program.
 - `i_system.c`: an error while quitting ends the program instead of repeating forever.
@@ -75,8 +79,13 @@ Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c`, the ren
 - `z_zone.c`: memory for a level's moving parts starts as zeros, so runs can be compared.
 - `info.c`: what each state does is a number that `src/play/actions.blood` knows, not a function.
 - `p_enemy.c`, before it became `src/play/monsters.blood`: the last boss of Doom II no longer crashes on a map with nowhere to send its monsters.
+- `i_timer.c`: quitting waits for the last sound, as in the original.
+- `d_main.c`: the settings for sound cards and the number of sounds at once are gone. It is always eight, as in the original.
 - `m_controls.c`: fire, use and strafe have their original keys again.
 
 ## Licence
 
 GPL-2.0, like the Doom source it comes from. See [LICENSE](LICENSE).
+
+- `src/sound/music.blood` follows `i_oplmusic.c` from [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom) by Simon Howard and others, GPL-2.0 or later.
+- `src/sound/opl.blood` follows [Nuked OPL3](https://github.com/nukeykt/Nuked-OPL3) 1.8 by Nuke.YKT, LGPL-2.1 or later.

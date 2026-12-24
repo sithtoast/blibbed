@@ -6,6 +6,8 @@ namespace doom
 
 /// The addresses of C's variables.
 pub extern service Vars {
+    @c_symbol("S_sfx") fn sound_info() -> std.ffi.CFn<Kept>
+    @c_symbol("S_music") fn song_info() -> std.ffi.CFn<Kept>
     @c_symbol("leveltime") fn leveltime() -> std.ffi.CFn<Kept>
     @c_symbol("gametic") fn gametic() -> std.ffi.CFn<Kept>
     @c_symbol("paused") fn paused() -> std.ffi.CFn<Kept>
@@ -136,6 +138,28 @@ pub extern service Vars {
     @c_symbol("save_stream") fn save_stream() -> std.ffi.CFn<Kept>
     @c_symbol("savegame_error") fn savegame_error() -> std.ffi.CFn<Kept>
 }
+
+/// What the engine knows about a sound. A `sfxinfo_t` in C's memory; 0 is none.
+@derive(Copy, Eq) pub struct SoundInfo { at: u64 }
+pub const SOUNDINFO_SIZE: i32 = 64
+pub const NO_SOUNDINFO: SoundInfo = SoundInfo { at: 0 }
+@inline(always) pub fn SoundInfo.some(h: SoundInfo) -> bool { h.at != 0 }
+@inline(always) pub fn SoundInfo.name(h: SoundInfo, i: i32) -> i32 needs { std.Unsafe } { load<u8>(h.at + 8 + i.to_u64() * 1).to_i32() }
+@inline(always) pub fn SoundInfo.set_name(h: SoundInfo, i: i32, v: i32) needs { std.Unsafe } { store<u8>(h.at + 8 + i.to_u64() * 1, v.to_u8()) }
+@inline(always) pub fn SoundInfo.priority(h: SoundInfo) -> i32 needs { std.Unsafe } { load<i32>(h.at + 20) }
+@inline(always) pub fn SoundInfo.set_priority(h: SoundInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at + 20, v) }
+@inline(always) pub fn SoundInfo.link(h: SoundInfo) -> SoundInfo needs { std.Unsafe } { SoundInfo { at: load<u64>(h.at + 24) } }
+@inline(always) pub fn SoundInfo.set_link(h: SoundInfo, v: SoundInfo) needs { std.Unsafe } { store<u64>(h.at + 24, v.at) }
+@inline(always) pub fn SoundInfo.volume(h: SoundInfo) -> i32 needs { std.Unsafe } { load<i32>(h.at + 36) }
+@inline(always) pub fn SoundInfo.set_volume(h: SoundInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at + 36, v) }
+
+/// What it knows about a song. A `musicinfo_t` in C's memory; 0 is none.
+@derive(Copy, Eq) pub struct SongInfo { at: u64 }
+pub const SONGINFO_SIZE: i32 = 32
+pub const NO_SONGINFO: SongInfo = SongInfo { at: 0 }
+@inline(always) pub fn SongInfo.some(h: SongInfo) -> bool { h.at != 0 }
+@inline(always) pub fn SongInfo.name(h: SongInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at) }
+@inline(always) pub fn SongInfo.set_name(h: SongInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at, v) }
 
 /// Something that acts on every tic, in a ring of them all. A `thinker_t` in C's memory; 0 is none.
 @derive(Copy, Eq) pub struct Thinker { at: u64 }
@@ -800,6 +824,10 @@ pub const NO_GLOW: Glow = Glow { at: 0 }
 @inline(always) pub fn Glow.direction(h: Glow) -> i32 needs { std.Unsafe } { load<i32>(h.at + 40) }
 @inline(always) pub fn Glow.set_direction(h: Glow, v: i32) needs { std.Unsafe } { store<i32>(h.at + 40, v) }
 
+@inline(always) @overflow(wrap) pub fn sound_info(i: i32) -> SoundInfo needs { Vars, std.Unsafe } { SoundInfo { at: Vars.sound_info().raw() + (i.to_i64() * 64).to_u64() } }
+@inline(always) @overflow(wrap) pub fn SoundInfo.index(h: SoundInfo) -> i32 needs { Vars, std.Unsafe } { ((h.at - Vars.sound_info().raw()).to_i64() / 64).to_i32() }
+@inline(always) @overflow(wrap) pub fn song_info(i: i32) -> SongInfo needs { Vars, std.Unsafe } { SongInfo { at: Vars.song_info().raw() + (i.to_i64() * 32).to_u64() } }
+@inline(always) @overflow(wrap) pub fn SongInfo.index(h: SongInfo) -> i32 needs { Vars, std.Unsafe } { ((h.at - Vars.song_info().raw()).to_i64() / 32).to_i32() }
 @inline(always) pub fn leveltime() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.leveltime().raw()) }
 @inline(always) pub fn set_leveltime(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.leveltime().raw(), v) }
 @inline(always) pub fn gametic() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.gametic().raw()) }
@@ -1084,6 +1112,7 @@ pub fn set_rejectmatrix_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(V
 @inline(always) pub fn savegame_error() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.savegame_error().raw()) != 0 }
 @inline(always) pub fn set_savegame_error(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.savegame_error().raw(), if v { 1 } else { 0 }) }
 
+pub const SOUNDINFO_AT_NAME: u64 = 8
 pub const PLAYER_AT_VIEWZ: u64 = 28
 pub const PLAYER_AT_SECRETCOUNT: u64 = 224
 pub const LINEREF_AT_FLAGS: u64 = 24
@@ -1163,6 +1192,8 @@ pub const ACT_SPAWNSOUND: i32 = 72
 pub const ACT_SPAWNFLY: i32 = 73
 pub const ACT_BRAINEXPLODE: i32 = 74
 pub const MOBJ_KINDS: i32 = 137
+pub const SOUND_COUNT: i32 = 109
+pub const SONG_COUNT: i32 = 68
 pub const AM_CELL: i32 = 2
 pub const AM_CLIP: i32 = 0
 pub const AM_MISL: i32 = 3
@@ -1269,6 +1300,19 @@ pub const MT_TROOPSHOT: i32 = 31
 pub const MT_UNDEAD: i32 = 5
 pub const MT_VILE: i32 = 3
 pub const MT_WOLFSS: i32 = 23
+pub const MUS_E1M1: i32 = 1
+pub const MUS_E1M5: i32 = 5
+pub const MUS_E1M9: i32 = 9
+pub const MUS_E2M4: i32 = 13
+pub const MUS_E2M5: i32 = 14
+pub const MUS_E2M6: i32 = 15
+pub const MUS_E2M7: i32 = 16
+pub const MUS_E3M2: i32 = 20
+pub const MUS_E3M3: i32 = 21
+pub const MUS_E3M4: i32 = 22
+pub const MUS_INTRO: i32 = 29
+pub const MUS_INTROA: i32 = 32
+pub const MUS_RUNNIN: i32 = 33
 pub const PST_DEAD: i32 = 1
 pub const PST_LIVE: i32 = 0
 pub const PST_REBORN: i32 = 2

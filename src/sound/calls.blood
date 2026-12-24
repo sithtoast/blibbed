@@ -5,24 +5,12 @@ namespace doom
 pub fn blood_sound_size() -> u64 { std.mem.size_of<Sound>() }
 
 @c_fn("blood_sound_open")
-pub fn blood_sound_open(mut s: Sound, genmidi: i32) {
-    provide { Engine, Libc, std.Unsafe } { if genmidi >= 0 { s.music.start(read_copy(genmidi)) } }
+pub fn blood_sound_open(mut s: Sound) {
+    provide { Engine, Libc, std.Unsafe } {
+        let genmidi: i32 = find_lump(key_of("genmidi"))
+        if genmidi >= 0 { s.music.start(read_copy(genmidi)) }
+    }
 }
-
-@c_fn("blood_sound_load")
-pub fn blood_sound_load(mut s: Sound, id: i32, lump: i32) { provide { Engine, Libc, std.Unsafe } { s.add(id, lump) } }
-
-@c_fn("blood_sound_start")
-pub fn blood_sound_start(mut s: Sound, slot: i32, id: i32, volume: i32, place: i32) { provide { Host } { s.start(slot, id, volume, place) } }
-
-@c_fn("blood_sound_adjust")
-pub fn blood_sound_adjust(mut s: Sound, slot: i32, volume: i32, place: i32) { provide { Host } { s.adjust(slot, volume, place) } }
-
-@c_fn("blood_sound_stop")
-pub fn blood_sound_stop(mut s: Sound, slot: i32) { provide { Host } { s.stop(slot) } }
-
-@c_fn("blood_sound_playing")
-pub fn blood_sound_playing(s: Sound, slot: i32) -> i32 { if s.playing(slot) { 1 } else { 0 } }
 
 @c_fn("blood_sound_mix")
 pub fn blood_sound_mix(mut s: Sound, mut out: [i16]) { provide { std.Unsafe } { s.mix(mut out) } }
@@ -30,16 +18,34 @@ pub fn blood_sound_mix(mut s: Sound, mut out: [i16]) { provide { std.Unsafe } { 
 @c_fn("blood_sound_skip")
 pub fn blood_sound_skip(mut s: Sound, count: u64) { s.skip(count) }
 
-@c_fn("blood_music_volume")
-pub fn blood_music_volume(mut s: Sound, volume: i32) { provide { Host, std.Unsafe } { Host.note(4, volume, 0, 0, 0); s.music.set_master(volume) } }
+@c_fn("blood_sound_prepare")
+pub fn blood_sound_prepare(mut s: Sound, volume: i32, music_volume: i32) { provide { Engine, Host, Libc, Vars, std.Unsafe } { s.prepare(volume, music_volume) } }
 
-@c_fn("blood_music_play")
-pub fn blood_music_play(mut s: Sound, lump: i32, looping: i32) {
-    provide { Engine, Host, Libc, std.Unsafe } { s.play_music(lump, looping != 0) }
+@c_fn("blood_sound_volume")
+pub fn blood_sound_volume(mut s: Sound, volume: i32) { provide { Engine } { s.set_volume(volume) } }
+
+@c_fn("blood_music_volume")
+pub fn blood_music_volume(mut s: Sound, volume: i32) { provide { Engine, Host, std.Unsafe } { s.set_music_volume(volume) } }
+
+@c_fn("blood_begin_level")
+pub fn blood_begin_level(mut s: Sound) { provide { Engine, Host, Libc, Vars, std.Unsafe } { s.begin_level() } }
+
+@c_fn("blood_make_sound")
+pub fn blood_make_sound(mut s: Sound, from: u64, id: i32) { provide { Engine, Host, Libc, Vars, std.Unsafe } { s.make(from, id) } }
+
+@c_fn("blood_hush")
+pub fn blood_hush(mut s: Sound, from: u64) { provide { Host } { s.hush(from) } }
+
+@c_fn("blood_update_sounds")
+pub fn blood_update_sounds(mut s: Sound, ears: u64) { provide { Engine, Host, Libc, Vars, std.Unsafe } { s.update(Mobj { at: ears }) } }
+
+@c_fn("blood_change_music")
+pub fn blood_change_music(mut s: Sound, song: i32, looping: i32) {
+    provide { Engine, Host, Libc, Vars, std.Unsafe } { s.change_music(song, looping != 0) }
 }
 
-@c_fn("blood_music_stop")
-pub fn blood_music_stop(mut s: Sound) { provide { Host, Libc } { s.stop_music() } }
+@c_fn("blood_end_music")
+pub fn blood_end_music(mut s: Sound) { provide { Host, Libc } { s.end_music() } }
 
-@c_fn("blood_music_pause")
-pub fn blood_music_pause(mut s: Sound, paused: i32) { provide { Host } { s.pause_music(paused != 0) } }
+@c_fn("blood_pause_music")
+pub fn blood_pause_music(mut s: Sound, paused: i32) { provide { Host } { s.pause(paused != 0) } }

@@ -83,7 +83,8 @@ void I_Sleep(int ms)
 
 void I_WaitVBL(int count)
 {
-    //I_Sleep((count * 1000) / 70);
+    // doom-blood: upstream leaves this out, which cuts off the sound when you quit.
+    I_Sleep((count * 1000) / 70);
 }
 
 

@@ -22,6 +22,13 @@
 #include "b_play.h"
 #define SIZE(type, size) _Static_assert(sizeof(type) == size, #type)
 #define AT(type, field, offset, size) _Static_assert(offsetof(type, field) == offset && sizeof(((type *)0)->field) == size, #type "." #field)
+SIZE(sfxinfo_t, 64);
+AT(sfxinfo_t, name, 8, 9);
+AT(sfxinfo_t, priority, 20, 4);
+AT(sfxinfo_t, link, 24, 8);
+AT(sfxinfo_t, volume, 36, 4);
+SIZE(musicinfo_t, 32);
+AT(musicinfo_t, name, 0, 8);
 SIZE(thinker_t, 24);
 AT(thinker_t, prev, 0, 8);
 AT(thinker_t, next, 8, 8);
