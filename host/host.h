@@ -4,12 +4,21 @@
 #include <stddef.h>
 #include <stdint.h>
 
+enum { SOUND_RATE = 44100 };
+
 int32_t host_data_dir(const uint8_t *path, size_t len);
 int32_t host_resolve(const uint8_t *path, size_t len, uint8_t *out, size_t cap);
 void host_arg(const uint8_t *text, size_t len);
 int32_t host_open(int32_t fullscreen);
 void host_start(void);
 void host_tick(void);
+void host_note(int32_t kind, int32_t a, int32_t b, int32_t c, int32_t d);
+
+// Opens the speakers. After that the host asks for sound_mix (engine/b_sound.c) as they need it:
+// `count` samples for each side, or none when `out` is NULL, to only move on.
+int host_sound_open(void);
+void host_sound_close(void);
+void sound_mix(int16_t *out, int count);
 
 // Implemented in Blood (src/keys.blood).
 typedef uint8_t (*key_fn)(int32_t sym);
@@ -22,4 +31,5 @@ uint32_t replay_ms(void);
 void replay_sleep(uint32_t ms);
 void replay_frame(const uint32_t *pixels, int w, int h);
 int replay_key(int *pressed, int32_t *sym);
+void replay_sound(void);
 #endif

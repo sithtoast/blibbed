@@ -1,6 +1,7 @@
 #!/bin/sh
 # Plays the same input through this tree and through the commit REF, and compares every frame: the
-# picture, and the state of the game (every monster, door, player and so on).
+# picture, the state of the game (every monster, door, player and so on) and every sound. Two of them
+# also record what would come out of the speakers.
 # Usage: tools/compare [REF]     (default: the tag c-logic, the last with the game logic in C)
 # It uses the demos in each game WAD found in DOOM_WADS (default: Steam's), and scripted runs:
 #   keys   walks, shoots, saves and loads
@@ -98,7 +99,9 @@ L
         if [ -n "$demo" ]; then set -- --demo "$demo"
         else set -- --warp "$map" --skill "$skill"; fi
         code=0
-        HOME=$home DOOM_BLOOD_REPLAY=$script DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>&1 || code=$?
+        # Recording takes longer, so only two of the games make real sound.
+        case $name in doom2-demo1|tour-guns) export DOOM_BLOOD_WAV="$run/$name.$side.wav" ;; esac
+        HOME=$home DOOM_BLOOD_REPLAY=$script DOOM_BLOOD_SOUNDS=$run/$name.$side.sounds DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>&1 || code=$?
         echo "exit $code" >>"$run/$name.$side"' sh
 # Saved games must match too.
 find "$run" -name '*.dsg' | sort | while read -r f; do
@@ -106,10 +109,15 @@ find "$run" -name '*.dsg' | sort | while read -r f; do
     { echo "save $(stat -c %s "$f")"; sha256sum <"$f"; } >>"$run/$side"
 done
 
+for f in "$run"/*.wav; do sha256sum <"$f" >>"${f%.wav}.sounds"; done 2>/dev/null
+
 bad=0
 for old in "$run"/*.old; do
     name=$(basename "$old" .old)
-    if cmp -s "$old" "$run/$name.new"; then
+    # Versions before there was sound don't write any.
+    if [ -e "$old.sounds" ] && ! cmp -s "$old.sounds" "$run/$name.new.sounds"; then
+        bad=1; echo "DIFFERENT  $name, in its sounds, first at:"; diff "$old.sounds" "$run/$name.new.sounds" | sed -n 2p
+    elif cmp -s "$old" "$run/$name.new"; then
         echo "same       $name ($(grep -c '^[0-9]' "$old") frames, $(grep '^exit' "$old"))"
     else
         bad=1; echo "DIFFERENT  $name, first at:"; diff "$old" "$run/$name.new" | sed -n 2p; tail -3 "$run/$name.new.log"

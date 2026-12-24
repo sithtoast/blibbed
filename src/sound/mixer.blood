@@ -1,0 +1,154 @@
+/// Mixes the game's sounds with its music. Sounds are recordings in the WAD's DS lumps, most of
+/// them at 11,025 samples a second.
+namespace doom
+
+/// The most sounds at once, as in the original.
+pub const SOUND_SLOTS: i32 = 8
+
+/// A sound lump's samples, once it's loaded. A `rate` of -1 is a sound the WAD doesn't have.
+@derive(Copy)
+@repr(C)
+pub struct Recording { samples: u64, length: u32, rate: i32 }
+
+/// A sound that is playing, or none when `samples` is 0.
+@derive(Copy)
+@repr(C)
+pub struct Slot {
+    samples: u64, length: u32,
+    /// How far into it, and how far each sample goes, in 65536ths.
+    step: u32, at: u64,
+    /// How loud, from 0 to 255.
+    left: i32, right: i32,
+}
+
+/// Everything the sound code remembers. C allocates it, zeroed, and never looks inside.
+@repr(C)
+pub struct Sound {
+    music: MusicPlayer,
+    recordings: [Recording; 128],
+    slots: [Slot; 8],
+    /// The song's lump, or 0.
+    song: u64,
+}
+
+/// Before a sound's samples: 3 as 16 bits, the rate as 16 bits and the length as 32.
+priv const SOUND_HEADER: u64 = 8
+/// The first and last samples of every sound aren't meant to be heard.
+priv const SOUND_PAD: u32 = 16
+
+/// Reads lump `n` into memory of its own, so that the zone holds the same as without sound.
+pub fn read_copy(n: i32) -> u64 needs { Engine, Libc, std.Unsafe } {
+    let size: i32 = lump_at(n.to_u64()).read().size
+    let at: u64 = Libc.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(size.to_u64() + 1))
+    if at == 0 { Engine.error("read_copy: out of memory") }
+    read_lump(n.to_u32(), std.ffi.MutPtr.from_raw<u8>(at))
+    at
+}
+
+/// Loads sound `id` from lump `n`, unless it is already.
+pub fn Sound.add(mut s: Sound, id: i32, n: i32) needs { Engine, Libc, std.Unsafe } {
+    if s.recordings[id.to_u64()].rate != 0 { return }
+    s.recordings[id.to_u64()].rate = -1
+    if n < 0 { return }
+    let size: u32 = lump_at(n.to_u64()).read().size.to_u32()
+    if size < 8 { return }
+    let at: u64 = read_copy(n)
+    let length: u32 = load<u32>(at + 4)
+    let rate: i32 = load<u16>(at + 2).to_i32()
+    if load<u16>(at) != 3 || length > size - 8 || length <= 48 || rate == 0 { Libc.free(at); return }
+    s.recordings[id.to_u64()] = Recording { samples: at + SOUND_HEADER + SOUND_PAD.to_u64(), length: length - 2 * SOUND_PAD, rate: rate }
+}
+
+/// Starts sound `id` in a slot. Volumes go from 0 to 127, and places from 0 on the left to 254.
+pub fn Sound.start(mut s: Sound, slot: i32, id: i32, volume: i32, place: i32) needs { Host } {
+    Host.note(1, slot, id, volume, place)
+    let r: Recording = s.recordings[id.to_u64()]
+    if r.rate <= 0 { s.slots[slot.to_u64()].samples = 0; return }
+    let (left, right) = sides(volume, place)
+    let step: u32 = ((r.rate.to_u64() << 16) / SOUND_RATE.to_u64()).to_u32()
+    s.slots[slot.to_u64()] = Slot { samples: r.samples, length: r.length, step: step, at: 0, left: left, right: right }
+}
+
+/// How loud a sound is on each side.
+priv fn sides(volume: i32, place: i32) -> (i32, i32) {
+    let v: i32 = std.num.clamp(volume, 0, 127)
+    let p: i32 = std.num.clamp(place, 0, 254)
+    (std.num.min((254 - p) * v / 127, 255), std.num.min(p * v / 127, 255))
+}
+
+pub fn Sound.adjust(mut s: Sound, slot: i32, volume: i32, place: i32) needs { Host } {
+    Host.note(2, slot, volume, place, 0)
+    let (left, right) = sides(volume, place)
+    s.slots[slot.to_u64()].left = left
+    s.slots[slot.to_u64()].right = right
+}
+
+pub fn Sound.stop(mut s: Sound, slot: i32) needs { Host } {
+    Host.note(3, slot, 0, 0, 0)
+    s.slots[slot.to_u64()].samples = 0
+}
+
+pub fn Sound.playing(s: Sound, slot: i32) -> bool { s.slots[slot.to_u64()].samples != 0 }
+
+/// The sample at `at`, between two of the recording's. Each is 8 bits, with silence at 128.
+@inline(always)
+@overflow(wrap)
+priv fn sample_at(slot: Slot) -> i32 needs { std.Unsafe } {
+    let i: u64 = slot.at >> 16
+    let a: i32 = load<u8>(slot.samples + i).to_i32() - 128
+    let b: i32 = if i + 1 < slot.length.to_u64() { load<u8>(slot.samples + i + 1).to_i32() - 128 } else { 0 }
+    (a << 8) + (b - a) * ((slot.at & 0xffff) >> 8).to_i32()
+}
+
+/// Makes the next sound to send to the speakers: a sample for the left, one for the right, and so on.
+@overflow(wrap)
+pub fn Sound.mix(mut s: Sound, mut out: [i16]) needs { std.Unsafe } {
+    for i in 0u64..out.len() / 2 {
+        let (left, right) = s.music.sample()
+        for n in 0u64..8 {
+            let slot: Slot = s.slots[n]
+            if slot.samples == 0 { continue }
+            let v: i32 = sample_at(slot)
+            left += (v * slot.left) >> 8
+            right += (v * slot.right) >> 8
+            slot.at += slot.step.to_u64()
+            if (slot.at >> 16) >= slot.length.to_u64() { slot.samples = 0 }
+            s.slots[n] = slot
+        }
+        out[i * 2] = clip(left).to_i16()
+        out[i * 2 + 1] = clip(right).to_i16()
+    }
+}
+
+/// Moves the sounds on without making any, for tests that only look at when they end.
+@overflow(wrap)
+pub fn Sound.skip(mut s: Sound, count: u64) {
+    for n in 0u64..8 {
+        let slot: Slot = s.slots[n]
+        if slot.samples == 0 { continue }
+        slot.at += slot.step.to_u64() * count
+        if (slot.at >> 16) >= slot.length.to_u64() { slot.samples = 0 }
+        s.slots[n] = slot
+    }
+}
+
+/// Plays the song in lump `n` instead of any other.
+pub fn Sound.play_music(mut s: Sound, n: i32, looping: bool) needs { Engine, Host, Libc, std.Unsafe } {
+    s.stop_music()
+    Host.note(5, n, if looping { 1 } else { 0 }, 0, 0)
+    s.song = read_copy(n)
+    if !s.music.play(s.song, lump_at(n.to_u64()).read().size.to_u64(), looping) {
+        Engine.warn("doom-blood: can't play the music in lump $n\n")
+    }
+}
+
+pub fn Sound.stop_music(mut s: Sound) needs { Host, Libc } {
+    Host.note(6, 0, 0, 0, 0)
+    s.music.stop()
+    if s.song != 0 { Libc.free(s.song); s.song = 0 }
+}
+
+pub fn Sound.pause_music(mut s: Sound, paused: bool) needs { Host } {
+    Host.note(7, if paused { 1 } else { 0 }, 0, 0, 0)
+    if paused { s.music.pause() } else { s.music.go_on() }
+}

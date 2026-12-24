@@ -9,7 +9,7 @@
 
 void I_Quit(void);
 
-enum { MAX_ARGS = 64, QUEUE = 256 };
+enum { MAX_ARGS = 64, QUEUE = 256, SOUND_AHEAD = 2048 };
 
 static char *args[MAX_ARGS + 1];
 static int arg_count;
@@ -19,6 +19,7 @@ static SDL_Texture *texture;
 static uint16_t queue[QUEUE];
 static unsigned queue_in, queue_out;
 static key_fn doom_key;
+static SDL_AudioDeviceID speakers;
 
 static char *copy(const uint8_t *text, size_t len) {
     char *s = malloc(len + 1);
@@ -100,21 +101,50 @@ static void pump(void) {
     while (replay_key(&pressed, &sym)) push(pressed, sym);
 }
 
+int host_sound_open(void) {
+    if (replay_active()) return 1;
+    SDL_AudioSpec want = { .freq = SOUND_RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = 1024 };
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) speakers = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
+    if (!speakers) { fprintf(stderr, "doom-blood: no sound: %s\n", SDL_GetError()); return 0; }
+    SDL_PauseAudioDevice(speakers, 0);
+    return 1;
+}
+
+void host_sound_close(void) {
+    if (speakers) SDL_CloseAudioDevice(speakers);
+    speakers = 0;
+}
+
+// Keeps SOUND_AHEAD samples waiting for the speakers: enough to last until the next frame.
+static void feed(void) {
+    static int16_t out[SOUND_AHEAD * 2];
+    if (replay_active()) { replay_sound(); return; }
+    if (!speakers) return;
+    int need = SOUND_AHEAD - (int)(SDL_GetQueuedAudioSize(speakers) / 4);
+    if (need <= 0) return;
+    sound_mix(out, need);
+    SDL_QueueAudio(speakers, out, (Uint32)need * 4);
+}
+
 // What the engine calls.
 void DG_Init(void) {}
 
 void DG_DrawFrame(void) {
     replay_frame(DG_ScreenBuffer, DOOMGENERIC_RESX, DOOMGENERIC_RESY);
-    if (replay_hidden()) { pump(); return; }
+    if (replay_hidden()) { feed(); pump(); return; }
     SDL_UpdateTexture(texture, NULL, DG_ScreenBuffer, DOOMGENERIC_RESX * 4);
     SDL_RenderClear(renderer);
     SDL_RenderCopy(renderer, texture, NULL, NULL);
     SDL_RenderPresent(renderer);
+    feed();
     pump();
 }
 
 void DG_SleepMs(uint32_t ms) {
-    if (replay_active()) replay_sleep(ms); else SDL_Delay(ms);
+    if (replay_active()) { replay_sleep(ms); feed(); return; }
+    for (; ms > 10; ms -= 10) { SDL_Delay(10); feed(); }
+    SDL_Delay(ms);
+    feed();
 }
 
 uint32_t DG_GetTicksMs(void) { return replay_active() ? replay_ms() : SDL_GetTicks(); }
