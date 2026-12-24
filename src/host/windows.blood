@@ -86,8 +86,19 @@ pub fn look_windows() needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .Windows) { return }
     let m: [u64; 6] = [0; 6]
     while Host.peek(mut m, 0, 0, 0, 1) != 0 { let _ = Host.dispatch(m) }
+    see_front()
     // Of two Shift keys that are let go one after the other, it only tells of one.
     for (key, number) in [(LEFT_SHIFT, 0xa0i32), (RIGHT_SHIFT, 0xa1i32)] { if holds(key) && Host.key_state(number) >= 0 { key_changed(key, false) } }
+}
+
+/// Sees whether the keyboard is this window's. A new window is told so even when Windows leaves another program's in
+/// front, and then the pointer is that one's too. So what counts is which is in front.
+priv fn see_front() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    let ours: bool = Host.front() == window_id()
+    if ours == window_focused() { return }
+    focus_changed(ours)
+    keep_windows()
 }
 
 /// Windows calls this for all that happens to the window, also while it's being dragged.
@@ -108,7 +119,7 @@ priv fn take_told(kind: u32, w: u64, l: i64) -> bool needs { Host, Vars, std.Uns
         // Its size and place, and that dragging it is over.
         0x05 => { measure_window(); hold_pointer(); return false },
         0x03 | 0x232 => { hold_pointer(); return false },
-        0x07 => { focus_changed(true); keep_windows(); return false },
+        0x07 => { see_front(); return false },
         0x08 => { focus_changed(false); keep_windows(); return false },
         0x0f => { let _ = Host.valid(window_id(), 0); draw_windows() },
         0x10 => happen(CLOSED, 0, 0),

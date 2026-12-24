@@ -4,6 +4,8 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+- On Windows, the game no longer takes the mouse pointer or acts as if it had the keyboard when it starts behind another program's window. It takes them once its own window is in front.
+
 ## 0.20.0 - 2026-12-24
 
 Crispy mode: a sharper picture and smoother motion, when you want them. The game looks and plays as before until you turn it on.
