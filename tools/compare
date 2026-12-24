@@ -2,9 +2,9 @@
 # Plays the same input through this tree and through the commit REF, and compares every frame: the
 # picture, the state of the game (every monster, door, player and so on) and every sound. Two of them
 # also record what would come out of the speakers.
-# Usage: tools/compare [REF]     (default: the tag c-screens, the last with the sound rules, menus,
-#        status bar, map, messages, scores and endings in C; c-logic is the last with the game logic in C. Tags before
-#        c-screens can't receive chat or end a level when told, so they get stuck in some runs)
+# Usage: tools/compare [REF]     (default: the tag c-game, the last with new games, input, loading,
+#        saving and the loop in C. c-screens is the last with the sound rules, menus, status bar, map, messages, scores
+#        and endings in C, and c-logic with the rules of the game. Those lack some of what the scripts ask for)
 # Or: tools/compare windows EXE     (this tree against the program tools/build-windows made from it)
 # It uses the demos in each game WAD found in DOOM_WADS (default: Steam's), and scripted runs:
 #   keys   walks, shoots, saves and loads
@@ -29,12 +29,16 @@
 #   demo   plays demos from other versions of the game
 #   start  the original's options, and WADs of other games, with other names or with parts missing
 #   coop   four players, each in their own colour
+#   jam    holds keys, moves the mouse and clicks at random, on a computer that keeps stopping for a moment
+#   again  dies and comes back, alone or among others, where starts are taken, turned or missing
+#   new    starts games of every difficulty from each other
+#   left   loads saved games: good, spoilt and missing. In stuck and crowd, saving one fails
 #   tour   sets off every kind of switch, monster, item and weapon; see host/tour.c
 # It leaves its files in .compare/ when something differs.
 set -eu
 cd "$(dirname "$0")/.."
 windows=
-if [ "${1:-}" = windows ]; then windows=$2; else ref=$(git rev-parse --verify "${1:-c-screens}^{commit}"); fi
+if [ "${1:-}" = windows ]; then windows=$2; else ref=$(git rev-parse --verify "${1:-c-game}^{commit}"); fi
 wads=${DOOM_WADS:-"/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base"}
 out=$PWD/.compare
 mkdir -p "$out"
@@ -401,6 +405,96 @@ melts() {
     for i in 1 2 3 4; do taps 32; t=$((t + 30)); done; t=$((t + 200)); taps $pause $pause $tab $tab $f7 121; t=$((t + 150)); taps $2; t=$((t + 150))
     echo "$script$((t + 60)) quit"
 }
+# Holds keys, moves the mouse and presses its buttons at random, several at once. Arguments: seed, frames, what to do
+# first (codes to type), and with "calm" no menus.
+jam() {
+    python3 -I - "$@" <<'PY'
+import random, sys
+seed, length, first = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+random.seed(seed)
+up, down, left, right, ctrl, shift, alt, f12, pause = 0x40000052, 0x40000051, 0x40000050, 0x4000004f, 0x400000e0, 0x400000e1, 0x400000e6, 0x40000045, 0x40000048
+held = [up, up, down, left, right, ctrl, shift, alt, 32, 44, 46, 49, 50, 51, 52, 53, 54, 55, 56]
+taps = [f12, pause, 9, 113] + ([] if "calm" in sys.argv else [27, 27, 13, 45, 61, 0x4000003e])
+at, out = [], []
+t = 60
+for letter in first:
+    at += [(t, "down %d" % ord(letter)), (t + 2, "up %d" % ord(letter))]
+    t += 4
+pressed, buttons = set(), set()
+def steps(n): return random.choice([1, 1, 2, 3, 5, 9, 15, 30][:n])
+while t < length:
+    what = random.random()
+    if what < .35:
+        k = random.choice(held)
+        at.append((t, "%s %d" % ("up" if k in pressed else "down", k)))
+        pressed ^= {k}
+    elif what < .6:
+        far = random.choice([3, 12, 60, 400])
+        at.append((t, "move %d %d" % (random.randint(-far, far), random.randint(-far, far))))
+    elif what < .8:
+        b = random.randint(1, 3)
+        at.append((t, "%s %d" % ("release" if b in buttons else "press", b)))
+        buttons ^= {b}
+        # Quick clicks, two of which mean something.
+        if random.random() < .5:
+            for i in range(random.choice([1, 2, 3, 4])):
+                t += random.choice([1, 2, 3, 5, 8, 14])
+                at.append((t, "%s %d" % ("release" if b in buttons else "press", b)))
+                buttons ^= {b}
+    elif what < .92:
+        for i in range(random.choice([1, 1, 2, 4])):
+            at.append((t, "wheel %d" % random.choice([-1, 1, 1])))
+            t += random.choice([1, 2, 4, 6])
+    elif what < .95:
+        k = random.choice(taps)
+        at += [(t, "down %d" % k), (t + 2, "up %d" % k)]
+        t += 3
+    elif what < .96:
+        at.append((t, "wait %d" % random.choice([5, 29, 60, 140, 200, 900])))
+    elif what < .985:
+        at.append((t, "late %d %d" % (random.choice([5, 30, 58, 90, 170]), random.randint(1, 9))))
+    else:
+        for k in pressed: at.append((t, "up %d" % k))
+        pressed = set()
+    t += steps(8)
+print("".join("%d %s, " % x for x in sorted(at, key=lambda x: x[0])) + "%d quit" % length)
+PY
+}
+# Kills players in turn and has them come back. Arguments: seed, times, how many players, and what else to do each time:
+# "aim" turns the starts, "block" puts things on them, "stand" puts other players there, "ten" is for deathmatch starts.
+dying() {
+    python3 -I - "$@" <<'PY'
+import random, sys
+seed, times, players = map(int, sys.argv[1:4])
+random.seed(seed)
+out, t = "", 60
+for n in range(times):
+    who = random.randrange(players)
+    first = 10 if "ten" in sys.argv else 0
+    if "aim" in sys.argv: out += "%d aim %d, " % (t, n % 8 * 45)
+    if "block" in sys.argv and n < 14: out += "%d block %d, " % (t, first + n % (10 if first else 4))
+    if "stand" in sys.argv:
+        for other in range(players):
+            if random.random() < .6: out += "%d stand %d %d, " % (t + 2, other, first + random.randrange(10 if first else 4))
+    out += "%d die %d, " % (t + 4, who)
+    if random.random() < .2: out += "%d die %d, " % (t + 5, random.randrange(players))
+    out += "%d down 32, %d up 32, " % (t + 12, t + 16)
+    t += random.choice([24, 30, 50])
+print(out + "%d quit" % (t + 60))
+PY
+}
+# Four players who all press use now and then. Arguments: name, map, deathmatch, its length.
+eager() {
+    python3 -I - "$run/$1.lmp" "$2" "$3" "$4" <<'PY'
+import sys
+level, deathmatch, length = map(int, sys.argv[2:])
+tics = (bytes([25 if (n + i * 9) % 50 < 12 else 0, 0, (n % 40 == i) * 6, 2 if (n + i) % 6 == 0 else 0]) for n in range(length) for i in range(4))
+with open(sys.argv[1], "wb") as f:
+    f.write(bytes([109, 3, 1, level, deathmatch, 0, 0, 1, 0, 1, 1, 1, 1]) + b"".join(tics) + b"\x80")
+PY
+}
+eager eager 1 0 1500; eager eagerdm 7 1 1500
+
 # Plays while recording a demo, then does this: Q is what ends one.
 recorded="60 down $up, 120 down $left, 180 up $left, 200 down $ctrl, 260 up $ctrl, 300 up $up, 310 down 46, 340 up 46, 350 down $shift, 352 down $right, 400 up $right, 420 up $shift, 430 down 50, 432 up 50"
 
@@ -440,8 +534,12 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
             printf 'chat-doom|%s|%s|%s||\n' "$wad" "$run/long" "$chat"
             printf 'loop-doom|%s||20000 quit||\nloop-registered|%s||18000 quit||\nloop-shareware|%s||18000 quit||\n' "$wad" "$run/registered/doom.wad" "$run/shareware/doom.wad"
             printf 'melt-doom|%s||%s||\n' "$wad" "$(melts 325 '27 110 13 13 13')"
+            for m in 1 2 3; do printf 'jam-doom%s|%s||%s|%s 2|2\n' $m "$wad" "$(jam $m 2600 "$(echo iddqd idkfa | tr -d ' ')")" $m; done
+            printf 'jam-shareware|%s||%s|1 2|2\n' "$run/shareware/doom.wad" "$(jam 4 2600 iddqdidkfa)"
+            printf 'clear-doom|%s||%s|1 1|3\n' "$wad" "$(dying 1 20 1)"
             begin record-doom "$wad" '2 3 -record rec' "$recorded, 600 down 113, 602 up 113, 700 quit"
             begin start-episode "$wad" '1 -episode 3'; begin start-map "$wad" '3'; begin start-wild "$wad" '9 9 -skill 9'
+            begin start-zero "$wad" '0 1'; begin start-far "$wad" '1 12'; begin start-zero19 "$wad" '0 1 -gameversion 1.9'
             begin start-registered "$run/registered/doom.wad" "1 1 -file $run/extra.wad"
             begin start-shareware "$run/shareware/doom.wad" "1 1 -file $run/extra.wad"
             begin start-ultimate "$run/registered/doom.wad" '1 1 -gameversion ultimate'
@@ -450,6 +548,7 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
             for w in chex doom1 freedoom1; do
                 remake "$wad" "$run/wads/$w.wad" '' FREEDOOM=PLAYPAL; begin start-$w "$run/wads/$w.wad" '4 2'
             done
+            for m in 5 8 9 1; do begin "ending-chex$m" "$run/wads/chex.wad" "1 $m" "60 finish 0 $m, 700 down 32, 702 up 32, 1100 down 32, 1102 up 32, 1700 quit"; done
             printf 'loop-chex|%s||9500 quit||\n' "$run/wads/chex.wad"
             for v in 1.666 1.9 ultimate final final2 chex hacx; do begin start-doom-$v "$wad" "4 1 -gameversion $v"; done
             tour guns 10 '1 1' 3 3600; tour e1m8 127 '1 8' 4 3600; tour e2m8 127 '2 8' 4 3600
@@ -471,6 +570,29 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
         [ "$base" != tnt ] || { remake "$wad" "$run/four/tnt.wad" '' DEMO4=DEMO1; printf 'loop-tnt4|%s||29000 quit||\n' "$run/four/tnt.wad"; }
         [ "$base" = doom2 ] || continue
         printf 'melt-doom2|%s||%s||\n' "$wad" "$(melts 755 '27 110 13 13')"
+        for s in 1 2 3 4 5 6; do printf 'jam-doom2%s|%s||%s|%s|%s\n' $s "$wad" "$(jam $((s + 10)) 2600 "$(case $s in 1) echo iddqd ;; 2) echo iddqdidkfaidbeholds ;; 3) ;; *) echo iddqdidkfa ;; esac)")" $((s * 4 - 3)) $((s % 5 + 1)); done
+        begin jam-solo "$wad" '1 -solo-net -turbo 160' "$(jam 21 2600 idkfa calm)"; begin jam-turbo "$wad" '7 -turbo 255 -nomonsters' "$(jam 22 2000 idkfa calm)"
+        for s in 1 2; do begin record-jam$s "$wad" '7 -record rec' "$(jam $((s + 30)) 1500 iddqd calm)"; done
+        begin record-fine "$wad" '7 -longtics -record rec' "$(jam 33 1500 iddqd calm)"
+        begin again-solo "$wad" '1 -solo-net' "$(dying 1 45 1)"; begin again-aim "$wad" '1 -solo-net' "$(dying 2 16 1 aim)"
+        begin again-block "$wad" '1 -solo-net' "$(dying 3 20 1 block)"; begin again-dm "$wad" '7 -solo-net -deathmatch' "$(dying 4 45 1)"
+        begin again-dmaim "$wad" '1 -solo-net -deathmatch' "$(dying 5 24 1 aim)"; begin again-dmblock "$wad" '7 -solo-net -altdeath' "$(dying 6 24 1 block ten)"
+        begin again-odd "$wad" '7 -solo-net -deathmatch' '60 aim 360, 64 die 0, 80 down 32, 84 up 32, 200 quit'
+        begin again-odd2 "$wad" '7 -solo-net' '60 aim -45, 64 die 0, 80 down 32, 84 up 32, 200 quit'
+        begin again-few "$wad" '7 -solo-net -deathmatch' '60 spots 3, 64 die 0, 80 down 32, 84 up 32, 200 quit'
+        begin again-alone "$wad" '1 -deathmatch' "$(dying 7 12 1)"
+        for s in 1 2; do printf 'again-four%s|%s|%s|%s||\n' $s "$wad" "$run/eager" "$(dying $((s + 7)) 45 4 stand)"; done
+        printf 'again-four3|%s|%s|%s||\nagain-fourdm|%s|%s|%s||\nagain-fourdm2|%s|%s|%s||\n' "$wad" "$run/eager" "$(dying 10 45 4 stand block)" \
+            "$wad" "$run/eagerdm" "$(dying 11 45 4 stand ten)" "$wad" "$run/eagerdm" "$(dying 12 45 4 stand ten aim)"
+        for m in 11 20 21; do begin start-sky$m "$wad" "$m -gameversion final2" "60 finish 0 1, 200 down 32, 202 up 32, 230 down 32, 232 up 32, 700 down 32, 702 up 32, 1100 quit"; done
+        script=; t=60; for k in "27 110 13 $down 13" "27 110 13 $down 13 121" "27 110 13 $down $down 13" "27 110 13 $down $down $down 13 121" "27 110 13 $up 13"; do taps $k; t=$((t + 200)); done
+        begin new-nightmare "$wad" '7 -skill 5' "60 tour 2, $script$t quit"; begin new-fast "$wad" '7 -skill 5 -fast' "$script$t quit"; begin new-easy "$wad" '7 -skill 1' "60 tour 2, $script$t quit"
+        printf 'saved|%s|%s|300 quit||\n' "$wad" "$run/saved"
+        begin left-again "$wad" '1 -loadgame 0 -solo-net' "60 down $up, 200 up $up, 210 load 0, 338 load 0, 339 load 0, 700 quit"
+        begin left-old "$wad" '3' '100 load 1, 300 quit'; begin left-bad "$wad" '3' '100 load 2, 300 quit'; begin left-none "$wad" '3' '100 load 6, 300 quit'
+        begin left-small "$wad" '3' '100 down 45, 100 load 0, 102 up 45, 200 down 27, 202 up 27, 203 load 0, 300 quit'
+        begin left-paused "$wad" '3' "100 down $pause, 102 up $pause, 150 load 0, 200 finish 0 0, 300 load 0, 500 quit"
+        begin stuck "$wad" '1' "$keys"; begin crowd "$wad" '15' "60 crowd 1400, 100 down $f2, 102 up $f2, 110 down 13, 112 up 13, 120 down 97, 122 up 97, 130 down 13, 132 up 13, 300 quit"
         begin record-stop "$wad" '1 -skill 4 -record rec' "$recorded, 600 down 113, 602 up 113, 700 quit"
         begin record-quit "$wad" '7 -record rec -nomonsters' "$recorded, 500 quit"
         begin record-long "$wad" '1 -longtics -fast -record rec' "$recorded, 800 quit"
@@ -552,6 +674,12 @@ jobs=$(( ($(nproc) * 2 + 2) / 3 ))
 if grep -q '^left-' "$run/list"; then
     mkdir -p "$run/seed"
     HOME=$run/seed DOOM_BLOOD_REPLAY="400 quit" DOOM_BLOOD_HASHES=/dev/null timeout -k 2 50 "$old" --wad "$(sed -n 's/^left-loaded|\([^|]*\)|.*/\1/p' "$run/list")" --demo "$run/saved" >"$run/seed.log" 2>&1
+    seeds=$run/seed/.local/share/doom-blood/.savegame
+    # And two spoilt ones: from another version, and with a wrong last byte.
+    if [ -e "$seeds/doomsav0.dsg" ]; then
+        sed '1s/version 109/version 107/' "$seeds/doomsav0.dsg" >"$seeds/doomsav1.dsg"
+        { head -c -1 "$seeds/doomsav0.dsg"; printf x; } >"$seeds/doomsav2.dsg"
+    fi
     [ -e "$run/seed/.local/share/doom-blood/.savegame/doomsav0.dsg" ] || { echo "compare: no saved game was made"; cat "$run/seed.log"; exit 2; }
 fi
 { sed "s#^#old|$old|#" "$run/list"; sed "s#^#new|$new|#" "$run/list"; } |
@@ -571,13 +699,13 @@ L
             data="$home/Doom Blood" ;;
         *) data=$home/.local/share/doom-blood ;;
         esac
-        case $name in left-*) mkdir -p "$data"; cp -r "$run/seed/.local/share/doom-blood/.savegame" "$data/" ;; esac
+        case $name in left-*) mkdir -p "$data"; cp -r "$run/seed/.local/share/doom-blood/.savegame" "$data/" ;; stuck) mkdir -p "$data/.savegame/temp.dsg" ;; esac
         # Recording takes longer, so only two of the games make real sound.
         case $name in sound|tour-guns) export DOOM_BLOOD_WAV="$run/$name.$side.wav" ;; esac
         HOME=$home DOOM_BLOOD_REPLAY=$script DOOM_BLOOD_SOUNDS=$run/$name.$side.sounds DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>&1 || code=$?
         echo "exit $code" >>"$run/$name.$side"' sh
 # Saved games and recorded demos must match too.
-find "$run"/*.home -name '*.dsg' -o -name '*.lmp' | sort | while read -r f; do
+find "$run"/*.home -type f \( -name '*.dsg' -o -name '*.lmp' \) | sort | while read -r f; do
     side=${f#"$run/"}; side=${side%%.home/*}
     echo "save $(stat -c %s "$f")" >>"$run/$side"
     # A demo has three options from the command line in its header. The C put down where they were there.
@@ -591,7 +719,7 @@ done
 for f in "$run"/*.log; do
     case $f in *seed.log) continue ;; esac
     tr -d '\r' <"$f" | grep -v '^zone memory\|^Using \./\{0,1\}\(.savegame/\)\{0,1\} *for\|^Using \. for\|^M_LoadDefaults\|^saving config' |
-        sed "s#^\( adding \| couldn't open \|Playing demo \).*[/\\\\]#\1#" | sed 's/^/says /' >>"${f%.log}"
+        sed "s#^\( adding \| couldn't open \|Playing demo \).*[/\\\\]#\1#; s#'[^']*recovery.dsg'#recovery.dsg#" | sed 's/^/says /' >>"${f%.log}"
 done
 
 for f in "$run"/*.wav; do sha256sum <"$f" >>"${f%.wav}.sounds"; done 2>/dev/null

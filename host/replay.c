@@ -3,7 +3,9 @@
 // Key numbers are SDL key codes, in decimal or 0x form. For the mouse there are "60 move 40 -3" (right
 // and down), "60 press 1", "62 release 1" (2 is the middle button and 3 the right) and "60 wheel 1" (up).
 //
-// "tour", "say" and "finish" are in tour.c. DOOM_BLOOD_HASHES=FILE writes two hashes for each frame there, of the picture
+// "60 wait 200" makes the frame take that many ms more. "60 late 200 3" does so when the engine has looked at
+// the clock 3 more times, which can be in the middle of anything.
+// "tour", "say", "finish" and what tour_do knows are in tour.c. DOOM_BLOOD_HASHES=FILE writes two hashes for each frame there, of the picture
 // and of the state of the game, and opens no window. DOOM_BLOOD_SOUNDS=FILE writes a line for each
 // sound that starts, changes or stops, after the frame's number. DOOM_BLOOD_WAV=FILE records it all.
 // Either one replaces the clock with one that only moves when the engine sleeps or draws, so two
@@ -17,6 +19,7 @@ void I_Quit(void);
 void tour_start(int what);
 void tour_say(const char *text);
 void tour_finish(const char *text);
+int tour_do(const char *verb, const char *text);
 void tour_step(void);
 uint64_t tour_hash(void);
 static const char *next;
@@ -55,7 +58,11 @@ static void begin(void) {
 
 int replay_hidden(void) { begin(); return hashes != NULL; }
 int replay_active(void) { begin(); return hashes != NULL || getenv("DOOM_BLOOD_REPLAY") != NULL; }
-uint32_t replay_ms(void) { return ms; }
+static int late, late_reads;
+uint32_t replay_ms(void) {
+    if (late && --late_reads <= 0) { ms += late; late = 0; }
+    return ms;
+}
 void replay_sleep(uint32_t n) { ms += n; }
 
 void host_note(int32_t kind, int32_t a, int32_t b, int32_t c, int32_t d) {
@@ -120,6 +127,9 @@ void replay_frame(const uint32_t *pixels, int w, int h) {
         if (!strcmp(verb, "tour")) { tour_start(atoi(arg)); step(); continue; }
         if (!strcmp(verb, "finish")) { tour_finish(arg); step(); continue; }
         if (!strcmp(verb, "say")) { tour_say(arg); step(); continue; }
+        if (!strcmp(verb, "wait")) { ms += atoi(arg); step(); continue; }
+        if (!strcmp(verb, "late")) { sscanf(arg, "%d %d", &late, &late_reads); step(); continue; }
+        if (tour_do(verb, arg)) { step(); continue; }
         if (!strcmp(verb, "quit")) { step(); I_Quit(); return; }
         if (strcmp(verb, "shot")) return;
         FILE *f = fopen(arg, "wb");

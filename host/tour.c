@@ -81,6 +81,31 @@ void tour_finish(const char *text) {
     if (secret) G_SecretExitLevel(); else G_ExitLevel();
 }
 
+// More for a replay to do at a given frame. Players and starts count from 0; deathmatch starts from 10.
+//   die PLAYER            stand PLAYER START     moves them there, if there's room
+//   block START           puts a barrel there    aim ANGLE      turns every start that way
+//   spots NUMBER          leaves the level that many deathmatch starts
+//   crowd NUMBER          adds that many things  load SLOT      loads a saved game, there or not
+int tour_do(const char *verb, const char *text) {
+    int a = 0, b = 0;
+    sscanf(text, "%d %d", &a, &b);
+    if (!strcmp(verb, "load")) { G_LoadGame(P_SaveGameFile(a)); return 1; }
+    int die = !strcmp(verb, "die"), stand = !strcmp(verb, "stand"), block = !strcmp(verb, "block"),
+        aim = !strcmp(verb, "aim"), spots = !strcmp(verb, "spots"), crowd = !strcmp(verb, "crowd");
+    if (!die && !stand && !block && !aim && !spots && !crowd) return 0;
+    if (gamestate != GS_LEVEL) return 1;
+    int start = block ? a : b;
+    mapthing_t *at = start < 10 ? &playerstarts[start & 3] : &deathmatchstarts[(start - 10) % 10];
+    if ((die || stand) && !players[a & 3].mo) return 1;
+    if (die) P_DamageMobj(players[a & 3].mo, NULL, NULL, 10000);
+    if (stand) P_TryMove(players[a & 3].mo, at->x << FRACBITS, at->y << FRACBITS);
+    if (block) P_SpawnMobj(at->x << FRACBITS, at->y << FRACBITS, ONFLOORZ, MT_BARREL);
+    if (aim) for (int i = 0; i < 10; i++) { deathmatchstarts[i].angle = a; playerstarts[i & 3].angle = a; }
+    if (spots) deathmatch_p = deathmatchstarts + a;
+    if (crowd) for (int i = 0; i < a; i++) P_SpawnMobj(players[consoleplayer].mo->x, players[consoleplayer].mo->y, ONFLOORZ, MT_MISC2);
+    return 1;
+}
+
 static uint64_t h;
 static void mix(int64_t v) { h = (h ^ (uint64_t)v) * 0x100000001b3u; h ^= h >> 29; }
 
@@ -107,10 +132,15 @@ uint64_t tour_hash(void) {
     h = 0xcbf29ce484222325u;
     mix(gamestate); mix(gamemap); mix(rndindex); mix(prndindex); mix(leveltime);
     mix(totalkills); mix(totalitems); mix(totalsecret);
+    mix(gameepisode); mix(gameskill); mix(respawnmonsters); mix(paused); mix(usergame); mix(viewactive); mix(netgame); mix(deathmatch);
+    mix(demoplayback); mix(consoleplayer); mix(displayplayer);
+    for (int i = 0; i < (int)(sizeof wminfo / sizeof(int)); i++) mix(((int *)&wminfo)[i]);
     if (gamestate != GS_LEVEL || !thinkercap.next) return h;
     for (int i = 0; i < MAXPLAYERS; i++) {
         player_t *p = &players[i];
         if (!playeringame[i]) continue;
+        ticcmd_t *c = &p->cmd;
+        mix(c->forwardmove); mix(c->sidemove); mix(c->angleturn); mix(c->buttons); mix(c->chatchar); mix(c->consistancy);
         mix(place(p->mo)); mix(p->playerstate); mix(p->viewz); mix(p->viewheight); mix(p->deltaviewheight);
         mix(p->bob); mix(p->health); mix(p->armorpoints); mix(p->armortype); mix(p->backpack);
         for (int j = 0; j < NUMPOWERS; j++) mix(p->powers[j]);
