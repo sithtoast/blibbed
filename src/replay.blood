@@ -5,6 +5,7 @@
 ///
 /// "60 wait 200" makes the frame take that many ms more. "60 late 200 3" does so when the engine has looked at
 /// the clock 3 more times, which can be in the middle of anything.
+/// "60 change /a/doom2.wad;/a/add-on.wad" goes on with another game, without the picker.
 /// "tour", "say", "finish" and what `tour_do` knows are in `tour.blood`. DOOM_BLOOD_HASHES=FILE writes two hashes for each
 /// frame there, of the picture and of the state of the game, and opens no window. DOOM_BLOOD_SOUNDS=FILE writes a
 /// line for each sound that starts, changes or stops, after the frame's number. DOOM_BLOOD_WAV=FILE records it all.
@@ -227,6 +228,7 @@ pub fn replay_show() needs { Play } {
             "wait" => replay_sleep(number_in(o.rest, 0)),
             "late" => { set_replay_late(number_in(o.rest, 0)); set_replay_late_reads(number_in(o.rest, 1)) },
             "quit" => quit_game(),
+            "change" => plan_change(o.rest),
             "shot" => save_picture(o.rest),
             // What's left is for `replay_input`.
             _ => if !tour_do(o.verb, o.rest) { return },

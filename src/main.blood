@@ -46,6 +46,25 @@ priv fn given(path: str, whole: bool) -> Found needs { std.sys.Fs } {
     w
 }
 
+/// Asks what to play next, unless a replay says.
+priv fn change_game(own: str, data: str, now: Found, add_ons: Vec<Found>) -> Choice needs { Host, Vars, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    release_pointer()
+    if !replaying() { return pick_another(own, data, now, add_ons) }
+    let paths: Vec<str> = planned_change()
+    let more: Vec<Found> = []
+    for i in 1u64..paths.len() { more.push(given(paths[i], false)) }
+    .Play(given(paths[0], true), more)
+}
+
+/// Moves to where a game's saves go: Doom II's stay where they always were, and others have a folder each.
+priv fn enter_folder(data: str, folder: str) -> bool needs { Engine, Host, std.sys.Fs } {
+    let to: str = if folder.is_empty() { data.clone() } else { "$data/$folder" }
+    try { std.sys.Fs.make_dir_all("$to/$SAVE_FOLDER")? } catch { std.sys.IoError { .. } => () }
+    if Host.data_dir(to) != 0 { return true }
+    complain("can't use $to")
+    false
+}
+
 /// Says why the game can't start.
 priv fn complain(text: str) needs { Engine, Host } {
     Engine.warn("doom-blood: $text\n")
@@ -94,39 +113,50 @@ pub fn main() -> u8 {
             // There, the window is on Windows' screen.
             set_follows(!on_windows() && (std.sys.Fs.exists("/mnt/wslg") ?? false))
         }
+        // A relative path would mean something else once the program moves to a game's own folder.
+        data = whole_path(".") ?? data
+        own = "$data/wads"
         if picking {
-            let .Some(picked) = pick_game(own, data, c.pick) else { return 0 }
-            game = .Some(picked.0.clone())
-            add_ons = picked.1.clone()
-        }
-        let .Some(wad) = game else { return 2 }
-        // Doom II's saves stay where they always were.
-        let folder: str = folder_for(wad, add_ons)
-        if !folder.is_empty() {
-            try { std.sys.Fs.make_dir_all("$data/$folder/$SAVE_FOLDER")? } catch { std.sys.IoError { .. } => () }
-            if Host.data_dir("$data/$folder") == 0 {
-                complain("can't use $data/$folder")
-                return 2
+            match pick_game(own, data, c.pick) {
+                .Play(picked, more) => { game = .Some(picked.clone()); add_ons = more.clone() },
+                _ => return 0,
             }
         }
-
-        add_word("doom-blood")
-        add_word("-iwad")
-        add_word(wad.path)
-        if !add_ons.is_empty() { add_word("-merge"); for a in add_ons { add_word(a.path) } }
-        if c.warp.len() > 0 { add_word("-warp"); for part in c.warp.split(" ") { add_word(part) } }
-        if c.skill.len() > 0 { add_word("-skill"); add_word(c.skill) }
-        if c.demo.len() > 0 { add_word("-playdemo"); add_word(c.demo) }
+        let .Some(wad) = game else { return 2 }
         let kept: Settings = load_settings(data)
-        kept.apply()
         let can_keep: bool = true
-        start_game()
-        // The engine ends the program itself when you quit.
+        let first: bool = true
         while true {
-            next_frame()
-            // Keeping each change at once means none is lost, however the game ends.
-            let now: Settings = current_settings()
-            if can_keep && now != kept { can_keep = save_settings(data, now); kept = now }
+            if !enter_folder(data, folder_for(wad, add_ons)) { return 2 }
+            add_word("doom-blood")
+            add_word("-iwad")
+            add_word(wad.path)
+            if !add_ons.is_empty() { add_word("-merge"); for a in add_ons { add_word(a.path) } }
+            // These are only for the game they were given with.
+            if first && c.warp.len() > 0 { add_word("-warp"); for part in c.warp.split(" ") { add_word(part) } }
+            if first && c.skill.len() > 0 { add_word("-skill"); add_word(c.skill) }
+            if first && c.demo.len() > 0 { add_word("-playdemo"); add_word(c.demo) }
+            first = false
+            kept.apply()
+            set_can_change(!replaying())
+            start_game()
+            // The engine ends the program itself when you quit.
+            let changed: bool = false
+            while !changed {
+                next_frame()
+                // Keeping each change at once means none is lost, however the game ends.
+                let now: Settings = current_settings()
+                if can_keep && now != kept { can_keep = save_settings(data, now) }
+                kept = now
+                if !wants_change() { continue }
+                set_wants_change(false)
+                match change_game(own, data, wad, add_ons) {
+                    .Play(picked, more) => { wad = picked.clone(); add_ons = more.clone(); changed = true },
+                    .Back => name_window(),
+                    .End => quit_game(),
+                }
+            }
+            forget_game()
         }
         0
     }

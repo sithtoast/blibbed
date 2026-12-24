@@ -131,6 +131,19 @@ priv fn open_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, Vars, std.
     at
 }
 
+/// Closes the WADs and gives back the lump table. The rest goes with the zone.
+pub fn close_wads() needs { Engine, Libc, Vars, std.Unsafe } {
+    // A WAD's lumps follow each other, but for those that took the place of others.
+    let closed: Vec<u64> = []
+    for i in 0u64..lump_count().to_u64() {
+        let file: u64 = lump_at(i).read().file
+        if file == 0 || closed.any({ c => c == file }) { continue }
+        closed.push(file)
+        let _ = Libc.fclose(std.ffi.MutPtr.from_raw<WadFile>(file).read().stream)
+    }
+    Libc.free(lump_list())
+}
+
 /// Makes the lump table `count` long, moving what's in it.
 priv fn grow_lumps(count: u32) needs { Engine, Libc, Vars, std.Unsafe } {
     let old: u64 = lump_list()

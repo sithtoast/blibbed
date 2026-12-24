@@ -4,6 +4,14 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.17.0 - 2026-12-24
+
+You can now change to another game without quitting.
+
+- Quit Game now also offers to change game: press C there, and the picker opens. Esc in it goes back to the game you were in, and Enter starts what you picked, in the same window. It warns you if there's a game to lose.
+- The picker shows the add-ons you chose last time, even when they're far down the list.
+- `tools/compare-change` checks that a game is the same after another one as it is on its own.
+
 ## 0.16.0 - 2026-12-24
 
 You can now pick what to play, and play add-ons.

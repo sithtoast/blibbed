@@ -112,6 +112,8 @@ word_count:i32 word_at:u64[64]
 
 # Which game it is, and how far it has got.
 gamemode:i32 gamemission:i32 gameversion:i32 modifiedgame:bool storedemo:bool first_map:i32[5]
+# Whether the menu can change the game, whether it is to, and what to if a replay says.
+can_change:bool wants_change:bool change_to:u64
 gamestate:i32 wipegamestate:i32 gameaction:i32 plans:@Plans gameskill:i32 gameepisode:i32 gamemap:i32
 usergame:bool netgame:bool deathmatch:i32 paused:i32 respawnmonsters:bool 
 gametic:i32 leveltime:i32 basetime:u32 singletics:bool stopping:bool rndindex:i32 prndindex:i32
@@ -189,6 +191,7 @@ show_menu = Menu.show()
 menu_tic = Menu.tic()
 draw_menu = Menu.draw()
 menu_takes = Menu.take(i32 i32) bool
+give_back_menu = Menu.give_back()
 open_map = Map.prepare()
 map_tic = Map.tic()
 draw_map = Map.draw(screen)
@@ -243,6 +246,7 @@ stop_sound = Sound?.hush(u64)
 update_sounds = Sound?.update(Mobj)
 change_music = Sound?.change_music(i32 bool)
 pause_sound = Sound?.pause(bool)
+give_back_sound = Sound?.give_back()
 """
 
 SMALL = {"i8": "to_i8", "u8": "to_u8", "i16": "to_i16", "u16": "to_u16"}
@@ -454,4 +458,6 @@ pub extern service Parts {
     f.write("".join(services) + "}\n\n/// Makes room for every part but the sound, all zeros.\npub fn make_parts() needs { Engine, Libc, Vars, std.Unsafe } {\n")
     for p in parts:
         if p != "Sound": f.write(f"    set_{p.lower()}_part(make_room(std.mem.size_of<{p}>()))\n")
+    f.write("}\n\n/// Gives that room back, and the sound's.\npub fn free_parts() needs { Libc, Vars, std.Unsafe } {\n")
+    for p in parts: f.write(f"    Libc.free({p.lower()}_part())\n")
     f.write("}\n\n" + "".join(links).rstrip("\n") + "\n")

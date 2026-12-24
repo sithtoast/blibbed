@@ -69,6 +69,8 @@ priv const SKULL_X: i32 = -32
 
 priv const YES: i32 = 'y'
 priv const NO: i32 = 'n'
+/// Answers the question about quitting with another game.
+priv const CHANGE: i32 = 'c'
 
 priv const ANY_KEY: str = "\n\npress a key."
 priv const YES_OR_NO: str = "\n\npress y or n."
@@ -148,6 +150,9 @@ pub fn Menu.open(mut m: Menu) needs { Engine, Libc, Vars, std.Unsafe } {
     m.about = .Telling
     set_menuactive(false)
 }
+
+/// Gives back what `open` took, before the game is forgotten.
+pub fn Menu.give_back(mut m: Menu) needs { Libc } { Libc.free(m.names); m.names = 0 }
 
 pub fn Menu.tic(mut m: Menu) {
     m.skull_tics -= 1
@@ -292,7 +297,7 @@ priv fn Menu.ask_to_end(mut m: Menu) needs { Parts, Vars, std.Unsafe } {
 
 priv fn Menu.ask_to_quit(mut m: Menu) needs { Vars, std.Unsafe } {
     let i: u64 = (gametic() % 8).to_u64()
-    m.ask(.Quit, "${if first_doom() { DOOM_GOODBYES[i] } else { DOOM2_GOODBYES[i] }}\n\n(press y to quit to dos.)", QUESTION_SIZE)
+    m.ask(.Quit, "${if first_doom() { DOOM_GOODBYES[i] } else { DOOM2_GOODBYES[i] }}\n\n${if can_change() { "press c to change game, y to quit." } else { "(press y to quit to dos.)" }}", QUESTION_SIZE)
 }
 
 priv fn say(message: std.ffi.CStr) needs { Vars, std.Unsafe } { player_at(consoleplayer()).say(message) }
@@ -430,9 +435,17 @@ priv fn Menu.tell(mut m: Menu, text: str) needs { Vars, std.Unsafe } { m.ask(.Te
 
 /// Takes a key while a question shows. Says whether that answers it.
 priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { Play } {
-    if m.about != .Telling && key != 32 && key != KEY_ESCAPE && key != YES && key != NO { return false }
+    let change: bool = key == CHANGE && m.about == .Quit && can_change()
+    if m.about != .Telling && key != 32 && key != KEY_ESCAPE && key != YES && key != NO && !change { return false }
     set_menuactive(m.was_open)
     m.asking = false
+    if change {
+        // The main loop opens the picker. The menu keeps the game waiting, for when you come back without picking.
+        m.show()
+        set_wants_change(true)
+        play(SFX_SWTCHX)
+        return true
+    }
     if key == YES {
         match m.about {
             .Telling => (),

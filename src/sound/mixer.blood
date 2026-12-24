@@ -159,6 +159,13 @@ pub fn Sound.stop_music(mut s: Sound) needs { Libc, Vars, std.Unsafe } {
     if s.song != 0 { Libc.free(s.song); s.song = 0 }
 }
 
+/// Gives back the memory that sounds, the song and the instruments are in, before the game is forgotten.
+pub fn Sound.give_back(mut s: Sound) needs { Libc } {
+    for r in s.recordings { if r.samples != 0 { Libc.free(r.samples - SOUND_HEADER - SOUND_PAD.to_u64()) } }
+    Libc.free(s.song)
+    Libc.free(s.music.instruments)
+}
+
 pub fn Sound.pause_music(mut s: Sound, paused: bool) needs { Libc, Vars, std.Unsafe } {
     note(7, if paused { 1 } else { 0 }, 0, 0, 0)
     if paused { s.music.pause() } else { s.music.go_on() }

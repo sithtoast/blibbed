@@ -1,4 +1,5 @@
-/// The picker: which game to play, and with which add-ons. It shows before the game starts, when there's a choice.
+/// The picker: which game to play, and with which add-ons. It shows before the game starts, when there's a choice, and
+/// when the menu opens it.
 namespace doom
 
 /// The rows and columns of the two lists.
@@ -17,7 +18,7 @@ pub const MOST_ADD_ONS: u64 = 40
 
 /// What to do after a key.
 @derive(std.Eq, std.Show)
-pub enum Next { Stay, Play, Quit, Look }
+pub enum Next { Stay, Play, Leave, Look, Close }
 
 pub struct Picker {
     games: Vec<Found>,
@@ -32,6 +33,14 @@ pub struct Picker {
     top: u64 = 0,
     /// The folder for the player's own.
     folder: str,
+    /// Whether there's a game to go back to.
+    playing: bool = false,
+    /// Whether starting another loses what isn't saved.
+    unsaved: bool = false,
+    /// Whether the window was closed.
+    closed: bool = false,
+    /// The keys that went down here. The game never saw them.
+    down: Vec<i32> = [],
 }
 
 pub fn new_picker(found: Vec<Found>, last: Picked, folder: str) -> Picker {
@@ -39,6 +48,13 @@ pub fn new_picker(found: Vec<Found>, last: Picked, folder: str) -> Picker {
     for w in found { if !w.whole { p.add_ons.push(w.clone()) } else if w.trouble.is_empty() { p.games.push(w.clone()) } }
     for i in 0u64..p.games.len() { if p.games[i].path == last.game { p.game = i } }
     for path in last.add_ons { if p.add_ons.any({ a => a.path == path && a.trouble.is_empty() }) { p.chosen.push(path.clone()) } }
+    // The list starts where the first of them shows.
+    let picked: Vec<Found> = p.picked()
+    let shown: Vec<u64> = p.shown()
+    if !picked.is_empty() {
+        for i in 0u64..shown.len() { if p.add_ons[shown[i]].path == picked[0].path { p.at = i } }
+        if p.at >= LIST_ROWS { p.top = p.at + 1 - LIST_ROWS }
+    }
     p
 }
 
@@ -98,7 +114,7 @@ priv fn Picker.move_by(mut p: Picker, by: i64) {
 /// A key was pressed, by SDL's number.
 pub fn Picker.press(mut p: Picker, key: i32) -> Next {
     match key {
-        27 => return .Quit,
+        27 => return .Leave,
         'r' => return .Look,
         13 | 0x40000058 => return if p.games.is_empty() { .Stay } else { .Play },
         32 => if p.right { p.toggle() },
@@ -153,6 +169,9 @@ pub fn letter_under(x: i32, y: i32, w: i32, h: i32) -> Option<(u64, u64)> {
     .Some(((left * SHEET_W.to_i32() / wide).to_u64(), (down * SHEET_H.to_i32() / high).to_u64()))
 }
 
+/// What Esc does.
+priv fn Picker.leaving(p: Picker) -> str { if p.playing { "back" } else { "quit" } }
+
 pub fn Picker.draw(p: Picker) -> Sheet {
     let s: Sheet = new_sheet()
     s.band(0, 0, SHEET_W, BAR)
@@ -165,7 +184,7 @@ pub fn Picker.draw(p: Picker) -> Sheet {
         for i in 0u64..3 { s.write(4, 10 + i, 72, part_of(shown_path(p.folder), i, 72), ACCENT) }
         s.write(4, 14, 72, "Put a WAD there and press R.", PLAIN_INK)
         s.band(0, 24, SHEET_W, BAR)
-        s.write(2, 24, 60, "R: look again   Esc: quit", PLAIN_INK)
+        s.write(2, 24, 60, "R: look again   Esc: ${p.leaving()}", PLAIN_INK)
         return s
     }
     let game: Found = p.games[p.game].clone()
@@ -204,8 +223,9 @@ pub fn Picker.draw(p: Picker) -> Sheet {
     if !about.trouble.is_empty() { s.write(2, 21, 76, "Can't be played here: it ${about.trouble}.", ACCENT) }
     else { s.write(2, 21, 76, end_of(shown_path(about.path), 76), PLAIN_INK) }
     s.write(2, 22, 76, "Your own WADs go in ${end_of(shown_path(p.folder), 56)}", DIM)
+    if p.unsaved { s.write(2, 23, 76, "Starting a game ends the one you're in. What you haven't saved is lost.", ACCENT) }
     s.band(0, 24, SHEET_W, BAR)
-    s.write(2, 24, 64, if p.right { "Arrows: move   Space: add or remove   R: look again   Esc: quit" } else { "Arrows: move   Right: add-ons   R: look again   Esc: quit" }, PLAIN_INK)
+    s.write(2, 24, 64, if p.right { "Arrows: move   Space: add or remove   R: look again   Esc: ${p.leaving()}" } else { "Arrows: move   Right: add-ons   R: look again   Esc: ${p.leaving()}" }, PLAIN_INK)
     s.band(BUTTON_X, BUTTON_Y, BUTTON_W, CURSOR)
     s.write(BUTTON_X, BUTTON_Y, BUTTON_W, "Enter:Play", BRIGHT_INK)
     s
@@ -255,29 +275,81 @@ pub fn save_picked(dir: str, game: Found, add_ons: Vec<Found>) needs { std.sys.F
     }
 }
 
-/// Shows the picker until something is picked, or returns nothing to quit. `always` shows it even with no choice.
-pub fn pick_game(own: str, data: str, always: bool) -> Option<(Found, Vec<Found>)> needs { Host, Vars, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+/// What came of showing the picker: play this, go back to the game that was on, or end the program.
+pub enum Choice { Play(Found, Vec<Found>), Back, End }
+
+/// Shows the picker until something is picked. `always` shows it even with no choice.
+pub fn pick_game(own: str, data: str, always: bool) -> Choice needs { Host, Vars, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let p: Picker = new_picker(find_wads(own), load_picked(data), own)
-    if always || p.has_choice() {
-        p.draw().show()
-        while true {
-            match wait_for_player(mut p) {
-                .Play => break,
-                .Quit => return .None,
-                .Look => { p = new_picker(find_wads(own), remembered(p), own); p.draw().show() },
-                .Stay => p.draw().show(),
-            }
+    if always || p.has_choice() { if !show_picker(mut p, []) { return .End } }
+    finish_picking(p, data)
+}
+
+/// Shows the picker while a game is on, starting at that one, `now`.
+pub fn pick_another(own: str, data: str, now: Found, add_ons: Vec<Found>) -> Choice needs { Host, Vars, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let playing: Vec<Found> = [now.clone()]
+    for a in add_ons { playing.push(a.clone()) }
+    let last: Picked = Picked {}
+    let found: Vec<Found> = with_these(find_wads(own), playing)
+    for i in 0u64..playing.len() {
+        for w in found { if same_wad(w, playing[i]) { if i == 0 { last.game = w.path.clone() } else { last.add_ons.push(w.path.clone()) }; break } }
+    }
+    let p: Picker = new_picker(found, last, own)
+    p.playing = true
+    p.unsaved = usergame()
+    Host.title("Doom Blood")
+    let from: u32 = Host.ticks()
+    if show_picker(mut p, playing) { return finish_picking(p, data) }
+    if p.closed || !release_keys() { return .End }
+    // The time in the picker isn't the game's.
+    set_basetime(basetime() + (Host.ticks() - from))
+    set_mouse_down(0)
+    .Back
+}
+
+/// Whether two are the same WAD, though one was found and the other given by name.
+priv fn same_wad(a: Found, b: Found) -> bool { a.path == b.path || (a.file == b.file && a.size == b.size && a.whole == b.whole) }
+
+/// `found`, and those of `more` that aren't in it.
+priv fn with_these(found: Vec<Found>, more: Vec<Found>) -> Vec<Found> {
+    let out: Vec<Found> = []
+    for w in found { out.push(w.clone()) }
+    for m in more { if !found.any({ w => same_wad(w, m) }) { out.push(m.clone()) } }
+    out
+}
+
+/// Shows it until there's something to play, or returns false to leave. It always has those that are being played.
+priv fn show_picker(mut p: Picker, playing: Vec<Found>) -> bool needs { Host, Vars, std.Unsafe, std.sys.Env, std.sys.Fs } {
+    p.draw().show()
+    while true {
+        match wait_for_player(mut p) {
+            .Play => return true,
+            .Leave => return false,
+            .Close => { p.closed = true; return false },
+            .Look => {
+                let (back, unsaved) = (p.playing, p.unsaved)
+                p = new_picker(with_these(find_wads(p.folder), playing), remembered(p), p.folder)
+                p.playing = back
+                p.unsaved = unsaved
+                p.draw().show()
+            },
+            .Stay => p.draw().show(),
         }
     }
+    false
+}
+
+/// Says it's starting, and keeps what was picked for next time.
+priv fn finish_picking(p: Picker, data: str) -> Choice needs { Host, Vars, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
     let s: Sheet = new_sheet()
     s.write(32, 12, 40, "Starting...", PLAIN_INK)
     s.show()
     let game: Found = p.games[p.game].clone()
     let add_ons: Vec<Found> = p.picked()
     save_picked(data, game, add_ons)
-    if !release_keys() { return .None }
+    if !release_keys() { return .End }
     clear(pixel_at_address(), PIXELS_W * PIXELS_H * 4)
-    .Some((game, add_ons))
+    .Play(game, add_ons)
 }
 
 /// What's chosen now, to choose again after looking.
@@ -295,19 +367,27 @@ priv fn under_pointer() -> Option<(u64, u64)> needs { Host } {
 }
 
 /// Waits until the player does something, and does it.
-priv fn wait_for_player(mut p: Picker) -> Next needs { Host, std.Unsafe } {
+priv fn wait_for_player(mut p: Picker) -> Next needs { Host, Vars, std.Unsafe } {
     let what: [i32; 2] = [0; 2]
     while true {
         match Host.event(mut what) {
-            CLOSED => return .Quit,
-            KEY => if what[0] != 0 { return p.press(what[1]) },
+            CLOSED => return .Close,
+            KEY => if what[0] != 0 { p.down.push(what[1]); return p.press(what[1]) } else if p.playing { p.let_go(what[1]) },
             BUTTON => if what[0] == 1 && what[1] != 0 { if under_pointer() is .Some(l) { return p.click(l.0, l.1) } },
             WHEEL => if what[0] != 0 { if under_pointer() is .Some(l) { p.roll(l.0, what[0] > 0); return .Stay } },
             0 => Host.sleep(10),
             _ => (),
         }
     }
-    .Quit
+    .Close
+}
+
+/// A key was let go. If the game saw it go down, it must see this too, or it's stuck.
+priv fn Picker.let_go(mut p: Picker, key: i32) needs { Vars, std.Unsafe } {
+    let others: Vec<i32> = []
+    for k in p.down { if k != key { others.push(k) } }
+    if others.len() == p.down.len() { take_key(false, key) }
+    p.down = others
 }
 
 /// Waits a moment for the key that started the game to be let go, so that the game doesn't see it. False if the window
@@ -361,7 +441,7 @@ test "picking with the keys" {
     assert paths_of(p.picked()) == "/a3 /a1 /songs "
     let _ = p.press(9); let _ = p.press(32)
     assert paths_of(p.picked()) == "/a3 /songs "
-    assert p.press(13) == .Play && p.press(27) == .Quit && p.press('r') == .Look
+    assert p.press(13) == .Play && p.press(27) == .Leave && p.press('r') == .Look
 }
 
 test "picking with the mouse" {
@@ -403,4 +483,26 @@ test "when there's nothing to pick" {
     assert !new_picker([wads[0].clone()], Picked {}, "").has_choice() && !new_picker([wads[1].clone(), wads[5].clone()], Picked {}, "").has_choice()
     assert new_picker([wads[0].clone(), wads[5].clone()], Picked {}, "").has_choice() && !new_picker([wads[2].clone(), wads[23].clone()], Picked {}, "").has_choice()
     assert end_of("/some/long/path", 9) == "../path" || end_of("/some/long/path", 9) == "..ng/path"
+}
+
+test "picking another game" {
+    let now: Found = Found { path: "/elsewhere/mine.wad", title: "Mine", file: "mine.wad", whole: true, goes_with: SECOND_GAME }
+    // One that isn't where it looks is in the list too, and one that is isn't there twice, whatever its path.
+    let again: Found = Found { path: "C:\\a17", title: "Pack 17", file: "a17.wad", goes_with: SECOND_GAME, levels: "MAP01" }
+    let found: Vec<Found> = with_these(some_wads(), [now.clone(), again])
+    assert found.len() == some_wads().len() + 1 && found[found.len() - 1].path == now.path
+    let p: Picker = new_picker(found, Picked { game: now.path.clone(), add_ons: ["/a17"] }, "/own")
+    p.playing = true
+    assert p.games[p.game].title == "Mine" && paths_of(p.picked()) == "/a17 " && p.at == 16 && p.top == 2
+    assert p.draw().row(LIST_Y + 14).contains("[1]  Pack 17") && p.draw().row(24).contains("Esc: back") && p.draw().row(23) == ""
+    p.unsaved = true
+    assert p.draw().row(23).starts_with("Starting a game ends")
+    provide { Vars, std.Unsafe } {
+        // The game must hear of a key it saw go down, but not of one that went down here.
+        p.down = [97]
+        p.let_go(97)
+        assert next_key() == -1 && p.down.is_empty()
+        p.let_go(97)
+        assert next_key() == 97
+    }
 }

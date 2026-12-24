@@ -44,7 +44,7 @@ pub fn next_key() -> i32 needs { Vars, std.Unsafe } {
     key
 }
 
-priv fn take_key(pressed: bool, sym: i32) needs { Vars, std.Unsafe } {
+pub fn take_key(pressed: bool, sym: i32) needs { Vars, std.Unsafe } {
     let key: i32 = doom_key(sym).to_i32()
     if key == 0 || keys_in() - keys_out() == KEYS_KEPT { return }
     set_waiting_key(keys_in() % KEYS_KEPT, if pressed { key + 256 } else { key })
@@ -90,6 +90,13 @@ priv fn grab() needs { Host, Vars, std.Unsafe } {
     set_mouse_y(0)
     set_following(false)
     set_mouse_edge(0)
+}
+
+/// Lets go of the pointer, whatever the game wants.
+pub fn release_pointer() needs { Host, Vars, std.Unsafe } {
+    if !grabbed() { return }
+    set_grabbed(false)
+    if follows() { Host.hide_pointer(0) } else if !replaying() { Host.keep_pointer(0) }
 }
 
 /// Windows doesn't let a Linux window keep the pointer, so there the game follows it instead, and turns for as

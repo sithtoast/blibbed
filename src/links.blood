@@ -28,6 +28,8 @@ pub extern service Parts {
     @c_symbol("part_draw_menu") fn draw_menu_fn() -> std.ffi.CFn<Kept>
     fn menu_takes(at: u64, a0: i32, a1: i32) -> i32 = "part_menu_takes"
     @c_symbol("part_menu_takes") fn menu_takes_fn() -> std.ffi.CFn<Kept>
+    fn give_back_menu(at: u64) = "part_give_back_menu"
+    @c_symbol("part_give_back_menu") fn give_back_menu_fn() -> std.ffi.CFn<Kept>
     fn open_map(at: u64) = "part_open_map"
     @c_symbol("part_open_map") fn open_map_fn() -> std.ffi.CFn<Kept>
     fn map_tic(at: u64) = "part_map_tic"
@@ -136,6 +138,8 @@ pub extern service Parts {
     @c_symbol("part_change_music") fn change_music_fn() -> std.ffi.CFn<Kept>
     fn pause_sound(at: u64, a0: i32) = "part_pause_sound"
     @c_symbol("part_pause_sound") fn pause_sound_fn() -> std.ffi.CFn<Kept>
+    fn give_back_sound(at: u64) = "part_give_back_sound"
+    @c_symbol("part_give_back_sound") fn give_back_sound_fn() -> std.ffi.CFn<Kept>
 }
 
 /// Makes room for every part but the sound, all zeros.
@@ -152,6 +156,23 @@ pub fn make_parts() needs { Engine, Libc, Vars, std.Unsafe } {
     set_display_part(make_room(std.mem.size_of<Display>()))
     set_melt_part(make_room(std.mem.size_of<Melt>()))
     set_render_part(make_room(std.mem.size_of<Render>()))
+}
+
+/// Gives that room back, and the sound's.
+pub fn free_parts() needs { Libc, Vars, std.Unsafe } {
+    Libc.free(bar_part())
+    Libc.free(menu_part())
+    Libc.free(map_part())
+    Libc.free(messages_part())
+    Libc.free(scores_part())
+    Libc.free(ending_part())
+    Libc.free(demo_part())
+    Libc.free(title_part())
+    Libc.free(loop_part())
+    Libc.free(display_part())
+    Libc.free(melt_part())
+    Libc.free(render_part())
+    Libc.free(sound_part())
 }
 
 @c_fn("part_open_bar")
@@ -229,6 +250,13 @@ pub fn part_menu_takes(mut p: Menu, a0: i32, a1: i32) -> i32 { provide { Engine,
 pub fn menu_takes(a0: i32, a1: i32) -> bool needs { Parts, Vars, std.Unsafe } {
     let _ = Parts.menu_takes_fn()
     Parts.menu_takes(menu_part(), a0, a1) != 0
+}
+
+@c_fn("part_give_back_menu")
+pub fn part_give_back_menu(mut p: Menu) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.give_back() } }
+pub fn give_back_menu() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.give_back_menu_fn()
+    Parts.give_back_menu(menu_part())
 }
 
 @c_fn("part_open_map")
@@ -620,4 +648,12 @@ pub fn pause_sound(a0: bool) needs { Parts, Vars, std.Unsafe } {
     if sound_part() == 0 { return }
     let _ = Parts.pause_sound_fn()
     Parts.pause_sound(sound_part(), if a0 { 1 } else { 0 })
+}
+
+@c_fn("part_give_back_sound")
+pub fn part_give_back_sound(mut p: Sound) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.give_back() } }
+pub fn give_back_sound() needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.give_back_sound_fn()
+    Parts.give_back_sound(sound_part())
 }
