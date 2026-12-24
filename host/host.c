@@ -51,6 +51,7 @@ void host_arg(const uint8_t *text, size_t len) {
 }
 
 int32_t host_open(int32_t fullscreen) {
+    if (replay_hidden()) return 1;
     if (SDL_Init(SDL_INIT_VIDEO) != 0) goto fail;
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
     // Doom's 320x200 picture was made for a 4:3 screen, so its pixels are taller than wide.
@@ -84,7 +85,7 @@ static void pump(void) {
     SDL_Event e;
     int pressed;
     int32_t sym;
-    while (SDL_PollEvent(&e)) {
+    while (!replay_hidden() && SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT) {
             I_Quit();
         } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)) {
@@ -103,16 +104,20 @@ static void pump(void) {
 void DG_Init(void) {}
 
 void DG_DrawFrame(void) {
+    replay_frame(DG_ScreenBuffer, DOOMGENERIC_RESX, DOOMGENERIC_RESY);
+    if (replay_hidden()) { pump(); return; }
     SDL_UpdateTexture(texture, NULL, DG_ScreenBuffer, DOOMGENERIC_RESX * 4);
     SDL_RenderClear(renderer);
     SDL_RenderCopy(renderer, texture, NULL, NULL);
     SDL_RenderPresent(renderer);
-    replay_frame(DG_ScreenBuffer, DOOMGENERIC_RESX, DOOMGENERIC_RESY);
     pump();
 }
 
-void DG_SleepMs(uint32_t ms) { SDL_Delay(ms); }
-uint32_t DG_GetTicksMs(void) { return SDL_GetTicks(); }
+void DG_SleepMs(uint32_t ms) {
+    if (replay_active()) replay_sleep(ms); else SDL_Delay(ms);
+}
+
+uint32_t DG_GetTicksMs(void) { return replay_active() ? replay_ms() : SDL_GetTicks(); }
 
 int DG_GetKey(int *pressed, unsigned char *key) {
     if (queue_in == queue_out) return 0;

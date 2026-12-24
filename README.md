@@ -46,6 +46,9 @@ There is no sound or mouse support yet, and settings changed in the menu aren't 
 Made on 2026-12-23, each marked `doom-blood` in the source:
 
 - `i_system.c`: choosing Quit ends the program.
+- `i_system.c`: an error while quitting ends the program instead of repeating forever.
+- `d_main.c`: a demo's name is kept, so the game no longer crashes when the demo ends.
+- `i_video.c`: the screen starts black instead of with whatever was in memory.
 - `m_controls.c`: fire, use and strafe have their original keys again.
 
 ## Licence

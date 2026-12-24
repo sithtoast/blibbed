@@ -15,7 +15,11 @@ void host_tick(void);
 typedef uint8_t (*key_fn)(int32_t sym);
 void host_set_keys(key_fn f);
 
-// host/replay.c: scripted keys and frame dumps, for tests.
+// host/replay.c: scripted keys, frame dumps and frame hashes, for tests.
+int replay_active(void);
+int replay_hidden(void);
+uint32_t replay_ms(void);
+void replay_sleep(uint32_t ms);
 void replay_frame(const uint32_t *pixels, int w, int h);
 int replay_key(int *pressed, int32_t *sym);
 #endif

@@ -1,6 +1,10 @@
 // Scripted input for tests, timed in drawn frames. Does nothing unless DOOM_BLOOD_REPLAY is set:
 //   "60 down 13, 63 up 13, 200 shot /tmp/a.ppm, 210 quit"
 // Key numbers are SDL key codes, in decimal or 0x form.
+//
+// DOOM_BLOOD_HASHES=FILE writes a hash of every frame there and opens no window.
+// Either one replaces the clock with one that only moves when the engine sleeps or draws, so two
+// runs of the same input give the same frames however fast the machine is.
 #include "host.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,9 +14,24 @@ void I_Quit(void);
 static const char *next;
 static long frame;
 static int ready;
+static uint32_t ms;
+static FILE *hashes;
+
+static void begin(void) {
+    if (ready) return;
+    ready = 1;
+    next = getenv("DOOM_BLOOD_REPLAY");
+    const char *path = getenv("DOOM_BLOOD_HASHES");
+    if (path && !(hashes = fopen(path, "w"))) { perror(path); exit(2); }
+}
+
+int replay_hidden(void) { begin(); return hashes != NULL; }
+int replay_active(void) { begin(); return hashes != NULL || getenv("DOOM_BLOOD_REPLAY") != NULL; }
+uint32_t replay_ms(void) { return ms; }
+void replay_sleep(uint32_t n) { ms += n; }
 
 static int peek(long *at, char *verb, char *arg, int *used) {
-    if (!ready) { next = getenv("DOOM_BLOOD_REPLAY"); ready = 1; }
+    begin();
     if (!next) return 0;
     arg[0] = 0;
     return sscanf(next, " %ld %15[a-z] %255[^,]%n", at, verb, arg, used) >= 2;
@@ -32,7 +51,14 @@ int replay_key(int *pressed, int32_t *sym) {
 
 void replay_frame(const uint32_t *pixels, int w, int h) {
     long at; char verb[16], arg[256]; int used;
+    begin();
     frame++;
+    ms++;
+    if (hashes) {
+        uint64_t hash = 0xcbf29ce484222325u;
+        for (int i = 0; i < w * h; i++) hash = (hash ^ pixels[i]) * 0x100000001b3u;
+        fprintf(hashes, "%ld %016llx\n", frame, (unsigned long long)hash);
+    }
     while (peek(&at, verb, arg, &used) && at <= frame) {
         if (!strcmp(verb, "quit")) { step(); I_Quit(); return; }
         if (strcmp(verb, "shot")) return;

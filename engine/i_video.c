@@ -288,6 +288,8 @@ void I_InitGraphics (void)
 
     /* Allocate screen to draw to */
 	I_VideoBuffer = (byte*)Z_Malloc (SCREENWIDTH * SCREENHEIGHT, PU_STATIC, NULL);  // For DOOM to draw on
+	// doom-blood: the first screen melts from this, so it can't be left as garbage.
+	memset(I_VideoBuffer, 0, SCREENWIDTH * SCREENHEIGHT);
 
 	screenvisible = true;
 

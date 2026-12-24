@@ -19,6 +19,7 @@ pub struct Cli {
     @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "the game's WAD (default: the DOOM2_WAD variable, then Steam's DOOM2.WAD)") wad: str,
     @cli.Command(last_wins: true, default: "", value_name: "MAP", help: "start on this map, such as 1") warp: str,
     @cli.Command(last_wins: true, default: "", value_name: "1-5", help: "difficulty, with --warp") skill: str,
+    @cli.Command(last_wins: true, default: "", value_name: "NAME", help: "play a recorded demo, such as demo1, then quit") demo: str,
     @cli.Command(help: "fill the screen (Alt+Enter switches)") fullscreen: bool,
 }
 
@@ -64,6 +65,7 @@ pub fn main() -> u8 {
         Host.arg(full[0..n.to_u64()])
         if c.warp.len() > 0 { Host.arg("-warp"); Host.arg(c.warp) }
         if c.skill.len() > 0 { Host.arg("-skill"); Host.arg(c.skill) }
+        if c.demo.len() > 0 { Host.arg("-playdemo"); Host.arg(c.demo) }
         if Host.open(if c.fullscreen { 1 } else { 0 }) == 0 { return 2 }
         // Asking for its address is what keeps `doom_key` in the program: only C calls it.
         Host.set_keys(Host.key_fn())

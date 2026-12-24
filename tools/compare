@@ -1,0 +1,52 @@
+#!/bin/sh
+# Plays the same input through this tree and through the commit REF, and compares every frame.
+# Usage: tools/compare [REF]     (default: the tag c-engine, where the engine is all C)
+# It uses the demos in each game WAD found in DOOM_WADS (default: Steam's), and a scripted run that
+# walks, shoots, saves and loads. It leaves its files in .compare/.
+set -eu
+cd "$(dirname "$0")/.."
+ref=$(git rev-parse --verify "${1:-c-engine}^{commit}")
+wads=${DOOM_WADS:-"/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base"}
+out=$PWD/.compare
+mkdir -p "$out"
+if [ ! -x "$out/$ref/doom-blood" ]; then
+    mkdir -p "$out/$ref"
+    git archive "$ref" | tar -x -C "$out/$ref"
+    (cd "$out/$ref" && tools/env blood build doom.main -o ./doom-blood >build.log 2>&1) || { cat "$out/$ref/build.log"; exit 1; }
+fi
+tools/env blood build doom.main -o "$out/new" >"$out/build.log" 2>&1 || { cat "$out/build.log"; exit 1; }
+
+run=$(mktemp -d "$out/run.XXXXXX")
+# play SIDE NAME PROGRAM ARGS...: one game with a home folder of its own.
+play() {
+    side=$1 name=$2; shift 2
+    home=$run/$name.$side.home; mkdir -p "$home"
+    code=0
+    HOME=$home DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$@" >"$run/$name.$side.log" 2>&1 || code=$?
+    echo "exit $code" >>"$run/$name.$side"
+}
+both() { name=$1; shift; play old "$name" "$out/$ref/doom-blood" "$@" & play new "$name" "$out/new" "$@" & }
+
+cp_wads() { find "$wads" -iname '*.wad' -size +1M; }
+cp_wads | while read -r wad; do
+    base=$(basename "$wad" | tr 'A-Z' 'a-z'); base=${base%.wad}
+    for d in 1 2 3; do both "$base-demo$d" --wad "$wad" --demo "demo$d"; done
+    wait
+done
+up=0x40000052 ctrl=0x400000e0 f2=0x4000003b f3=0x4000003c left=0x40000050
+export DOOM_BLOOD_REPLAY="60 down $up, 200 up $up, 210 down $ctrl, 300 up $ctrl, 310 down $f2, 311 up $f2, 320 down 13, 321 up 13, 330 down 97, 331 up 97, 340 down 13, 341 up 13, 400 down $left, 500 up $left, 520 down $f3, 521 up $f3, 540 down 13, 541 up 13, 700 down 27, 701 up 27, 760 quit"
+both keys --warp 1 --skill 4
+wait
+find "$run" -name '*.dsg' | sort | while read -r f; do sha256sum <"$f" >>"$run/keys.$(case $f in *.old.*) echo old;; *) echo new;; esac)"; done
+
+bad=0
+for old in "$run"/*.old; do
+    name=$(basename "$old" .old)
+    if cmp -s "$old" "$run/$name.new"; then
+        echo "same       $name ($(grep -c '^[0-9]' "$old") frames, $(grep '^exit' "$old"))"
+    else
+        bad=1; echo "DIFFERENT  $name, first at:"; diff "$old" "$run/$name.new" | sed -n 2p; tail -3 "$run/$name.new.log"
+    fi
+done
+[ $bad = 0 ] && rm -rf "$run"
+exit $bad

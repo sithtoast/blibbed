@@ -1164,7 +1164,8 @@ void D_DoomMain (void)
 {
     int p;
     char file[256];
-    char demolumpname[9];
+    // doom-blood: static, because the engine reads it after D_DoomMain returns.
+    static char demolumpname[9];
 #if ORIGCODE
     int numiwadlumps;
 #endif
