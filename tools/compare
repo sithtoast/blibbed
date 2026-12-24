@@ -23,6 +23,11 @@
 #   cast   Doom II's curtain call
 #   scores four players' scores after each level, together and in deathmatches
 #   hurry  presses keys at random between levels and in the endings
+#   loop   leaves the title screen alone for as long as it takes to come round again
+#   melt   opens menus while one screen melts into another, and pauses in every view size
+#   record records demos in each way there is, until told to stop, quit or full
+#   demo   plays demos from other versions of the game
+#   start  the original's options, and WADs of other games, with other names or with parts missing
 #   coop   four players, each in their own colour
 #   tour   sets off every kind of switch, monster, item and weapon; see host/tour.c
 # It leaves its files in .compare/ when something differs.
@@ -291,6 +296,10 @@ ends() { script=; t=60; n=0; while [ $n -lt "$3" ]; do n=$((n + 1)); script="$sc
 { demo two 1 0 0 0 | head -c 11; printf '\000\000'; i=0; while [ $i -lt 700 ]; do printf '\000\000\002\000\031\000\003\000'; i=$((i + 1)); done; printf '\200'; } >"$run/two.lmp"
 demo turbo 1 0 0 700 | tr '\031' '\144' >"$run/turbo.lmp"
 
+# One line of the list, of a game started with some of the original's options, which can follow a map.
+# Arguments: name, WAD, map and options, and a script.
+begin() { printf '%s|%s||%s|%s|\n' "$1" "$2" "${4:-60 down $up, 240 up $up, 400 quit}" "$3"; }
+
 # Makes the shareware and three-episode Doom from the four-episode one, by hiding maps. Those show two
 # pages of help, so one is made from the credits.
 cut_down() {
@@ -310,6 +319,91 @@ PY
     done
 }
 
+# Copies a WAD in the background, hiding some lumps and adding others that share the data of one it has.
+# Arguments: from, to, the names to hide, then NAME=LUMP for each to add.
+remake() {
+    mkdir -p "$(dirname "$2")"
+    python3 -I - "$@" <<'PY' &
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+count, at = struct.unpack("<ii", data[4:12])
+entries = [data[at + 16 * i:at + 16 * i + 16] for i in range(count)]
+name = lambda text: text.encode().ljust(8, b"\0")
+find = lambda text: next(e for e in entries if e[8:] == name(text))
+added = [find(old)[:8] + name(new) for new, old in (a.split("=") for a in sys.argv[4:])]
+entries = [e[:8] + name("HIDDEN") if e[8:] in [name(n) for n in sys.argv[3].split()] else e for e in entries] + added
+with open(sys.argv[2], "wb") as f:
+    f.write(data[:4] + struct.pack("<ii", len(entries), len(data)) + data[12:] + b"".join(entries))
+PY
+}
+# Copies a WAD with other data in some lumps. Arguments: from, to, and NAME=FILE for each.
+refill() {
+    mkdir -p "$(dirname "$2")"
+    python3 -I - "$@" <<'PY'
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+count, at = struct.unpack("<ii", data[4:12])
+new = dict(a.split("=", 1) for a in sys.argv[3:])
+lumps, entries = data[12:at], b""
+for i in range(at, at + 16 * count, 16):
+    entry, name = data[i:i + 16], data[i + 8:i + 16].rstrip(b"\0").decode("latin-1")
+    if name in new:
+        file = open(new[name], "rb").read()
+        entry = struct.pack("<ii", 12 + len(lumps), len(file)) + entry[8:]
+        lumps += file
+    entries += entry
+with open(sys.argv[2], "wb") as f:
+    f.write(data[:4] + struct.pack("<ii", count, 12 + len(lumps)) + lumps + entries)
+PY
+}
+# Writes a demo of one player who walks about. Arguments: name, version, how long a turn is in bytes, its length, and what ends it.
+alone() {
+    python3 -I - "$run/$1.lmp" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+version, turn, length = map(int, sys.argv[2:5])
+def tic(n):
+    angle = (n * 37 % 700 - 300) & 0xffff if n % 90 > 50 else 0
+    return bytes([50 if n % 70 < 50 else 206, (n // 40 % 3 * 24 - 24) & 255]) + angle.to_bytes(2, "little")[2 - turn:] + bytes([n % 100 > 80])
+with open(sys.argv[1], "wb") as f:
+    f.write(bytes([version, 2, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0]) + b"".join(map(tic, range(length))) + bytes.fromhex(sys.argv[5]))
+PY
+}
+alone fine 111 2 900 80; alone extra 109 1 200 8000112233445566778899aabbccddeeff
+for v in 0 3 4 5 104 105 106 107 108 110 200 255; do alone v$v $v 1 60 80; done
+# Four players, one of whom saves the game.
+{ demo saved 1 0 0 40 | head -c 653; printf '\000\000\000\202\000\000\000\000\000\000\000\000\000\000\000\000'; demo saved 1 0 0 40 | tail -c +14; } >"$run/saved.lmp"
+# A WAD with a new title screen.
+python3 -I - "$run" <<'PY'
+import struct, sys
+width, height = 320, 200
+column = lambda x: b"".join(struct.pack("BBB", top, 100, 0) + bytes((x + y + top) & 255 for y in range(100)) + b"\0" for top in (0, 100)) + b"\xff"
+columns = [column(x) for x in range(width)]
+offsets = struct.pack("<%di" % width, *(8 + 4 * width + i * len(columns[0]) for i in range(width)))
+picture = struct.pack("<hhhh", width, height, 0, 0) + offsets + b"".join(columns)
+def write(name, lumps):
+    at, body, entries = 12, b"", b""
+    for lump, data in lumps:
+        entries += struct.pack("<ii", at + len(body), len(data)) + lump.ljust(8, b"\0")
+        body += data
+    with open(sys.argv[1] + "/" + name, "wb") as f:
+        f.write(b"PWAD" + struct.pack("<ii", len(lumps), at + len(body)) + body + entries)
+write("extra.wad", [(b"TITLEPIC", picture)])
+PY
+
+# Menus and help over melts, then pauses in every size of view with things open over it.
+# Arguments: a frame just before the title gives way to a demo, and what starts a new game.
+melts() {
+    script=; t=$1; taps 27 13; t=$((t + 200)); taps 27 27; t=$((t + 60)); taps $2; taps 27; t=$((t + 120)); taps 27
+    taps $f7 121; taps 27; t=$((t + 120)); taps 27 $2 $f1; t=$((t + 120)); taps 27
+    for size in 45 45 45 45 45 45 45 45 61 61 61 61 61 61 61 61; do taps $size $pause 27; t=$((t + 6)); taps 27 $pause $f1 27 $tab $pause 27 27 $pause $tab $f8; done
+    taps $f5 $pause 27 $down 27 $pause 45 45 45 45; script="$script$t finish 0 1, "; t=$((t + 6)); taps 27; t=$((t + 90)); taps 27 $f1 27 $pause; t=$((t + 30)); taps $pause
+    # On to the next level with a small view, then the title with one.
+    for i in 1 2 3 4; do taps 32; t=$((t + 30)); done; t=$((t + 200)); taps $pause $pause $tab $tab $f7 121; t=$((t + 150)); taps $2; t=$((t + 150))
+    echo "$script$((t + 60)) quit"
+}
+# Plays while recording a demo, then does this: Q is what ends one.
+recorded="60 down $up, 120 down $left, 180 up $left, 200 down $ctrl, 260 up $ctrl, 300 up $up, 310 down 46, 340 up 46, 350 down $shift, 352 down $right, 400 up $right, 420 up $shift, 430 down 50, 432 up 50"
+
 # What the player does during a tour.
 walk="100 down $up, 160 down $ctrl, 300 down 32, 302 up 32, 400 down $left, 440 up $left, 700 down $left, 730 up $left, 900 up $ctrl, 1000 down $ctrl, 1300 up $up, 1400 down $up, 1900 down 32, 1902 up 32, 2200 down $left, 2240 up $left"
 # Adds a tour to the list. Arguments: name, kind (see host/tour.c), map, skill, frames.
@@ -317,7 +411,7 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
 
 # One line for each game to play: name, WAD, then a demo, a script or both, and a map and skill.
 {
-    find "$wads" -iname '*.wad' -size +1M | while read -r wad; do
+    find "$wads" -iname '*.wad' -size +1M | { while read -r wad; do
         base=$(basename "$wad" | tr 'A-Z' 'a-z'); base=${base%.wad}
         for d in 1 2 3; do printf '%s|%s|demo%s|||\n' "$base-demo$d" "$wad" $d; done
         if [ "$base" = doom ]; then
@@ -344,6 +438,20 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
             printf 'scores-doom-slow|%s|%s|%s||\nscores-doom-quick|%s|%s|%s||\nscores-doom-dm|%s|%s|%s||\n' "$wad" "$run/slow" "$(ends 0 700 6)" \
                 "$wad" "$run/quick" "$(ends 6 420 6)" "$wad" "$run/slowdm" "$(ends 3 700 6)"
             printf 'chat-doom|%s|%s|%s||\n' "$wad" "$run/long" "$chat"
+            printf 'loop-doom|%s||20000 quit||\nloop-registered|%s||18000 quit||\nloop-shareware|%s||18000 quit||\n' "$wad" "$run/registered/doom.wad" "$run/shareware/doom.wad"
+            printf 'melt-doom|%s||%s||\n' "$wad" "$(melts 325 '27 110 13 13 13')"
+            begin record-doom "$wad" '2 3 -record rec' "$recorded, 600 down 113, 602 up 113, 700 quit"
+            begin start-episode "$wad" '1 -episode 3'; begin start-map "$wad" '3'; begin start-wild "$wad" '9 9 -skill 9'
+            begin start-registered "$run/registered/doom.wad" "1 1 -file $run/extra.wad"
+            begin start-shareware "$run/shareware/doom.wad" "1 1 -file $run/extra.wad"
+            begin start-ultimate "$run/registered/doom.wad" '1 1 -gameversion ultimate'
+            remake "$wad" "$run/wads/mine1.wad" ''; begin start-mine1 "$run/wads/mine1.wad" '1 2'
+            remake "$run/registered/doom.wad" "$run/fake/doom.wad" 'DPHOOF'; begin start-fake "$run/fake/doom.wad" "1 1 -file $run/extra.wad"
+            for w in chex doom1 freedoom1; do
+                remake "$wad" "$run/wads/$w.wad" '' FREEDOOM=PLAYPAL; begin start-$w "$run/wads/$w.wad" '4 2'
+            done
+            printf 'loop-chex|%s||9500 quit||\n' "$run/wads/chex.wad"
+            for v in 1.666 1.9 ultimate final final2 chex hacx; do begin start-doom-$v "$wad" "4 1 -gameversion $v"; done
             tour guns 10 '1 1' 3 3600; tour e1m8 127 '1 8' 4 3600; tour e2m8 127 '2 8' 4 3600
             tour e4m6 127 '4 6' 4 3600
             continue
@@ -358,7 +466,50 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
             secret=0; [ $m != 15 ] && [ $m != 31 ] || secret=1
             printf 'ending-%s-%s|%s||%s|%s|1\n' "$base" $m "$wad" "$(ending $secret $m 3400)" $m
         done
+        printf 'loop-%s|%s||%s quit||\n' "$base" "$wad" "$(case $base in doom2) echo 19000 ;; tnt) echo 26000 ;; *) echo 36000 ;; esac)"
+        begin start-unpack-$base "$wad" '12 -pack doom2'
+        [ "$base" != tnt ] || { remake "$wad" "$run/four/tnt.wad" '' DEMO4=DEMO1; printf 'loop-tnt4|%s||29000 quit||\n' "$run/four/tnt.wad"; }
         [ "$base" = doom2 ] || continue
+        printf 'melt-doom2|%s||%s||\n' "$wad" "$(melts 755 '27 110 13 13')"
+        begin record-stop "$wad" '1 -skill 4 -record rec' "$recorded, 600 down 113, 602 up 113, 700 quit"
+        begin record-quit "$wad" '7 -record rec -nomonsters' "$recorded, 500 quit"
+        begin record-long "$wad" '1 -longtics -fast -record rec' "$recorded, 800 quit"
+        begin record-full "$wad" '1 -record rec -maxdemo 2 -respawn' "$recorded, 1500 quit"
+        begin record-ends "$wad" '1 -record rec' "$recorded, 500 finish 0 0, 700 down 32, 702 up 32, 1200 quit"
+        for v in 1.666 1.7 1.8 hacx final final2; do begin record-$v "$wad" "1 -gameversion $v -record rec" "$recorded, 500 quit"; done
+        begin record-menu "$wad" '1 -record rec' "$recorded, 500 down $f7, 502 up $f7, 510 down 121, 512 up 121, 900 quit"
+        # Demos with long turns, then short ones, then four players.
+        refill "$wad" "$run/mixed/doom2.wad" "DEMO1=$run/fine.lmp" "DEMO2=$run/extra.lmp" "DEMO3=$run/dm1.lmp"
+        printf 'loop-mixed|%s||14000 quit||\n' "$run/mixed/doom2.wad"
+        for v in fine extra v0 v3 v4 v5 v104 v105 v106 v107 v108 v110 v200 v255; do printf 'demo-%s|%s|%s|||\n' $v "$wad" "$run/$v"; done
+        printf 'demo-none|%s|nowhere|||\n' "$wad"
+        begin demo-loud "$wad" "1 -playdemo $run/fine.lmp"; begin demo-old "$wad" "1 -gameversion 1.7 -playdemo $run/v107"
+        begin demo-net "$wad" "1 -solo-net -playdemo $run/fine"; begin demo-net2 "$wad" "1 -netdemo -playdemo $run/fine"
+        begin demo-timed "$wad" '1 -timedemo demo1' '9000 quit'; begin demo-counted "$wad" "1 -timedemo $run/v108" '9000 quit'
+        begin demo-undrawn "$wad" '1 -nodraw -timedemo demo2' '9000 quit'
+        begin demo-interrupted "$wad" '1 -playdemo demo1' "100 down 27, 102 up 27, 140 down 27, 142 up 27, 150 down $f12, 152 up $f12, 200 down $f7, 202 up $f7, 210 down 121, 212 up 121, 600 quit"
+        for o in nomonsters respawn fast deathmatch altdeath solo-net left right turbo 'turbo 5' 'turbo 90' 'turbo 999' 'turbo x' 'skill 0' 'skill 9' 'skill x' 'episode 2' \
+            'TURBO 150' 'timer 1' 'deathmatch -timer 1' 'deathmatch -timer 3' 'altdeath -avg' 'avg' 'turbo -5' 'respawn -fast -skill 5'; do
+            begin "start-$(echo "$o" | tr ' ' _)" "$wad" "1 -$o"
+        done
+        for m in 0 7 07 40 -3 +4 x; do begin "start-map$m" "$wad" "$m" '300 quit'; done
+        begin start-timed "$wad" '1 -deathmatch -timer 1' '4600 quit'
+        for v in 1.666 1.7 1.8 1.9 ultimate final final2 chex hacx 2.0; do begin start-doom2-$v "$wad" "12 -gameversion $v"; done
+        for v in tnt PLUTONIA nothing; do begin start-pack-$v "$wad" "12 -pack $v"; done
+        begin start-file "$wad" "1 -file $run/extra.wad $run/nowhere.wad -skill 2"
+        begin left-loaded "$wad" '1 -loadgame 0' "60 down $up, 200 up $up, 400 quit"
+        script=; t=60; taps $f7 121; begin start-title "$wad" "1 -file $run/extra.wad" "${script}900 quit"
+        remake "$wad" "$run/bfg/doom2.wad" TITLEPIC DMENUPIC=CREDIT; printf 'loop-bfg|%s||9500 quit||\n' "$run/bfg/doom2.wad"
+        begin record-bfg "$run/bfg/doom2.wad" '1 -record rec'; printf 'demo-bfg|%s|demo1|300 quit||\n' "$run/bfg/doom2.wad"
+        remake "$wad" "$run/bfg2/doom2.wad" '' DMENUPIC=CREDIT; printf 'start-bfg|%s||300 quit||\n' "$run/bfg2/doom2.wad"
+        remake "$wad" "$run/store/doom2.wad" MAP01; printf 'loop-store|%s||%s||\n' "$run/store/doom2.wad" "$menus"
+        remake "$wad" "$run/wads/mine.wad" ''; begin start-mine "$run/wads/mine.wad" 1
+        remake "$wad" "$run/wads/none.wad" MAP01; begin start-none "$run/wads/none.wad" 1
+        remake "$wad" "$run/heretic/doom2.wad" '' IMPXA1=PLAYPAL; begin start-heretic "$run/heretic/doom2.wad" 1
+        remake "$wad" "$run/sprites/doom2.wad" '' SS_START=PLAYPAL; begin start-sprites "$run/sprites/doom2.wad" 1
+        remake "$wad" "$run/wads/freedoom2.wad" '' FREEDOOM=PLAYPAL; begin start-freedoom2 "$run/wads/freedoom2.wad" 1
+        remake "$wad" "$run/wads/freedm.wad" '' FREEDOOM=PLAYPAL FREEDM=PLAYPAL; begin start-freedm "$run/wads/freedm.wad" 1
+        remake "$wad" "$run/wads/hacx.wad" ''; begin start-hacx "$run/wads/hacx.wad" 1
         printf 'levels-doom2-a|%s||%s|1|1\nlevels-doom2-b|%s||%s|16|1\n' "$wad" "$(levels 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 0)" "$wad" "$(levels 15 0 0 0 0 0 0 0 0 0 0 0 0 0 0)"
         printf 'ending-held|%s||60 finish 0 6, 110 down 32, 112 up 32, 126 down %s, 600 quit|6|1\n' "$wad" "$ctrl"      # never lets go
         printf 'count-doom2|%s||%s|2|1\n' "$wad" "$(count 11 4)"
@@ -387,13 +538,22 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
         tour items 4 1 3 3600; tour weapons 10 1 3 3600; tour rare30 255 30 4 3600; tour rare4 194 4 4 3600
         tour exits 256 1 4 3600
         printf 'tour-dm1|%s|%s|60 tour 142||\ntour-dm2|%s|%s|60 tour 6||\n' "$wad" "$run/dm1" "$wad" "$run/dm2"
-    done
+    done; wait; }
 } >"$run/list"
+# The longest go first, so that none is left running alone at the end.
+sed 's/^.*[ |]\([0-9]*\) quit|/\1 &/; t; s/^/9000 /' "$run/list" | sort -srn -k1,1 | cut -d' ' -f2- >"$run/sorted"
+mv "$run/sorted" "$run/list"
 [ -s "$run/list" ] || { echo "compare: no WADs in $wads"; exit 2; }
 
 export run
 # Two thirds of the cores, so the computer stays usable.
 jobs=$(( ($(nproc) * 2 + 2) / 3 ))
+# The saved game of four players.
+if grep -q '^left-' "$run/list"; then
+    mkdir -p "$run/seed"
+    HOME=$run/seed DOOM_BLOOD_REPLAY="400 quit" DOOM_BLOOD_HASHES=/dev/null timeout -k 2 50 "$old" --wad "$(sed -n 's/^left-loaded|\([^|]*\)|.*/\1/p' "$run/list")" --demo "$run/saved" >"$run/seed.log" 2>&1
+    [ -e "$run/seed/.local/share/doom-blood/.savegame/doomsav0.dsg" ] || { echo "compare: no saved game was made"; cat "$run/seed.log"; exit 2; }
+fi
 { sed "s#^#old|$old|#" "$run/list"; sed "s#^#new|$new|#" "$run/list"; } |
     tr '\n' '\0' | xargs -0 -P "$jobs" -n 1 sh -c '
         IFS="|" read -r side program name wad demo script map skill <<L
@@ -401,21 +561,37 @@ $1
 L
         home=$run/$name.$side.home; mkdir -p "$home"
         if [ -n "$demo" ]; then set -- --demo "$demo"
-        elif [ -n "$map" ]; then set -- --warp "$map" --skill "$skill"
+        elif [ -n "$map" ]; then set -- --warp "$map"; [ -z "$skill" ] || set -- "$@" --skill "$skill"
         else set --; fi
         code=0
         case $program in *.exe)
             wad=$(wslpath -w "$wad"); export APPDATA="$home"
-            case $demo in /*) set -- --demo "$(wslpath -w "$demo")" ;; esac ;;
+            case $demo in /*) set -- --demo "$(wslpath -w "$demo")" ;; esac
+            case $map in *"$run"*) set -- --warp "$(printf %s "$map" | sed "s#$run#$(wslpath -m "$run")#g" | tr / "\\\\")" ;; esac
+            data="$home/Doom Blood" ;;
+        *) data=$home/.local/share/doom-blood ;;
         esac
+        case $name in left-*) mkdir -p "$data"; cp -r "$run/seed/.local/share/doom-blood/.savegame" "$data/" ;; esac
         # Recording takes longer, so only two of the games make real sound.
         case $name in sound|tour-guns) export DOOM_BLOOD_WAV="$run/$name.$side.wav" ;; esac
         HOME=$home DOOM_BLOOD_REPLAY=$script DOOM_BLOOD_SOUNDS=$run/$name.$side.sounds DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>&1 || code=$?
         echo "exit $code" >>"$run/$name.$side"' sh
-# Saved games must match too.
-find "$run" -name '*.dsg' | sort | while read -r f; do
+# Saved games and recorded demos must match too.
+find "$run"/*.home -name '*.dsg' -o -name '*.lmp' | sort | while read -r f; do
     side=${f#"$run/"}; side=${side%%.home/*}
-    { echo "save $(stat -c %s "$f")"; sha256sum <"$f"; } >>"$run/$side"
+    echo "save $(stat -c %s "$f")" >>"$run/$side"
+    # A demo has three options from the command line in its header. The C put down where they were there.
+    case $f in
+        *.lmp) python3 -I -c 'import sys; d = bytearray(open(sys.argv[1], "rb").read()); d[5:8] = [b != 0 for b in d[5:8]]; sys.stdout.buffer.write(d)' "$f" ;;
+        *) cat "$f" ;;
+    esac | sha256sum >>"$run/$side"
+done
+
+# So must what the games print, but for where things are.
+for f in "$run"/*.log; do
+    case $f in *seed.log) continue ;; esac
+    tr -d '\r' <"$f" | grep -v '^zone memory\|^Using \./\{0,1\}\(.savegame/\)\{0,1\} *for\|^Using \. for\|^M_LoadDefaults\|^saving config' |
+        sed "s#^\( adding \| couldn't open \|Playing demo \).*[/\\\\]#\1#" | sed 's/^/says /' >>"${f%.log}"
 done
 
 for f in "$run"/*.wav; do sha256sum <"$f" >>"${f%.wav}.sounds"; done 2>/dev/null

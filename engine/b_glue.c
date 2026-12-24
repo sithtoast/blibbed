@@ -8,7 +8,7 @@
 #include "w_wad.h"
 #include "z_zone.h"
 
-// The lump table. r_data.c, r_things.c, d_main.c and w_checksum.c still read it directly.
+// The lump table.
 lumpinfo_t *lumpinfo;
 unsigned int numlumps;
 static lumpinfo_t **lumphash;

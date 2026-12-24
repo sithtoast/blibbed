@@ -47,7 +47,22 @@ pub extern service Vars {
     @c_symbol("gamemap") fn gamemap() -> std.ffi.CFn<Kept>
     @c_symbol("respawnmonsters") fn respawnmonsters() -> std.ffi.CFn<Kept>
     @c_symbol("nomonsters") fn nomonsters() -> std.ffi.CFn<Kept>
+    @c_symbol("respawnparm") fn respawnparm() -> std.ffi.CFn<Kept>
     @c_symbol("fastparm") fn fastparm() -> std.ffi.CFn<Kept>
+    @c_symbol("displayplayer") fn displayplayer() -> std.ffi.CFn<Kept>
+    @c_symbol("scaledviewwidth") fn scaledviewwidth() -> std.ffi.CFn<Kept>
+    @c_symbol("setsizeneeded") fn setsizeneeded() -> std.ffi.CFn<Kept>
+    @c_symbol("viewangleoffset") fn viewangleoffset() -> std.ffi.CFn<Kept>
+    @c_symbol("modifiedgame") fn modifiedgame() -> std.ffi.CFn<Kept>
+    @c_symbol("storedemo") fn storedemo() -> std.ffi.CFn<Kept>
+    @c_symbol("forwardmove") fn forwardmove() -> std.ffi.CFn<Kept>
+    @c_symbol("sidemove") fn sidemove() -> std.ffi.CFn<Kept>
+    @c_symbol("advancedemo") fn advancedemo() -> std.ffi.CFn<Kept>
+    @c_symbol("demorecording") fn demorecording() -> std.ffi.CFn<Kept>
+    @c_symbol("netdemo") fn netdemo() -> std.ffi.CFn<Kept>
+    @c_symbol("timingdemo") fn timingdemo() -> std.ffi.CFn<Kept>
+    @c_symbol("singletics") fn singletics() -> std.ffi.CFn<Kept>
+    @c_symbol("lowres_turn") fn lowres_turn() -> std.ffi.CFn<Kept>
     @c_symbol("consoleplayer") fn consoleplayer() -> std.ffi.CFn<Kept>
     @c_symbol("automapactive") fn automapactive() -> std.ffi.CFn<Kept>
     @c_symbol("precache") fn precaching() -> std.ffi.CFn<Kept>
@@ -372,6 +387,20 @@ pub const NO_MOBJ: Mobj = Mobj { at: 0 }
 @inline(always) pub fn Mobj.spawnpoint(h: Mobj) -> MapThing { MapThing { at: h.at + 204 } }
 @inline(always) pub fn Mobj.tracer(h: Mobj) -> Mobj needs { std.Unsafe } { Mobj { at: load<u64>(h.at + 216) } }
 @inline(always) pub fn Mobj.set_tracer(h: Mobj, v: Mobj) needs { std.Unsafe } { store<u64>(h.at + 216, v.at) }
+
+/// What a player does in a tic. A `ticcmd_t` in C's memory; 0 is none.
+@derive(Copy, Eq) @repr(C) pub struct Command { at: u64 }
+pub const COMMAND_SIZE: i32 = 16
+pub const NO_COMMAND: Command = Command { at: 0 }
+@inline(always) pub fn Command.some(h: Command) -> bool { h.at != 0 }
+@inline(always) pub fn Command.forward(h: Command) -> i32 needs { std.Unsafe } { load<i8>(h.at).to_i32() }
+@inline(always) pub fn Command.set_forward(h: Command, v: i32) needs { std.Unsafe } { store<i8>(h.at, v.to_i8()) }
+@inline(always) pub fn Command.side(h: Command) -> i32 needs { std.Unsafe } { load<i8>(h.at + 1).to_i32() }
+@inline(always) pub fn Command.set_side(h: Command, v: i32) needs { std.Unsafe } { store<i8>(h.at + 1, v.to_i8()) }
+@inline(always) pub fn Command.turn(h: Command) -> i32 needs { std.Unsafe } { load<i16>(h.at + 2).to_i32() }
+@inline(always) pub fn Command.set_turn(h: Command, v: i32) needs { std.Unsafe } { store<i16>(h.at + 2, v.to_i16()) }
+@inline(always) pub fn Command.buttons(h: Command) -> i32 needs { std.Unsafe } { load<u8>(h.at + 5).to_i32() }
+@inline(always) pub fn Command.set_buttons(h: Command, v: i32) needs { std.Unsafe } { store<u8>(h.at + 5, v.to_u8()) }
 
 /// The weapon in a player's hands, or its flash. A `pspdef_t` in C's memory; 0 is none.
 @derive(Copy, Eq) @repr(C) pub struct Psp { at: u64 }
@@ -978,8 +1007,38 @@ pub const NO_GLOW: Glow = Glow { at: 0 }
 @inline(always) pub fn set_respawnmonsters(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.respawnmonsters().raw(), if v { 1 } else { 0 }) }
 @inline(always) pub fn nomonsters() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.nomonsters().raw()) != 0 }
 @inline(always) pub fn set_nomonsters(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.nomonsters().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn respawnparm() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.respawnparm().raw()) != 0 }
+@inline(always) pub fn set_respawnparm(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.respawnparm().raw(), if v { 1 } else { 0 }) }
 @inline(always) pub fn fastparm() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.fastparm().raw()) != 0 }
 @inline(always) pub fn set_fastparm(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.fastparm().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn displayplayer() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.displayplayer().raw()) }
+@inline(always) pub fn set_displayplayer(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.displayplayer().raw(), v) }
+@inline(always) pub fn scaledviewwidth() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.scaledviewwidth().raw()) }
+@inline(always) pub fn set_scaledviewwidth(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.scaledviewwidth().raw(), v) }
+@inline(always) pub fn setsizeneeded() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.setsizeneeded().raw()) != 0 }
+@inline(always) pub fn set_setsizeneeded(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.setsizeneeded().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn viewangleoffset() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.viewangleoffset().raw()) }
+@inline(always) pub fn set_viewangleoffset(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.viewangleoffset().raw(), v) }
+@inline(always) pub fn modifiedgame() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.modifiedgame().raw()) != 0 }
+@inline(always) pub fn set_modifiedgame(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.modifiedgame().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn storedemo() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.storedemo().raw()) != 0 }
+@inline(always) pub fn set_storedemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.storedemo().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn forwardmove(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.forwardmove().raw() + i.to_u64() * 4) }
+@inline(always) pub fn set_forwardmove(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.forwardmove().raw() + i.to_u64() * 4, v) }
+@inline(always) pub fn sidemove(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.sidemove().raw() + i.to_u64() * 4) }
+@inline(always) pub fn set_sidemove(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.sidemove().raw() + i.to_u64() * 4, v) }
+@inline(always) pub fn advancedemo() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.advancedemo().raw()) != 0 }
+@inline(always) pub fn set_advancedemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.advancedemo().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn demorecording() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.demorecording().raw()) != 0 }
+@inline(always) pub fn set_demorecording(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.demorecording().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn netdemo() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.netdemo().raw()) != 0 }
+@inline(always) pub fn set_netdemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.netdemo().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn timingdemo() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.timingdemo().raw()) != 0 }
+@inline(always) pub fn set_timingdemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.timingdemo().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn singletics() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.singletics().raw()) != 0 }
+@inline(always) pub fn set_singletics(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.singletics().raw(), if v { 1 } else { 0 }) }
+@inline(always) pub fn lowres_turn() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.lowres_turn().raw()) != 0 }
+@inline(always) pub fn set_lowres_turn(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.lowres_turn().raw(), if v { 1 } else { 0 }) }
 @inline(always) pub fn consoleplayer() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.consoleplayer().raw()) }
 @inline(always) pub fn set_consoleplayer(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.consoleplayer().raw(), v) }
 @inline(always) pub fn automapactive() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.automapactive().raw()) != 0 }
@@ -1331,11 +1390,20 @@ pub const CF_GODMODE: i32 = 2
 pub const CF_NOCLIP: i32 = 1
 pub const CF_NOMOMENTUM: i32 = 4
 pub const EXE_CHEX: i32 = 9
+pub const EXE_DOOM_1_666: i32 = 1
+pub const EXE_DOOM_1_7: i32 = 2
+pub const EXE_DOOM_1_8: i32 = 3
+pub const EXE_DOOM_1_9: i32 = 4
 pub const EXE_FINAL: i32 = 7
+pub const EXE_FINAL2: i32 = 8
+pub const EXE_HACX: i32 = 5
 pub const EXE_ULTIMATE: i32 = 6
 pub const GA_NOTHING: i32 = 0
+pub const GA_PLAYDEMO: i32 = 5
 pub const GA_WORLDDONE: i32 = 8
+pub const GS_DEMOSCREEN: i32 = 3
 pub const GS_FINALE: i32 = 2
+pub const GS_INTERMISSION: i32 = 1
 pub const GS_LEVEL: i32 = 0
 pub const IT_BLUECARD: i32 = 0
 pub const IT_BLUESKULL: i32 = 3
@@ -1455,6 +1523,7 @@ pub const MT_VILE: i32 = 3
 pub const MT_WOLFSS: i32 = 23
 pub const MUS_BUNNY: i32 = 30
 pub const MUS_DM2INT: i32 = 67
+pub const MUS_DM2TTL: i32 = 66
 pub const MUS_E1M1: i32 = 1
 pub const MUS_E1M5: i32 = 5
 pub const MUS_E1M9: i32 = 9
@@ -1554,6 +1623,7 @@ pub const SFX_VILATK: i32 = 54
 pub const SFX_WPNUP: i32 = 33
 pub const SK_BABY: i32 = 0
 pub const SK_EASY: i32 = 1
+pub const SK_MEDIUM: i32 = 2
 pub const SK_NIGHTMARE: i32 = 4
 pub const SPR_AMMO: i32 = 79
 pub const SPR_ARM1: i32 = 55

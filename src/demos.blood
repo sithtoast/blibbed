@@ -1,0 +1,220 @@
+/// Demos: recorded games. They hold what each player did in each tic, and the game works out the
+/// rest again, which is why it must always do exactly the same. Once part of `g_game.c`.
+namespace doom
+
+pub extern service Demos {
+    /// Starts a level at once.
+    fn new_game(skill: i32, episode: i32, map: i32) = "G_InitNew"
+    fn write_file(name: std.ffi.Ptr<u8>, data: u64, len: i32) -> i32 = "M_WriteFile"
+}
+
+/// The byte after the last tic.
+priv const STOP: i32 = 0x80
+/// How long a demo's header is.
+priv const HEADER: u64 = 13
+/// The version of demos with turns two bytes long, which finer mice need. A later program made them up.
+priv const LONG_VERSION: i32 = 111
+
+/// The demo being played or recorded. C only holds a pointer to one.
+@derive(Copy)
+@repr(C)
+pub struct Demo {
+    /// The lump to play.
+    name: [u8; 8],
+    lump: i32,
+    long_turns: bool,
+    /// When it started, to time it.
+    began: i32,
+    /// Where it is in memory, where it has got to, and where the memory ends.
+    from: u64,
+    at: u64,
+    end: u64,
+    /// The file to record to: the address of its name.
+    file: u64,
+}
+
+/// The number a demo and a saved game start with, for the version being imitated.
+pub fn version_code() -> i32 needs { Vars, std.Unsafe } {
+    match gameversion() {
+        EXE_DOOM_1_666 => 106,
+        EXE_DOOM_1_7 => 107,
+        EXE_DOOM_1_8 => 108,
+        _ => 109,
+    }
+}
+
+/// Up to eight letters, as a lump's name.
+pub fn short_name(text: str) -> [u8; 8] {
+    let name: [u8; 8] = [0; 8]
+    for i in 0u64..std.num.min(text.len(), 8) { name[i] = text.byte(i) }
+    name
+}
+
+/// Plays the demo called `name` from the next tic on.
+pub fn Demo.play_later(mut d: Demo, name: [u8; 8]) needs { Vars, std.Unsafe } {
+    d.name = name
+    set_gameaction(GA_PLAYDEMO)
+}
+
+priv fn Demo.next(mut d: Demo) -> i32 needs { std.Unsafe } {
+    let b: u8 = load<u8>(d.at)
+    d.at += 1
+    b.to_i32()
+}
+
+priv fn Demo.put(mut d: Demo, v: i32) needs { std.Unsafe } {
+    store<u8>(d.at, (v & 255).to_u8())
+    d.at += 1
+}
+
+priv fn Demo.put_flag(mut d: Demo, yes: bool) needs { std.Unsafe } { d.put(if yes { 1 } else { 0 }) }
+
+/// Which program recorded a demo that starts with `version`.
+priv fn recorded_by(version: i32) -> str {
+    match version {
+        104 => "v1.4",
+        105 => "v1.5",
+        106 => "v1.6/v1.666",
+        107 => "v1.7/v1.7a",
+        108 => "v1.8",
+        109 => "v1.9",
+        // Before 1.4 demos had no version, and started with the difficulty.
+        0 | 1 | 2 | 3 | 4 => "v1.0/v1.1/v1.2",
+        _ => "${version / 100}.${version % 100} (unknown)",
+    }
+}
+
+/// Starts the demo that `play_later` chose.
+pub fn Demo.play(mut d: Demo) needs { Clock, Demos, Play } {
+    set_gameaction(GA_NOTHING)
+    let name: str = text_of(d.name)
+    d.lump = must_find_named(name)
+    let size: u64 = lump_at(d.lump.to_u64()).read().size.to_u64()
+    if size < HEADER { Engine.error("$name isn't a demo") }
+    d.at = cache_lump(d.lump, PU_STATIC).raw()
+    d.end = d.at + size
+    let version: i32 = d.next()
+    if version == version_code() {
+        d.long_turns = false
+    } else if version == LONG_VERSION {
+        d.long_turns = true
+    } else {
+        Engine.print("Demo is from a different game version!\n(read $version, should be ${version_code()})\n\n*** You may need to upgrade your version of Doom to v1.9. ***\n    See: https://www.doomworld.com/classicdoom/info/patches.php\n    This appears to be ${recorded_by(version)}.")
+    }
+    let skill: i32 = d.next()
+    let episode: i32 = d.next()
+    let map: i32 = d.next()
+    set_deathmatch(d.next())
+    set_respawnparm(d.next() != 0)
+    set_fastparm(d.next() != 0)
+    set_nomonsters(d.next() != 0)
+    set_consoleplayer(d.next())
+    for i in 0i32..4 { set_playing(i, d.next() != 0) }
+    if playing(1) || Game.option(c"-solo-net") > 0 || Game.option(c"-netdemo") > 0 {
+        set_netgame(true)
+        set_netdemo(true)
+    }
+    // The pictures can load as they're needed.
+    set_precaching(false)
+    Demos.new_game(skill, episode, map)
+    set_precaching(true)
+    d.began = Clock.now()
+    set_usergame(false)
+    set_demoplayback(true)
+}
+
+/// Reads what a player does in this tic. At the end of the demo they go on as they were.
+pub fn Demo.read(mut d: Demo, c: Command) needs { Clock, Demos, Flow, Play } {
+    let length: u64 = if d.long_turns { 5 } else { 4 }
+    // The original looked only for the last byte, and read on through memory if a demo was cut short.
+    if d.at >= d.end || load<u8>(d.at).to_i32() == STOP || d.at + length > d.end { d.finish(); return }
+    c.set_forward(signed(d.next()))
+    c.set_side(signed(d.next()))
+    let low: i32 = if d.long_turns { d.next() } else { 0 }
+    c.set_turn(signed(d.next()) * 256 + low)
+    c.set_buttons(d.next())
+}
+
+/// A byte as a number from -128 to 127.
+priv fn signed(b: i32) -> i32 { if b > 127 { b - 256 } else { b } }
+
+/// Gets ready to record to `name`, with ".lmp" after it.
+pub fn Demo.record(mut d: Demo, name: str) needs { Play, Setup } {
+    set_usergame(false)
+    d.file = c_text("$name.lmp").raw()
+    let p: i32 = Setup.option(c"-maxdemo", 1)
+    let size: i32 = if p != 0 { std.num.clamp(to_number(argument(p + 1)), 1, 1 << 20) * 1024 } else { 0x20000 }
+    d.from = Engine.alloc(size, PU_STATIC, 0).raw()
+    d.end = d.from + size.to_u64()
+    set_demorecording(true)
+}
+
+/// Writes the header, once the game to record has started.
+pub fn Demo.begin(mut d: Demo) needs { Play } {
+    d.long_turns = Game.option(c"-longtics") != 0
+    d.at = d.from
+    d.put(if d.long_turns { LONG_VERSION } else { version_code() })
+    d.put(gameskill())
+    d.put(gameepisode())
+    d.put(gamemap())
+    d.put(deathmatch())
+    // The original put the place of each option on the command line here, but any number means yes.
+    d.put_flag(respawnparm())
+    d.put_flag(fastparm())
+    d.put_flag(nomonsters())
+    d.put(consoleplayer())
+    for i in 0i32..4 { d.put_flag(playing(i)) }
+}
+
+/// Records what a player does in this tic, and reads it back so that they do exactly that.
+pub fn Demo.write(mut d: Demo, c: Command) needs { Clock, Demos, Flow, Play } {
+    let at: u64 = d.at
+    d.put(c.forward())
+    d.put(c.side())
+    if d.long_turns { d.put(c.turn()) }
+    d.put(c.turn() >> 8)
+    d.put(c.buttons())
+    d.at = at
+    if at + 16 > d.end { d.finish(); return }
+    d.read(c)
+}
+
+/// Ends the demo, if there is one. When it was timed or recorded, or was all there was to play, so does the program.
+pub fn Demo.finish(mut d: Demo) needs { Clock, Demos, Flow, Play } {
+    if timingdemo() {
+        let real: i32 = Clock.now() - d.began
+        let speed: f32 = gametic().to_f32() * 35.0f32 / real.to_f32()
+        // The error comes back here as the program ends.
+        set_timingdemo(false)
+        set_demoplayback(false)
+        Engine.error("timed ${gametic()} gametics in $real realtics (${std.text.fmt_f64_fixed_ties_even(speed.to_f64(), 6)} fps)")
+    }
+    if demoplayback() {
+        release_lump(d.lump)
+        set_demoplayback(false)
+        set_netdemo(false)
+        set_netgame(false)
+        set_deathmatch(0)
+        for i in 1i32..4 { set_playing(i, false) }
+        set_respawnparm(false)
+        set_fastparm(false)
+        set_nomonsters(false)
+        set_consoleplayer(0)
+        if singledemo() { Flow.quit() } else { set_advancedemo(true) }
+        return
+    }
+    if demorecording() {
+        d.put(STOP)
+        let name = std.ffi.Ptr.from_raw<u8>(d.file)
+        let _ = Demos.write_file(name, d.from, (d.at - d.from).to_i32())
+        Engine.free(std.ffi.MutPtr.from_raw<u8>(d.from))
+        set_demorecording(false)
+        Engine.error("Demo ${text_at(name)} recorded")
+    }
+}
+
+test "demos" {
+    assert signed(0x7f) == 127 && signed(0x80) == -128 && signed(0xff) == -1
+    assert recorded_by(3) == "v1.0/v1.1/v1.2" && recorded_by(111) == "1.11 (unknown)"
+    assert text_of(short_name("demo1")) == "demo1" && text_of(short_name("nosuchdemo")) == "nosuchde"
+}

@@ -1,0 +1,60 @@
+/// The melt: how the last picture runs down the screen to uncover the next. Once `f_wipe.c`.
+namespace doom
+
+priv const PIXELS: u64 = 64000
+/// It moves in strips two pixels wide.
+priv const STRIPS: i32 = 160
+
+/// C only holds a pointer to one.
+@repr(C)
+pub struct Melt {
+    old: [u8; 64000],
+    new: [u8; 64000],
+    /// How far each strip has run down. Below 0 it's still waiting.
+    sunk: [i32; 160],
+}
+
+/// Keeps the screen as it is, before the next picture is drawn.
+pub fn Melt.keep_old(mut m: Melt, screen: [u8]) { for i in 0u64..PIXELS { m.old[i] = screen[i] } }
+
+/// Takes the next picture, now on the screen, and puts the old one back.
+pub fn Melt.start(mut m: Melt, mut screen: [u8]) needs { Vars, std.Unsafe } {
+    for i in 0u64..PIXELS {
+        m.new[i] = screen[i]
+        screen[i] = m.old[i]
+    }
+    let wait: i32 = -(other_random() % 16)
+    m.sunk[0] = wait
+    // The original picks a wait for each pixel across, so it uses up twice the random numbers it needs.
+    for i in 1i32..SCREEN_W {
+        wait = std.num.min(wait + other_random() % 3 - 1, 0)
+        if wait == -16 { wait = -15 }
+        if i < STRIPS { m.sunk[i.to_u64()] = wait }
+    }
+}
+
+/// Runs for some tics, and says whether it had already finished.
+pub fn Melt.run(mut m: Melt, tics: i32, mut screen: [u8]) -> bool {
+    let done: bool = true
+    for _ in 0i32..tics {
+        for strip in 0i32..STRIPS {
+            let y: i32 = m.sunk[strip.to_u64()]
+            if y >= SCREEN_H { continue }
+            done = false
+            if y < 0 { m.sunk[strip.to_u64()] = y + 1; continue }
+            let next: i32 = std.num.min(y + if y < 16 { y + 1 } else { 8 }, SCREEN_H)
+            for row in y..next { copy_pair(mut screen, row, m.new, row, strip) }
+            for row in next..SCREEN_H { copy_pair(mut screen, row, m.old, row - next, strip) }
+            m.sunk[strip.to_u64()] = next
+        }
+    }
+    done
+}
+
+@inline(always)
+priv fn copy_pair(mut screen: [u8], to_row: i32, from: [u8], from_row: i32, strip: i32) {
+    let to: u64 = (to_row * SCREEN_W + strip * 2).to_u64()
+    let at: u64 = (from_row * SCREEN_W + strip * 2).to_u64()
+    screen[to] = from[at]
+    screen[to + 1] = from[at + 1]
+}

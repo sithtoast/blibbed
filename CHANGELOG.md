@@ -4,6 +4,14 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-24
+
+The melt from one screen to the next, the title screen, demos and start-up are now Blood. They look, sound and answer as they did in C, on Linux and on Windows.
+
+- Starting with a saved game that doesn't exist shows a message, instead of crashing.
+- A demo that is cut short ends there, instead of reading on through memory. A lump that isn't a demo is refused.
+- `tools/compare` has 129 more runs. They leave the title screen of every game alone until it comes round again, open menus during the melt, record demos, play demos from other versions, and start the game with each of the original's options and with other games' WADs. It now compares what the game prints and the demos it records too.
+
 ## 0.11.0 - 2026-12-24
 
 The screens between levels and the endings are now Blood: the scores, the maps of each episode, the story after each chapter, the rabbit and Doom II's parade of monsters. They look, sound and answer as they did in C, on Linux and on Windows.

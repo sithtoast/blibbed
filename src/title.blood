@@ -1,0 +1,91 @@
+/// The title screen, and the demos and credits that take turns with it. Once part of `d_main.c` and `d_net.c`.
+namespace doom
+
+/// The pages, by their pictures.
+priv const PAGES: [str; 4] = ["TITLEPIC", "CREDIT", "HELP2", "INTERPIC"]
+priv const TITLE: i32 = 0
+priv const CREDITS: i32 = 1
+priv const ORDER: i32 = 2
+priv const BACKDROP: i32 = 3
+
+/// C only holds a pointer to one.
+@derive(Copy)
+@repr(C)
+pub struct Title {
+    /// Which part of the show it is, from 0.
+    part: i32,
+    /// Which of `PAGES` shows, and for how many more tics.
+    page: i32,
+    left: i32,
+    /// The WAD is from Doom 3's BFG Edition, which has no title picture for Doom II.
+    bfg: bool,
+}
+
+/// Goes back to the title screen in the next tic.
+pub fn Title.restart(mut t: Title) needs { Vars, std.Unsafe } {
+    set_gameaction(GA_NOTHING)
+    t.part = -1
+    set_advancedemo(true)
+}
+
+pub fn Title.tic(mut t: Title) needs { Vars, std.Unsafe } {
+    t.left -= 1
+    if t.left < 0 { set_advancedemo(true) }
+}
+
+pub fn Title.draw(t: Title) needs { Raw } { draw_picture(0, 0, PAGES[t.page.to_u64()]) }
+
+/// Moves on to the next part.
+pub fn Title.next(mut t: Title, mut d: Demo) needs { Flow, Play } {
+    player_at(consoleplayer()).set_playerstate(PST_LIVE)
+    set_advancedemo(false)
+    set_usergame(false)
+    set_paused(0)
+    set_gameaction(GA_NOTHING)
+    // The Ultimate Doom has a fourth demo. Final Doom's program looked for one too, but its WADs have
+    // none, so it stopped with an error here. A later version of it, `EXE_FINAL2`, doesn't.
+    t.part = (t.part + 1) % if gameversion() == EXE_ULTIMATE || gameversion() == EXE_FINAL { 7 } else { 6 }
+    let doom_2: bool = gamemode() == COMMERCIAL
+    match t.part {
+        0 => {
+            t.show(TITLE, if doom_2 { 35 * 11 } else { 170 })
+            Flow.change_music(if doom_2 { MUS_DM2TTL } else { MUS_INTRO }, 0)
+        },
+        1 => d.play_later(short_name("demo1")),
+        2 => t.show(CREDITS, 200),
+        3 => d.play_later(short_name("demo2")),
+        4 => if doom_2 {
+            t.show(TITLE, 35 * 11)
+            Flow.change_music(MUS_DM2TTL, 0)
+        } else {
+            t.show(if gamemode() == RETAIL { CREDITS } else { ORDER }, 200)
+        },
+        5 => d.play_later(short_name("demo3")),
+        _ => d.play_later(short_name("demo4")),
+    }
+}
+
+priv fn Title.show(mut t: Title, page: i32, tics: i32) needs { Engine, Vars, std.Unsafe } {
+    t.page = if t.bfg && page == TITLE && find_lump(key_of("titlepic")) < 0 { BACKDROP } else { page }
+    t.left = tics
+    set_gamestate(GS_DEMOSCREEN)
+}
+
+/// Says which players have left: those who aren't among `here`, the address of a flag for each. Only
+/// a saved game of several players, loaded by one, has any. Returns how many there are.
+pub fn miss_players(here: u64) -> i32 needs { Play } {
+    let gone: i32 = 0
+    if demoplayback() { return gone }
+    for i in 0i32..4 {
+        if !playing(i) || load_at<u32>(here, i) != 0 { continue }
+        set_playing(i, false)
+        player_at(consoleplayer()).set_message(c_text("Player ${i + 1} left the game").raw())
+        gone += 1
+    }
+    gone
+}
+
+/// Whether the game should keep the mouse pointer: only while someone plays.
+pub fn wants_mouse() -> bool needs { Vars, std.Unsafe } {
+    !menuactive() && paused() == 0 && gamestate() == GS_LEVEL && !demoplayback() && !advancedemo()
+}

@@ -21,7 +21,9 @@
 #include "../engine/doomgeneric.h"
 
 void I_Quit(void);
-int D_GrabMouseCallback(void);
+uint32_t D_GrabMouseCallback(void);
+void engine_start(int count, char **arguments);
+void engine_frame(void);
 extern int32_t blood_mouse(int32_t x, int32_t y, int32_t down, int32_t wheel, int32_t edge,
     int32_t *event, size_t len);
 
@@ -135,8 +137,15 @@ fail:
 }
 
 void host_set_keys(key_fn f) { doom_key = f; }
-void host_start(void) { doomgeneric_Create(arg_count, args); }
-void host_tick(void) { doomgeneric_Tick(); }
+void host_start(void) { engine_start(arg_count, args); }
+void host_tick(void) { engine_frame(); }
+
+void host_title(const uint8_t *text, size_t len) {
+    if (!window) return;
+    char *s = copy(text, len);
+    SDL_SetWindowTitle(window, s);
+    free(s);
+}
 
 static void push(int pressed, int32_t sym) {
     uint8_t key = doom_key(sym);
@@ -277,8 +286,4 @@ int DG_GetKey(int *pressed, unsigned char *key) {
     *pressed = k >> 8;
     *key = k & 0xff;
     return 1;
-}
-
-void DG_SetWindowTitle(const char *title) {
-    if (window) SDL_SetWindowTitle(window, title);
 }

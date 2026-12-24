@@ -31,6 +31,7 @@ STRUCTS = [
      "subsector:SubsectorRef floorz:i32 ceilingz:i32 radius:i32 height:i32 momx:i32 momy:i32 momz:i32 validcount:i32 "
      "kind=type:i32 info:MobjInfo tics:i32 state:State flags:i32 health:i32 movedir:i32 movecount:i32 target:Mobj "
      "reactiontime:i32 threshold:i32 player:Player lastlook:i32 spawnpoint:@MapThing tracer:Mobj"),
+    ("Command", "ticcmd_t", "What a player does in a tic.", "forward=forwardmove:i8 side=sidemove:i8 turn=angleturn:i16 buttons:u8"),
     ("Psp", "pspdef_t", "The weapon in a player's hands, or its flash.", "state:State tics:i32 sx:i32 sy:i32"),
     ("Player", "player_t", "A player.",
      "mo:Mobj playerstate:i32 forwardmove=cmd.forwardmove:i8 sidemove=cmd.sidemove:i8 angleturn=cmd.angleturn:i16 "
@@ -89,7 +90,9 @@ sfxVolume:i32 musicVolume:i32 showMessages:i32 detailLevel:i32 screenblocks:i32 
 sound_info=S_sfx:SoundInfo[] song_info=S_music:SongInfo[]
 inhelpscreens:bool viewactive:bool viewwindowx:i32 viewwindowy:i32 viewwidth:i32 viewheight:i32 singledemo:bool hu_font:u64[] chat_on:bool message_dontfuckwithme:bool usergame:bool gamestate:i32 wipegamestate:i32 gameaction:i32 sprites:u64 firstspritelump:i32 gamemission:i32
 leveltime:i32 gametic:i32 paused:i32 menuactive:bool netgame:bool deathmatch:i32 demoplayback:bool gameskill:i32
-gamemode:i32 gameversion:i32 gameepisode:i32 gamemap:i32 respawnmonsters:bool nomonsters:bool fastparm:bool
+gamemode:i32 gameversion:i32 gameepisode:i32 gamemap:i32 respawnmonsters:bool nomonsters:bool respawnparm:bool fastparm:bool
+displayplayer:i32 scaledviewwidth:i32 setsizeneeded:bool viewangleoffset:i32 modifiedgame:bool storedemo:bool forwardmove:i32[] sidemove:i32[]
+advancedemo:bool demorecording:bool netdemo:bool timingdemo:bool singletics:bool lowres_turn:bool
 consoleplayer:i32 automapactive:bool precaching=precache:bool timelimit:i32 validcount:i32 skyflatnum:i32
 totalkills:i32 totalitems:i32 totalsecret:i32 bodyqueslot:i32 playing=playeringame:bool[] rndindex:i32 prndindex:i32
 finesine:i32[] tantoangle:u32[] textureheight:i32^ flat_now=flattranslation:i32^ texture_now=texturetranslation:i32^
@@ -115,6 +118,7 @@ brain_rests:i32 save_stream:u64 savegame_error:bool
 
 # Blood functions that C calls, as "C name = blood_name(types) result".
 CALLED = """
+D_GrabMouseCallback = wants_mouse() bool
 P_Random = random() i32
 M_Random = other_random() i32
 M_ClearRandom = clear_random()

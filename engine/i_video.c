@@ -467,10 +467,7 @@ void I_EndRead (void)
 {
 }
 
-void I_SetWindowTitle (char *title)
-{
-	DG_SetWindowTitle(title);
-}
+// doom-blood: src/start.blood names the window.
 
 void I_GraphicsCheckCommandLine (void)
 {

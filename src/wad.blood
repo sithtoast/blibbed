@@ -42,6 +42,13 @@ pub const PU_CACHE: i32 = 8
 /// How far `cache` is into a `Lump`.
 priv const CACHE_AT: u64 = 24
 
+/// A lump's name as text.
+pub fn text_of(name: [u8; 8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in name { if c == 0 { break }; out.push_byte(c) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
 /// The C string at `p`, for messages.
 pub fn text_at(p: std.ffi.Ptr<u8>) -> str needs { std.Unsafe } {
     let out = std.bytes.Bytes.new()
@@ -196,7 +203,7 @@ priv fn is_wad(path: str) -> bool {
 }
 
 /// Adds a WAD's lumps to the table, or any other file as one lump named after it.
-priv fn add_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe } {
+pub fn add_file(path: std.ffi.Ptr<u8>) -> u64 needs { Engine, Libc, std.Unsafe } {
     let file: u64 = open_file(path)
     let name: str = text_at(path)
     if file == 0 {
@@ -251,7 +258,7 @@ priv fn drop_hash() needs { Engine, std.Unsafe } {
 }
 
 /// Makes the table that finds lumps by name quickly.
-priv fn make_hash() needs { Engine, std.Unsafe } {
+pub fn make_hash() needs { Engine, std.Unsafe } {
     drop_hash()
     let count: u32 = Engine.lump_count()
     if count == 0 { return }
@@ -268,15 +275,12 @@ priv fn make_hash() needs { Engine, std.Unsafe } {
     Engine.set_hash(table.raw())
 }
 
-/// Stops with a message when the WAD belongs to another game than `mission`.
-priv fn check_iwad(mission: i32) needs { Engine, std.Unsafe } {
-    // A lump only that game has: Doom, Heretic, Hexen, Strife.
-    let only: [(i32, u64); 4] = [(0, key_of("POSSA1")), (6, key_of("IMPXA1")), (7, key_of("ETTNA1")), (8, key_of("AGRDA1"))]
-    for (game, key) in only {
-        if mission != game && find_lump(key) >= 0 {
-            let suggested: str = text_at(Engine.suggest_game(game, 4))
-            Engine.error("\nThis is a $suggested IWAD file, and this is ${text_at(Engine.mission_name(mission))}.\nThis isn't going to work.")
-        }
+/// Stops with a message when the WAD belongs to a game that isn't Doom.
+pub fn check_iwad() needs { Engine, std.Unsafe } {
+    // Each with a lump only it has.
+    let others: [(str, u64); 3] = [("Heretic", key_of("IMPXA1")), ("Hexen", key_of("ETTNA1")), ("Strife", key_of("AGRDA1"))]
+    for (game, key) in others {
+        if find_lump(key) >= 0 { Engine.error("\nThis is a $game IWAD file, and this is doom.\nThis isn't going to work.") }
     }
 }
 
@@ -322,11 +326,7 @@ pub fn w_release_lump_num(n: i32) { provide { Engine, std.Unsafe } { release_lum
 @c_fn("W_ReleaseLumpName")
 pub fn w_release_lump_name(name: std.ffi.Ptr<u8>) { provide { Engine, std.Unsafe } { release_lump(must_find(name)) } }
 
-@c_fn("W_GenerateHashTable")
-pub fn w_generate_hash_table() { provide { Engine, std.Unsafe } { make_hash() } }
 
-@c_fn("W_CheckCorrectIWAD")
-pub fn w_check_correct_iwad(mission: i32) { provide { Engine, std.Unsafe } { check_iwad(mission) } }
 
 test "lump names" {
     assert key_of("playpal") == key_of("PLAYPAL")

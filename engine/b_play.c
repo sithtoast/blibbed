@@ -89,6 +89,9 @@ sector_t *glue_null_sector(void)
     return &sector;
 }
 
+// d_main.c. The program is already in the folder that src/main.blood chooses.
+char *savegamedir = "./.savegame/";
+
 // p_saveg.c
 FILE *save_stream;
 boolean savegame_error;
