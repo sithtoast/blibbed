@@ -37,6 +37,29 @@ void tour_start(int what) { modes = what; started = gametic; seed = 12345; }
 
 static int pick(int n) { seed = (int)((seed * 1103515245u + 12345u) & 0x7fffffff); return (seed >> 8) % n; }
 
+// The replay's "say 2 5 104 105 13" makes player 2, counting from 0, send those characters to the others,
+// one each tic. They arrive 128 tics later, when the engine comes back to the same place in its ring of
+// commands.
+static struct { int player, letter; } said[4096];
+static int say_in, say_out;
+
+void tour_say(const char *text) {
+    int player, letter, used;
+    if (sscanf(text, "%d%n", &player, &used) != 1 || player < 0 || player >= MAXPLAYERS) return;
+    for (text += used; sscanf(text, "%d%n", &letter, &used) == 1 && say_in < 4096; text += used) {
+        said[say_in].player = player;
+        said[say_in++].letter = letter;
+    }
+}
+
+static void speak(void) {
+    static int last;
+    if (!say_in || gametic == last || !netcmds) return;
+    last = gametic;
+    for (int i = 0; i < MAXPLAYERS; i++) if (i != consoleplayer) netcmds[i].chatchar = 0;
+    if (say_out < say_in) { netcmds[said[say_out].player].chatchar = said[say_out].letter; say_out++; }
+}
+
 static uint64_t h;
 static void mix(int64_t v) { h = (h ^ (uint64_t)v) * 0x100000001b3u; h ^= h >> 29; }
 
@@ -78,6 +101,7 @@ uint64_t tour_hash(void) {
         mix(p->killcount); mix(p->itemcount); mix(p->secretcount); mix(p->damagecount); mix(p->bonuscount);
         mix(p->extralight); mix(p->fixedcolormap); mix(place(p->attacker));
         for (const char *c = p->message; c && *c; c++) mix(*c);
+        if (p->cmd.chatchar) mix(p->cmd.chatchar); // what the player sends to the others
         for (int j = 0; j < NUMPSPRITES; j++) {
             pspdef_t *s = &p->psprites[j];
             mix(s->state ? s->state - states : -1);
@@ -248,6 +272,7 @@ static void leave(player_t *p, int n) {
 
 void tour_step(void) {
     static int last;
+    speak();
     if (!modes || gametic == last || paused) return;
     last = gametic;
     if (gamestate == GS_INTERMISSION && gametic % 40 == 0) G_WorldDone();

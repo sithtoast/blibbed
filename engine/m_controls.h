@@ -52,10 +52,8 @@ extern int key_invend;
 extern int key_invuse;
 extern int key_invdrop;
 
-extern int key_message_refresh;
 extern int key_pause;
 
-extern int key_multi_msg;
 extern int key_multi_msgplayer[8];
 
 extern int key_weapon1;
@@ -80,19 +78,6 @@ extern int key_demo_quit;
 extern int key_spy;
 extern int key_prevweapon;
 extern int key_nextweapon;
-
-extern int key_map_north;
-extern int key_map_south;
-extern int key_map_east;
-extern int key_map_west;
-extern int key_map_zoomin;
-extern int key_map_zoomout;
-extern int key_map_toggle;
-extern int key_map_maxzoom;
-extern int key_map_follow;
-extern int key_map_grid;
-extern int key_map_mark;
-extern int key_map_clearmark;
 
 
 extern int mousebfire;

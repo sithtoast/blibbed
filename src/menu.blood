@@ -67,10 +67,6 @@ priv const NO_NAME: str = "empty slot"
 priv const LINE_H: i32 = 16
 priv const SKULL_X: i32 = -32
 
-/// The letters the small font has, from `!`.
-priv const FIRST_LETTER: i32 = 33
-priv const LETTERS: i32 = 63
-
 priv const YES: i32 = 'y'
 priv const NO: i32 = 'n'
 
@@ -609,17 +605,7 @@ priv fn length_of(at: u64) -> i32 needs { std.Unsafe } {
     NAME_SIZE
 }
 
-priv fn capital(c: i32) -> i32 { if c >= 'a' && c <= 'z' { c - 32 } else { c } }
-
-priv fn in_font(c: i32) -> bool { c >= FIRST_LETTER && c < FIRST_LETTER + LETTERS }
-
-/// The picture of the letter at `at`, or none for a space or what the font hasn't got.
-priv fn letter_at(at: u64, i: i32) -> Picture needs { Vars, std.Unsafe } {
-    let c: i32 = capital(load_at<u8>(at, i).to_i32())
-    if in_font(c) { Picture { at: hu_font(c - FIRST_LETTER) } } else { NO_PICTURE }
-}
-
-priv const SPACE_W: i32 = 4
+priv fn letter_at(at: u64, i: i32) -> Picture needs { Vars, std.Unsafe } { letter(load_at<u8>(at, i)) }
 
 priv fn width_of(at: u64, count: i32) -> i32 needs { Vars, std.Unsafe } {
     let w: i32 = 0
@@ -644,7 +630,7 @@ priv fn write(x: i32, y: i32, at: u64, count: i32) needs { Engine, Vars, std.Uns
 
 /// Writes the lines at `text` in the middle of the screen.
 priv fn draw_question(text: u64) needs { Engine, Vars, std.Unsafe } {
-    let high: i32 = Picture { at: hu_font(0) }.height()
+    let high: i32 = font_height()
     let lines: i32 = 1
     let size: i32 = 0
     while load_at<u8>(text, size) != 0 {

@@ -1,4 +1,5 @@
-/// What the status bar and the menus share: pictures from the WAD, and what they ask of the engine.
+/// What the status bar, the menus, the map and the messages share: pictures from the WAD, the small
+/// font, and what they ask of the engine.
 namespace doom
 
 pub bundle Screens = { Engine, Flow, Game, Kinds, Libc, Vars, std.Unsafe }
@@ -7,6 +8,8 @@ pub bundle Screens = { Engine, Flow, Game, Kinds, Libc, Vars, std.Unsafe }
 pub extern service Flow {
     /// Copies part of the screen-wide picture at `source` onto the screen.
     fn copy_rect(from_x: i32, from_y: i32, source: u64, width: i32, height: i32, x: i32, y: i32) = "V_CopyRect"
+    /// Puts back the border around the view, from byte `from` of the screen.
+    fn erase(from: u32, count: i32) = "R_VideoErase"
     /// The colours of the screen: the address of 768 bytes.
     fn set_palette(colours: u64) = "I_SetPalette"
     /// A change of view waits for the next frame.
@@ -18,6 +21,10 @@ pub extern service Flow {
     fn save_game(slot: i32, name: u64) = "G_SaveGame"
     /// The path of a saved game. The next call overwrites it.
     fn save_path(slot: i32) -> u64 = "P_SaveGameFile"
+
+    /// The status bar needs drawing again when the map opens, and closing it disturbs a cheat being typed.
+    fn map_opened() = "screens_map_opened"
+    fn map_closed() = "screens_map_closed"
 
     fn show_title() = "D_StartTitle"
     /// Waits, in seventieths of a second.
@@ -38,8 +45,16 @@ pub const COMMERCIAL: i32 = 2
 /// Doom with its fourth episode.
 pub const RETAIL: i32 = 3
 
+/// `gamemission()`: which game the WAD is.
+pub const DOOM: i32 = 0
+pub const DOOM_2: i32 = 1
+pub const TNT: i32 = 2
+pub const PLUTONIA: i32 = 3
+pub const CHEX_QUEST: i32 = 4
+pub const HACX: i32 = 5
+
 /// Whether this is the first Doom, or Chex Quest, which is made from it.
-pub fn first_doom() -> bool needs { Vars, std.Unsafe } { gamemission() == 0 || gamemission() == 4 }
+pub fn first_doom() -> bool needs { Vars, std.Unsafe } { gamemission() == DOOM || gamemission() == CHEX_QUEST }
 
 /// Loads the picture called `name` for good.
 pub fn keep_picture(name: str) -> Picture needs { Raw } { Picture { at: cache_lump(must_find_named(name), PU_STATIC).raw() } }
@@ -53,3 +68,27 @@ pub fn draw_picture(x: i32, y: i32, name: str) needs { Raw } { Engine.draw_patch
 pub fn use_palette(n: i32) needs { Engine, Flow, Libc, std.Unsafe } {
     Flow.set_palette(cache_lump(must_find_named("PLAYPAL"), PU_CACHE).raw() + n.to_u64() * 768)
 }
+
+/// The letters the small font has, from `!`.
+pub const FIRST_LETTER: i32 = 33
+pub const LETTERS: i32 = 63
+/// How wide a space is, or anything the font hasn't got.
+pub const SPACE_W: i32 = 4
+
+/// Loads the small font.
+pub fn open_font() needs { Raw, Vars } {
+    for i in 0i32..LETTERS { set_hu_font(i, keep_picture("STCFN0${i + FIRST_LETTER}").at) }
+}
+
+/// The picture of a letter, or none for a space or what the font hasn't got.
+pub fn letter(c: u8) -> Picture needs { Vars, std.Unsafe } {
+    let c: i32 = capital(c.to_i32())
+    if in_font(c) { Picture { at: hu_font(c - FIRST_LETTER) } } else { NO_PICTURE }
+}
+
+/// How tall the font is.
+pub fn font_height() -> i32 needs { Vars, std.Unsafe } { Picture { at: hu_font(0) }.height() }
+
+pub fn capital(c: i32) -> i32 { if c >= 'a' && c <= 'z' { c - 32 } else { c } }
+
+pub fn in_font(c: i32) -> bool { c >= FIRST_LETTER && c < FIRST_LETTER + LETTERS }

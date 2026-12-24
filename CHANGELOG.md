@@ -4,6 +4,12 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-23
+
+The map, the messages at the top of the screen and the chat between players are now Blood. They look, sound and answer as they did in C, on Linux and on Windows.
+
+- `tools/compare` has 34 more runs. They move, zoom and mark the map, open it on every level of every game, and have players talk to each other. It now compares with the tag `c-screens`, which can receive chat.
+
 ## 0.9.0 - 2026-12-23
 
 The menus, the status bar and the cheats are now Blood. They look, sound and answer as they did in C, on Linux and on Windows.

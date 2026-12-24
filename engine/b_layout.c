@@ -18,7 +18,6 @@
 #include "tables.h"
 #include "z_zone.h"
 #include "d_event.h"
-#include "am_map.h"
 #include "doomkeys.h"
 #include "hu_stuff.h"
 #include "b_play.h"

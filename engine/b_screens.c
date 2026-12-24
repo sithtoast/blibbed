@@ -1,11 +1,14 @@
-// doom-blood: new file. The status bar and the menus are Blood (src/bar.blood, src/menu.blood). This is
-// where the engine calls them, and what it still shares with them.
+// doom-blood: new file. The status bar, menus, map and messages are Blood (src/bar.blood, src/menu.blood,
+// src/map.blood, src/messages.blood). This is where the engine calls them, and what it shares with them.
 #include <stdint.h>
 #include <stdlib.h>
 #include "am_map.h"
+#include "hu_stuff.h"
 #include "i_system.h"
+#include "i_video.h"
 #include "m_menu.h"
 #include "st_stuff.h"
+#include "v_patch.h"
 
 extern uint64_t blood_bar_size(void);
 extern void blood_bar_open(void *b);
@@ -20,12 +23,31 @@ extern void blood_menu_tic(void *m);
 extern void blood_menu_show(void *m);
 extern void blood_menu_draw(void *m);
 extern int blood_menu_key(void *m, int key, int typed);
+extern uint64_t blood_map_size(void);
+extern void blood_map_open(void *m);
+extern void blood_map_tic(void *m);
+extern void blood_map_close(void *m);
+extern void blood_map_draw(void *m, uint8_t *screen, uint64_t size);
+extern int blood_map_key(void *m, int key, uint8_t typed, int down);
+extern uint64_t blood_messages_size(void);
+extern void blood_messages_open(void *m);
+extern void blood_messages_start(void *m);
+extern void blood_messages_tic(void *m);
+extern void blood_messages_draw(void *m);
+extern void blood_messages_erase(void *m);
+extern int blood_messages_key(void *m, int key, uint8_t typed, int down);
+extern uint8_t blood_messages_next(void *m);
 
-static void *bar, *menu;
+static void *bar, *menu, *map, *messages;
 
 // What you choose in the menus, and whether one is open.
 int mouseSensitivity = 5, showMessages = 1, detailLevel = 0, screenblocks = 10;
 boolean menuactive, inhelpscreens;
+
+boolean automapactive, chat_on;
+// The next message shows even if messages are off.
+boolean message_dontfuckwithme;
+patch_t *hu_font[HU_FONTSIZE];
 
 static void *make(uint64_t size)
 {
@@ -41,7 +63,6 @@ void ST_Drawer(boolean full, boolean refresh) { blood_bar_draw(bar, full, refres
 
 boolean ST_Responder(event_t *ev)
 {
-    if (ev->type == ev_keyup && ev->data1 == AM_MSGENTERED) blood_bar_refresh(bar);
     if (ev->type == ev_keydown) blood_bar_key(bar, (uint8_t)ev->data2);
     return false;
 }
@@ -51,3 +72,28 @@ void M_Ticker(void) { blood_menu_tic(menu); }
 void M_Drawer(void) { blood_menu_draw(menu); }
 void M_StartControlPanel(void) { blood_menu_show(menu); }
 boolean M_Responder(event_t *ev) { return ev->type == ev_keydown && blood_menu_key(menu, ev->data1, ev->data2); }
+
+static int is_key(event_t *ev) { return ev->type == ev_keydown || ev->type == ev_keyup; }
+
+// What the map tells the status bar.
+void screens_map_opened(void) { blood_bar_refresh(bar); }
+void screens_map_closed(void) { blood_bar_key(bar, 0); }
+
+void AM_Ticker(void) { blood_map_tic(map); }
+void AM_Drawer(void) { blood_map_draw(map, I_VideoBuffer, SCREENWIDTH * SCREENHEIGHT); }
+void AM_Stop(void) { blood_map_close(map); }
+boolean AM_Responder(event_t *ev) { return is_key(ev) && blood_map_key(map, ev->data1, (uint8_t)ev->data2, ev->type == ev_keydown); }
+
+void HU_Init(void)
+{
+    messages = make(blood_messages_size());
+    blood_messages_open(messages);
+    map = make(blood_map_size());
+    blood_map_open(map);
+}
+void HU_Start(void) { blood_messages_start(messages); }
+void HU_Ticker(void) { blood_messages_tic(messages); }
+void HU_Drawer(void) { blood_messages_draw(messages); }
+void HU_Erase(void) { blood_messages_erase(messages); }
+char HU_dequeueChatChar(void) { return blood_messages_next(messages); }
+boolean HU_Responder(event_t *ev) { return is_key(ev) && blood_messages_key(messages, ev->data1, (uint8_t)ev->data2, ev->type == ev_keydown); }

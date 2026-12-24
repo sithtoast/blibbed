@@ -1,0 +1,512 @@
+/// The map you see with Tab. Once `am_map.c`.
+///
+/// It's drawn straight onto the screen, above the status bar. Distances are the level's, in fixed
+/// point, unless they are said to be in pixels.
+namespace doom
+
+/// The size of the map in pixels.
+priv const MAP_W: i32 = SCREEN_W
+priv const MAP_H: i32 = SCREEN_H - BAR_H
+
+/// How many pixels it moves in a tic, and how much a tic of zooming multiplies the scale by.
+priv const PAN: i32 = 4
+priv const ZOOM_IN: i32 = 66846 // 1.02
+priv const ZOOM_OUT: i32 = 64250 // 1 / 1.02
+/// It starts with this much of the level showing.
+priv const FIRST_VIEW: i32 = 45875 // 0.7
+/// The most it zooms in is until this fills its height.
+priv const CLOSEST: i32 = 32 * FRACUNIT
+
+/// Colours, by their number in the palette.
+priv const BLACK: u8 = 0
+priv const WALL: u8 = 176
+priv const TELEPORTER: u8 = 184
+priv const FLOOR_STEP: u8 = 64
+priv const CEILING_STEP: u8 = 231
+/// A line that nothing marks, which only cheating shows.
+priv const PLAIN: u8 = 96
+/// What the computer map shows and you haven't seen.
+priv const UNSEEN: u8 = 99
+priv const GRID: u8 = 104
+priv const CROSS: u8 = 96
+priv const THING: u8 = 112
+priv const YOU: u8 = 209
+/// Each player's in a network game, and that of one who's nearly invisible.
+priv const PLAYER_COLOURS: [u8; 4] = [112, 96, 64, 176]
+priv const FAINT: u8 = 246
+
+/// The kind of line that teleports, of those worth a colour.
+priv const TELEPORTS: i32 = 39
+
+/// How far apart the lines of the grid are: the size of a block of the block map.
+priv const CELL: i32 = 128 * FRACUNIT
+
+priv const MARKS: i32 = 10
+/// The size of a mark's number, in pixels.
+priv const MARK_W: i32 = 5
+priv const MARK_H: i32 = 6
+/// Room for "Marked Spot 9" and a zero.
+priv const TEXT_SIZE: i32 = 20
+
+@derive(Copy)
+@repr(C)
+priv struct Spot { x: i32, y: i32 }
+
+/// A line from one place to another.
+@derive(Copy)
+priv struct Stroke { x1: i32, y1: i32, x2: i32, y2: i32 }
+
+/// You, as an arrow that points right.
+priv const R: i32 = 8 * 16 * FRACUNIT / 7
+priv const ARROW: [Stroke; 7] = [
+    Stroke { x1: -R + R / 8, y1: 0, x2: R, y2: 0 },
+    Stroke { x1: R, y1: 0, x2: R - R / 2, y2: R / 4 },
+    Stroke { x1: R, y1: 0, x2: R - R / 2, y2: -R / 4 },
+    Stroke { x1: -R + R / 8, y1: 0, x2: -R - R / 8, y2: R / 4 },
+    Stroke { x1: -R + R / 8, y1: 0, x2: -R - R / 8, y2: -R / 4 },
+    Stroke { x1: -R + 3 * R / 8, y1: 0, x2: -R + R / 8, y2: R / 4 },
+    Stroke { x1: -R + 3 * R / 8, y1: 0, x2: -R + R / 8, y2: -R / 4 },
+]
+/// When cheating, the arrow says "ddt".
+priv const CHEAT_ARROW: [Stroke; 16] = [
+    Stroke { x1: -R + R / 8, y1: 0, x2: R, y2: 0 },
+    Stroke { x1: R, y1: 0, x2: R - R / 2, y2: R / 6 },
+    Stroke { x1: R, y1: 0, x2: R - R / 2, y2: -R / 6 },
+    Stroke { x1: -R + R / 8, y1: 0, x2: -R - R / 8, y2: R / 6 },
+    Stroke { x1: -R + R / 8, y1: 0, x2: -R - R / 8, y2: -R / 6 },
+    Stroke { x1: -R + 3 * R / 8, y1: 0, x2: -R + R / 8, y2: R / 6 },
+    Stroke { x1: -R + 3 * R / 8, y1: 0, x2: -R + R / 8, y2: -R / 6 },
+    // d
+    Stroke { x1: -R / 2, y1: 0, x2: -R / 2, y2: -R / 6 },
+    Stroke { x1: -R / 2, y1: -R / 6, x2: -R / 2 + R / 6, y2: -R / 6 },
+    Stroke { x1: -R / 2 + R / 6, y1: -R / 6, x2: -R / 2 + R / 6, y2: R / 4 },
+    // d
+    Stroke { x1: -R / 6, y1: 0, x2: -R / 6, y2: -R / 6 },
+    Stroke { x1: -R / 6, y1: -R / 6, x2: 0, y2: -R / 6 },
+    Stroke { x1: 0, y1: -R / 6, x2: 0, y2: R / 4 },
+    // t
+    Stroke { x1: R / 6, y1: R / 4, x2: R / 6, y2: -R / 7 },
+    Stroke { x1: R / 6, y1: -R / 7, x2: R / 6 + R / 32, y2: -R / 7 - R / 32 },
+    Stroke { x1: R / 6 + R / 32, y1: -R / 7 - R / 32, x2: R / 6 + R / 10, y2: -R / 7 },
+]
+/// Any other thing: a triangle, 16 units from its middle to its point.
+priv const TRIANGLE: [Stroke; 3] = [
+    Stroke { x1: -8 * FRACUNIT, y1: -734000, x2: 16 * FRACUNIT, y2: 0 },
+    Stroke { x1: 16 * FRACUNIT, y1: 0, x2: -8 * FRACUNIT, y2: 734000 },
+    Stroke { x1: -8 * FRACUNIT, y1: 734000, x2: -8 * FRACUNIT, y2: -734000 },
+]
+
+@repr(C)
+pub struct Map {
+    /// The part of the level that shows: its left and bottom edges, and its size.
+    x: i32, y: i32, w: i32, h: i32,
+    /// Pixels to a unit, and units to a pixel.
+    scale: i32, unscale: i32,
+    /// The part that showed before you looked at the whole level, and whether you are looking at it.
+    old_x: i32, old_y: i32, old_w: i32, old_h: i32, whole: bool,
+
+    /// The level's edges, and how far you can zoom out and in.
+    left: i32, right: i32, bottom: i32, top: i32,
+    least: i32, most: i32,
+
+    /// How far the map moves each tic, and what each tic multiplies the scale by.
+    pan_x: i32, pan_y: i32, zoom: i32,
+
+    /// Whose map it is.
+    who: i32,
+    /// Whether it stays where you move it, rather than following the player.
+    free: bool,
+    /// Where the player was when it last followed.
+    seen: Spot,
+
+    grid: bool,
+    /// 0, then 1 to see every line and 2 for every thing too, and how far you are through typing that.
+    cheat: i32, typing: Typing,
+    marks: [Spot; 10], next_mark: i32,
+
+    /// Whether it was opened and not closed. A new game hides it without closing it.
+    open: bool,
+    /// The level that all this is for.
+    episode: i32, level: i32,
+    /// C's memory for the message about a mark.
+    text: u64,
+}
+
+/// A mark that isn't there, or a place nobody has been.
+priv const NO_MARK: i32 = -1
+priv const NEVER_SEEN: i32 = std.i32.MAX
+
+/// Pixels as a distance, and the reverse.
+@overflow(wrap)
+priv fn Map.units(m: Map, pixels: i32) -> i32 { mul(pixels << 16, m.unscale) }
+priv fn Map.pixels(m: Map, units: i32) -> i32 { mul(units, m.scale) >> 16 }
+
+/// Where a place is on the screen, in pixels.
+@overflow(wrap)
+priv fn Map.on_screen(m: Map, x: i32, y: i32) -> Spot { Spot { x: m.pixels(x - m.x), y: MAP_H - m.pixels(y - m.y) } }
+
+priv fn Map.player(m: Map) -> Player needs { Vars, std.Unsafe } { player_at(m.who) }
+
+pub fn Map.prepare(mut m: Map) needs { Engine, std.Unsafe } { m.text = Engine.alloc(TEXT_SIZE, PU_STATIC, 0).raw() }
+
+// Opening and closing.
+
+/// Gets ready for a level the map hasn't shown yet.
+priv fn Map.survey(mut m: Map) needs { Vars, std.Unsafe } {
+    m.clear_marks()
+    m.find_edges()
+    m.scale = div(m.least, FIRST_VIEW)
+    if m.scale > m.most { m.scale = m.least }
+    m.unscale = div(FRACUNIT, m.scale)
+}
+
+@overflow(wrap)
+priv fn Map.find_edges(mut m: Map) needs { Vars, std.Unsafe } {
+    m.left = std.i32.MAX
+    m.bottom = std.i32.MAX
+    m.right = -std.i32.MAX
+    m.top = -std.i32.MAX
+    for i in 0i32..numvertexes() {
+        // A corner that is the lowest so far isn't tried as the highest, as in the original.
+        let v: VertexRef = vertex_at(i)
+        if v.x() < m.left { m.left = v.x() } else if v.x() > m.right { m.right = v.x() }
+        if v.y() < m.bottom { m.bottom = v.y() } else if v.y() > m.top { m.top = v.y() }
+    }
+    m.least = std.num.min(div(MAP_W << 16, m.right - m.left), div(MAP_H << 16, m.top - m.bottom))
+    m.most = div(MAP_H << 16, CLOSEST)
+}
+
+priv fn Map.show(mut m: Map) needs { Flow, Vars, std.Unsafe } {
+    if m.open { m.close() }
+    m.open = true
+    if m.level != gamemap() || m.episode != gameepisode() {
+        m.survey()
+        m.level = gamemap()
+        m.episode = gameepisode()
+    }
+    set_automapactive(true)
+    m.seen.x = NEVER_SEEN
+    m.pan_x = 0
+    m.pan_y = 0
+    m.zoom = FRACUNIT
+    m.w = m.units(MAP_W)
+    m.h = m.units(MAP_H)
+    m.who = consoleplayer()
+    m.centre()
+    m.pan()
+    m.remember()
+    Flow.map_opened()
+}
+
+pub fn Map.close(mut m: Map) needs { Flow, Vars, std.Unsafe } {
+    set_automapactive(false)
+    m.open = false
+    Flow.map_closed()
+}
+
+/// Puts the player in the middle.
+@overflow(wrap)
+priv fn Map.centre(mut m: Map) needs { Vars, std.Unsafe } {
+    m.x = m.player().mo().x() - m.w / 2
+    m.y = m.player().mo().y() - m.h / 2
+}
+
+priv fn Map.remember(mut m: Map) { m.old_x = m.x; m.old_y = m.y; m.old_w = m.w; m.old_h = m.h }
+
+// Zooming and moving.
+
+/// Changes the scale, keeping the middle where it is.
+@overflow(wrap)
+priv fn Map.zoom_to(mut m: Map, scale: i32) {
+    m.scale = scale
+    m.unscale = div(FRACUNIT, scale)
+    m.x += m.w / 2
+    m.y += m.h / 2
+    m.w = m.units(MAP_W)
+    m.h = m.units(MAP_H)
+    m.x -= m.w / 2
+    m.y -= m.h / 2
+}
+
+/// Shows the whole level, or what showed before.
+priv fn Map.toggle_whole(mut m: Map) needs { Vars, std.Unsafe } {
+    m.whole = !m.whole
+    if m.whole { m.remember(); m.zoom_to(m.least); return }
+    m.w = m.old_w
+    m.h = m.old_h
+    if m.free { m.x = m.old_x; m.y = m.old_y } else { m.centre() }
+    m.scale = div(MAP_W << 16, m.w)
+    m.unscale = div(FRACUNIT, m.scale)
+}
+
+/// Moves the map, keeping its middle inside the level.
+@overflow(wrap)
+priv fn Map.pan(mut m: Map) {
+    if m.pan_x != 0 || m.pan_y != 0 { m.free = true; m.seen.x = NEVER_SEEN }
+    m.x = within(m.x + m.pan_x + m.w / 2, m.left, m.right) - m.w / 2
+    m.y = within(m.y + m.pan_y + m.h / 2, m.bottom, m.top) - m.h / 2
+}
+
+priv fn within(at: i32, low: i32, high: i32) -> i32 { if at > high { high } else if at < low { low } else { at } }
+
+/// Moves the map to the player, by whole pixels, when they have moved.
+@overflow(wrap)
+priv fn Map.follow(mut m: Map) needs { Vars, std.Unsafe } {
+    let me: Mobj = m.player().mo()
+    if m.seen.x == me.x() && m.seen.y == me.y() { return }
+    m.x = m.units(m.pixels(me.x())) - m.w / 2
+    m.y = m.units(m.pixels(me.y())) - m.h / 2
+    m.seen = Spot { x: me.x(), y: me.y() }
+}
+
+pub fn Map.tic(mut m: Map) needs { Vars, std.Unsafe } {
+    if !automapactive() { return }
+    if !m.free { m.follow() }
+    if m.zoom != FRACUNIT { m.zoom_to(within(mul(m.scale, m.zoom), m.least, m.most)) }
+    if m.pan_x != 0 || m.pan_y != 0 { m.pan() }
+}
+
+priv fn Map.clear_marks(mut m: Map) {
+    for i in 0u64..MARKS.to_u64() { m.marks[i].x = NO_MARK }
+    m.next_mark = 0
+}
+
+@overflow(wrap)
+priv fn Map.add_mark(mut m: Map) needs { Vars, std.Unsafe } {
+    put_text(m.text, "Marked Spot ${m.next_mark}", TEXT_SIZE)
+    m.player().set_message(m.text)
+    m.marks[m.next_mark.to_u64()] = Spot { x: m.x + m.w / 2, y: m.y + m.h / 2 }
+    m.next_mark = (m.next_mark + 1) % MARKS
+}
+
+// Keys.
+
+/// Takes a key. `typed` is the letter it makes. Says whether that was for the map.
+pub fn Map.take(mut m: Map, key: i32, typed: u8, down: bool) -> bool needs { Flow, Vars, std.Unsafe } {
+    if !automapactive() {
+        if !down || key != KEY_TAB { return false }
+        m.show()
+        set_viewactive(false)
+        return true
+    }
+    if !down { m.release(key); return false }
+    let used: bool = m.press(key)
+    if deathmatch() == 0 && m.typing.take("iddt", 0, typed) {
+        m.cheat = (m.cheat + 1) % 3
+        return false
+    }
+    used
+}
+
+priv fn Map.press(mut m: Map, key: i32) -> bool needs { Flow, Vars, std.Unsafe } {
+    match key {
+        KEY_RIGHTARROW => if m.free { m.pan_x = m.units(PAN) } else { return false },
+        KEY_LEFTARROW => if m.free { m.pan_x = -m.units(PAN) } else { return false },
+        KEY_UPARROW => if m.free { m.pan_y = m.units(PAN) } else { return false },
+        KEY_DOWNARROW => if m.free { m.pan_y = -m.units(PAN) } else { return false },
+        KEY_MINUS => m.zoom = ZOOM_OUT,
+        KEY_EQUALS => m.zoom = ZOOM_IN,
+        KEY_TAB => { m.whole = false; set_viewactive(true); m.close() },
+        '0' => m.toggle_whole(),
+        'f' => {
+            m.free = !m.free
+            m.seen.x = NEVER_SEEN
+            m.player().say(if m.free { c"Follow Mode OFF" } else { c"Follow Mode ON" })
+        },
+        'g' => { m.grid = !m.grid; m.player().say(if m.grid { c"Grid ON" } else { c"Grid OFF" }) },
+        'm' => m.add_mark(),
+        'c' => { m.clear_marks(); m.player().say(c"All Marks Cleared") },
+        _ => return false,
+    }
+    true
+}
+
+priv fn Map.release(mut m: Map, key: i32) {
+    match key {
+        KEY_RIGHTARROW | KEY_LEFTARROW => if m.free { m.pan_x = 0 },
+        KEY_UPARROW | KEY_DOWNARROW => if m.free { m.pan_y = 0 },
+        KEY_MINUS | KEY_EQUALS => m.zoom = FRACUNIT,
+        _ => (),
+    }
+}
+
+// Drawing.
+
+pub fn Map.draw(m: Map, mut screen: [u8]) needs { Raw, Vars } {
+    for i in 0u64..(MAP_W * MAP_H).to_u64() { screen[i] = BLACK }
+    if m.grid { m.draw_grid(mut screen) }
+    m.draw_walls(mut screen)
+    m.draw_players(mut screen)
+    if m.cheat == 2 {
+        for i in 0i32..numsectors() {
+            let t: Mobj = sector_at(i).thinglist()
+            while t.some() { m.draw_shape(mut screen, TRIANGLE, t, THING); t = t.snext() }
+        }
+    }
+    // One dot in the middle.
+    screen[(MAP_W * (MAP_H + 1) / 2).to_u64()] = CROSS
+    for i in 0i32..MARKS {
+        let mark: Spot = m.marks[i.to_u64()]
+        if mark.x == NO_MARK { continue }
+        let at: Spot = m.on_screen(mark.x, mark.y)
+        if at.x >= 0 && at.x <= MAP_W - MARK_W && at.y >= 0 && at.y <= MAP_H - MARK_H { draw_picture(at.x, at.y, "AMMNUM$i") }
+    }
+}
+
+@overflow(wrap)
+priv fn Map.draw_grid(m: Map, mut screen: [u8]) needs { Vars, std.Unsafe } {
+    let x: i32 = first_line(m.x, bmaporgx())
+    while x < m.x + m.w { m.draw_line(mut screen, x, m.y, x, m.y + m.h, GRID); x += CELL }
+    let y: i32 = first_line(m.y, bmaporgy())
+    while y < m.y + m.h { m.draw_line(mut screen, m.x, y, m.x + m.w, y, GRID); y += CELL }
+}
+
+/// The first line of the grid from `edge`. West and south of the block map's corner, it's the second.
+@overflow(wrap)
+priv fn first_line(edge: i32, corner: i32) -> i32 {
+    let past: i32 = (edge - corner) % CELL
+    if past != 0 { edge + CELL - past } else { edge }
+}
+
+priv fn Map.draw_walls(m: Map, mut screen: [u8]) needs { Vars, std.Unsafe } {
+    let computer_map: bool = m.player().power(PW_ALLMAP) != 0
+    for i in 0i32..numlines() {
+        let l: LineRef = line_at(i)
+        let hidden: bool = (l.flags() & ML_DONTDRAW) != 0
+        let colour: u8 = if m.cheat != 0 || (l.flags() & ML_MAPPED) != 0 {
+            if hidden && m.cheat == 0 { continue }
+            let c: u8 = l.colour()
+            if c == PLAIN && m.cheat == 0 { continue }
+            c
+        } else {
+            if !computer_map || hidden { continue }
+            UNSEEN
+        }
+        m.draw_line(mut screen, l.v1().x(), l.v1().y(), l.v2().x(), l.v2().y(), colour)
+    }
+}
+
+/// The colour for a line you have seen.
+priv fn LineRef.colour(l: LineRef) -> u8 needs { std.Unsafe } {
+    let front: SectorRef = l.frontsector()
+    let back: SectorRef = l.backsector()
+    if !back.some() { WALL }
+    else if l.special() == TELEPORTS { TELEPORTER }
+    // A secret door looks like a wall.
+    else if (l.flags() & ML_SECRET) != 0 { WALL }
+    else if back.floorheight() != front.floorheight() { FLOOR_STEP }
+    else if back.ceilingheight() != front.ceilingheight() { CEILING_STEP }
+    else { PLAIN }
+}
+
+priv fn Map.draw_players(m: Map, mut screen: [u8]) needs { Vars, std.Unsafe } {
+    if !netgame() {
+        if m.cheat != 0 { m.draw_shape(mut screen, CHEAT_ARROW, m.player().mo(), YOU) }
+        else { m.draw_shape(mut screen, ARROW, m.player().mo(), YOU) }
+        return
+    }
+    for i in 0i32..MAX_PLAYERS {
+        // In a deathmatch you don't see the others, but someone who watches a demo of it does.
+        if !playing(i) || (deathmatch() != 0 && !singledemo() && i != m.who) { continue }
+        let p: Player = player_at(i)
+        m.draw_shape(mut screen, ARROW, p.mo(), if p.power(PW_INVISIBILITY) != 0 { FAINT } else { PLAYER_COLOURS[i.to_u64()] })
+    }
+}
+
+/// Draws a shape where a thing is, turned the way it faces.
+@overflow(wrap)
+priv fn Map.draw_shape(m: Map, mut screen: [u8], shape: [Stroke], thing: Mobj, colour: u8) needs { Vars, std.Unsafe } {
+    for s in shape {
+        let from: Spot = turned(s.x1, s.y1, thing.angle())
+        let to: Spot = turned(s.x2, s.y2, thing.angle())
+        m.draw_line(mut screen, from.x + thing.x(), from.y + thing.y(), to.x + thing.x(), to.y + thing.y(), colour)
+    }
+}
+
+@overflow(wrap)
+priv fn turned(x: i32, y: i32, angle: u32) -> Spot needs { Vars, std.Unsafe } {
+    // The table's cosine of nothing isn't quite 1.
+    if angle == 0 { return Spot { x: x, y: y } }
+    let cos: i32 = cos_at(fine(angle))
+    let sin: i32 = sin_at(fine(angle))
+    Spot { x: mul(x, cos) - mul(y, sin), y: mul(x, sin) + mul(y, cos) }
+}
+
+/// The sides of the map that a place is beyond.
+priv const PAST_LEFT: i32 = 1
+priv const PAST_RIGHT: i32 = 2
+priv const PAST_BOTTOM: i32 = 4
+priv const PAST_TOP: i32 = 8
+
+@overflow(wrap)
+priv fn Map.beyond(m: Map, x: i32, y: i32) -> i32 {
+    (if y > m.y + m.h { PAST_TOP } else if y < m.y { PAST_BOTTOM } else { 0 }) | (if x < m.x { PAST_LEFT } else if x > m.x + m.w { PAST_RIGHT } else { 0 })
+}
+
+/// The same for a place in pixels, where rounding can put it on the other side of an edge.
+priv fn Spot.beyond(s: Spot) -> i32 {
+    (if s.y < 0 { PAST_TOP } else if s.y >= MAP_H { PAST_BOTTOM } else { 0 }) | (if s.x < 0 { PAST_LEFT } else if s.x >= MAP_W { PAST_RIGHT } else { 0 })
+}
+
+/// Draws the part of a line that shows.
+priv fn Map.draw_line(m: Map, mut screen: [u8], x1: i32, y1: i32, x2: i32, y2: i32, colour: u8) {
+    if (m.beyond(x1, y1) & m.beyond(x2, y2)) != 0 { return }
+    let a: Spot = m.on_screen(x1, y1)
+    let b: Spot = m.on_screen(x2, y2)
+    while true {
+        let a_beyond: i32 = a.beyond()
+        let b_beyond: i32 = b.beyond()
+        if (a_beyond & b_beyond) != 0 { return }
+        if a_beyond != 0 { a = cut(a, b, a_beyond) }
+        else if b_beyond != 0 { b = cut(a, b, b_beyond) }
+        else { break }
+    }
+    draw_dots(mut screen, a, b, colour)
+}
+
+/// Where the line from `a` to `b` crosses one of the edges in `beyond`.
+@overflow(wrap)
+priv fn cut(a: Spot, b: Spot, beyond: i32) -> Spot {
+    let dx: i32 = b.x - a.x
+    let dy: i32 = b.y - a.y
+    if (beyond & PAST_TOP) != 0 { Spot { x: a.x + dx * a.y / -dy, y: 0 } }
+    else if (beyond & PAST_BOTTOM) != 0 { Spot { x: a.x + dx * (a.y - MAP_H) / -dy, y: MAP_H - 1 } }
+    else if (beyond & PAST_RIGHT) != 0 { Spot { x: MAP_W - 1, y: a.y + dy * (MAP_W - 1 - a.x) / dx } }
+    else { Spot { x: 0, y: a.y + dy * -a.x / dx } }
+}
+
+/// Bresenham's way to draw a line, with no fractions.
+priv fn draw_dots(mut screen: [u8], a: Spot, b: Spot, colour: u8) {
+    let wide: i32 = 2 * (b.x - a.x).abs()
+    let high: i32 = 2 * (b.y - a.y).abs()
+    let step_x: i32 = if b.x < a.x { -1 } else { 1 }
+    let step_y: i32 = if b.y < a.y { -1 } else { 1 }
+    let flat: bool = wide > high
+    let off: i32 = if flat { high - wide / 2 } else { wide - high / 2 }
+    let x: i32 = a.x
+    let y: i32 = a.y
+    while true {
+        screen[(y * MAP_W + x).to_u64()] = colour
+        if flat {
+            if x == b.x { return }
+            if off >= 0 { y += step_y; off -= wide }
+            x += step_x
+            off += high
+        } else {
+            if y == b.y { return }
+            if off >= 0 { x += step_x; off -= high }
+            y += step_y
+            off += wide
+        }
+    }
+}
+
+test "map" {
+    assert within(5, 1, 3) == 3 && within(0, 1, 3) == 1 && within(2, 1, 3) == 2
+    assert first_line(CELL * 3, CELL) == CELL * 3
+    assert first_line(CELL * 3 + 1, CELL) == CELL * 4
+    assert first_line(-1, 0) == CELL
+    assert (Spot { x: -1, y: MAP_H }).beyond() == (PAST_LEFT | PAST_BOTTOM)
+    let c: Spot = cut(Spot { x: 10, y: -10 }, Spot { x: 30, y: 10 }, PAST_TOP)
+    assert c.x == 20 && c.y == 0
+}

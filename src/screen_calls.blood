@@ -1,4 +1,4 @@
-/// The status bar and the menus as `engine/b_screens.c` calls them.
+/// The status bar, menus, map and messages as `engine/b_screens.c` calls them.
 namespace doom
 
 @c_fn("blood_bar_size")
@@ -46,3 +46,50 @@ pub fn blood_menu_draw(m: Menu) { provide { Engine, Libc, Vars, std.Unsafe } { m
 pub fn blood_menu_key(mut m: Menu, key: i32, typed: i32) -> i32 {
     provide { Engine, Flow, Game, Kinds, Libc, Vars, std.Unsafe } { if m.take(key, typed) { 1 } else { 0 } }
 }
+
+@c_fn("blood_map_size")
+pub fn blood_map_size() -> u64 { std.mem.size_of<Map>() }
+
+@c_fn("blood_map_open")
+pub fn blood_map_open(mut m: Map) { provide { Engine, std.Unsafe } { m.prepare() } }
+
+@c_fn("blood_map_tic")
+pub fn blood_map_tic(mut m: Map) { provide { Vars, std.Unsafe } { m.tic() } }
+
+@c_fn("blood_map_close")
+pub fn blood_map_close(mut m: Map) { provide { Flow, Vars, std.Unsafe } { m.close() } }
+
+@c_fn("blood_map_draw")
+pub fn blood_map_draw(m: Map, mut screen: [u8]) { provide { Engine, Libc, Vars, std.Unsafe } { m.draw(mut screen) } }
+
+@c_fn("blood_map_key")
+pub fn blood_map_key(mut m: Map, key: i32, typed: u8, down: i32) -> i32 {
+    provide { Flow, Vars, std.Unsafe } { if m.take(key, typed, down != 0) { 1 } else { 0 } }
+}
+
+@c_fn("blood_messages_size")
+pub fn blood_messages_size() -> u64 { std.mem.size_of<Messages>() }
+
+@c_fn("blood_messages_open")
+pub fn blood_messages_open(mut m: Messages) { provide { Engine, Libc, Vars, std.Unsafe } { m.open() } }
+
+@c_fn("blood_messages_start")
+pub fn blood_messages_start(mut m: Messages) { provide { Vars, std.Unsafe } { m.start() } }
+
+@c_fn("blood_messages_tic")
+pub fn blood_messages_tic(mut m: Messages) { provide { Game, Vars, std.Unsafe } { m.tic() } }
+
+@c_fn("blood_messages_draw")
+pub fn blood_messages_draw(m: Messages) { provide { Engine, Vars, std.Unsafe } { m.draw() } }
+
+@c_fn("blood_messages_erase")
+pub fn blood_messages_erase(mut m: Messages) { provide { Flow, Vars, std.Unsafe } { m.erase() } }
+
+@c_fn("blood_messages_key")
+pub fn blood_messages_key(mut m: Messages, key: i32, typed: u8, down: i32) -> i32 {
+    provide { Vars, std.Unsafe } { if m.take(key, typed, down != 0) { 1 } else { 0 } }
+}
+
+/// The next letter you typed for other players, or 0.
+@c_fn("blood_messages_next")
+pub fn blood_messages_next(mut m: Messages) -> u8 { m.next_letter() }

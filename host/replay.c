@@ -3,7 +3,7 @@
 // Key numbers are SDL key codes, in decimal or 0x form. For the mouse there are "60 move 40 -3" (right
 // and down), "60 press 1", "62 release 1" (2 is the middle button and 3 the right) and "60 wheel 1" (up).
 //
-// "tour" is in tour.c. DOOM_BLOOD_HASHES=FILE writes two hashes for each frame there, of the picture
+// "tour" and "say" are in tour.c. DOOM_BLOOD_HASHES=FILE writes two hashes for each frame there, of the picture
 // and of the state of the game, and opens no window. DOOM_BLOOD_SOUNDS=FILE writes a line for each
 // sound that starts, changes or stops, after the frame's number. DOOM_BLOOD_WAV=FILE records it all.
 // Either one replaces the clock with one that only moves when the engine sleeps or draws, so two
@@ -15,6 +15,7 @@
 
 void I_Quit(void);
 void tour_start(int what);
+void tour_say(const char *text);
 void tour_step(void);
 uint64_t tour_hash(void);
 static const char *next;
@@ -116,6 +117,7 @@ void replay_frame(const uint32_t *pixels, int w, int h) {
     tour_step();
     while (peek(&at, verb, arg, &used) && at <= frame) {
         if (!strcmp(verb, "tour")) { tour_start(atoi(arg)); step(); continue; }
+        if (!strcmp(verb, "say")) { tour_say(arg); step(); continue; }
         if (!strcmp(verb, "quit")) { step(); I_Quit(); return; }
         if (strcmp(verb, "shot")) return;
         FILE *f = fopen(arg, "wb");

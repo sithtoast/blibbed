@@ -2,8 +2,9 @@
 # Plays the same input through this tree and through the commit REF, and compares every frame: the
 # picture, the state of the game (every monster, door, player and so on) and every sound. Two of them
 # also record what would come out of the speakers.
-# Usage: tools/compare [REF]     (default: the tag c-sound, the last with the sound rules in C;
-#        c-logic is the last with the game logic in C, and has no sound)
+# Usage: tools/compare [REF]     (default: the tag c-screens, the last with the sound rules, menus,
+#        status bar, map and messages in C; c-logic is the last with the game logic in C. Tags before
+#        c-screens can't receive chat, so they get stuck in the chat runs)
 # Or: tools/compare windows EXE     (this tree against the program tools/build-windows made from it)
 # It uses the demos in each game WAD found in DOOM_WADS (default: Steam's), and scripted runs:
 #   keys   walks, shoots, saves and loads
@@ -13,13 +14,16 @@
 #   menus  opens every menu and prompt, types names for saved games, and quits after every message
 #   mash   presses the menus' keys at random, in a game, a four-player demo and the title screen
 #   cheats types every cheat, right, wrong and at random
+#   map    moves and zooms the map, marks it, cheats, and changes the level and the view with it open
+#   names  opens the map on every level, for its name
+#   chat   four players talk to each other
 #   coop   four players, each in their own colour
 #   tour   sets off every kind of switch, monster, item and weapon; see host/tour.c
 # It leaves its files in .compare/ when something differs.
 set -eu
 cd "$(dirname "$0")/.."
 windows=
-if [ "${1:-}" = windows ]; then windows=$2; else ref=$(git rev-parse --verify "${1:-c-sound}^{commit}"); fi
+if [ "${1:-}" = windows ]; then windows=$2; else ref=$(git rev-parse --verify "${1:-c-screens}^{commit}"); fi
 wads=${DOOM_WADS:-"/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base"}
 out=$PWD/.compare
 mkdir -p "$out"
@@ -131,6 +135,77 @@ cheating() {
 }
 cheated() { script=; t=60; keyset="$cheats idclev04 idclev07 idclev13 idclev21 idclev42"; mash "$1" 90; echo "$script$((t + 60)) quit"; }
 
+alt=0x400000e6 tab=9 f12=0x40000045 back=8
+hold() { script="$script$t down $1, $((t + $2)) up $1, "; t=$((t + $2 + 3)); }
+# What player $1 tells player $2 (5 is everyone), in pieces as a script takes 255 characters at most.
+say() {
+    script="$script$t say $1 $2, $(printf '%s\r' "$3" | od -An -v -w40 -tu1 | sed "s/^/$t say $1 /; s/\$/, /" | tr -d '\n')"
+    t=$((t + 4))
+}
+# With the map open: zoom, all of it and back, leave the player, move to every edge, mark and unmark.
+tricks() {
+    hold 61 12; hold 45 30; hold 61 70; taps 48; t=$((t + 8)); taps 48 103; hold $up 10; hold $left 8
+    taps 102; hold $right 40; taps 109; hold $up 45; taps 109 48; hold $left 90; taps 109 48; hold $down 90; taps 109; hold $right 30
+    script="$script$t down $up, $((t + 5)) down $left, $((t + 30)) up $up, $((t + 40)) up $left, "; t=$((t + 44))
+    taps 109 109 109 109 109 109 109 109 109; hold 45 60; hold $right 200; hold $up 200; taps 109; hold 61 30; taps 48 102 48 103 $f11 99
+    hold $up 20; hold 61 110; hold $left 10; taps 102; hold $up 60; taps 102
+}
+script=; t=60
+taps $tab; tricks; for c in iddt iddt; do
+    taps $(spell $c); t=$((t + 10)); hold 61 150; hold $left 40; hold $left 25; hold 45 110; hold $right 12
+done
+taps $tab; hold $right 9; taps $tab $(spell iddt) $tab $(spell idbeholda) $tab 48; t=$((t + 20)); taps 48 $(spell iddqd) $tab
+for size in 45 45 45 45 45 45 45 45 61 61 61 61 61 61 61 61; do taps $size $tab 103 13 $tab $f8; done     # a message in every view
+taps $f5 $tab $(spell iddt); taps 27 27 $pause 109 $pause $f2 13 97 13; t=$((t + 60)); taps $f3 13; t=$((t + 60))
+taps $tab 103; hold $up 80; for l in 02 01 02; do taps $(spell idclev$l); t=$((t + 60)); taps $tab; hold $up 15; done
+taps $f7 121; t=$((t + 40)); taps $tab
+maps="${script}$((t + 60)) quit"
+# Every level, by the codes of its cheat. Arguments: the levels.
+named() { script=; t=60; for l in "$@"; do taps $(spell "idclev$l"); t=$((t + 45)); taps $tab; t=$((t + 4)); done; echo "$script$((t + 20)) quit"; }
+mapkeys="$tab $tab 61 45 48 102 102 103 109 109 99 13 $up $down $left $right $f5 $f8 $f11 $f12 $pause iddt iddt idbeholda idclev02 $ctrl"
+# Holds keys as well as pressing them. Arguments: seed, how many, and other keys to use.
+wander() {
+    script=; t=60; r=$1; i=0; count=$2; set -- $mapkeys ${3:-}
+    while [ $i -lt "$count" ]; do
+        r=$(( (r * 1103515245 + 12345) & 0x7fffffff ))
+        eval "k=\${$(( (r >> 8) % $# + 1 ))}"
+        case $k in id*) for c in $(spell "$k"); do press $t $c; t=$((t + 3)); done ;; *) hold "$k" $(( (r >> 16) % 25 + 2 )) ;; esac
+        i=$((i + 1))
+    done
+    echo "$script$((t + 60)) quit"
+}
+
+script=; t=60
+say 1 5 "hello everyone"; say 2 1 "just you"; say 3 2 "not for you"; say 1 1 "{Odd} ~stuff^ to_say?"; t=$((t + 20))
+script="$script$t say 2 5 97 98 127 99 127 127 127 127 100 1 200 13, $((t + 2)) say 3 13 13 5 13 104 13, "; t=$((t + 20))
+taps 116 $(spell "hi, all") $back $back 33 13; t=$((t + 30)); taps 105 $(spell brown) 13 98 $(spell x) 13 114 13 116 97 45 61 $tab 48 13
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do taps 103; done                                      # to yourself
+script="$script$t down $shift, "; taps 116 $(spell loud); script="$script$t up $shift, "; taps 13
+for n in 48 49 50 51 52 53 54 55 56 57; do taps 116; script="$script$t down $alt, "; taps $n; script="$script$t up $alt, "; t=$((t + 8)); done
+taps 116; script="$script$t down $alt, "; taps 97 $tab; script="$script$t up $alt, "; taps 13                # not a phrase
+for n in 49 51 56 54 51 49 56 54; do script="$script$t down 116, $((t + 1)) up 116, $((t + 2)) down $alt, $((t + 3)) down $n, $((t + 4)) up $n, $((t + 5)) up $alt, "; t=$((t + 6)); done # too much at once
+t=$((t + 20)); taps 116; for i in 1 2 3 4 5 6 7 8 9; do taps $(spell "way too long"); done; taps $back 13; t=$((t + 20))
+taps 116; for i in 1 2 3 4 5 6 7 8 9; do taps $(spell "..... iii"); done; taps 13
+say 1 5 "a very long message from somebody who has quite a lot to say about it, and who does not stop there"
+taps $f8 13; say 2 5 "with messages off"; t=$((t + 150)); taps $f8 $f12 $tab; say 3 5 "with the map open"; t=$((t + 20)); taps 103 102 109 103
+for size in 45 45 45 45 45 45 45 45 61 61 61; do say 1 5 "view"; taps 116 97 13 $size $tab $tab; done
+t=$((t + 60)); for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do taps 103; done
+chat="${script}$((t + 150)) quit"
+script=; t=60; taps 105 98 114 103; say 1 5 "only us"; taps 116 $(spell so) 13; twochat="${script}$((t + 250)) quit"
+# No Esc: that opens the menu, and Enter would then end the game they are all in.
+chatkeys="116 116 103 105 98 114 97 101 46 32 33 $back 13 13 13 $tab 48 49 57 $alt 45 61 $f8 $f12 $shift"
+# People talking all the time, while you press keys at random. Arguments: seed, how many.
+chatter() {
+    script=; t=60; keyset=$chatkeys; seed=$1; left_=$2
+    while [ "$left_" -gt 0 ]; do
+        say $((left_ % 3 + 1)) $((left_ % 2 * 4 + 1)) "line $left_"
+        mash $((seed + left_)) 12
+        script="$script$t down $alt, "; press $((t + 1)) $((48 + left_ % 12)); t=$((t + 4)); script="$script$t up $alt, "; t=$((t + 1))
+        left_=$((left_ - 1))
+    done
+    echo "$script$((t + 60)) quit"
+}
+
 # Writes a demo of four players who walk in circles, each at their own pace, some shooting.
 # Arguments: name, then as octal digits the map, deathmatch and no-monsters settings, then its length.
 demo() {
@@ -145,6 +220,12 @@ demo() {
 demo coop 1 0 0 700 >"$run/coop.lmp"
 demo dm1 1 1 0 2000 >"$run/dm1.lmp"
 demo dm2 7 2 1 2000 >"$run/dm2.lmp"
+demo long 1 0 0 3400 >"$run/long.lmp"
+demo far 7 1 0 3400 >"$run/far.lmp"
+# Running faster than anyone can.
+# Two players: the first two of four flags stay set.
+{ demo two 1 0 0 0 | head -c 11; printf '\000\000'; i=0; while [ $i -lt 700 ]; do printf '\000\000\002\000\031\000\003\000'; i=$((i + 1)); done; printf '\200'; } >"$run/two.lmp"
+demo turbo 1 0 0 700 | tr '\031' '\144' >"$run/turbo.lmp"
 
 # Makes the shareware and three-episode Doom from the four-episode one, by hiding maps. Those show two
 # pages of help, so one is made from the credits.
@@ -183,9 +264,13 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
                 for s in 1 2 3; do mashed "mash-$d$s|$w||%s" $((s * 77)) 300 '1 1'; done
                 mashed "title-$d|$w||%s" 5 300 ''
                 printf 'cheats-%s|%s||%s|1 1|3\n' $d "$w" "$(cheating all)"
+                printf 'map-%s|%s||%s|1 1|4\n' $d "$w" "$maps"
                 printf 'cheats-%s-quiet|%s||%s|1 1|3\n' $d "$w" "$(cheating quiet)"
             done
             printf 'cheats-doom1|%s||%s|2 1|4\n' "$wad" "$(cheated 9)"
+            for e in 1 2 3 4; do printf 'names-doom%s|%s||%s|1 1|1\n' $e "$wad" "$(named ${e}1 ${e}2 ${e}3 ${e}4 ${e}5 ${e}6 ${e}7 ${e}8 ${e}9)"; done
+            for s in 1 2; do printf 'wander-doom%s|%s||%s|%s 3|4\n' $s "$wad" "$(wander $((s * 31)) 160 27)" $s; done
+            printf 'chat-doom|%s|%s|%s||\n' "$wad" "$run/long" "$chat"
             tour guns 10 '1 1' 3 3600; tour e1m8 127 '1 8' 4 3600; tour e2m8 127 '2 8' 4 3600
             tour e4m6 127 '4 6' 4 3600
             continue
@@ -193,7 +278,15 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
         printf 'coop-%s|%s|%s|||\n' "$base" "$wad" "$run/coop"
         for m in 1 7 15 28; do printf 'views-%s-%s|%s||%s|%s|4\n' "$base" $m "$wad" "$views" $m; done
         printf 'menus-%s|%s||%s|2|4\n' "$base" "$wad" "$menus"
+        printf 'names-%s-a|%s||%s|1|1\nnames-%s-b|%s||%s|1|1\n' "$base" "$wad" "$(named 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16)" \
+            "$base" "$wad" "$(named 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32)"
+        printf 'map-%s|%s||%s|1|4\nmap-%s-28|%s||%s|28|4\n' "$base" "$wad" "$maps" "$base" "$wad" "$maps"
         [ "$base" = doom2 ] || continue
+        for s in 1 2 3 4; do printf 'wander-doom2%s|%s||%s|%s|4\n' $s "$wad" "$(wander $((s * 17)) 160 27)" $((s * 7)); done
+        printf 'wander-coop|%s|%s|%s||\nwander-dm|%s|%s|%s||\n' "$wad" "$run/long" "$(wander 5 120)" "$wad" "$run/far" "$(wander 6 120)"
+        printf 'chat-two|%s|%s|%s||\n' "$wad" "$run/two" "$twochat"
+        printf 'chat-doom2|%s|%s|%s||\nturbo|%s|%s|||\n' "$wad" "$run/long" "$chat" "$wad" "$run/turbo"
+        for s in 1 2 3; do printf 'chat-doom2%s|%s|%s|%s||\n' $s "$wad" "$run/far" "$(chatter $((s * 100)) 28)"; done
         for s in 1 2 3 4 5 6; do mashed "mash-doom2$s|$wad||%s" $((s * 1001)) 300 1; done
         mashed "mash-coop|$wad|$run/coop|%s" 3 150 ''; mashed "title-doom2|$wad||%s" 8 300 ''
         printf 'cheats-doom2|%s||%s|1|4\ncheats-nightmare|%s||%s|1|5\n' "$wad" "$(cheating all)" "$wad" "$(cheating all)"

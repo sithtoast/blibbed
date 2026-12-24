@@ -1,0 +1,292 @@
+/// The messages at the top of the screen, the level's name on the map, and what players say to each
+/// other. Once `hu_stuff.c` and `hu_lib.c`.
+///
+/// What you type goes out one letter each tic, with your moves. Every player's game puts together the
+/// letters the others send.
+namespace doom
+
+/// How many letters a line holds. It shows as many as fit.
+priv const LINE_SIZE: i32 = 80
+/// How long a message shows.
+priv const MESSAGE_TICS: i32 = 4 * TICRATE
+
+/// Sent before a line, in place of a player's number from 1.
+priv const EVERYONE: i32 = 5
+/// How many letters can wait to go out, and one.
+priv const QUEUE_SIZE: i32 = 128
+
+/// The keys that start talking to one player, and what comes before what they say.
+priv const PLAYER_KEYS: [i32; 4] = ['g', 'i', 'b', 'r']
+priv const PLAYER_NAMES: [str; 4] = ["Green: ", "Indigo: ", "Brown: ", "Red: "]
+priv const EVERYONE_KEY: i32 = 't'
+
+/// What Alt and a number say.
+priv const PHRASES: [str; 10] = [
+    "No", "I'm ready to kick butt!", "I'm OK.", "I'm not looking too good!", "Help!", "You suck!",
+    "Next time, scumbag...", "Come here!", "I'll take care of it.", "Yes",
+]
+
+/// A line of text. `stale` counts the frames in which the border behind it still needs putting back,
+/// as the engine once drew in turn to several screens.
+@derive(Copy)
+@repr(C)
+pub struct Line { text: [u8; 80], count: i32, stale: i32 }
+
+@repr(C)
+pub struct Messages {
+    /// The message, whether it shows, whether it did on the last frame, and for how many more tics.
+    line: Line, shows: bool, showed: bool, tics: i32,
+    /// Whether it's from a player, or about the settings, so the game's own messages must wait.
+    keeps: bool,
+
+    /// The level's name.
+    title: Line,
+
+    /// What you are typing, and whether you were on the last frame.
+    typing: Line, was_typing: bool,
+    /// Whether Alt is down.
+    alt: bool,
+    /// How often you tried to talk to yourself.
+    mumbles: i32,
+
+    /// Letters that wait to go out, in a ring.
+    queue: [u8; 128], queue_in: i32, queue_out: i32,
+    /// What each player has said so far, and to whom.
+    heard: [Line; 4], heard_by: [i32; 4],
+
+    /// C's memory for the message that shows what you said.
+    said: u64,
+}
+
+priv fn Line.clear(mut l: Line) { l.count = 0; l.stale = 1 }
+
+priv fn Line.add(mut l: Line, c: u8) {
+    if l.count >= LINE_SIZE { return }
+    l.text[l.count.to_u64()] = c
+    l.count += 1
+    l.stale = 4
+}
+
+priv fn Line.add_all(mut l: Line, text: [u8]) { for c in text { l.add(c) } }
+
+/// Takes a letter, Backspace or Enter. Says whether it was one.
+priv fn Line.take(mut l: Line, key: u8) -> bool {
+    let c: i32 = capital(key.to_i32())
+    if c == 32 || in_font(c) { l.add(c.to_u8()) }
+    else if c == KEY_BACKSPACE { if l.count > 0 { l.count -= 1; l.stale = 4 } }
+    else { return c == KEY_ENTER }
+    true
+}
+
+priv fn Line.draw(l: Line, y: i32, cursor: bool) needs { Engine, Vars, std.Unsafe } {
+    let x: i32 = 0
+    for i in 0i32..l.count {
+        let picture: Picture = letter(l.text[i.to_u64()])
+        if !picture.some() { x += SPACE_W; continue }
+        if x + picture.width() > SCREEN_W { break }
+        picture.draw(x, y)
+        x += picture.width()
+    }
+    if cursor {
+        let picture: Picture = letter('_')
+        if x + picture.width() <= SCREEN_W { picture.draw(x, y) }
+    }
+}
+
+/// Puts back the border where the line was. The view itself is drawn afresh in every frame.
+priv fn Line.erase(mut l: Line, y: i32) needs { Flow, Vars, std.Unsafe } {
+    if l.stale == 0 { return }
+    l.stale -= 1
+    let side: i32 = viewwindowx()
+    if automapactive() || side == 0 { return }
+    for row in y..y + font_height() + 1 {
+        let from: i32 = row * SCREEN_W
+        if row < viewwindowy() || row >= viewwindowy() + viewheight() { Flow.erase(from.to_u32(), SCREEN_W); continue }
+        Flow.erase(from.to_u32(), side)
+        // In low detail the view's width counts half as much, so this misses, as in the original.
+        Flow.erase((from + side + viewwidth()).to_u32(), side)
+    }
+}
+
+pub fn Messages.open(mut m: Messages) needs { Raw, Vars } {
+    open_font()
+    m.said = Engine.alloc(LINE_SIZE + 1, PU_STATIC, 0).raw()
+}
+
+/// Starts afresh for a level.
+pub fn Messages.start(mut m: Messages) needs { Vars, std.Unsafe } {
+    m.shows = false
+    m.keeps = false
+    m.showed = true
+    m.was_typing = true
+    set_message_dontfuckwithme(false)
+    set_chat_on(false)
+    m.line.clear()
+    m.typing.clear()
+    m.title.clear()
+    m.title.add_all(level_name())
+    for i in 0u64..4 { m.heard[i].count = 0 }
+}
+
+/// Makes room for a new message.
+priv fn Messages.begin(mut m: Messages) {
+    m.line.clear()
+    m.line.stale = 4
+    m.shows = true
+    m.tics = MESSAGE_TICS
+}
+
+pub fn Messages.tic(mut m: Messages) needs { Game, Vars, std.Unsafe } {
+    if m.tics > 0 {
+        m.tics -= 1
+        if m.tics == 0 { m.shows = false; m.keeps = false }
+    }
+    let me: Player = player_at(consoleplayer())
+    let must: bool = message_dontfuckwithme()
+    if me.message() != 0 && (must || (show_messages() != 0 && !m.keeps)) {
+        m.begin()
+        let i: i32 = 0
+        while load_at<u8>(me.message(), i) != 0 { m.line.add(load_at<u8>(me.message(), i)); i += 1 }
+        me.set_message(0)
+        m.keeps = must
+        set_message_dontfuckwithme(false)
+    }
+    if netgame() {
+        for i in 0i32..MAX_PLAYERS { if playing(i) && i != consoleplayer() { m.hear(i) } }
+    }
+}
+
+/// Takes the letter that player `i` sent with their last move, if any.
+priv fn Messages.hear(mut m: Messages, i: i32) needs { Game, Vars, std.Unsafe } {
+    let p: Player = player_at(i)
+    let c: i32 = p.chatchar()
+    let who: u64 = i.to_u64()
+    if c == 0 { return }
+    p.set_chatchar(0)
+    // C's characters go from -128 to 127, so the high ones count as low.
+    if c <= EVERYONE || c >= 128 { m.heard_by[who] = c; return }
+    let line: Line = m.heard[who]
+    let _ = line.take(c.to_u8())
+    if c == KEY_ENTER {
+        if line.count > 0 && (m.heard_by[who] == consoleplayer() + 1 || m.heard_by[who] == EVERYONE) {
+            m.begin()
+            m.line.add_all(PLAYER_NAMES[who])
+            m.line.add_all(line.text[0..line.count.to_u64()])
+            m.keeps = true
+            Game.start_sound(0, if gamemode() == COMMERCIAL { SFX_RADIO } else { SFX_TINK })
+        }
+        line.count = 0
+    }
+    m.heard[who] = line
+}
+
+/// Takes a key. `typed` is the letter it makes. Says whether that was for the messages.
+pub fn Messages.take(mut m: Messages, key: i32, typed: u8, down: bool) -> bool needs { Vars, std.Unsafe } {
+    if key == KEY_LALT { m.alt = down; return false }
+    if !down || key == KEY_RSHIFT { return false }
+    if chat_on() { return m.type_letter(key, typed) }
+    if key == KEY_ENTER {
+        // Shows the last message again.
+        m.shows = true
+        m.tics = MESSAGE_TICS
+        return true
+    }
+    if !netgame() { return false }
+    if typed.to_i32() == EVERYONE_KEY { m.start_typing(EVERYONE); return true }
+    let count: i32 = 0
+    for i in 0i32..MAX_PLAYERS { if playing(i) { count += 1 } }
+    if count <= 2 { return false }
+    for i in 0i32..MAX_PLAYERS {
+        if typed.to_i32() != PLAYER_KEYS[i.to_u64()] { continue }
+        if i == consoleplayer() { m.mumble() } else if playing(i) { m.start_typing(i + 1); return true }
+    }
+    false
+}
+
+priv fn Messages.start_typing(mut m: Messages, to: i32) needs { Vars, std.Unsafe } {
+    set_chat_on(true)
+    m.typing.clear()
+    m.send(to.to_u8())
+}
+
+priv fn Messages.mumble(mut m: Messages) needs { Vars, std.Unsafe } {
+    m.mumbles += 1
+    player_at(consoleplayer()).say(if m.mumbles < 3 { c"You mumble to yourself" } else if m.mumbles < 6 { c"Who's there?" }
+        else if m.mumbles < 9 { c"You scare yourself" } else if m.mumbles < 32 { c"You start to rave" } else { c"You've lost it..." })
+}
+
+/// Takes a key while you are typing. The menu takes Esc before it gets here, so only Enter ends it.
+priv fn Messages.type_letter(mut m: Messages, key: i32, typed: u8) -> bool needs { Vars, std.Unsafe } {
+    if m.alt {
+        if key < '0' || key > '9' { return false }
+        let phrase: str = PHRASES[(key - '0').to_u64()]
+        // Ends the line you were typing.
+        m.send(KEY_ENTER.to_u8())
+        m.send_all(phrase)
+        m.send(KEY_ENTER.to_u8())
+        m.finish(phrase)
+        return true
+    }
+    if !m.typing.take(typed) { return false }
+    m.send(typed)
+    if typed.to_i32() == KEY_ENTER {
+        if m.typing.count > 0 { m.finish(m.typing.text[0..m.typing.count.to_u64()]) } else { set_chat_on(false) }
+    }
+    true
+}
+
+/// Stops typing, and shows you what you said.
+priv fn Messages.finish(m: Messages, text: [u8]) needs { Vars, std.Unsafe } {
+    set_chat_on(false)
+    put_text(m.said, text, LINE_SIZE + 1)
+    player_at(consoleplayer()).set_message(m.said)
+}
+
+priv fn Messages.send(mut m: Messages, c: u8) needs { Vars, std.Unsafe } {
+    let next: i32 = (m.queue_in + 1) % QUEUE_SIZE
+    if next == m.queue_out { player_at(consoleplayer()).say(c"[Message unsent]"); return }
+    m.queue[m.queue_in.to_u64()] = c
+    m.queue_in = next
+}
+
+priv fn Messages.send_all(mut m: Messages, text: [u8]) needs { Vars, std.Unsafe } { for c in text { m.send(c) } }
+
+/// The next letter to go out, or 0.
+pub fn Messages.next_letter(mut m: Messages) -> u8 {
+    if m.queue_in == m.queue_out { return 0 }
+    let c: u8 = m.queue[m.queue_out.to_u64()]
+    m.queue_out = (m.queue_out + 1) % QUEUE_SIZE
+    c
+}
+
+/// Where the line you type and the level's name go.
+priv fn typing_y() -> i32 needs { Vars, std.Unsafe } { font_height() + 1 }
+priv fn title_y() -> i32 needs { Vars, std.Unsafe } { SCREEN_H - BAR_H - 1 - font_height() }
+
+pub fn Messages.draw(m: Messages) needs { Engine, Vars, std.Unsafe } {
+    if m.shows { m.line.draw(0, false) }
+    if chat_on() { m.typing.draw(typing_y(), true) }
+    if automapactive() { m.title.draw(title_y(), false) }
+}
+
+/// Puts back the border where lines were, before the next frame.
+pub fn Messages.erase(mut m: Messages) needs { Flow, Vars, std.Unsafe } {
+    if m.showed && !m.shows { m.line.stale = 4 }
+    m.line.erase(0)
+    m.showed = m.shows
+    if m.was_typing && !chat_on() { m.typing.stale = 4 }
+    m.typing.erase(typing_y())
+    m.was_typing = chat_on()
+    m.title.erase(title_y())
+}
+
+test "a line" {
+    let l: Line = Line { text: [0; 80], count: 0, stale: 0 }
+    assert l.take('a') && l.take(' ') && l.take('_') && l.take(KEY_ENTER.to_u8())
+    assert !l.take(27) && !l.take('{') && !l.take(200)
+    assert l.count == 3 && l.text[0] == 'A' && l.text[2] == '_'
+    assert l.take(KEY_BACKSPACE.to_u8())
+    assert l.count == 2
+    for i in 0i32..100 { let _ = l.take('x') }
+    assert l.count == LINE_SIZE
+}
