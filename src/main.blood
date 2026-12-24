@@ -42,7 +42,7 @@ priv fn find_wad(asked: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Host, Exports } {
+    provide { std.sys.Host, Host, Exports, Vars, std.Unsafe } {
         let c: Cli = try { cli.parse_versioned<Cli>("doom-blood", full_version(), std.os.args())? } catch { u => return cli.report(u) }
         let .Some(wad) = find_wad(c.wad) else {
             std.sys.Stdio.eprintln("doom-blood: no DOOM2.WAD found; give one with --wad FILE")
@@ -72,9 +72,17 @@ pub fn main() -> u8 {
         keep_exports()
         // Asking for its address is what keeps `doom_key` in the program: only C calls it.
         Host.set_keys(Host.key_fn())
+        let kept: Settings = load_settings(data)
+        kept.apply()
+        let can_keep: bool = true
         Host.start()
         // The engine ends the program itself when you quit.
-        while true { Host.tick() }
+        while true {
+            Host.tick()
+            // Keeping each change at once means none is lost, however the game ends.
+            let now: Settings = current_settings()
+            if can_keep && now != kept { can_keep = save_settings(data, now); kept = now }
+        }
         0
     }
 }

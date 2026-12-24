@@ -29,7 +29,6 @@
 #include "i_joystick.h"
 #include "i_system.h"
 
-#include "m_config.h"
 #include "m_misc.h"
 
 // When an axis is within the dead zone, it is set to zero.
@@ -334,26 +333,5 @@ void I_UpdateJoystick(void)
         D_PostEvent(&ev);
     }
 #endif
-}
-
-void I_BindJoystickVariables(void)
-{
-    int i;
-
-    M_BindVariable("use_joystick",          &usejoystick);
-    M_BindVariable("joystick_index",        &joystick_index);
-    M_BindVariable("joystick_x_axis",       &joystick_x_axis);
-    M_BindVariable("joystick_y_axis",       &joystick_y_axis);
-    M_BindVariable("joystick_strafe_axis",  &joystick_strafe_axis);
-    M_BindVariable("joystick_x_invert",     &joystick_x_invert);
-    M_BindVariable("joystick_y_invert",     &joystick_y_invert);
-    M_BindVariable("joystick_strafe_invert",&joystick_strafe_invert);
-
-    for (i = 0; i < NUM_VIRTUAL_BUTTONS; ++i)
-    {
-        char name[32];
-        M_snprintf(name, sizeof(name), "joystick_physical_button%i", i);
-        M_BindVariable(name, &joystick_physical_buttons[i]);
-    }
 }
 

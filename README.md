@@ -25,7 +25,7 @@ It uses Steam's `DOOM2.WAD` if it finds one. Otherwise pass `--wad FILE` or set 
 
 Esc, then Options and Sound Volume, sets the volume of sounds and music.
 
-Saved games are in `~/.local/share/doom-blood`.
+Saved games are in `~/.local/share/doom-blood`. So is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed) and the brightness you set with F11. Delete it to go back to the usual settings.
 
 ## Stages
 
@@ -35,11 +35,12 @@ Saved games are in `~/.local/share/doom-blood`.
    - [x] WAD files and lumps (`src/wad.blood`)
    - [x] Renderer (`src/view.blood` and the files it names)
    - [x] Game logic: monsters, weapons, doors, damage, saved games and the rest of the rules (`src/play/`)
+   - [x] Settings (`src/settings.blood`)
    - [ ] Menus, status bar, map, the screens between levels, demos and start-up
 3. **Done:** sound and music, all in Blood (`src/sound/`): the mixer, the music player, and a copy of the FM chip in a Sound Blaster, so the music sounds as it did in 1994. SDL2 only sends the result to the speakers.
 4. A Windows build.
 
-There is no mouse support yet, and settings changed in the menu, volumes included, aren't kept.
+There is no mouse support yet.
 
 ## Check a change
 
@@ -54,7 +55,7 @@ The FM chip and the music player were also checked against their C originals, ou
 
 ## Versions
 
-`./doom-blood --version` shows the version and build, such as `0.5.0 (build 14, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.5.0`.
+`./doom-blood --version` shows the version and build, such as `0.6.0 (build 15, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.6.0`.
 
 ## Layout
 
@@ -67,7 +68,7 @@ The FM chip and the music player were also checked against their C originals, ou
 
 ## Changes to the engine
 
-Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c`, the renderer (`r_*.c`), `m_random.c` the game logic (`p_*.c`) and sound (`s_sound.c`, `i_sound.c`) are now Blood. `mus2mid.c` and `memio.c` are gone, as nothing uses them. Other changes are each marked `doom-blood` in the source:
+Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c`, the renderer (`r_*.c`), `m_random.c` the game logic (`p_*.c`) and sound (`s_sound.c`, `i_sound.c`) are now Blood. So are the settings, in place of `m_config.c` and the code in `m_controls.c`, `i_joystick.c`, `d_main.c` and `d_iwad.c` that fed it. `mus2mid.c` and `memio.c` are gone, as nothing uses them. Other changes are each marked `doom-blood` in the source:
 
 - `i_system.c`: choosing Quit ends the program.
 - `i_system.c`: an error while quitting ends the program instead of repeating forever.
@@ -80,7 +81,7 @@ Made on 2026-12-23. `m_fixed.c`, `w_wad.c`, `w_file.c`, `w_file_stdc.c`, the ren
 - `info.c`: what each state does is a number that `src/play/actions.blood` knows, not a function.
 - `p_enemy.c`, before it became `src/play/monsters.blood`: the last boss of Doom II no longer crashes on a map with nowhere to send its monsters.
 - `i_timer.c`: quitting waits for the last sound, as in the original.
-- `d_main.c`: the settings for sound cards and the number of sounds at once are gone. It is always eight, as in the original.
+- `s_sound.c`, before it became `src/sound/sounds.blood`: the number of sounds at once isn't a setting. It is always eight, as in the original.
 - `m_controls.c`: fire, use and strafe have their original keys again.
 
 ## Licence

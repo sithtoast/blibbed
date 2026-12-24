@@ -4,6 +4,13 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-23
+
+The game keeps your settings, with Blood reading and writing them.
+
+- Volumes, messages, detail, screen size, mouse speed and brightness (F11) are as you left them. Each change is kept at once, so closing the window doesn't lose it.
+- They are in `settings.json`, next to the saved games. If it's damaged, the game says so and uses the usual settings.
+
 ## 0.5.0 - 2026-12-23
 
 Doom has sound and music, all written in Blood.

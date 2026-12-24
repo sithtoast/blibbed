@@ -1,0 +1,85 @@
+/// What you choose in the menu and with F11, kept between games in `settings.json`, next to the
+/// saved games.
+namespace doom
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Settings {
+    /// From 0 to 15.
+    sound_volume: i64 = 8,
+    music_volume: i64 = 8,
+    messages: bool = true,
+    low_detail: bool = false,
+    /// From 3, a small view, to 11, the whole screen without the status bar.
+    screen_size: i64 = 10,
+    /// From 0 to 9.
+    mouse_speed: i64 = 5,
+    /// From 0 to 4.
+    brightness: i64 = 0,
+}
+
+priv const SETTINGS_FILE: str = "settings.json"
+
+/// The settings in a file's text, within the limits the menu has.
+priv fn settings_in(text: [u8]) -> Settings fails { std.json.Bad } {
+    let s: Settings = std.json.Cursor.new(text).decode<Settings>()?
+    s.sound_volume = std.num.clamp(s.sound_volume, 0, 15)
+    s.music_volume = std.num.clamp(s.music_volume, 0, 15)
+    s.screen_size = std.num.clamp(s.screen_size, 3, 11)
+    s.mouse_speed = std.num.clamp(s.mouse_speed, 0, 9)
+    s.brightness = std.num.clamp(s.brightness, 0, 4)
+    s
+}
+
+/// The settings kept in `dir`. A missing file is a first game; a damaged one is reported.
+pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs, std.sys.Stdio } {
+    let path: str = "$dir/$SETTINGS_FILE"
+    if !(std.sys.Fs.exists(path) ?? false) { return Settings {} }
+    try { settings_in(std.sys.Fs.read_text(path)?)? } catch {
+        _ => {
+            std.sys.Stdio.eprintln("doom-blood: can't read the settings in $path, so using the usual ones")
+            Settings {}
+        }
+    }
+}
+
+/// Keeps them in `dir`, and says whether that worked.
+pub fn save_settings(dir: str, s: Settings) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let path: str = "$dir/$SETTINGS_FILE"
+    let text: str = "${std.json.encode(s)}\n"
+    try { std.sys.Fs.write_atomic(path, text)?; true } catch {
+        _ => { std.sys.Stdio.eprintln("doom-blood: can't keep the settings in $path"); false }
+    }
+}
+
+/// Gives the engine its settings. It reads them as it starts.
+pub fn Settings.apply(s: Settings) needs { Vars, std.Unsafe } {
+    set_sfx_volume(s.sound_volume.to_i32())
+    set_music_volume(s.music_volume.to_i32())
+    set_show_messages(if s.messages { 1 } else { 0 })
+    set_detail_level(if s.low_detail { 1 } else { 0 })
+    set_screenblocks(s.screen_size.to_i32())
+    set_mouse_sensitivity(s.mouse_speed.to_i32())
+    set_usegamma(s.brightness.to_i32())
+}
+
+/// What the engine's settings are now.
+pub fn current_settings() -> Settings needs { Vars, std.Unsafe } {
+    Settings {
+        sound_volume: sfx_volume().to_i64(),
+        music_volume: music_volume().to_i64(),
+        messages: show_messages() != 0,
+        low_detail: detail_level() != 0,
+        screen_size: screenblocks().to_i64(),
+        mouse_speed: mouse_sensitivity().to_i64(),
+        brightness: usegamma().to_i64(),
+    }
+}
+
+test "settings" {
+    let s: Settings = Settings { sound_volume: 3, messages: false, screen_size: 11 }
+    let back: Settings = settings_in(std.json.encode(s))?
+    assert back == s
+    // What's missing is as usual, and what the menu couldn't set is brought within its limits.
+    let odd: Settings = settings_in("{\"music_volume\": 99, \"screen_size\": -4, \"unknown\": 1}")?
+    assert odd == Settings { music_volume: 15, screen_size: 3 }
+}

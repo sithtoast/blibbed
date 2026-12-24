@@ -9,4 +9,5 @@ The Doom engine, being moved from C to Blood. GPL-2.0. See README.md for the lay
 - To release: move Unreleased under a new version and date, set the same version in `package.blood` and `src/version.blood`, commit, and tag it `vX.Y.Z`.
 - Mark every change to a file in `engine/` with a `doom-blood:` comment, and list it in README.md.
 - Don't play sound aloud in tests: replays don't, and otherwise set `SDL_AUDIODRIVER=dummy`.
+- Run the game in tests with `HOME` set to a scratch folder, as it writes settings and saved games there.
 - Never commit WADs, saved games or pictures of the game.

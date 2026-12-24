@@ -6,6 +6,13 @@ namespace doom
 
 /// The addresses of C's variables.
 pub extern service Vars {
+    @c_symbol("sfxVolume") fn sfx_volume() -> std.ffi.CFn<Kept>
+    @c_symbol("musicVolume") fn music_volume() -> std.ffi.CFn<Kept>
+    @c_symbol("showMessages") fn show_messages() -> std.ffi.CFn<Kept>
+    @c_symbol("detailLevel") fn detail_level() -> std.ffi.CFn<Kept>
+    @c_symbol("screenblocks") fn screenblocks() -> std.ffi.CFn<Kept>
+    @c_symbol("mouseSensitivity") fn mouse_sensitivity() -> std.ffi.CFn<Kept>
+    @c_symbol("usegamma") fn usegamma() -> std.ffi.CFn<Kept>
     @c_symbol("S_sfx") fn sound_info() -> std.ffi.CFn<Kept>
     @c_symbol("S_music") fn song_info() -> std.ffi.CFn<Kept>
     @c_symbol("leveltime") fn leveltime() -> std.ffi.CFn<Kept>
@@ -824,6 +831,20 @@ pub const NO_GLOW: Glow = Glow { at: 0 }
 @inline(always) pub fn Glow.direction(h: Glow) -> i32 needs { std.Unsafe } { load<i32>(h.at + 40) }
 @inline(always) pub fn Glow.set_direction(h: Glow, v: i32) needs { std.Unsafe } { store<i32>(h.at + 40, v) }
 
+@inline(always) pub fn sfx_volume() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.sfx_volume().raw()) }
+@inline(always) pub fn set_sfx_volume(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.sfx_volume().raw(), v) }
+@inline(always) pub fn music_volume() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.music_volume().raw()) }
+@inline(always) pub fn set_music_volume(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.music_volume().raw(), v) }
+@inline(always) pub fn show_messages() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.show_messages().raw()) }
+@inline(always) pub fn set_show_messages(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.show_messages().raw(), v) }
+@inline(always) pub fn detail_level() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.detail_level().raw()) }
+@inline(always) pub fn set_detail_level(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.detail_level().raw(), v) }
+@inline(always) pub fn screenblocks() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.screenblocks().raw()) }
+@inline(always) pub fn set_screenblocks(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.screenblocks().raw(), v) }
+@inline(always) pub fn mouse_sensitivity() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.mouse_sensitivity().raw()) }
+@inline(always) pub fn set_mouse_sensitivity(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.mouse_sensitivity().raw(), v) }
+@inline(always) pub fn usegamma() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.usegamma().raw()) }
+@inline(always) pub fn set_usegamma(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.usegamma().raw(), v) }
 @inline(always) @overflow(wrap) pub fn sound_info(i: i32) -> SoundInfo needs { Vars, std.Unsafe } { SoundInfo { at: Vars.sound_info().raw() + (i.to_i64() * 64).to_u64() } }
 @inline(always) @overflow(wrap) pub fn SoundInfo.index(h: SoundInfo) -> i32 needs { Vars, std.Unsafe } { ((h.at - Vars.sound_info().raw()).to_i64() / 64).to_i32() }
 @inline(always) @overflow(wrap) pub fn song_info(i: i32) -> SongInfo needs { Vars, std.Unsafe } { SongInfo { at: Vars.song_info().raw() + (i.to_i64() * 32).to_u64() } }
