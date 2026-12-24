@@ -13,6 +13,8 @@ tools/build
 
 For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\blibbed\app` in your Windows home, with `blibbed.exe`, which needs no other files. The top of the script says what has to be installed.
 
+For a Mac, run `tools/build-mac` there. It makes `Blibbed.app`, to double-click or put in Applications. It needs Apple silicon, macOS 15 or later, [Blood](https://github.com/anomalyco/blood) and Apple's Command Line Tools. The app isn't signed by a known developer. On the Mac that made it, it just opens. On another, macOS refuses at first: open System Settings, then Privacy & Security, and choose Open Anyway.
+
 On Linux it needs an X11 desktop, or a Wayland one with Xwayland, as nearly all have, and PulseAudio or PipeWire for sound. It uses no libraries but the C library.
 
 It finds the games you have from Steam, on Windows, on a Mac and on Linux (also Steam from Flatpak or Snap, and other library folders), and lets you pick one. `./blibbed --help` lists the options, and `--list` the WADs it finds.

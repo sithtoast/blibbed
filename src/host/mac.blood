@@ -132,6 +132,24 @@ pub fn open_mac(full: bool) -> str needs { Host, Libc, Vars, std.Unsafe } {
     ""
 }
 
+/// Shows `text` in a box, and waits for OK. There may be no window yet, or it fills the screen and has the pointer.
+pub fn alert_mac(text: str) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    let session: u64 = Host.session()
+    if session == 0 { return }
+    Host.let_go(session)
+    let pool: u64 = Host.open_pool()
+    let app: u64 = ask_mac(kind_of(c"NSApplication"), c"sharedApplication")
+    if window_id() != 0 { set_wants_pointer(false); keep_mac() }
+    else { let _ = tell(app, c"setActivationPolicy:", 0); let _ = ask_mac(app, c"finishLaunching") }
+    let box: u64 = ask_mac(ask_mac(kind_of(c"NSAlert"), c"alloc"), c"init")
+    let _ = tell(box, c"setMessageText:", mac_text("Blibbed can't go on"))
+    let _ = tell(box, c"setInformativeText:", mac_text(text))
+    let _ = tell(app, c"activateIgnoringOtherApps:", 1)
+    let _ = ask_mac(box, c"runModal")
+    Host.empty_pool(pool)
+}
+
 /// The menu bar. macOS adds to these what every window has.
 priv fn make_menus(app: u64, view: u64) needs { Host } {
     if !(std.os.target() is .MacOs) { return }

@@ -57,6 +57,8 @@ pub fn begin_system() needs { Host, Vars, std.Unsafe } {
     // No connections yet. 0 would be the keyboard of a terminal.
     set_x_file(-1)
     set_pulse_file(-1)
+    // What you double-click has the system's first process as its parent, and what it prints goes nowhere.
+    if std.os.target() is .MacOs { set_no_console(Host.parent() == 1) }
     if !(std.os.target() is .Windows) { return }
     // For the names of files that the C library opens.
     let _ = Host.set_locale(2, ended(std.bytes.of_str(".UTF8")))
@@ -94,8 +96,9 @@ priv fn write_text(file: i32, text: [u8]) needs { Engine } {
     }
 }
 
-/// Shows `text` in a box, on Windows, if there is no console to read.
+/// Shows `text` in a box, on Windows and macOS, if there is no console to read.
 pub fn alert(text: [u8]) needs { Host, Vars, std.Unsafe } {
+    if std.os.target() is .MacOs { if no_console() { alert_mac(std.text.from_utf8_lossy(text)) } }
     if !(std.os.target() is .Windows) { return }
     if no_console() { let _ = Host.say(window_id(), wide(std.text.from_utf8_lossy(text)), wide("Blibbed"), 0x10) }
 }
