@@ -8,6 +8,7 @@
 #        is the last with the sound rules, menus, status bar, map, messages, scores and endings in C, and c-logic the last
 #        with the rules of the game. The older ones lack some of what the scripts ask for)
 # Or: tools/compare windows EXE     (this tree against the program tools/build-windows made from it)
+# Or: tools/compare list DIR     (only writes the scripts, to DIR/list, and the files they need, for tools/hashes)
 # It uses the demos in each game WAD found in DOOM_WADS (default: Steam's), and scripted runs:
 #   keys   walks, shoots, saves and loads
 #   sound  shoots, changes both volumes, pauses, and changes the music and the level
@@ -46,23 +47,25 @@
 set -eu
 cd "$(dirname "$0")/.."
 windows=
-if [ "${1:-}" = windows ]; then windows=$2; else ref=$(git rev-parse --verify "${1:-c-data}^{commit}"); fi
+listing=0
+if [ "${1:-}" = list ]; then listing=1 # From here to the end of the list, this has to work with a Mac's commands too.
+elif [ "${1:-}" = windows ]; then windows=$2; else ref=$(git rev-parse --verify "${1:-c-data}^{commit}"); fi
 wads=${DOOM_WADS:-"/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base"}
 out=$PWD/.compare
 mkdir -p "$out"
-if [ -z "$windows" ] && [ ! -x "$out/$ref/doom-blood" ]; then
+if [ $listing = 0 ] && [ -z "$windows" ] && [ ! -x "$out/$ref/doom-blood" ]; then
     mkdir -p "$out/$ref"
     git archive "$ref" | tar -x -C "$out/$ref"
     (cd "$out/$ref" && tools/env blood build doom.main -o ./doom-blood >build.log 2>&1) || { cat "$out/$ref/build.log"; exit 1; }
 fi
-tools/build "$out/new" >"$out/build.log" 2>&1 || { cat "$out/build.log"; exit 1; }
+[ $listing = 1 ] || tools/build "$out/new" >"$out/build.log" 2>&1 || { cat "$out/build.log"; exit 1; }
 
 old=$out/${ref:-}/doom-blood new=$out/new
 # Windows programs work best with files on a Windows drive.
 # Before 0.18.0 this was called Doom Blood, and so were its folder and the variables that tests set.
 export olddata=doom-blood
 if [ -n "$windows" ]; then olddata=blibbed old=$out/new new=$(realpath "$windows"); out=$(dirname "$new"); fi
-run=$(mktemp -d "$out/run.XXXXXX")
+if [ $listing = 1 ]; then mkdir -p "$2"; run=$(cd "$2" && pwd); else run=$(mktemp -d "$out/run.XXXXXX"); fi
 export WSLENV="${WSLENV:-}:BLIBBED_REPLAY:BLIBBED_SOUNDS/p:BLIBBED_HASHES/p:BLIBBED_WAV/p:APPDATA/p"
 up=0x40000052 ctrl=0x400000e0 f2=0x4000003b f3=0x4000003c left=0x40000050 right=0x4000004f down=0x40000051
 keys="60 down $up, 200 up $up, 210 down $ctrl, 300 up $ctrl, 310 down $f2, 311 up $f2, 320 down 13, 321 up 13, 330 down 97, 331 up 97, 340 down 13, 341 up 13, 400 down $left, 500 up $left, 520 down $f3, 521 up $f3, 540 down 13, 541 up 13, 700 down 27, 701 up 27, 760 quit"
@@ -164,7 +167,7 @@ alt=0x400000e6 tab=9 f12=0x40000045 back=8
 hold() { script="$script$t down $1, $((t + $2)) up $1, "; t=$((t + $2 + 3)); }
 # What player $1 tells player $2 (5 is everyone), in pieces as a script takes 255 characters at most.
 say() {
-    script="$script$t say $1 $2, $(printf '%s\r' "$3" | od -An -v -w40 -tu1 | sed "s/^/$t say $1 /; s/\$/, /" | tr -d '\n')"
+    script="$script$t say $1 $2, $(printf '%s\r' "$3" | od -An -v -tu1 | xargs -n 40 | sed "s/^/$t say $1 /; s/\$/, /" | tr -d '\n')"
     t=$((t + 4))
 }
 # With the map open: zoom, all of it and back, leave the player, move to every edge, mark and unmark.
@@ -308,7 +311,7 @@ wait_for chapter 5 0 0 170 3000; wait_for last 29 0 1 170 3000
 ends() { script=; t=60; n=0; while [ $n -lt "$3" ]; do n=$((n + 1)); script="$script$t finish 0 $((n + $1)), "; t=$((t + $2)); done; echo "$script$t quit"; }
 # Two players: the first two of four flags stay set.
 { demo two 1 0 0 0 | head -c 11; printf '\000\000'; i=0; while [ $i -lt 700 ]; do printf '\000\000\002\000\031\000\003\000'; i=$((i + 1)); done; printf '\200'; } >"$run/two.lmp"
-demo turbo 1 0 0 700 | tr '\031' '\144' >"$run/turbo.lmp"
+demo turbo 1 0 0 700 | LC_ALL=C tr '\031' '\144' >"$run/turbo.lmp"
 
 # One line of the list, of a game started with some of the original's options, which can follow a map.
 # Arguments: name, WAD, map and options, and a script.
@@ -591,12 +594,12 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
             secret=0; [ $m != 15 ] && [ $m != 31 ] || secret=1
             printf 'ending-%s-%s|%s||%s|%s|1\n' "$base" $m "$wad" "$(ending $secret $m 3400)" $m
         done
-        printf 'loop-%s|%s||%s quit||\n' "$base" "$wad" "$(case $base in doom2) echo 19000 ;; tnt) echo 26000 ;; *) echo 36000 ;; esac)"
+        printf 'loop-%s|%s||%s quit||\n' "$base" "$wad" "$(case $base in (doom2) echo 19000 ;; (tnt) echo 26000 ;; (*) echo 36000 ;; esac)"
         begin start-unpack-$base "$wad" '12 -pack doom2'
         [ "$base" != tnt ] || { remake "$wad" "$run/four/tnt.wad" '' DEMO4=DEMO1; printf 'loop-tnt4|%s||29000 quit||\n' "$run/four/tnt.wad"; }
         [ "$base" = doom2 ] || continue
         printf 'melt-doom2|%s||%s||\n' "$wad" "$(melts 755 '27 110 13 13')"
-        for s in 1 2 3 4 5 6; do printf 'jam-doom2%s|%s||%s|%s|%s\n' $s "$wad" "$(jam $((s + 10)) 2600 "$(case $s in 1) echo iddqd ;; 2) echo iddqdidkfaidbeholds ;; 3) ;; *) echo iddqdidkfa ;; esac)")" $((s * 4 - 3)) $((s % 5 + 1)); done
+        for s in 1 2 3 4 5 6; do printf 'jam-doom2%s|%s||%s|%s|%s\n' $s "$wad" "$(jam $((s + 10)) 2600 "$(case $s in (1) echo iddqd ;; (2) echo iddqdidkfaidbeholds ;; (3) ;; (*) echo iddqdidkfa ;; esac)")" $((s * 4 - 3)) $((s % 5 + 1)); done
         for s in 1 2; do printf 'clicks%s|%s||%s|1|1\n' $s "$wad" "$(jam $((s + 40)) 2600 '' clicks)"; done
         begin again-kills "$wad" '1 -solo-net' "$(echo "$(dying 13 12 1)" | sed 's/\([0-9]*\) die/\1 finish 2 \1, &/g')"
         begin jam-solo "$wad" '1 -solo-net -turbo 160' "$(jam 21 2600 idkfa calm)"; begin jam-turbo "$wad" '7 -turbo 255 -nomonsters' "$(jam 22 2000 idkfa calm)"
@@ -713,9 +716,10 @@ tour() { printf 'tour-%s|%s||60 tour %s, %s, %s quit|%s|%s\n' "$1" "$wad" "$2" "
     done; wait; }
 } >"$run/list"
 # The longest go first, so that none is left running alone at the end.
-sed 's/^.*[ |]\([0-9]*\) quit|/\1 &/; t; s/^/9000 /' "$run/list" | sort -srn -k1,1 | cut -d' ' -f2- >"$run/sorted"
+sed -e 's/^.*[ |]\([0-9]*\) quit|/\1 &/' -e t -e 's/^/9000 /' "$run/list" | sort -srn -k1,1 | cut -d' ' -f2- >"$run/sorted"
 mv "$run/sorted" "$run/list"
 [ -s "$run/list" ] || { echo "compare: no WADs in $wads"; exit 2; }
+[ $listing = 0 ] || exit 0
 
 export run
 # Two thirds of the cores, so the computer stays usable.

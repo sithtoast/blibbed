@@ -6,6 +6,8 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 A macOS version is on its way, for Apple silicon and macOS 15 or later. So far it has no window or sound: `tools/build` and `tools/env blood test` work on a Mac, and so do scripted runs with `BLIBBED_REPLAY` and `BLIBBED_HASHES`.
 
+- `tools/hashes` checks that the game is the same on two computers: it plays the scripts of `tools/compare` and saves the hashes to a file, to compare on the other one.
+
 ## 0.20.0 - 2026-12-24
 
 Crispy mode: a sharper picture and smoother motion, when you want them. The game looks and plays as before until you turn it on.

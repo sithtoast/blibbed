@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Checks that the game is the same on two computers, such as a Linux one and a Mac.
+
+    tools/hashes save FILE [PROGRAM]      plays every script of tools/compare, and writes what came out to FILE
+    tools/hashes check FILE [PROGRAM]     plays them again, perhaps on another computer, and compares that with FILE
+
+PROGRAM is the program to play, or a commit or tag to build and play, such as v0.20.0. Without it, that is this tree.
+For each game FILE has the hashes of every frame (the picture, and the state of every monster, door, player and so on), every
+sound, what the game printed and how it ended, and hashes of its saved games and recorded demos, and for two games of all that the
+speakers would play. It has nothing of the games themselves. The demos, tours and views are also played in Crispy mode.
+It uses the WADs in DOOM_WADS (default: Steam's). Both computers need the same ones, and FILE says which those were.
+Nothing is played aloud, and each game has a scratch HOME."""
+import atexit, concurrent.futures, gzip, hashlib, json, os, platform, re, shutil, subprocess, sys, tempfile
+
+if len(sys.argv) not in (3, 4) or sys.argv[1] not in ("save", "check"): sys.exit(__doc__)
+what, file, program = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else ""
+if os.path.isfile(program): program = os.path.abspath(program)
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+if what == "check": before = [json.loads(l) for l in gzip.open(file, "rt")]
+if sys.platform == "darwin": os.environ.setdefault("DOOM_WADS", os.path.expanduser("~/Library/Application Support/Steam/steamapps/common/Ultimate Doom/base"))
+run = os.path.realpath(tempfile.mkdtemp(prefix="hashes."))
+atexit.register(shutil.rmtree, run, ignore_errors=True)
+# The scripts give the game options with paths in them, and it takes those apart at spaces.
+if " " in run: sys.exit("hashes: set TMPDIR to a folder with no space in its path")
+
+
+def build(name):
+    """Builds this tree, or the commit `name`, and says where the program is."""
+    os.makedirs(".compare", exist_ok=True)
+    if name:
+        commit = subprocess.run(["git", "rev-parse", "--verify", "-q", name + "^{commit}"], stdout=subprocess.PIPE, text=True).stdout.strip()
+        if not commit: sys.exit(f"hashes: {name} is no program and no commit")
+        folder = f".compare/{commit}"
+        if not os.path.exists(f"{folder}/blibbed"):
+            os.makedirs(folder, exist_ok=True)
+            tree = subprocess.run(["git", "archive", commit], stdout=subprocess.PIPE, check=True).stdout
+            subprocess.run(["tar", "-x", "-C", folder], input=tree, check=True)
+            made = subprocess.run(["tools/env", "blood", "build", "doom.main", "-o", "./blibbed"], cwd=folder)
+            if made.returncode: sys.exit("hashes: can't build it")
+        return os.path.abspath(f"{folder}/blibbed")
+    if subprocess.run(["tools/build", "./.compare/new"]).returncode: sys.exit("hashes: can't build it")
+    return os.path.abspath(".compare/new")
+
+
+def hash_of(path, seen={}):
+    if path not in seen: seen[path] = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    return seen[path]
+
+
+def text_of(path): return open(path, errors="replace").read() if os.path.exists(path) else ""
+
+
+def said(text):
+    """What a game printed, but for where things are."""
+    out = []
+    for line in text.replace("\r", "").split("\n"):
+        if re.match(r"zone memory|Using \./?(.savegame/)? *for|Using \. for|M_LoadDefaults|saving config", line): continue
+        line = re.sub(r"^( adding | couldn't open |Playing demo ).*[/\\]", r"\1", line)
+        out.append(re.sub(r".[^ ]*recovery\.dsg.", "recovery.dsg", line))
+    return "\n".join(out)
+
+
+def inside(home):
+    """The folder in `home` that has the saved games, wherever this system puts it."""
+    return next((d for d, folders, _ in os.walk(home) if ".savegame" in folders), None)
+
+
+def play(game, line, saves=None):
+    """Plays a line of the list. `saves` is the folder of saved games to start with, and its place in a home folder."""
+    name, wad, demo, script, level, skill = line.split("|")
+    home = f"{run}/homes/{game}"
+    os.makedirs(home)
+    if saves and name.startswith("left-"): shutil.copytree(saves[0], f"{home}/{saves[1]}/.savegame")
+    if saves and name == "stuck": os.makedirs(f"{home}/{saves[1]}/.savegame/temp.dsg")
+    args = ["--demo", demo] if demo else ["--warp", level] + (["--skill", skill] if skill else []) if level else []
+    if game != name: args.append("--crispy")
+    # What went in, so that two computers that play something else say so. Paths count as what is there.
+    parts = [script, skill, *args[2:]] + [p.replace(run, "") for p in (demo, level)]
+    parts += [hash_of(p) for p in [wad, demo + ".lmp", *level.split(" ")] if p.startswith("/") and os.path.isfile(p)]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED_", "DOOM"))}
+    env.update(HOME=home, BLIBBED_REPLAY=script, BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds")
+    if game in ("sound", "tour-guns"): env["BLIBBED_WAV"] = f"{home}/wav"
+    try:
+        r = subprocess.run([program, "--wad", wad, *args], env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=170)
+        end, words = f"exit {r.returncode}", (r.stdout + r.stderr).decode(errors="replace")
+    except subprocess.TimeoutExpired: end, words = "never ended", ""
+    kept, folder = {}, inside(home)
+    for d, _, files in os.walk(folder or home):
+        for f in files:
+            if f.endswith((".dsg", ".lmp")): kept[os.path.relpath(os.path.join(d, f), folder or home)] = hashlib.sha256(open(os.path.join(d, f), "rb").read()).hexdigest()
+    result = dict(game=game, input=hashlib.sha256(json.dumps(parts).encode()).hexdigest(), frames=text_of(f"{home}/hashes"), sounds=text_of(f"{home}/sounds"),
+                  end=end, words=said(words), files=kept, speakers=hash_of(f"{home}/wav") if os.path.exists(f"{home}/wav") else "")
+    if game != "seed": shutil.rmtree(home)
+    return result
+
+
+def difference(a, b):
+    """What two results differ in, or nothing."""
+    if a["input"] != b["input"]: return "was not the same game: the WADs or the scripts differ"
+    if "never ended" in (a["end"], b["end"]): return "never ended"
+    if not a["frames"] and a["end"] == "exit 0": return "has no frames"
+    for part in ("frames", "sounds", "words"):
+        if a[part] == b[part]: continue
+        x, y = a[part].split("\n"), b[part].split("\n")
+        i = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
+        ours, theirs = (l[i] if i < len(l) else "(nothing)" for l in (y, x))
+        return f"in its {part}, first at line {i + 1} of {len(x)}: now {ours!r}, in the file {theirs!r}"
+    return next((f"in its {part}: now {b[part]}, in the file {a[part]}" for part in ("end", "files", "speakers") if a[part] != b[part]), None)
+
+
+if not os.path.isabs(program): program = build(program)
+if subprocess.run(["tools/compare", "list", run]).returncode: sys.exit("hashes: can't write the scripts")
+lines = open(f"{run}/list").read().splitlines()
+jobs = [(l.split("|")[0], l) for l in lines]
+jobs += [(n + "-crispy", l) for n, l in jobs if re.search(r"-demo[1-4]$|^(tour|views|melt|map|cast|coop)-", n)]
+version = subprocess.run([program, "--version"], env=dict(os.environ, HOME=run), stdout=subprocess.PIPE, text=True).stdout.strip()
+wads = {os.path.relpath(w, os.environ.get("DOOM_WADS", "/")).lower(): hash_of(w) for w in sorted({l.split("|")[1] for l in lines}) if not w.startswith(run)}
+head = dict(version=version, system=f"{platform.system()} {platform.machine()}", wads={os.path.basename(n): h for n, h in wads.items()})
+# The saved game of four players, and two spoilt ones: from another version, and with a wrong last byte.
+results, saves = [], None
+loaded = next((l for n, l in jobs if n == "left-loaded"), None)
+if loaded:
+    results.append(play("seed", f"seed|{loaded.split('|')[1]}|{run}/saved|400 quit||"))
+    folder = inside(f"{run}/homes/seed")
+    if not folder or not os.path.exists(f"{folder}/.savegame/doomsav0.dsg"): sys.exit("hashes: no saved game was made\n" + results[0]["words"])
+    saves = f"{folder}/.savegame", os.path.relpath(folder, f"{run}/homes/seed")
+    good = open(f"{saves[0]}/doomsav0.dsg", "rb").read()
+    open(f"{saves[0]}/doomsav1.dsg", "wb").write(good.replace(b"version 109", b"version 107", 1))
+    open(f"{saves[0]}/doomsav2.dsg", "wb").write(good[:-1] + b"x")
+# Two thirds of the cores, so the computer stays usable.
+with concurrent.futures.ThreadPoolExecutor(((os.cpu_count() or 4) * 2 + 2) // 3) as pool: results += pool.map(lambda j: play(*j, saves), jobs)
+frames = lambda all: sum(r["frames"].count("\n") for r in all)
+print(f"Played {len(results)} games, {frames(results)} frames, with {version} on {head['system']}")
+if what == "save":
+    late = [r["game"] for r in results if r["end"] == "never ended"]
+    if late: sys.exit("hashes: these never ended, so nothing was saved: " + ", ".join(late))
+    with gzip.open(file, "wt") as f:
+        for r in [head] + results: f.write(json.dumps(r) + "\n")
+    print(f"Wrote {file}")
+    sys.exit()
+
+print(f"{file} is from {before[0]['version']} on {before[0]['system']}")
+for name in sorted(set(head["wads"]) | set(before[0]["wads"])):
+    if head["wads"].get(name) != before[0]["wads"].get(name): print(f"Not the same WAD on both: {name}")
+old, new = ({r["game"]: r for r in all} for all in (before[1:], results))
+same, bad = [], 0
+for name in sorted(set(old) | set(new)):
+    if name not in new or name not in old: bad += 1; print(f"MISSING    {name}, {'in the file' if name in new else 'now'}"); continue
+    wrong = difference(old[name], new[name])
+    if wrong: bad += 1; print(f"DIFFERENT  {name} {wrong}")
+    else: same.append(new[name])
+print(f"{len(same)} games are the same, with {frames(same)} frames and {sum(r['sounds'].count(chr(10)) for r in same)} notes of sound. {bad} are not.")
+sys.exit(bool(bad))

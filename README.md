@@ -114,6 +114,8 @@ tools/compare
 
 `tools/compare-crispy` plays every level and demo with Crispy mode and without, and compares the state of the game and its sounds.
 
+`tools/hashes save FILE` plays the same scripts, some of them in Crispy mode too, and writes the hashes of every frame, and what else came out, to a file. `tools/hashes check FILE` plays them on another computer and compares. That is how the Mac, where `tools/compare` can't build the C engine, is checked against Linux. Give it a tag to play that version instead of this tree, as in `tools/hashes save FILE v0.20.0`. The file has nothing of the games in it.
+
 `tools/compare windows EXE` plays the same games through the Windows program and this tree's Linux one. Run it straight after `tools/build-windows`.
 
 The FM chip and the music player were also checked against their C originals, outside this repository: four minutes of each of the 137 songs in Doom, Doom II, TNT and Plutonia, with volume changes and pauses, came out the same to the last sample.
