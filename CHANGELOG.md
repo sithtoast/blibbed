@@ -10,6 +10,7 @@ A macOS version is on its way, for Apple silicon and macOS 15 or later. So far i
 - While you play on a Mac, the game has the pointer, and the shortcuts of macOS rest, as Ctrl with an arrow would go to another desktop. They're back while you hold Command, so Command+Tab still works, and in the menu, when paused and in other programs.
 - It plays sound on a Mac through Core Audio. That goes on when you choose another output or unplug the headphones, and if there is no output, it says why and plays without.
 - `tools/hashes` checks that the game is the same on two computers: it plays the scripts of `tools/compare` and saves the hashes to a file, to compare on the other one.
+- `tools/compare` works again with 0.18.0 and later as the older version. It looked for their saved games in the folder from before the new name.
 
 ## 0.20.0 - 2026-12-24
 
