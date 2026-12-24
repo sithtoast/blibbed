@@ -9,6 +9,7 @@ For each game FILE has the hashes of every frame (the picture, and the state of 
 sound, what the game printed and how it ended, and hashes of its saved games and recorded demos, and for two games of all that the
 speakers would play. It has nothing of the games themselves. The demos, tours and views are also played in Crispy mode.
 It uses the WADs in DOOM_WADS (default: Steam's). Both computers need the same ones, and FILE says which those were.
+Python writes some of the scripts, and an older one can write them a little differently (3.9 does, compared with 3.14).
 Nothing is played aloud, and each game has a scratch HOME."""
 import atexit, concurrent.futures, gzip, hashlib, json, os, platform, re, shutil, subprocess, sys, tempfile
 
@@ -115,7 +116,7 @@ jobs = [(l.split("|")[0], l) for l in lines]
 jobs += [(n + "-crispy", l) for n, l in jobs if re.search(r"-demo[1-4]$|^(tour|views|melt|map|cast|coop)-", n)]
 version = subprocess.run([program, "--version"], env=dict(os.environ, HOME=run), stdout=subprocess.PIPE, text=True).stdout.strip()
 wads = {os.path.relpath(w, os.environ.get("DOOM_WADS", "/")).lower(): hash_of(w) for w in sorted({l.split("|")[1] for l in lines}) if not w.startswith(run)}
-head = dict(version=version, system=f"{platform.system()} {platform.machine()}", wads={os.path.basename(n): h for n, h in wads.items()})
+head = dict(version=version, system=f"{platform.system()} {platform.machine()}", python="%d.%d" % sys.version_info[:2], wads={os.path.basename(n): h for n, h in wads.items()})
 # The saved game of four players, and two spoilt ones: from another version, and with a wrong last byte.
 results, saves = [], None
 loaded = next((l for n, l in jobs if n == "left-loaded"), None)
@@ -140,6 +141,7 @@ if what == "save":
     sys.exit()
 
 print(f"{file} is from {before[0]['version']} on {before[0]['system']}")
+if head["python"] != before[0].get("python", head["python"]): print(f"Not the same Python on both: {head['python']} now, {before[0]['python']} in the file")
 for name in sorted(set(head["wads"]) | set(before[0]["wads"])):
     if head["wads"].get(name) != before[0]["wads"].get(name): print(f"Not the same WAD on both: {name}")
 old, new = ({r["game"]: r for r in all} for all in (before[1:], results))
