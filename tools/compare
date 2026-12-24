@@ -17,27 +17,34 @@ fi
 tools/env blood build doom.main -o "$out/new" >"$out/build.log" 2>&1 || { cat "$out/build.log"; exit 1; }
 
 run=$(mktemp -d "$out/run.XXXXXX")
-# play SIDE NAME PROGRAM ARGS...: one game with a home folder of its own.
-play() {
-    side=$1 name=$2; shift 2
-    home=$run/$name.$side.home; mkdir -p "$home"
-    code=0
-    HOME=$home DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$@" >"$run/$name.$side.log" 2>&1 || code=$?
-    echo "exit $code" >>"$run/$name.$side"
-}
-both() { name=$1; shift; play old "$name" "$out/$ref/doom-blood" "$@" & play new "$name" "$out/new" "$@" & }
-
-cp_wads() { find "$wads" -iname '*.wad' -size +1M; }
-cp_wads | while read -r wad; do
-    base=$(basename "$wad" | tr 'A-Z' 'a-z'); base=${base%.wad}
-    for d in 1 2 3; do both "$base-demo$d" --wad "$wad" --demo "demo$d"; done
-    wait
-done
 up=0x40000052 ctrl=0x400000e0 f2=0x4000003b f3=0x4000003c left=0x40000050
-export DOOM_BLOOD_REPLAY="60 down $up, 200 up $up, 210 down $ctrl, 300 up $ctrl, 310 down $f2, 311 up $f2, 320 down 13, 321 up 13, 330 down 97, 331 up 97, 340 down 13, 341 up 13, 400 down $left, 500 up $left, 520 down $f3, 521 up $f3, 540 down 13, 541 up 13, 700 down 27, 701 up 27, 760 quit"
-both keys --warp 1 --skill 4
-wait
-find "$run" -name '*.dsg' | sort | while read -r f; do sha256sum <"$f" >>"$run/keys.$(case $f in *.old.*) echo old;; *) echo new;; esac)"; done
+keys="60 down $up, 200 up $up, 210 down $ctrl, 300 up $ctrl, 310 down $f2, 311 up $f2, 320 down 13, 321 up 13, 330 down 97, 331 up 97, 340 down 13, 341 up 13, 400 down $left, 500 up $left, 520 down $f3, 521 up $f3, 540 down 13, 541 up 13, 700 down 27, 701 up 27, 760 quit"
+
+# One line for each game to play: name, WAD, demo.
+{
+    find "$wads" -iname '*.wad' -size +1M | while read -r wad; do
+        base=$(basename "$wad" | tr 'A-Z' 'a-z'); base=${base%.wad}
+        for d in 1 2 3; do printf '%s|%s|demo%s\n' "$base-demo$d" "$wad" $d; done
+        [ "$base" != doom2 ] || printf 'keys|%s|\n' "$wad"
+    done
+} >"$run/list"
+[ -s "$run/list" ] || { echo "compare: no WADs in $wads"; exit 2; }
+
+export run keys
+# Two thirds of the cores, so the computer stays usable.
+jobs=$(( ($(nproc) * 2 + 2) / 3 ))
+{ sed "s#^#old|$out/$ref/doom-blood|#" "$run/list"; sed "s#^#new|$out/new|#" "$run/list"; } |
+    tr '\n' '\0' | xargs -0 -P "$jobs" -n 1 sh -c '
+        IFS="|" read -r side program name wad demo <<L
+$1
+L
+        home=$run/$name.$side.home; mkdir -p "$home"
+        if [ -n "$demo" ]; then set -- --demo "$demo"
+        else set -- --warp 1 --skill 4; export DOOM_BLOOD_REPLAY="$keys"; fi
+        code=0
+        HOME=$home DOOM_BLOOD_HASHES=$run/$name.$side timeout -k 2 50 "$program" --wad "$wad" "$@" >"$run/$name.$side.log" 2>&1 || code=$?
+        echo "exit $code" >>"$run/$name.$side"' sh
+find "$run" -name '*.dsg' | sort | while read -r f; do echo "save $(stat -c %s "$f")" >>"$run/keys.$(case $f in *.old.*) echo old;; *) echo new;; esac)"; sha256sum <"$f" >>"$run/keys.$(case $f in *.old.*) echo old;; *) echo new;; esac)"; done
 
 bad=0
 for old in "$run"/*.old; do

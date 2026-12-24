@@ -17,6 +17,7 @@
 //
 
 
+#include <string.h>
 #include "z_zone.h"
 #include "i_system.h"
 #include "doomtype.h"
@@ -35,6 +36,8 @@
  
 #define MEM_ALIGN sizeof(void *)
 #define ZONEID	0x1d4a11
+
+#define GUARD 128
 
 typedef struct memblock_s
 {
@@ -201,6 +204,10 @@ Z_Malloc
     // of sufficient size,
     // throwing out any purgable blocks along the way.
 
+    // doom-blood: a gap of zeros after each block. The renderer reads up to 127 bytes past the end
+    // of short textures, which used to show the next block's header: addresses, new on every run.
+    size += GUARD;
+
     // account for size of block header
     size += sizeof(memblock_t);
     
@@ -285,6 +292,7 @@ Z_Malloc
     mainzone->rover = base->next;	
 	
     base->id = ZONEID;
+    memset((byte *)result + size - sizeof(memblock_t) - GUARD, 0, GUARD);
     
     return result;
 }

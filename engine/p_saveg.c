@@ -189,7 +189,8 @@ static void *saveg_readp(void)
 
 static void saveg_writep(void *p)
 {
-    saveg_write32((intptr_t) p);
+    // doom-blood: loading only asks whether a pointer was set, so save that and not the address.
+    saveg_write32(p != NULL);
 }
 
 // Enum values are 32-bit integers.
