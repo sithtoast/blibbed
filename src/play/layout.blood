@@ -68,6 +68,9 @@ pub extern service Vars {
     @c_symbol("deathmatchstarts") fn deathmatchstart() -> std.ffi.CFn<Kept>
     @c_symbol("deathmatch_p") fn deathmatch_p() -> std.ffi.CFn<Kept>
     @c_symbol("playerstarts") fn playerstart() -> std.ffi.CFn<Kept>
+    @c_symbol("wminfo") fn outcome() -> std.ffi.CFn<Kept>
+    @c_symbol("nobody") fn nobody() -> std.ffi.CFn<Kept>
+    @c_symbol("sprnames") fn sprnames() -> std.ffi.CFn<Kept>
     @c_symbol("thinkercap") fn thinkercap() -> std.ffi.CFn<Kept>
     @c_symbol("itemrespawnque") fn itemrespawn() -> std.ffi.CFn<Kept>
     @c_symbol("itemrespawntime") fn itemrespawntime() -> std.ffi.CFn<Kept>
@@ -775,6 +778,16 @@ pub const NO_STROBE: Strobe = Strobe { at: 0 }
 @inline(always) pub fn Strobe.brighttime(h: Strobe) -> i32 needs { std.Unsafe } { load<i32>(h.at + 48) }
 @inline(always) pub fn Strobe.set_brighttime(h: Strobe, v: i32) needs { std.Unsafe } { store<i32>(h.at + 48, v) }
 
+/// What the end of a level shows. A `wbstartstruct_t` in C's memory; 0 is none.
+@derive(Copy, Eq) pub struct Outcome { at: u64 }
+pub const OUTCOME_SIZE: i32 = 200
+pub const NO_OUTCOME: Outcome = Outcome { at: 0 }
+@inline(always) pub fn Outcome.some(h: Outcome) -> bool { h.at != 0 }
+@inline(always) pub fn Outcome.maxfrags(h: Outcome) -> i32 needs { std.Unsafe } { load<i32>(h.at + 28) }
+@inline(always) pub fn Outcome.set_maxfrags(h: Outcome, v: i32) needs { std.Unsafe } { store<i32>(h.at + 28, v) }
+@inline(always) pub fn Outcome.partime(h: Outcome) -> i32 needs { std.Unsafe } { load<i32>(h.at + 32) }
+@inline(always) pub fn Outcome.set_partime(h: Outcome, v: i32) needs { std.Unsafe } { store<i32>(h.at + 32, v) }
+
 /// A light that fades up and down. A `glow_t` in C's memory; 0 is none.
 @derive(Copy, Eq) pub struct Glow { at: u64 }
 pub const GLOW_SIZE: i32 = 48
@@ -849,10 +862,16 @@ pub const NO_GLOW: Glow = Glow { at: 0 }
 @inline(always) pub fn set_finesine(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.finesine().raw() + i.to_u64() * 4, v) }
 @inline(always) pub fn tantoangle(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(Vars.tantoangle().raw() + i.to_u64() * 4) }
 @inline(always) pub fn set_tantoangle(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(Vars.tantoangle().raw() + i.to_u64() * 4, v) }
+/// Says where C's array is.
+pub fn set_textureheight_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.textureheight().raw(), at) }
 @inline(always) pub fn textureheight(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(load<u64>(Vars.textureheight().raw()) + i.to_u64() * 4) }
 @inline(always) pub fn set_textureheight(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(load<u64>(Vars.textureheight().raw()) + i.to_u64() * 4, v) }
+/// Says where C's array is.
+pub fn set_flat_now_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.flat_now().raw(), at) }
 @inline(always) pub fn flat_now(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(load<u64>(Vars.flat_now().raw()) + i.to_u64() * 4) }
 @inline(always) pub fn set_flat_now(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(load<u64>(Vars.flat_now().raw()) + i.to_u64() * 4, v) }
+/// Says where C's array is.
+pub fn set_texture_now_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.texture_now().raw(), at) }
 @inline(always) pub fn texture_now(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(load<u64>(Vars.texture_now().raw()) + i.to_u64() * 4) }
 @inline(always) pub fn set_texture_now(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(load<u64>(Vars.texture_now().raw()) + i.to_u64() * 4, v) }
 @inline(always) @overflow(wrap) pub fn player_at(i: i32) -> Player needs { Vars, std.Unsafe } { Player { at: Vars.player_at().raw() + (i.to_i64() * 328).to_u64() } }
@@ -863,18 +882,32 @@ pub const NO_GLOW: Glow = Glow { at: 0 }
 @inline(always) @overflow(wrap) pub fn MobjInfo.index(h: MobjInfo) -> i32 needs { Vars, std.Unsafe } { ((h.at - Vars.info_at().raw()).to_i64() / 92).to_i32() }
 @inline(always) @overflow(wrap) pub fn weapon_info(i: i32) -> WeaponInfo needs { Vars, std.Unsafe } { WeaponInfo { at: Vars.weapon_info().raw() + (i.to_i64() * 24).to_u64() } }
 @inline(always) @overflow(wrap) pub fn WeaponInfo.index(h: WeaponInfo) -> i32 needs { Vars, std.Unsafe } { ((h.at - Vars.weapon_info().raw()).to_i64() / 24).to_i32() }
+/// Says where C's array is.
+pub fn set_vertex_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.vertex_at().raw(), at) }
 @inline(always) @overflow(wrap) pub fn vertex_at(i: i32) -> VertexRef needs { Vars, std.Unsafe } { VertexRef { at: load<u64>(Vars.vertex_at().raw()) + (i.to_i64() * 8).to_u64() } }
 @inline(always) @overflow(wrap) pub fn VertexRef.index(h: VertexRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - load<u64>(Vars.vertex_at().raw())).to_i64() / 8).to_i32() }
+/// Says where C's array is.
+pub fn set_seg_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.seg_at().raw(), at) }
 @inline(always) @overflow(wrap) pub fn seg_at(i: i32) -> SegRef needs { Vars, std.Unsafe } { SegRef { at: load<u64>(Vars.seg_at().raw()) + (i.to_i64() * 56).to_u64() } }
 @inline(always) @overflow(wrap) pub fn SegRef.index(h: SegRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - load<u64>(Vars.seg_at().raw())).to_i64() / 56).to_i32() }
+/// Says where C's array is.
+pub fn set_sector_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.sector_at().raw(), at) }
 @inline(always) @overflow(wrap) pub fn sector_at(i: i32) -> SectorRef needs { Vars, std.Unsafe } { SectorRef { at: load<u64>(Vars.sector_at().raw()) + (i.to_i64() * 128).to_u64() } }
 @inline(always) @overflow(wrap) pub fn SectorRef.index(h: SectorRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - load<u64>(Vars.sector_at().raw())).to_i64() / 128).to_i32() }
+/// Says where C's array is.
+pub fn set_subsector_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.subsector_at().raw(), at) }
 @inline(always) @overflow(wrap) pub fn subsector_at(i: i32) -> SubsectorRef needs { Vars, std.Unsafe } { SubsectorRef { at: load<u64>(Vars.subsector_at().raw()) + (i.to_i64() * 16).to_u64() } }
 @inline(always) @overflow(wrap) pub fn SubsectorRef.index(h: SubsectorRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - load<u64>(Vars.subsector_at().raw())).to_i64() / 16).to_i32() }
+/// Says where C's array is.
+pub fn set_node_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.node_at().raw(), at) }
 @inline(always) @overflow(wrap) pub fn node_at(i: i32) -> NodeRef needs { Vars, std.Unsafe } { NodeRef { at: load<u64>(Vars.node_at().raw()) + (i.to_i64() * 52).to_u64() } }
 @inline(always) @overflow(wrap) pub fn NodeRef.index(h: NodeRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - load<u64>(Vars.node_at().raw())).to_i64() / 52).to_i32() }
+/// Says where C's array is.
+pub fn set_line_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.line_at().raw(), at) }
 @inline(always) @overflow(wrap) pub fn line_at(i: i32) -> LineRef needs { Vars, std.Unsafe } { LineRef { at: load<u64>(Vars.line_at().raw()) + (i.to_i64() * 88).to_u64() } }
 @inline(always) @overflow(wrap) pub fn LineRef.index(h: LineRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - load<u64>(Vars.line_at().raw())).to_i64() / 88).to_i32() }
+/// Says where C's array is.
+pub fn set_side_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.side_at().raw(), at) }
 @inline(always) @overflow(wrap) pub fn side_at(i: i32) -> SideRef needs { Vars, std.Unsafe } { SideRef { at: load<u64>(Vars.side_at().raw()) + (i.to_i64() * 24).to_u64() } }
 @inline(always) @overflow(wrap) pub fn SideRef.index(h: SideRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - load<u64>(Vars.side_at().raw())).to_i64() / 24).to_i32() }
 @inline(always) pub fn numvertexes() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.numvertexes().raw()) }
@@ -899,12 +932,20 @@ pub const NO_GLOW: Glow = Glow { at: 0 }
 @inline(always) pub fn set_bmaporgx(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.bmaporgx().raw(), v) }
 @inline(always) pub fn bmaporgy() -> i32 needs { Vars, std.Unsafe } { load<i32>(Vars.bmaporgy().raw()) }
 @inline(always) pub fn set_bmaporgy(v: i32) needs { Vars, std.Unsafe } { store<i32>(Vars.bmaporgy().raw(), v) }
+/// Says where C's array is.
+pub fn set_blockmap_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.blockmap().raw(), at) }
 @inline(always) pub fn blockmap(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i16>(load<u64>(Vars.blockmap().raw()) + i.to_u64() * 2).to_i32() }
 @inline(always) pub fn set_blockmap(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i16>(load<u64>(Vars.blockmap().raw()) + i.to_u64() * 2, v.to_i16()) }
+/// Says where C's array is.
+pub fn set_blockmaplump_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.blockmaplump().raw(), at) }
 @inline(always) pub fn blockmaplump(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i16>(load<u64>(Vars.blockmaplump().raw()) + i.to_u64() * 2).to_i32() }
 @inline(always) pub fn set_blockmaplump(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i16>(load<u64>(Vars.blockmaplump().raw()) + i.to_u64() * 2, v.to_i16()) }
+/// Says where C's array is.
+pub fn set_blocklink_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.blocklink().raw(), at) }
 @inline(always) pub fn blocklink(i: i32) -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(load<u64>(Vars.blocklink().raw()) + i.to_u64() * 8) } }
 @inline(always) pub fn set_blocklink(i: i32, v: Mobj) needs { Vars, std.Unsafe } { store<u64>(load<u64>(Vars.blocklink().raw()) + i.to_u64() * 8, v.at) }
+/// Says where C's array is.
+pub fn set_rejectmatrix_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.rejectmatrix().raw(), at) }
 @inline(always) pub fn rejectmatrix(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(load<u64>(Vars.rejectmatrix().raw()) + i.to_u64() * 1).to_i32() }
 @inline(always) pub fn set_rejectmatrix(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(load<u64>(Vars.rejectmatrix().raw()) + i.to_u64() * 1, v.to_u8()) }
 @inline(always) @overflow(wrap) pub fn deathmatchstart(i: i32) -> MapThing needs { Vars, std.Unsafe } { MapThing { at: Vars.deathmatchstart().raw() + (i.to_i64() * 10).to_u64() } }
@@ -913,6 +954,10 @@ pub const NO_GLOW: Glow = Glow { at: 0 }
 @inline(always) pub fn set_deathmatch_p(v: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.deathmatch_p().raw(), v) }
 @inline(always) @overflow(wrap) pub fn playerstart(i: i32) -> MapThing needs { Vars, std.Unsafe } { MapThing { at: Vars.playerstart().raw() + (i.to_i64() * 10).to_u64() } }
 @inline(always) @overflow(wrap) pub fn MapThing.index_in_playerstarts(h: MapThing) -> i32 needs { Vars, std.Unsafe } { ((h.at - Vars.playerstart().raw()).to_i64() / 10).to_i32() }
+@inline(always) pub fn outcome() -> Outcome needs { Vars, std.Unsafe } { Outcome { at: Vars.outcome().raw() } }
+@inline(always) pub fn nobody() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: Vars.nobody().raw() } }
+@inline(always) pub fn sprnames(i: i32) -> u64 needs { Vars, std.Unsafe } { load<u64>(Vars.sprnames().raw() + i.to_u64() * 8) }
+@inline(always) pub fn set_sprnames(i: i32, v: u64) needs { Vars, std.Unsafe } { store<u64>(Vars.sprnames().raw() + i.to_u64() * 8, v) }
 @inline(always) pub fn thinkercap() -> Thinker needs { Vars, std.Unsafe } { Thinker { at: Vars.thinkercap().raw() } }
 @inline(always) @overflow(wrap) pub fn itemrespawn(i: i32) -> MapThing needs { Vars, std.Unsafe } { MapThing { at: Vars.itemrespawn().raw() + (i.to_i64() * 10).to_u64() } }
 @inline(always) @overflow(wrap) pub fn MapThing.index_in_itemrespawnque(h: MapThing) -> i32 needs { Vars, std.Unsafe } { ((h.at - Vars.itemrespawn().raw()).to_i64() / 10).to_i32() }
@@ -1045,51 +1090,107 @@ pub const NO_GLOW: Glow = Glow { at: 0 }
 @inline(always) pub fn savegame_error() -> bool needs { Vars, std.Unsafe } { load<u32>(Vars.savegame_error().raw()) != 0 }
 @inline(always) pub fn set_savegame_error(v: bool) needs { Vars, std.Unsafe } { store<u32>(Vars.savegame_error().raw(), if v { 1 } else { 0 }) }
 
+pub const PLAYER_AT_VIEWZ: u64 = 28
+pub const PLAYER_AT_SECRETCOUNT: u64 = 224
+pub const LINEREF_AT_FLAGS: u64 = 24
+pub const BUTTON_AT_SOUNDORG: u64 = 24
+pub const MOBJ_KINDS: i32 = 137
+pub const AM_CELL: i32 = 2
+pub const AM_CLIP: i32 = 0
+pub const AM_MISL: i32 = 3
+pub const AM_SHELL: i32 = 1
 pub const CF_GODMODE: i32 = 2
+pub const CF_NOMOMENTUM: i32 = 4
+pub const EXE_CHEX: i32 = 9
 pub const EXE_FINAL: i32 = 7
+pub const EXE_ULTIMATE: i32 = 6
 pub const IT_BLUECARD: i32 = 0
 pub const IT_BLUESKULL: i32 = 3
 pub const IT_REDCARD: i32 = 2
 pub const IT_REDSKULL: i32 = 5
 pub const IT_YELLOWCARD: i32 = 1
 pub const IT_YELLOWSKULL: i32 = 4
+pub const MF_AMBUSH: i32 = 32
+pub const MF_CORPSE: i32 = 1048576
+pub const MF_COUNTITEM: i32 = 8388608
+pub const MF_COUNTKILL: i32 = 4194304
 pub const MF_DROPOFF: i32 = 1024
 pub const MF_DROPPED: i32 = 131072
 pub const MF_FLOAT: i32 = 16384
+pub const MF_INFLOAT: i32 = 2097152
+pub const MF_JUSTHIT: i32 = 64
 pub const MF_MISSILE: i32 = 65536
 pub const MF_NOBLOCKMAP: i32 = 16
 pub const MF_NOBLOOD: i32 = 524288
 pub const MF_NOCLIP: i32 = 4096
+pub const MF_NOGRAVITY: i32 = 512
 pub const MF_NOSECTOR: i32 = 8
+pub const MF_NOTDMATCH: i32 = 33554432
 pub const MF_PICKUP: i32 = 2048
+pub const MF_SHADOW: i32 = 262144
 pub const MF_SHOOTABLE: i32 = 4
 pub const MF_SKULLFLY: i32 = 16777216
 pub const MF_SOLID: i32 = 2
+pub const MF_SPAWNCEILING: i32 = 256
 pub const MF_SPECIAL: i32 = 1
 pub const MF_TELEPORT: i32 = 32768
 pub const ML_BLOCKING: i32 = 1
+pub const ML_BLOCKMAP: i32 = 10
 pub const ML_BLOCKMONSTERS: i32 = 2
+pub const ML_LINEDEFS: i32 = 2
+pub const ML_NODES: i32 = 7
+pub const ML_REJECT: i32 = 9
 pub const ML_SECRET: i32 = 32
+pub const ML_SECTORS: i32 = 8
+pub const ML_SEGS: i32 = 5
+pub const ML_SIDEDEFS: i32 = 3
+pub const ML_SSECTORS: i32 = 6
+pub const ML_THINGS: i32 = 1
 pub const ML_TWOSIDED: i32 = 4
+pub const ML_VERTEXES: i32 = 4
 pub const MT_BFG: i32 = 35
 pub const MT_BLOOD: i32 = 38
 pub const MT_BRUISER: i32 = 15
 pub const MT_BRUISERSHOT: i32 = 16
+pub const MT_CHAINGUN: i32 = 73
+pub const MT_CHAINGUY: i32 = 10
+pub const MT_CLIP: i32 = 63
 pub const MT_CYBORG: i32 = 21
 pub const MT_HEADSHOT: i32 = 32
+pub const MT_IFOG: i32 = 40
+pub const MT_INS: i32 = 58
+pub const MT_INV: i32 = 56
 pub const MT_KNIGHT: i32 = 17
 pub const MT_PLASMA: i32 = 34
 pub const MT_PLAYER: i32 = 0
+pub const MT_POSSESSED: i32 = 1
+pub const MT_PUFF: i32 = 37
 pub const MT_ROCKET: i32 = 33
+pub const MT_SHOTGUN: i32 = 77
+pub const MT_SHOTGUY: i32 = 2
+pub const MT_SKULL: i32 = 18
 pub const MT_SPIDER: i32 = 19
 pub const MT_TELEPORTMAN: i32 = 41
 pub const MT_TFOG: i32 = 39
 pub const MT_TROOPSHOT: i32 = 31
+pub const MT_VILE: i32 = 3
+pub const MT_WOLFSS: i32 = 23
+pub const PST_DEAD: i32 = 1
+pub const PST_LIVE: i32 = 0
+pub const PST_REBORN: i32 = 2
+pub const PW_ALLMAP: i32 = 4
+pub const PW_INFRARED: i32 = 5
+pub const PW_INVISIBILITY: i32 = 2
+pub const PW_INVULNERABILITY: i32 = 0
 pub const PW_IRONFEET: i32 = 3
+pub const PW_STRENGTH: i32 = 1
 pub const SFX_BDCLS: i32 = 89
 pub const SFX_BDOPN: i32 = 88
 pub const SFX_DORCLS: i32 = 21
 pub const SFX_DOROPN: i32 = 20
+pub const SFX_GETPOW: i32 = 93
+pub const SFX_ITEMUP: i32 = 32
+pub const SFX_ITMBK: i32 = 90
 pub const SFX_NOWAY: i32 = 81
 pub const SFX_OOF: i32 = 34
 pub const SFX_PSTART: i32 = 18
@@ -1097,7 +1198,62 @@ pub const SFX_PSTOP: i32 = 19
 pub const SFX_STNMOV: i32 = 22
 pub const SFX_SWTCHN: i32 = 23
 pub const SFX_TELEPT: i32 = 35
+pub const SFX_WPNUP: i32 = 33
+pub const SK_BABY: i32 = 0
+pub const SK_NIGHTMARE: i32 = 4
+pub const SPR_AMMO: i32 = 79
+pub const SPR_ARM1: i32 = 55
+pub const SPR_ARM2: i32 = 56
+pub const SPR_BFUG: i32 = 87
+pub const SPR_BKEY: i32 = 62
+pub const SPR_BON1: i32 = 60
+pub const SPR_BON2: i32 = 61
+pub const SPR_BPAK: i32 = 86
+pub const SPR_BROK: i32 = 81
+pub const SPR_BSKU: i32 = 65
+pub const SPR_CELL: i32 = 82
+pub const SPR_CELP: i32 = 83
+pub const SPR_CLIP: i32 = 78
+pub const SPR_CSAW: i32 = 89
+pub const SPR_LAUN: i32 = 90
+pub const SPR_MEDI: i32 = 69
+pub const SPR_MEGA: i32 = 74
+pub const SPR_MGUN: i32 = 88
+pub const SPR_PINS: i32 = 73
+pub const SPR_PINV: i32 = 71
+pub const SPR_PLAS: i32 = 91
+pub const SPR_PMAP: i32 = 76
+pub const SPR_PSTR: i32 = 72
+pub const SPR_PVIS: i32 = 77
+pub const SPR_RKEY: i32 = 63
+pub const SPR_ROCK: i32 = 80
+pub const SPR_RSKU: i32 = 66
+pub const SPR_SBOX: i32 = 85
+pub const SPR_SGN2: i32 = 93
+pub const SPR_SHEL: i32 = 84
+pub const SPR_SHOT: i32 = 92
+pub const SPR_SOUL: i32 = 70
+pub const SPR_STIM: i32 = 68
+pub const SPR_SUIT: i32 = 75
+pub const SPR_YKEY: i32 = 64
+pub const SPR_YSKU: i32 = 67
 pub const ST_HORIZONTAL: i32 = 0
+pub const ST_NEGATIVE: i32 = 3
 pub const ST_POSITIVE: i32 = 2
 pub const ST_VERTICAL: i32 = 1
+pub const S_BLOOD2: i32 = 91
+pub const S_BLOOD3: i32 = 92
 pub const S_GIBS: i32 = 895
+pub const S_NULL: i32 = 0
+pub const S_PLAY: i32 = 149
+pub const S_PLAY_RUN1: i32 = 150
+pub const S_PUFF3: i32 = 95
+pub const WP_BFG: i32 = 6
+pub const WP_CHAINGUN: i32 = 3
+pub const WP_CHAINSAW: i32 = 7
+pub const WP_FIST: i32 = 0
+pub const WP_MISSILE: i32 = 4
+pub const WP_PISTOL: i32 = 1
+pub const WP_PLASMA: i32 = 5
+pub const WP_SHOTGUN: i32 = 2
+pub const WP_SUPERSHOTGUN: i32 = 8

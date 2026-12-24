@@ -1,0 +1,302 @@
+/// Picking things up, getting hurt and dying. Once `p_inter.c`.
+namespace doom
+
+/// How brightly the screen flashes for something picked up.
+priv const BONUS: i32 = 6
+pub const NO_AMMO: i32 = 5
+
+/// Gives a player ammunition: `clips` of them, or half of one for 0. False when there's no room.
+@overflow(wrap)
+pub fn give_ammo(p: Player, kind: i32, clips: i32) -> bool needs { Play } {
+    if kind == NO_AMMO { return false }
+    if kind > 4 { Engine.error("P_GiveAmmo: bad type $kind") }
+    let had: i32 = p.ammo(kind)
+    if had == p.maxammo(kind) { return false }
+    let count: i32 = if clips != 0 { clips * clipammo(kind) } else { clipammo(kind) / 2 }
+    // Twice as much on the easiest skill, and on the hardest, which needs it.
+    if gameskill() == SK_BABY || gameskill() == SK_NIGHTMARE { count = count << 1 }
+    p.set_ammo(kind, std.num.min(had + count, p.maxammo(kind)))
+    if had != 0 { return true }
+    // With none before, the player may want a better weapon now.
+    let ready: i32 = p.readyweapon()
+    let weak: bool = ready == WP_FIST || ready == WP_PISTOL
+    if kind == AM_CLIP { if ready == WP_FIST { p.set_pendingweapon(if p.owns(WP_CHAINGUN) { WP_CHAINGUN } else { WP_PISTOL }) } }
+    else if kind == AM_SHELL { if weak && p.owns(WP_SHOTGUN) { p.set_pendingweapon(WP_SHOTGUN) } }
+    else if kind == AM_CELL { if weak && p.owns(WP_PLASMA) { p.set_pendingweapon(WP_PLASMA) } }
+    else if ready == WP_FIST && p.owns(WP_MISSILE) { p.set_pendingweapon(WP_MISSILE) }
+    true
+}
+
+/// Gives a player a weapon, and some ammunition for it. True when it should then disappear.
+@overflow(wrap)
+priv fn give_weapon(p: Player, weapon: i32, dropped: bool) -> bool needs { Play } {
+    let ammo: i32 = weapon_info(weapon).ammo()
+    if netgame() && deathmatch() != 2 && !dropped {
+        // Weapons stay, so that everyone can have one.
+        if p.owns(weapon) { return false }
+        p.set_bonuscount(p.bonuscount() + BONUS)
+        p.set_owns(weapon, true)
+        let _ = give_ammo(p, ammo, if deathmatch() != 0 { 5 } else { 2 })
+        p.set_pendingweapon(weapon)
+        if p == player_at(consoleplayer()) { Game.start_sound(0, SFX_WPNUP) }
+        return false
+    }
+    let gave_ammo: bool = ammo != NO_AMMO && give_ammo(p, ammo, if dropped { 1 } else { 2 })
+    if p.owns(weapon) { return gave_ammo }
+    p.set_owns(weapon, true)
+    p.set_pendingweapon(weapon)
+    true
+}
+
+/// Sets a player's health, and that of the thing in the level.
+priv fn set_player_health(p: Player, health: i32) needs { std.Unsafe } {
+    p.set_health(health)
+    p.mo().set_health(health)
+}
+
+/// Heals a player, up to 100. False when they don't need it.
+@overflow(wrap)
+priv fn give_body(p: Player, amount: i32) -> bool needs { std.Unsafe } {
+    if p.health() >= 100 { return false }
+    set_player_health(p, std.num.min(p.health() + amount, 100))
+    true
+}
+
+/// Gives a player armour: 1 is green and 2 is blue. False when theirs is as good.
+@overflow(wrap)
+priv fn give_armor(p: Player, kind: i32) -> bool needs { std.Unsafe } {
+    if p.armorpoints() >= kind * 100 { return false }
+    p.set_armortype(kind)
+    p.set_armorpoints(kind * 100)
+    true
+}
+
+/// Gives a player a power, for a while or for the level. False when they have it.
+@overflow(wrap)
+pub fn give_power(p: Player, power: i32) -> bool needs { std.Unsafe } {
+    let tics: i32 = match power {
+        PW_INVULNERABILITY => 30 * TICRATE,
+        PW_INVISIBILITY | PW_IRONFEET => 60 * TICRATE,
+        PW_INFRARED => 120 * TICRATE,
+        PW_STRENGTH => 1,
+        _ => { if p.power(power) != 0 { return false }; 1 },
+    }
+    if power == PW_INVISIBILITY { p.mo().turn_on(MF_SHADOW) }
+    if power == PW_STRENGTH { let _ = give_body(p, 100) }
+    p.set_power(power, tics)
+    true
+}
+
+/// Gives a player a key. True when it should then disappear: with others playing, keys stay.
+priv fn give_key(p: Player, card: i32, message: std.ffi.CStr) -> bool needs { Vars, std.Unsafe } {
+    if !p.card(card) {
+        p.say(message)
+        p.set_bonuscount(BONUS)
+        p.set_card(card, true)
+    }
+    !netgame()
+}
+
+/// The backpack: twice the room, and a clip of everything.
+@overflow(wrap)
+priv fn give_backpack(p: Player) needs { Play } {
+    if !p.backpack() {
+        for i in 0i32..4 { p.set_maxammo(i, p.maxammo(i) * 2) }
+        p.set_backpack(true)
+    }
+    for i in 0i32..4 { let _ = give_ammo(p, i, 1) }
+}
+
+/// What taking an item did.
+priv enum Taken { No, Item, Power, Weapon }
+
+@overflow(wrap)
+priv fn take(p: Player, item: Mobj) -> Taken needs { Play } {
+    let dropped: bool = item.has(MF_DROPPED)
+    let sprite: i32 = item.sprite()
+    let message: std.ffi.CStr = c""
+    let took: bool = true
+    let what: Taken = .Item
+    match sprite {
+        SPR_ARM1 => { took = give_armor(p, 1); message = c"Picked up the armor." },
+        SPR_ARM2 => { took = give_armor(p, 2); message = c"Picked up the MegaArmor!" },
+        SPR_BON1 => { set_player_health(p, std.num.min(p.health() + 1, 200)); message = c"Picked up a health bonus." },
+        SPR_BON2 => {
+            p.set_armorpoints(std.num.min(p.armorpoints() + 1, 200))
+            if p.armortype() == 0 { p.set_armortype(1) }
+            message = c"Picked up an armor bonus."
+        },
+        SPR_SOUL => { set_player_health(p, std.num.min(p.health() + 100, 200)); what = .Power; message = c"Supercharge!" },
+        SPR_MEGA => {
+            if gamemode() != 2 { return .No }
+            set_player_health(p, 200)
+            let _ = give_armor(p, 2)
+            what = .Power
+            message = c"MegaSphere!"
+        },
+        SPR_BKEY => return if give_key(p, IT_BLUECARD, c"Picked up a blue keycard.") { .Item } else { .No },
+        SPR_YKEY => return if give_key(p, IT_YELLOWCARD, c"Picked up a yellow keycard.") { .Item } else { .No },
+        SPR_RKEY => return if give_key(p, IT_REDCARD, c"Picked up a red keycard.") { .Item } else { .No },
+        SPR_BSKU => return if give_key(p, IT_BLUESKULL, c"Picked up a blue skull key.") { .Item } else { .No },
+        SPR_YSKU => return if give_key(p, IT_YELLOWSKULL, c"Picked up a yellow skull key.") { .Item } else { .No },
+        SPR_RSKU => return if give_key(p, IT_REDSKULL, c"Picked up a red skull key.") { .Item } else { .No },
+        SPR_STIM => { took = give_body(p, 10); message = c"Picked up a stimpack." },
+        // "Picked up a medikit that you REALLY need!" never shows: it looks at the health after healing.
+        SPR_MEDI => { took = give_body(p, 25); message = c"Picked up a medikit." },
+        SPR_PINV => { took = give_power(p, PW_INVULNERABILITY); what = .Power; message = c"Invulnerability!" },
+        SPR_PSTR => {
+            took = give_power(p, PW_STRENGTH)
+            if p.readyweapon() != WP_FIST { p.set_pendingweapon(WP_FIST) }
+            what = .Power
+            message = c"Berserk!"
+        },
+        SPR_PINS => { took = give_power(p, PW_INVISIBILITY); what = .Power; message = c"Partial Invisibility" },
+        SPR_SUIT => { took = give_power(p, PW_IRONFEET); what = .Power; message = c"Radiation Shielding Suit" },
+        SPR_PMAP => { took = give_power(p, PW_ALLMAP); what = .Power; message = c"Computer Area Map" },
+        SPR_PVIS => { took = give_power(p, PW_INFRARED); what = .Power; message = c"Light Amplification Visor" },
+        SPR_CLIP => { took = give_ammo(p, AM_CLIP, if dropped { 0 } else { 1 }); message = c"Picked up a clip." },
+        SPR_AMMO => { took = give_ammo(p, AM_CLIP, 5); message = c"Picked up a box of bullets." },
+        SPR_ROCK => { took = give_ammo(p, AM_MISL, 1); message = c"Picked up a rocket." },
+        SPR_BROK => { took = give_ammo(p, AM_MISL, 5); message = c"Picked up a box of rockets." },
+        SPR_CELL => { took = give_ammo(p, AM_CELL, 1); message = c"Picked up an energy cell." },
+        SPR_CELP => { took = give_ammo(p, AM_CELL, 5); message = c"Picked up an energy cell pack." },
+        SPR_SHEL => { took = give_ammo(p, AM_SHELL, 1); message = c"Picked up 4 shotgun shells." },
+        SPR_SBOX => { took = give_ammo(p, AM_SHELL, 5); message = c"Picked up a box of shotgun shells." },
+        SPR_BPAK => { give_backpack(p); message = c"Picked up a backpack full of ammo!" },
+        SPR_BFUG => { took = give_weapon(p, WP_BFG, false); what = .Weapon; message = c"You got the BFG9000!  Oh, yes." },
+        SPR_MGUN => { took = give_weapon(p, WP_CHAINGUN, dropped); what = .Weapon; message = c"You got the chaingun!" },
+        SPR_CSAW => { took = give_weapon(p, WP_CHAINSAW, false); what = .Weapon; message = c"A chainsaw!  Find some meat!" },
+        SPR_LAUN => { took = give_weapon(p, WP_MISSILE, false); what = .Weapon; message = c"You got the rocket launcher!" },
+        SPR_PLAS => { took = give_weapon(p, WP_PLASMA, false); what = .Weapon; message = c"You got the plasma gun!" },
+        SPR_SHOT => { took = give_weapon(p, WP_SHOTGUN, dropped); what = .Weapon; message = c"You got the shotgun!" },
+        SPR_SGN2 => { took = give_weapon(p, WP_SUPERSHOTGUN, dropped); what = .Weapon; message = c"You got the super shotgun!" },
+        _ => Engine.error("P_SpecialThing: Unknown gettable thing"),
+    }
+    if !took { return .No }
+    p.say(message)
+    what
+}
+
+/// A player touches an item, and takes it if it's any use.
+@overflow(wrap)
+pub fn touch_special(item: Mobj, m: Mobj) needs { Play } {
+    let up: i32 = item.z() - m.z()
+    if up > m.height() || up < -8 * FRACUNIT || m.health() <= 0 { return }
+    let p: Player = m.player()
+    let sound: i32 = match take(p, item) { .No => { return }, .Item => SFX_ITEMUP, .Power => SFX_GETPOW, .Weapon => SFX_WPNUP }
+    if item.has(MF_COUNTITEM) { p.set_itemcount(p.itemcount() + 1) }
+    remove_mobj(item)
+    p.set_bonuscount(p.bonuscount() + BONUS)
+    if p == player_at(consoleplayer()) { Game.start_sound(0, sound) }
+}
+
+@overflow(wrap)
+priv fn count_frag(p: Player, victim: Player) needs { Vars, std.Unsafe } {
+    let n: i32 = victim.index()
+    p.set_frags(n, p.frags(n) + 1)
+}
+
+@overflow(wrap)
+priv fn kill(source: Mobj, m: Mobj) needs { Play } {
+    m.turn_off(MF_SHOOTABLE | MF_FLOAT | MF_SKULLFLY)
+    if m.kind() != MT_SKULL { m.turn_off(MF_NOGRAVITY) }
+    m.turn_on(MF_CORPSE | MF_DROPOFF)
+    m.set_height(m.height() >> 2)
+    let victim: Player = m.player()
+    if source.some() && source.player().some() {
+        let killer: Player = source.player()
+        if m.has(MF_COUNTKILL) { killer.set_killcount(killer.killcount() + 1) }
+        if victim.some() { count_frag(killer, victim) }
+    } else if !netgame() && m.has(MF_COUNTKILL) {
+        // Alone, the player gets the credit for whatever kills it.
+        player_at(0).set_killcount(player_at(0).killcount() + 1)
+    }
+    if victim.some() {
+        if !source.some() { count_frag(victim, victim) }
+        m.turn_off(MF_SOLID)
+        victim.set_playerstate(PST_DEAD)
+        drop_weapon(victim)
+        if victim == player_at(consoleplayer()) && automapactive() { Game.close_map() }
+    }
+    let info: MobjInfo = m.info()
+    let gibs: bool = m.health() < -info.spawnhealth() && info.xdeathstate() != 0
+    let _ = start_state(m, if gibs { info.xdeathstate() } else { info.deathstate() })
+    unstep(m)
+    if gameversion() == EXE_CHEX { return }
+    let kind: i32 = m.kind()
+    let item: i32 = if kind == MT_WOLFSS || kind == MT_POSSESSED { MT_CLIP }
+        else if kind == MT_SHOTGUY { MT_SHOTGUN }
+        else if kind == MT_CHAINGUY { MT_CHAINGUN }
+        else { return }
+    spawn_mobj(m.x(), m.y(), ON_FLOOR, item).turn_on(MF_DROPPED)
+}
+
+/// Pushes `m` away from what hit it.
+@overflow(wrap)
+priv fn push(m: Mobj, inflictor: Mobj, damage: i32) needs { Play } {
+    let angle: u32 = angle_to(inflictor.x(), inflictor.y(), m.x(), m.y())
+    let thrust: i32 = damage * (FRACUNIT >> 3) * 100 / m.info().mass()
+    // Sometimes make it fall forwards.
+    if damage < 40 && damage > m.health() && m.z() - inflictor.z() > 64 * FRACUNIT && (random() & 1) != 0 {
+        angle += ANG180
+        thrust *= 4
+    }
+    m.set_momx(m.momx() + mul(thrust, cos_at(fine(angle))))
+    m.set_momy(m.momy() + mul(thrust, sin_at(fine(angle))))
+}
+
+/// Hurts a player, less what the armour saves. Gives what's left of the damage, or -1 for a player
+/// who can't be hurt.
+@overflow(wrap)
+priv fn hurt_player(p: Player, m: Mobj, source: Mobj, amount: i32) -> i32 needs { Play } {
+    let damage: i32 = amount
+    // Nobody dies at the end of the first episode until the level's over.
+    if m.sector().special() == 11 && damage >= m.health() { damage = m.health() - 1 }
+    if damage < 1000 && ((p.cheats() & CF_GODMODE) != 0 || p.power(PW_INVULNERABILITY) != 0) { return -1 }
+    if p.armortype() != 0 {
+        let saved: i32 = if p.armortype() == 1 { damage / 3 } else { damage / 2 }
+        if p.armorpoints() <= saved {
+            saved = p.armorpoints()
+            p.set_armortype(0)
+        }
+        p.set_armorpoints(p.armorpoints() - saved)
+        damage -= saved
+    }
+    p.set_health(std.num.max(p.health() - damage, 0))
+    p.set_attacker(source)
+    p.set_damagecount(std.num.min(p.damagecount() + damage, 100))
+    if p == player_at(consoleplayer()) { Game.rumble(40, 10, 40 + std.num.min(damage, 100) * 2) }
+    damage
+}
+
+/// Hurts `m`. `inflictor` is what hit it, such as a missile, and `source` whose it was; either can
+/// be none.
+@overflow(wrap)
+pub fn damage_mobj(m: Mobj, inflictor: Mobj, source: Mobj, amount: i32) needs { Play } {
+    if !m.has(MF_SHOOTABLE) || m.health() <= 0 { return }
+    if m.has(MF_SKULLFLY) { m.stop() }
+    let p: Player = m.player()
+    let damage: i32 = if p.some() && gameskill() == SK_BABY { amount >> 1 } else { amount }
+    // Chainsaws don't push, so that what's cut stays in reach.
+    let sawn: bool = source.some() && source.player().some() && source.player().readyweapon() == WP_CHAINSAW
+    if inflictor.some() && !m.has(MF_NOCLIP) && !sawn { push(m, inflictor, damage) }
+    if p.some() {
+        let left: i32 = hurt_player(p, m, source, damage)
+        if left == -1 { return }
+        damage = left
+    }
+    m.set_health(m.health() - damage)
+    if m.health() <= 0 { kill(source, m); return }
+    let info: MobjInfo = m.info()
+    if random() < info.painchance() && !m.has(MF_SKULLFLY) {
+        m.turn_on(MF_JUSTHIT)
+        let _ = start_state(m, info.painstate())
+    }
+    m.set_reactiontime(0)
+    // Go after whoever did it, unless it's busy with another. Nothing goes after an arch-vile.
+    if (m.threshold() == 0 || m.kind() == MT_VILE) && source.some() && source != m && source.kind() != MT_VILE {
+        m.set_target(source)
+        m.set_threshold(100)
+        if m.state() == state_at(info.spawnstate()) && info.seestate() != S_NULL { let _ = start_state(m, info.seestate()) }
+    }
+}

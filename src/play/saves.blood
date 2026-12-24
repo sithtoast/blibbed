@@ -1,0 +1,416 @@
+/// Saved games, in the same format as the original. Once `p_saveg.c`.
+///
+/// Reading and writing go through the same descriptions, so they can't disagree.
+namespace doom
+
+/// How part of a C structure is written. The parts of each structure are in the same order in the
+/// file and in memory, where each starts at a multiple of its size.
+priv enum Part {
+    /// A 32-bit number.
+    Word,
+    /// A 16-bit number.
+    Half,
+    /// A fixed-point number, of which only the whole part is written.
+    Whole,
+    /// An address, written as 1 or 0. It has to be found again after reading.
+    Address,
+    /// The number of a sector.
+    Sector,
+    /// The number of a state, and one where 0 is none.
+    State, MaybeState,
+    /// The number of a player from 1, or 0.
+    Player,
+}
+
+priv const THINKER_FORM: [Part; 3] = [.Address, .Address, .Address]
+priv const CEILING_FORM: [Part; 9] = [.Word, .Sector, .Word, .Word, .Word, .Word, .Word, .Word, .Word]
+priv const DOOR_FORM: [Part; 7] = [.Word, .Sector, .Word, .Word, .Word, .Word, .Word]
+priv const FLOOR_FORM: [Part; 8] = [.Word, .Word, .Sector, .Word, .Word, .Half, .Word, .Word]
+priv const LIFT_FORM: [Part; 11] = [.Sector, .Word, .Word, .Word, .Word, .Word, .Word, .Word, .Word, .Word, .Word]
+priv const FLASH_FORM: [Part; 6] = [.Sector, .Word, .Word, .Word, .Word, .Word]
+priv const GLOW_FORM: [Part; 4] = [.Sector, .Word, .Word, .Word]
+priv const MOBJ_FORM: [Part; 38] = [
+    .Word, .Word, .Word, .Address, .Address, .Word, .Word, .Word, .Address, .Address, .Address,
+    // From floorz to validcount, then kind, info, tics and state.
+    .Word, .Word, .Word, .Word, .Word, .Word, .Word, .Word, .Word, .Address, .Word, .State,
+    // From flags to movecount, then target, reactiontime, threshold, player and lastlook.
+    .Word, .Word, .Word, .Word, .Address, .Word, .Word, .Player, .Word,
+    // The spawnpoint, then tracer.
+    .Half, .Half, .Half, .Half, .Half, .Address,
+]
+/// The parts of a player before and after the buttons they're pressing.
+priv const PLAYER_START: [Part; 2] = [.Address, .Word]
+/// From the message on. Everything before it, from `viewz`, is a 32-bit number.
+priv const PLAYER_END: [Part; 15] = [
+    .Address, .Word, .Word, .Address, .Word, .Word, .Word,
+    .MaybeState, .Word, .Word, .Word, .MaybeState, .Word, .Word, .Word,
+]
+priv const SECTOR_FORM: [Part; 7] = [.Whole, .Whole, .Half, .Half, .Half, .Half, .Half]
+priv const SIDE_FORM: [Part; 5] = [.Whole, .Whole, .Half, .Half, .Half]
+priv const LINE_FORM: [Part; 3] = [.Half, .Half, .Half]
+
+priv const WORD: [Part; 1] = [.Word]
+
+/// What comes next in the file.
+priv const NO_MORE_THINGS: i32 = 0
+priv const A_THING: i32 = 1
+priv const A_CEILING: i32 = 0
+priv const A_DOOR: i32 = 1
+priv const A_FLOOR: i32 = 2
+priv const A_LIFT: i32 = 3
+priv const A_FLASH: i32 = 4
+priv const A_STROBE: i32 = 5
+priv const A_GLOW: i32 = 6
+priv const NO_MORE_PARTS: i32 = 7
+priv const END: i32 = 0x1d
+
+priv const TITLE_SIZE: i32 = 24
+priv const VERSION_SIZE: u64 = 16
+
+pub fn write_byte(v: i32) needs { Play } {
+    if Game.put_byte(v & 255, save_stream()) < 0 && !savegame_error() {
+        Engine.warn("saveg_write8: Error while writing save game\n")
+        set_savegame_error(true)
+    }
+}
+
+pub fn read_byte() -> i32 needs { Play } {
+    let v: i32 = Game.get_byte(save_stream())
+    if v >= 0 { return v }
+    if !savegame_error() {
+        Engine.warn("saveg_read8: Unexpected end of file while reading save game\n")
+        set_savegame_error(true)
+    }
+    0
+}
+
+/// Writes the lowest `bytes` bytes of `v`, lowest first.
+@overflow(wrap)
+priv fn write_number(v: i32, bytes: i32) needs { Play } { for i in 0i32..bytes { write_byte(v >> (i * 8)) } }
+
+@overflow(wrap)
+priv fn read_number(bytes: i32) -> i32 needs { Play } {
+    let v: i32 = 0
+    for i in 0i32..bytes { v = v | (read_byte() << (i * 8)) }
+    // A 16-bit number can be negative too.
+    if bytes == 2 { v.to_i16().to_i32() } else { v }
+}
+
+/// How many bytes to pass by, so that what comes next starts at a multiple of 4.
+@overflow(wrap)
+priv fn padding() -> i32 needs { Play } { (4 - (Libc.ftell(save_stream()).to_i64().to_i32() & 3)) & 3 }
+
+priv fn size_of(p: Part) -> u64 {
+    match p { .Word | .Whole => 4, .Half => 2, _ => 8 }
+}
+
+/// Where the part after `at` starts.
+@overflow(wrap)
+priv fn align(at: u64, p: Part) -> u64 { (at + size_of(p) - 1) & (0 - size_of(p)) }
+
+/// Writes the structure at `from`. Gives where it ends.
+@overflow(wrap)
+priv fn write_parts(from: u64, form: [Part]) -> u64 needs { Play } {
+    let at: u64 = from
+    for p in form {
+        at = align(at, p)
+        match p {
+            .Word => write_number(load<i32>(at), 4),
+            .Half => write_number(load<i16>(at).to_i32(), 2),
+            .Whole => write_number(load<i32>(at) >> 16, 2),
+            .Address => write_number(if load<u64>(at) != 0 { 1 } else { 0 }, 4),
+            .Sector => write_number(SectorRef { at: load<u64>(at) }.index(), 4),
+            .State => write_number(State { at: load<u64>(at) }.index(), 4),
+            .MaybeState => write_number(if load<u64>(at) != 0 { State { at: load<u64>(at) }.index() } else { 0 }, 4),
+            .Player => write_number(if load<u64>(at) != 0 { Player { at: load<u64>(at) }.index() + 1 } else { 0 }, 4),
+        }
+        at += size_of(p)
+    }
+    at
+}
+
+/// Reads the structure at `into`. Gives where it ends.
+@overflow(wrap)
+priv fn read_parts(into: u64, form: [Part]) -> u64 needs { Play } {
+    let at: u64 = into
+    for p in form {
+        at = align(at, p)
+        let v: i32 = match p { .Half | .Whole => read_number(2), _ => read_number(4) }
+        match p {
+            .Word => store<i32>(at, v),
+            .Half => store<i16>(at, v.to_i16()),
+            .Whole => store<i32>(at, v << 16),
+            .Address => store<u64>(at, v.to_i64().to_u64()),
+            .Sector => store<u64>(at, sector_at(v).at),
+            .State => store<u64>(at, state_at(v).at),
+            .MaybeState => store<u64>(at, if v > 0 { state_at(v).at } else { 0 }),
+            .Player => store<u64>(at, if v > 0 { player_at(v - 1).at } else { 0 }),
+        }
+        at += size_of(p)
+    }
+    at
+}
+
+/// The version of the game, as it's written.
+@overflow(wrap)
+priv fn version_text() -> [u8; 16] needs { Play } {
+    let text: str = "version ${Game.save_version()}"
+    let out: [u8; 16] = [0; 16]
+    for i in 0u64..std.num.min(text.len(), VERSION_SIZE - 1) { out[i] = text.byte(i) }
+    out
+}
+
+/// Starts a saved game called what's at `title`.
+@overflow(wrap)
+pub fn write_header(title: u64) needs { Play } {
+    let n: i32 = 0
+    while load_at<u8>(title, n) != 0 { write_byte(load_at<u8>(title, n).to_i32()); n += 1 }
+    while n < TITLE_SIZE { write_byte(0); n += 1 }
+    for c in version_text() { write_byte(c.to_i32()) }
+    write_byte(gameskill())
+    write_byte(gameepisode())
+    write_byte(gamemap())
+    for i in 0i32..MAX_PLAYERS { write_byte(if playing(i) { 1 } else { 0 }) }
+    write_byte(leveltime() >> 16)
+    write_byte(leveltime() >> 8)
+    write_byte(leveltime())
+}
+
+/// Reads what `write_header` wrote. False when it's from another version of the game.
+@overflow(wrap)
+pub fn read_header() -> bool needs { Play } {
+    for i in 0i32..TITLE_SIZE { let _ = read_byte() }
+    let same: bool = true
+    let ended: bool = false
+    for c in version_text() {
+        let got: i32 = read_byte()
+        if !ended && got != c.to_i32() { same = false }
+        if c == 0 { ended = true }
+    }
+    if !same { return false }
+    set_gameskill(read_byte())
+    set_gameepisode(read_byte())
+    set_gamemap(read_byte())
+    for i in 0i32..MAX_PLAYERS { set_playing(i, read_byte() != 0) }
+    let high: i32 = read_byte()
+    let middle: i32 = read_byte()
+    set_leveltime((high << 16) + (middle << 8) + read_byte())
+    true
+}
+
+pub fn write_end() needs { Play } { write_byte(END) }
+pub fn read_end() -> bool needs { Play } { read_byte() == END }
+
+priv fn pad_write() needs { Play } { for i in 0i32..padding() { write_byte(0) } }
+priv fn pad_read() needs { Play } { for i in 0i32..padding() { let _ = read_byte() } }
+
+@overflow(wrap)
+pub fn write_players() needs { Play } {
+    for i in 0i32..MAX_PLAYERS {
+        if !playing(i) { continue }
+        let p: Player = player_at(i)
+        pad_write()
+        let _ = write_parts(p.at, PLAYER_START)
+        write_byte(p.forwardmove())
+        write_byte(p.sidemove())
+        write_number(p.angleturn(), 2)
+        write_number(p.consistancy(), 2)
+        write_byte(p.chatchar())
+        write_byte(p.buttons())
+        let at: u64 = p.at + PLAYER_AT_VIEWZ
+        while at <= p.at + PLAYER_AT_SECRETCOUNT { at = write_parts(at, WORD) }
+        let _ = write_parts(write_parts(at, PLAYER_END), WORD)
+    }
+}
+
+@overflow(wrap)
+pub fn read_players() needs { Play } {
+    for i in 0i32..MAX_PLAYERS {
+        if !playing(i) { continue }
+        let p: Player = player_at(i)
+        pad_read()
+        let _ = read_parts(p.at, PLAYER_START)
+        p.set_forwardmove(read_byte())
+        p.set_sidemove(read_byte())
+        p.set_angleturn(read_number(2))
+        p.set_consistancy(read_number(2))
+        p.set_chatchar(read_byte())
+        p.set_buttons(read_byte())
+        let at: u64 = p.at + PLAYER_AT_VIEWZ
+        while at <= p.at + PLAYER_AT_SECRETCOUNT { at = read_parts(at, WORD) }
+        let _ = read_parts(read_parts(at, PLAYER_END), WORD)
+        // The thing sets this when it's read.
+        p.set_mo(NO_MOBJ)
+        p.set_message(0)
+        p.set_attacker(NO_MOBJ)
+    }
+}
+
+/// Writes what can change about the level itself.
+@overflow(wrap)
+pub fn write_world() needs { Play } {
+    for i in 0i32..numsectors() { let _ = write_parts(sector_at(i).at, SECTOR_FORM) }
+    for i in 0i32..numlines() {
+        let line: LineRef = line_at(i)
+        let _ = write_parts(line.at + LINEREF_AT_FLAGS, LINE_FORM)
+        for side in 0i32..2 { if line.sidenum(side) != -1 { let _ = write_parts(line.side(side).at, SIDE_FORM) } }
+    }
+}
+
+@overflow(wrap)
+pub fn read_world() needs { Play } {
+    for i in 0i32..numsectors() {
+        let _ = read_parts(sector_at(i).at, SECTOR_FORM)
+        sector_at(i).set_specialdata(0)
+        sector_at(i).set_soundtarget(NO_MOBJ)
+    }
+    for i in 0i32..numlines() {
+        let line: LineRef = line_at(i)
+        let _ = read_parts(line.at + LINEREF_AT_FLAGS, LINE_FORM)
+        for side in 0i32..2 { if line.sidenum(side) != -1 { let _ = read_parts(line.side(side).at, SIDE_FORM) } }
+    }
+}
+
+/// Writes a thinker, after a byte that says which kind.
+priv fn write_thinker(t: Thinker, tag: i32, form: [Part]) needs { Play } {
+    write_byte(tag)
+    pad_write()
+    let _ = write_parts(write_parts(t.at, THINKER_FORM), form)
+}
+
+/// Reads a thinker into new memory, but doesn't start it.
+priv fn read_thinker(size: i32, form: [Part]) -> Thinker needs { Play } {
+    pad_read()
+    let t: Thinker = Thinker { at: Game.alloc_at(size, PU_LEVEL, 0) }
+    clear(t.at, size)
+    let _ = read_parts(read_parts(t.at, THINKER_FORM), form)
+    t
+}
+
+/// Writes every thing in the level.
+pub fn write_things() needs { Play } {
+    let cap: Thinker = thinkercap()
+    let t: Thinker = cap.next()
+    while t != cap {
+        if t.run() == Kinds.mobj().raw() { write_thinker(t, A_THING, MOBJ_FORM) }
+        t = t.next()
+    }
+    write_byte(NO_MORE_THINGS)
+}
+
+/// Clears the level and puts the saved things in it. They forget who they were after.
+pub fn read_things() needs { Play } {
+    let cap: Thinker = thinkercap()
+    let t: Thinker = cap.next()
+    while t != cap {
+        let next: Thinker = t.next()
+        if t.run() == Kinds.mobj().raw() { remove_mobj(Mobj { at: t.at }) }
+        else { Engine.free(std.ffi.MutPtr.from_raw<u8>(t.at)) }
+        t = next
+    }
+    init_thinkers()
+    while true {
+        let tag: i32 = read_byte()
+        if tag == NO_MORE_THINGS { return }
+        if tag != A_THING { Engine.error("Unknown tclass $tag in savegame") }
+        let new: Thinker = read_thinker(MOBJ_SIZE, MOBJ_FORM)
+        let m: Mobj = Mobj { at: new.at }
+        if m.player().some() { m.player().set_mo(m) }
+        m.set_target(NO_MOBJ)
+        m.set_tracer(NO_MOBJ)
+        place(m)
+        m.set_info(info_at(m.kind()))
+        m.set_floorz(m.sector().floorheight())
+        m.set_ceilingz(m.sector().ceilingheight())
+        start(new, Kinds.mobj())
+    }
+}
+
+priv fn start(t: Thinker, run: std.ffi.CFn<Kept>) needs { Vars, std.Unsafe } {
+    t.set_run(run.raw())
+    add_thinker(t)
+}
+
+priv fn is_listed_ceiling(t: Thinker) -> bool needs { Vars, std.Unsafe } {
+    for i in 0i32..30 { if active_ceiling(i).at == t.at { return true } }
+    false
+}
+
+/// Writes the level's moving parts. Like the original, it forgets stopped lifts and firelight.
+pub fn write_moving() needs { Play } {
+    let cap: Thinker = thinkercap()
+    let t: Thinker = cap.next()
+    while t != cap {
+        let run: u64 = t.run()
+        if run == 0 { if is_listed_ceiling(t) { write_thinker(t, A_CEILING, CEILING_FORM) } }
+        else if run == Kinds.ceiling().raw() { write_thinker(t, A_CEILING, CEILING_FORM) }
+        else if run == Kinds.door().raw() { write_thinker(t, A_DOOR, DOOR_FORM) }
+        else if run == Kinds.floor().raw() { write_thinker(t, A_FLOOR, FLOOR_FORM) }
+        else if run == Kinds.lift().raw() { write_thinker(t, A_LIFT, LIFT_FORM) }
+        else if run == Kinds.flash().raw() { write_thinker(t, A_FLASH, FLASH_FORM) }
+        else if run == Kinds.strobe().raw() { write_thinker(t, A_STROBE, FLASH_FORM) }
+        else if run == Kinds.glow().raw() { write_thinker(t, A_GLOW, GLOW_FORM) }
+        t = t.next()
+    }
+    write_byte(NO_MORE_PARTS)
+}
+
+pub fn read_moving() needs { Play } {
+    while true {
+        let tag: i32 = read_byte()
+        match tag {
+            A_CEILING => {
+                let c: Ceiling = Ceiling { at: read_thinker(CEILING_SIZE, CEILING_FORM).at }
+                c.sector().set_specialdata(c.at)
+                restart(Thinker { at: c.at }, Kinds.ceiling())
+                add_ceiling(c)
+            },
+            A_DOOR => {
+                let d: Door = Door { at: read_thinker(DOOR_SIZE, DOOR_FORM).at }
+                d.sector().set_specialdata(d.at)
+                start(Thinker { at: d.at }, Kinds.door())
+            },
+            A_FLOOR => {
+                let f: Floor = Floor { at: read_thinker(FLOOR_SIZE, FLOOR_FORM).at }
+                f.sector().set_specialdata(f.at)
+                start(Thinker { at: f.at }, Kinds.floor())
+            },
+            A_LIFT => {
+                let l: Plat = Plat { at: read_thinker(PLAT_SIZE, LIFT_FORM).at }
+                l.sector().set_specialdata(l.at)
+                restart(Thinker { at: l.at }, Kinds.lift())
+                add_lift(l)
+            },
+            A_FLASH => start(read_thinker(FLASH_SIZE, FLASH_FORM), Kinds.flash()),
+            A_STROBE => start(read_thinker(STROBE_SIZE, FLASH_FORM), Kinds.strobe()),
+            A_GLOW => start(read_thinker(GLOW_SIZE, GLOW_FORM), Kinds.glow()),
+            NO_MORE_PARTS => { return },
+            _ => Engine.error("P_UnarchiveSpecials:Unknown tclass $tag in savegame"),
+        }
+    }
+}
+
+/// Starts something that may have been stopped when it was saved.
+priv fn restart(t: Thinker, run: std.ffi.CFn<Kept>) needs { Vars, std.Unsafe } {
+    if t.run() != 0 { t.set_run(run.raw()) }
+    add_thinker(t)
+}
+
+@overflow(wrap)
+priv fn length(form: [Part]) -> i32 {
+    let at: u64 = 0
+    for p in THINKER_FORM { at = align(at, p) + size_of(p) }
+    for p in form { at = align(at, p) + size_of(p) }
+    ((at + 7) & (0 - 8u64)).to_i32()
+}
+
+test "saved forms fill the structures" {
+    assert length(CEILING_FORM) == CEILING_SIZE
+    assert length(DOOR_FORM) == DOOR_SIZE
+    assert length(FLOOR_FORM) == FLOOR_SIZE
+    assert length(LIFT_FORM) == PLAT_SIZE
+    assert length(FLASH_FORM) == FLASH_SIZE
+    assert length(FLASH_FORM) == STROBE_SIZE
+    assert length(GLOW_FORM) == GLOW_SIZE
+    assert length(MOBJ_FORM) == MOBJ_SIZE
+}

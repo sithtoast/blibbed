@@ -12,8 +12,37 @@ pub bundle Play = { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe }
 pub extern service Game {
     /// `origin` is a thing's or a sector's sound address, or 0 to hear it everywhere.
     fn start_sound(origin: u64, sound: i32) = "S_StartSound"
+    fn stop_sound(origin: u64) = "S_StopSound"
     fn exit_level() = "G_ExitLevel"
     fn exit_secret() = "G_SecretExitLevel"
+    /// Sets a player up afresh after dying.
+    fn reborn(player: i32) = "G_PlayerReborn"
+    fn start_status() = "ST_Start"
+    fn start_messages() = "HU_Start"
+    fn close_map() = "AM_Stop"
+    /// Shakes the controller, on hardware that could.
+    fn rumble(on: i32, off: i32, total: i32) = "I_Tactile"
+
+    // For loading a level.
+    fn start_music() = "S_Start"
+    fn free_tags(from: i32, to: i32) = "Z_FreeTags"
+    fn alloc_at(size: i32, tag: i32, user: u64) -> u64 = "Z_Malloc"
+    fn place_in_deathmatch(player: i32) = "G_DeathMatchSpawnPlayer"
+    fn precache() = "R_PrecacheLevel"
+    fn find_sprites(names: u64) = "R_InitSprites"
+    /// The sector the original found at address 0.
+    fn null_sector() -> u64 = "glue_null_sector"
+    /// Whether an option is on the command line.
+    fn option(name: std.ffi.CStr) -> i32 = "M_CheckParm"
+    /// Numbers of the texture or flat whose name is at an address, which needn't end in a 0.
+    fn texture_at(name: u64) -> i32 = "R_TextureNumForName"
+    fn flat_at(name: u64) -> i32 = "R_FlatNumForName"
+
+    // For saved games.
+    fn get_byte(file: u64) -> i32 = "fgetc"
+    fn put_byte(byte: i32, file: u64) -> i32 = "fputc"
+    fn save_version() -> i32 = "G_VanillaVersionCode"
+
     /// The number of a texture or a flat, which must exist.
     fn texture(name: std.ffi.CStr) -> i32 = "R_TextureNumForName"
     fn flat(name: std.ffi.CStr) -> i32 = "R_FlatNumForName"
@@ -98,4 +127,9 @@ pub fn angle_to(x1: i32, y1: i32, x2: i32, y2: i32) -> u32 needs { Vars, std.Uns
 /// The subsector (`x`, `y`) is in.
 pub fn subsector_of(x: i32, y: i32) -> SubsectorRef needs { Vars, std.Unsafe } {
     subsector_at(find_subsector(load<u64>(Vars.node_at().raw()), numnodes(), x, y))
+}
+
+/// Sets `size` bytes to 0. `size` is a multiple of 8, as every C structure here is that holds an address.
+pub fn clear(at: u64, size: i32) needs { std.Unsafe } {
+    for i in 0i32..size / 8 { store_at<u64>(at, i, 0) }
 }

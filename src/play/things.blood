@@ -1,0 +1,463 @@
+/// Things: how they move, change and appear. Once `p_mobj.c`.
+namespace doom
+
+/// Heights for `spawn_mobj` that mean on the floor and under the ceiling.
+pub const ON_FLOOR: i32 = std.i32.MIN
+pub const ON_CEILING: i32 = std.i32.MAX
+
+/// The height of a player's eyes.
+pub const VIEW_HEIGHT: i32 = 41 * FRACUNIT
+priv const GRAVITY: i32 = FRACUNIT
+/// The farthest a thing goes in a tic.
+priv const MAX_MOVE: i32 = 30 * FRACUNIT
+/// Slower than this, a thing stops.
+priv const STOP_SPEED: i32 = 0x1000
+priv const FRICTION: i32 = 0xe800
+/// How fast flying monsters rise and sink.
+pub const FLOAT_SPEED: i32 = 4 * FRACUNIT
+priv const RESPAWN_ROOM: i32 = 128
+/// The colours of players 2 to 4 are in the flags from here.
+priv const COLOUR_SHIFT: i32 = 26
+/// The zone's tag for memory that goes with the level.
+pub const PU_LEVEL: i32 = 5
+
+/// A thing's option for one that waits to be woken.
+priv const AMBUSH: i32 = 8
+/// A thing's option for one only in games for several players.
+priv const NOT_ALONE: i32 = 16
+
+/// Starts a state: its picture, and what it does. States with no time go straight to the next.
+/// False when the thing is gone.
+pub fn start_state(m: Mobj, first: i32) -> bool needs { Play } {
+    let n: i32 = first
+    while true {
+        if n == S_NULL {
+            m.set_state(NO_STATE)
+            remove_mobj(m)
+            return false
+        }
+        let state: State = state_at(n)
+        m.set_state(state)
+        m.set_tics(state.tics())
+        m.set_sprite(state.sprite())
+        m.set_frame(state.frame())
+        if state.action() != 0 { Engine.call(state.action(), m.at) }
+        n = state.next()
+        if m.tics() != 0 { return true }
+    }
+    true
+}
+
+/// Takes up to 3 tics off a thing's state, so that things started together don't stay in step.
+@overflow(wrap)
+priv fn unstep(m: Mobj) needs { Vars, std.Unsafe } { m.set_tics(std.num.max(m.tics() - (random() & 3), 1)) }
+
+pub fn explode_missile(m: Mobj) needs { Play } {
+    m.stop()
+    let _ = start_state(m, info_at(m.kind()).deathstate())
+    unstep(m)
+    m.turn_off(MF_MISSILE)
+    if m.info().deathsound() != 0 { m.sound(m.info().deathsound()) }
+}
+
+@overflow(wrap)
+priv fn clamp(v: i32, most: i32) -> i32 { std.num.max(std.num.min(v, most), -most) }
+
+/// Moves a thing across the floor.
+@overflow(wrap)
+priv fn slide_along(m: Mobj) needs { Play } {
+    if m.momx() == 0 && m.momy() == 0 {
+        if m.has(MF_SKULLFLY) {
+            // A skull that hit something.
+            m.turn_off(MF_SKULLFLY)
+            m.stop()
+            let _ = start_state(m, m.info().spawnstate())
+        }
+        return
+    }
+    let p: Player = m.player()
+    m.set_momx(clamp(m.momx(), MAX_MOVE))
+    m.set_momy(clamp(m.momy(), MAX_MOVE))
+    let left_x: i32 = m.momx()
+    let left_y: i32 = m.momy()
+    while left_x != 0 || left_y != 0 {
+        let x: i32 = m.x() + left_x
+        let y: i32 = m.y() + left_y
+        // Long moves go in two steps. The original forgot those to the west and south.
+        if left_x > MAX_MOVE / 2 || left_y > MAX_MOVE / 2 {
+            x = m.x() + left_x / 2
+            y = m.y() + left_y / 2
+            left_x = left_x >> 1
+            left_y = left_y >> 1
+        } else {
+            left_x = 0
+            left_y = 0
+        }
+        if try_move(m, x, y) { continue }
+        if m.player().some() { slide_move(m) }
+        else if m.has(MF_MISSILE) {
+            let line: LineRef = ceilingline()
+            if line.some() && line.backsector().some() && line.backsector().ceilingpic() == skyflatnum() {
+                // Gone into the sky.
+                remove_mobj(m)
+                return
+            }
+            explode_missile(m)
+        } else { m.set_momx(0); m.set_momy(0) }
+    }
+    if p.some() && (p.cheats() & CF_NOMOMENTUM) != 0 {
+        m.set_momx(0)
+        m.set_momy(0)
+        return
+    }
+    if m.has(MF_MISSILE | MF_SKULLFLY) || m.z() > m.floorz() { return }
+    let limit: i32 = FRACUNIT / 4
+    if m.has(MF_CORPSE) && (m.momx() > limit || m.momx() < -limit || m.momy() > limit || m.momy() < -limit) {
+        // Bodies slide on down off steps.
+        if m.floorz() != m.sector().floorheight() { return }
+    }
+    let slow: bool = m.momx() > -STOP_SPEED && m.momx() < STOP_SPEED && m.momy() > -STOP_SPEED && m.momy() < STOP_SPEED
+    if slow && (!p.some() || (p.forwardmove() == 0 && p.sidemove() == 0)) {
+        if p.some() {
+            let step: i32 = p.mo().state().index() - S_PLAY_RUN1
+            if step >= 0 && step < 4 { let _ = start_state(p.mo(), S_PLAY) }
+        }
+        m.set_momx(0)
+        m.set_momy(0)
+    } else {
+        m.set_momx(mul(m.momx(), FRICTION))
+        m.set_momy(mul(m.momy(), FRICTION))
+    }
+}
+
+/// Moves a thing up or down.
+@overflow(wrap)
+priv fn rise_and_fall(m: Mobj) needs { Play } {
+    let p: Player = m.player()
+    if p.some() && m.z() < m.floorz() {
+        // Going up a step: the view catches up smoothly.
+        p.set_viewheight(p.viewheight() - (m.floorz() - m.z()))
+        p.set_deltaviewheight((VIEW_HEIGHT - p.viewheight()) >> 3)
+    }
+    m.set_z(m.z() + m.momz())
+    let target: Mobj = m.target()
+    if m.has(MF_FLOAT) && target.some() && !m.has(MF_SKULLFLY | MF_INFLOAT) {
+        let far: i32 = distance(m.x() - target.x(), m.y() - target.y())
+        let up: i32 = target.z() + (m.height() >> 1) - m.z()
+        if up < 0 && far < -(up * 3) { m.set_z(m.z() - FLOAT_SPEED) }
+        else if up > 0 && far < up * 3 { m.set_z(m.z() + FLOAT_SPEED) }
+    }
+    if m.z() <= m.floorz() {
+        // Skulls should bounce, but before Ultimate Doom they stopped first.
+        let bounces: bool = gameversion() >= EXE_ULTIMATE
+        if bounces && m.has(MF_SKULLFLY) { m.set_momz(-m.momz()) }
+        if m.momz() < 0 {
+            if p.some() && m.momz() < -GRAVITY * 8 {
+                p.set_deltaviewheight(m.momz() >> 3)
+                m.sound(SFX_OOF)
+            }
+            m.set_momz(0)
+        }
+        m.set_z(m.floorz())
+        if !bounces && m.has(MF_SKULLFLY) { m.set_momz(-m.momz()) }
+        if m.has(MF_MISSILE) && !m.has(MF_NOCLIP) { explode_missile(m); return }
+    } else if !m.has(MF_NOGRAVITY) {
+        m.set_momz(if m.momz() == 0 { -GRAVITY * 2 } else { m.momz() - GRAVITY })
+    }
+    if m.z() + m.height() > m.ceilingz() {
+        if m.momz() > 0 { m.set_momz(0) }
+        m.set_z(m.ceilingz() - m.height())
+        if m.has(MF_SKULLFLY) { m.set_momz(-m.momz()) }
+        if m.has(MF_MISSILE) && !m.has(MF_NOCLIP) { explode_missile(m) }
+    }
+}
+
+priv fn gone(m: Mobj) -> bool needs { std.Unsafe } { Thinker { at: m.at }.run() == GONE }
+
+/// A thing's turn.
+@overflow(wrap)
+pub fn mobj_think(m: Mobj) needs { Play } {
+    if m.momx() != 0 || m.momy() != 0 || m.has(MF_SKULLFLY) {
+        slide_along(m)
+        if gone(m) { return }
+    }
+    if m.z() != m.floorz() || m.momz() != 0 {
+        rise_and_fall(m)
+        if gone(m) { return }
+    }
+    if m.tics() != -1 {
+        m.set_tics(m.tics() - 1)
+        if m.tics() == 0 { let _ = start_state(m, m.state().next()) }
+        return
+    }
+    // On Nightmare the dead come back.
+    if !m.has(MF_COUNTKILL) || !respawnmonsters() { return }
+    m.set_movecount(m.movecount() + 1)
+    if m.movecount() < 12 * TICRATE || (leveltime() & 31) != 0 || random() > 4 { return }
+    come_back(m)
+}
+
+/// The angle a level's thing faces, to the nearest eighth of a turn.
+@overflow(wrap)
+priv fn facing(t: MapThing) -> u32 needs { std.Unsafe } { ANG45 * (t.angle() / 45).to_u32() }
+
+priv fn MapThing.set_from(to: MapThing, from: MapThing) needs { std.Unsafe } {
+    to.set_x(from.x())
+    to.set_y(from.y())
+    to.set_angle(from.angle())
+    to.set_kind(from.kind())
+    to.set_options(from.options())
+}
+
+/// Puts a new monster where a dead one started.
+@overflow(wrap)
+priv fn come_back(m: Mobj) needs { Play } {
+    let start: MapThing = m.spawnpoint()
+    let x: i32 = start.x() << 16
+    let y: i32 = start.y() << 16
+    if !check_position(m, x, y) { return }
+    spawn_mobj(m.x(), m.y(), m.sector().floorheight(), MT_TFOG).sound(SFX_TELEPT)
+    spawn_mobj(x, y, subsector_of(x, y).sector().floorheight(), MT_TFOG).sound(SFX_TELEPT)
+    let z: i32 = if (m.info().flags() & MF_SPAWNCEILING) != 0 { ON_CEILING } else { ON_FLOOR }
+    let new: Mobj = spawn_mobj(x, y, z, m.kind())
+    new.spawnpoint().set_from(start)
+    new.set_angle(facing(start))
+    if (start.options() & AMBUSH) != 0 { new.turn_on(MF_AMBUSH) }
+    new.set_reactiontime(18)
+    remove_mobj(m)
+}
+
+/// Makes a thing. `z` can be `ON_FLOOR` or `ON_CEILING`.
+@overflow(wrap)
+pub fn spawn_mobj(x: i32, y: i32, z: i32, kind: i32) -> Mobj needs { Play } {
+    let m: Mobj = Mobj { at: Engine.alloc(MOBJ_SIZE, PU_LEVEL, 0).raw() }
+    clear(m.at, MOBJ_SIZE)
+    let info: MobjInfo = info_at(kind)
+    m.set_kind(kind)
+    m.set_info(info)
+    m.set_x(x)
+    m.set_y(y)
+    m.set_radius(info.radius())
+    m.set_height(info.height())
+    m.set_flags(info.flags())
+    m.set_health(info.spawnhealth())
+    if gameskill() != SK_NIGHTMARE { m.set_reactiontime(info.reactiontime()) }
+    m.set_lastlook(random() % MAX_PLAYERS)
+    // The state's action doesn't run, as the thing isn't in the level yet.
+    let state: State = state_at(info.spawnstate())
+    m.set_state(state)
+    m.set_tics(state.tics())
+    m.set_sprite(state.sprite())
+    m.set_frame(state.frame())
+    place(m)
+    m.set_floorz(m.sector().floorheight())
+    m.set_ceilingz(m.sector().ceilingheight())
+    m.set_z(if z == ON_FLOOR { m.floorz() } else if z == ON_CEILING { m.ceilingz() - info.height() } else { z })
+    let t: Thinker = Thinker { at: m.at }
+    t.set_run(Kinds.mobj().raw())
+    add_thinker(t)
+    m
+}
+
+/// Takes a thing out of the level. Items are noted, to come back in some deathmatches.
+@overflow(wrap)
+pub fn remove_mobj(m: Mobj) needs { Play } {
+    if m.has(MF_SPECIAL) && !m.has(MF_DROPPED) && m.kind() != MT_INV && m.kind() != MT_INS {
+        let head: i32 = iquehead()
+        itemrespawn(head).set_from(m.spawnpoint())
+        set_itemrespawntime(head, leveltime())
+        set_iquehead((head + 1) & (RESPAWN_ROOM - 1))
+        // Lose the oldest.
+        if iquehead() == iquetail() { set_iquetail((iquetail() + 1) & (RESPAWN_ROOM - 1)) }
+    }
+    unplace(m)
+    Game.stop_sound(m.at)
+    remove_thinker(Thinker { at: m.at })
+}
+
+/// The kind of thing with a number in the level format, or `MOBJ_KINDS`.
+priv fn kind_numbered(n: i32) -> i32 needs { Vars, std.Unsafe } {
+    for i in 0i32..MOBJ_KINDS {
+        if info_at(i).doomednum() == n { return i }
+    }
+    MOBJ_KINDS
+}
+
+priv fn start_height(kind: i32) -> i32 needs { Vars, std.Unsafe } {
+    if (info_at(kind).flags() & MF_SPAWNCEILING) != 0 { ON_CEILING } else { ON_FLOOR }
+}
+
+/// Brings back items half a minute after they're taken.
+@overflow(wrap)
+pub fn respawn_items() needs { Play } {
+    let tail: i32 = iquetail()
+    if deathmatch() != 2 || iquehead() == tail || leveltime() - itemrespawntime(tail) < 30 * TICRATE { return }
+    let t: MapThing = itemrespawn(tail)
+    let x: i32 = t.x() << 16
+    let y: i32 = t.y() << 16
+    spawn_mobj(x, y, subsector_of(x, y).sector().floorheight(), MT_IFOG).sound(SFX_ITMBK)
+    let kind: i32 = kind_numbered(t.kind())
+    let m: Mobj = spawn_mobj(x, y, start_height(kind), kind)
+    m.spawnpoint().set_from(t)
+    m.set_angle(facing(t))
+    set_iquetail((tail + 1) & (RESPAWN_ROOM - 1))
+}
+
+/// Puts a player in the level.
+@overflow(wrap)
+pub fn spawn_player(t: MapThing) needs { Play } {
+    let n: i32 = t.kind() - 1
+    if n == -1 || !playing(n) { return }
+    let p: Player = player_at(n)
+    if p.playerstate() == PST_REBORN { Game.reborn(n) }
+    let m: Mobj = spawn_mobj(t.x() << 16, t.y() << 16, ON_FLOOR, MT_PLAYER)
+    if n > 0 { m.turn_on(n << COLOUR_SHIFT) }
+    m.set_angle(facing(t))
+    m.set_player(p)
+    m.set_health(p.health())
+    p.set_mo(m)
+    p.set_playerstate(PST_LIVE)
+    p.set_refire(0)
+    p.set_message(0)
+    p.set_damagecount(0)
+    p.set_bonuscount(0)
+    p.set_extralight(0)
+    p.set_fixedcolormap(0)
+    p.set_viewheight(VIEW_HEIGHT)
+    raise_first_weapon(p)
+    // Everyone has every key in a deathmatch.
+    if deathmatch() != 0 { for i in 0i32..6 { p.set_card(i, true) } }
+    if n == consoleplayer() {
+        Game.start_status()
+        Game.start_messages()
+    }
+}
+
+/// Puts one of the level's things in it, if it belongs in this game.
+@overflow(wrap)
+pub fn spawn_map_thing(t: MapThing) needs { Play } {
+    let number: i32 = t.kind()
+    if number == 11 {
+        let end: u64 = deathmatchstart(10).at
+        if deathmatch_p() < end {
+            MapThing { at: deathmatch_p() }.set_from(t)
+            set_deathmatch_p(deathmatch_p() + MAPTHING_SIZE.to_u64())
+        }
+        return
+    }
+    if number <= 0 { return }
+    if number <= 4 {
+        playerstart(number - 1).set_from(t)
+        if deathmatch() == 0 { spawn_player(t) }
+        return
+    }
+    if !netgame() && (t.options() & NOT_ALONE) != 0 { return }
+    let skill: i32 = gameskill()
+    let bit: i32 = if skill == SK_BABY { 1 } else if skill == SK_NIGHTMARE { 4 } else { 1 << (skill - 1) }
+    if (t.options() & bit) == 0 { return }
+    let kind: i32 = kind_numbered(number)
+    if kind == MOBJ_KINDS { Engine.error("P_SpawnMapThing: Unknown type $number at (${t.x()}, ${t.y()})") }
+    let flags: i32 = info_at(kind).flags()
+    if deathmatch() != 0 && (flags & MF_NOTDMATCH) != 0 { return }
+    if nomonsters() && (kind == MT_SKULL || (flags & MF_COUNTKILL) != 0) { return }
+    let m: Mobj = spawn_mobj(t.x() << 16, t.y() << 16, start_height(kind), kind)
+    m.spawnpoint().set_from(t)
+    if m.tics() > 0 { m.set_tics(1 + random() % m.tics()) }
+    if m.has(MF_COUNTKILL) { set_totalkills(totalkills() + 1) }
+    if m.has(MF_COUNTITEM) { set_totalitems(totalitems() + 1) }
+    m.set_angle(facing(t))
+    if (t.options() & AMBUSH) != 0 { m.turn_on(MF_AMBUSH) }
+}
+
+/// The puff of a shot hitting a wall.
+@overflow(wrap)
+pub fn spawn_puff(x: i32, y: i32, z: i32) needs { Play } {
+    let puff: Mobj = spawn_mobj(x, y, z + (random_spread() << 10), MT_PUFF)
+    puff.set_momz(FRACUNIT)
+    unstep(puff)
+    // Punches don't spark.
+    if attackrange() == MELEE_RANGE { let _ = start_state(puff, S_PUFF3) }
+}
+
+@overflow(wrap)
+pub fn spawn_blood(x: i32, y: i32, z: i32, damage: i32) needs { Play } {
+    let blood: Mobj = spawn_mobj(x, y, z + (random_spread() << 10), MT_BLOOD)
+    blood.set_momz(2 * FRACUNIT)
+    unstep(blood)
+    if damage < 9 { let _ = start_state(blood, S_BLOOD3) }
+    else if damage <= 12 { let _ = start_state(blood, S_BLOOD2) }
+}
+
+/// Moves a new missile a little, so it's clear of whoever fired it, or explodes it.
+@overflow(wrap)
+priv fn launch(m: Mobj) needs { Play } {
+    unstep(m)
+    m.set_x(m.x() + (m.momx() >> 1))
+    m.set_y(m.y() + (m.momy() >> 1))
+    m.set_z(m.z() + (m.momz() >> 1))
+    if !try_move(m, m.x(), m.y()) { explode_missile(m) }
+}
+
+/// `m`, or a thing at 0 that stands in for none. The original read whatever was at address 0.
+pub fn somebody(m: Mobj) -> Mobj needs { Vars, std.Unsafe } {
+    if m.some() { return m }
+    let stand_in: Mobj = nobody()
+    stand_in.set_x(0)
+    stand_in.set_y(0)
+    stand_in.set_z(0)
+    stand_in.set_flags(0)
+    stand_in
+}
+
+/// A missile leaving `from` at an angle.
+@overflow(wrap)
+priv fn new_missile(from: Mobj, kind: i32) -> Mobj needs { Play } {
+    let m: Mobj = spawn_mobj(from.x(), from.y(), from.z() + 32 * FRACUNIT, kind)
+    if m.info().seesound() != 0 { m.sound(m.info().seesound()) }
+    m.set_target(from)
+    m
+}
+
+priv fn point(m: Mobj, angle: u32) needs { Vars, std.Unsafe } {
+    let speed: i32 = m.info().speed()
+    m.set_angle(angle)
+    m.set_momx(mul(speed, cos_at(fine(angle))))
+    m.set_momy(mul(speed, sin_at(fine(angle))))
+}
+
+/// Fires a monster's missile at `to`.
+@overflow(wrap)
+pub fn spawn_missile(from: Mobj, to: Mobj, kind: i32) -> Mobj needs { Play } {
+    let m: Mobj = new_missile(from, kind)
+    let angle: u32 = angle_to(from.x(), from.y(), to.x(), to.y())
+    // Hard to see, so hard to hit.
+    if to.has(MF_SHADOW) { angle += (random_spread() << 20).to_u32() }
+    point(m, angle)
+    let tics: i32 = std.num.max(distance(to.x() - from.x(), to.y() - from.y()) / m.info().speed(), 1)
+    m.set_momz((to.z() - from.z()) / tics)
+    launch(m)
+    m
+}
+
+/// Fires a player's missile at what's in front of them, or a little to either side.
+@overflow(wrap)
+pub fn spawn_player_missile(from: Mobj, kind: i32) needs { Play } {
+    let angle: u32 = from.angle()
+    let slope: i32 = aim(from, angle, 1024 * FRACUNIT)
+    if !linetarget().some() {
+        angle += 1u32 << 26
+        slope = aim(from, angle, 1024 * FRACUNIT)
+        if !linetarget().some() {
+            angle -= 2u32 << 26
+            slope = aim(from, angle, 1024 * FRACUNIT)
+        }
+        if !linetarget().some() {
+            angle = from.angle()
+            slope = 0
+        }
+    }
+    let m: Mobj = new_missile(from, kind)
+    point(m, angle)
+    m.set_momz(mul(m.info().speed(), slope))
+    launch(m)
+}

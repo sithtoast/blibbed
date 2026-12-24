@@ -1,5 +1,10 @@
 // doom-blood: new file. The game logic's variables, for as long as other C files share them.
+#include <stdio.h>
 #include "doomdef.h"
+#include "doomstat.h"
+#include "dstrings.h"
+#include "i_system.h"
+#include "m_misc.h"
 #include "p_local.h"
 #include "b_play.h"
 
@@ -47,6 +52,60 @@ int switchlist[MAXSWITCHES * 2], numswitches;
 button_t buttonlist[MAXBUTTONS];
 plat_t *activeplats[MAXPLATS];
 ceiling_t *activeceilings[MAXCEILINGS];
+
+// p_mobj.c and p_inter.c
+mapthing_t itemrespawnque[ITEMQUESIZE];
+int itemrespawntime[ITEMQUESIZE];
+int iquehead, iquetail;
+mobj_t nobody;
+int maxammo[NUMAMMO] = { 200, 50, 300, 50 };
+int clipammo[NUMAMMO] = { 10, 4, 20, 1 };
+
+// p_setup.c
+int numvertexes, numsegs, numsectors, numsubsectors, numnodes, numlines, numsides;
+vertex_t *vertexes;
+seg_t *segs;
+sector_t *sectors;
+subsector_t *subsectors;
+node_t *nodes;
+line_t *lines;
+side_t *sides;
+int bmapwidth, bmapheight;
+short *blockmap, *blockmaplump;
+fixed_t bmaporgx, bmaporgy;
+mobj_t **blocklinks;
+byte *rejectmatrix;
+mapthing_t deathmatchstarts[10], *deathmatch_p, playerstarts[MAXPLAYERS];
+
+sector_t *glue_null_sector(void)
+{
+    static sector_t sector;
+    static boolean done;
+    if (!done) {
+        done = true;
+        I_GetMemoryValue(0, &sector.floorheight, 4);
+        I_GetMemoryValue(4, &sector.ceilingheight, 4);
+    }
+    return &sector;
+}
+
+// p_saveg.c
+FILE *save_stream;
+boolean savegame_error;
+
+char *P_TempSaveGameFile(void)
+{
+    static char *name;
+    if (!name) name = M_StringJoin(savegamedir, "temp.dsg", NULL);
+    return name;
+}
+
+char *P_SaveGameFile(int slot)
+{
+    static char name[4096];
+    M_snprintf(name, sizeof name, "%s" SAVEGAMENAME "%d.dsg", savegamedir, slot);
+    return name;
+}
 
 // p_enemy.c still looks for bodies with this.
 boolean P_BlockThingsIterator(int x, int y, boolean (*func)(mobj_t *))

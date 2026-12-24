@@ -88,12 +88,6 @@ pub fn c_strobe_think(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds,
 @c_fn("T_Glow")
 pub fn c_glow_think(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { glow_think(Glow { at: a0 }) } }
 
-@c_fn("P_AddActivePlat")
-pub fn c_add_lift(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { add_lift(Plat { at: a0 }) } }
-
-@c_fn("P_AddActiveCeiling")
-pub fn c_add_ceiling(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { add_ceiling(Ceiling { at: a0 }) } }
-
 @c_fn("P_SpawnFireFlicker")
 pub fn c_spawn_flicker(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_flicker(SectorRef { at: a0 }) } }
 
@@ -124,42 +118,94 @@ pub fn c_use_line(a0: u64, a1: u64, a2: i32) -> u32 { provide { Engine, Libc, Va
 @c_fn("P_PlayerInSpecialSector")
 pub fn c_stand_in_special(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { stand_in_special(Player { at: a0 }) } }
 
-@c_fn("P_InitSwitchList")
-pub fn c_init_switches() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { init_switches() } }
-
-@c_fn("P_InitPicAnims")
-pub fn c_init_animations() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { init_animations() } }
-
-@c_fn("P_SpawnSpecials")
-pub fn c_spawn_specials() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_specials() } }
-
 @c_fn("EV_DoFloor")
 pub fn c_move_floors(a0: u64, a1: i32) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if move_floors(LineRef { at: a0 }, a1) { 1 } else { 0 } } }
 
 @c_fn("EV_DoDoor")
 pub fn c_work_doors(a0: u64, a1: i32) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if work_doors(LineRef { at: a0 }, a1) { 1 } else { 0 } } }
 
+@c_fn("P_SetMobjState")
+pub fn c_start_state(a0: u64, a1: i32) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if start_state(Mobj { at: a0 }, a1) { 1 } else { 0 } } }
+
+@c_fn("P_MobjThinker")
+pub fn c_mobj_think(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { mobj_think(Mobj { at: a0 }) } }
+
+@c_fn("P_SpawnMobj")
+pub fn c_spawn_mobj(a0: i32, a1: i32, a2: i32, a3: i32) -> u64 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_mobj(a0, a1, a2, a3).at } }
+
+@c_fn("P_RemoveMobj")
+pub fn c_remove_mobj(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { remove_mobj(Mobj { at: a0 }) } }
+
+@c_fn("P_SpawnPlayer")
+pub fn c_spawn_player(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_player(MapThing { at: a0 }) } }
+
+@c_fn("P_SpawnPuff")
+pub fn c_spawn_puff(a0: i32, a1: i32, a2: i32) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_puff(a0, a1, a2) } }
+
+@c_fn("P_SubstNullMobj")
+pub fn c_somebody(a0: u64) -> u64 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { somebody(Mobj { at: a0 }).at } }
+
+@c_fn("P_SpawnMissile")
+pub fn c_spawn_missile(a0: u64, a1: u64, a2: i32) -> u64 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_missile(Mobj { at: a0 }, Mobj { at: a1 }, a2).at } }
+
+@c_fn("P_SpawnPlayerMissile")
+pub fn c_spawn_player_missile(a0: u64, a1: i32) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { spawn_player_missile(Mobj { at: a0 }, a1) } }
+
+@c_fn("P_DamageMobj")
+pub fn c_damage_mobj(a0: u64, a1: u64, a2: u64, a3: i32) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { damage_mobj(Mobj { at: a0 }, Mobj { at: a1 }, Mobj { at: a2 }, a3) } }
+
+@c_fn("P_GivePower")
+pub fn c_give_power(a0: u64, a1: i32) -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if give_power(Player { at: a0 }, a1) { 1 } else { 0 } } }
+
+@c_fn("P_Init")
+pub fn c_init_play() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { init_play() } }
+
+@c_fn("P_SetupLevel")
+pub fn c_load_level(a0: i32, a1: i32, a2: i32, a3: i32) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { load_level(a0, a1, a2, a3) } }
+
+@c_fn("P_WriteSaveGameHeader")
+pub fn c_write_header(a0: u64) { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { write_header(a0) } }
+
+@c_fn("P_ReadSaveGameHeader")
+pub fn c_read_header() -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if read_header() { 1 } else { 0 } } }
+
+@c_fn("P_WriteSaveGameEOF")
+pub fn c_write_end() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { write_end() } }
+
+@c_fn("P_ReadSaveGameEOF")
+pub fn c_read_end() -> u32 { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { if read_end() { 1 } else { 0 } } }
+
+@c_fn("P_ArchivePlayers")
+pub fn c_write_players() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { write_players() } }
+
+@c_fn("P_UnArchivePlayers")
+pub fn c_read_players() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { read_players() } }
+
+@c_fn("P_ArchiveWorld")
+pub fn c_write_world() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { write_world() } }
+
+@c_fn("P_UnArchiveWorld")
+pub fn c_read_world() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { read_world() } }
+
+@c_fn("P_ArchiveThinkers")
+pub fn c_write_things() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { write_things() } }
+
+@c_fn("P_UnArchiveThinkers")
+pub fn c_read_things() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { read_things() } }
+
+@c_fn("P_ArchiveSpecials")
+pub fn c_write_moving() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { write_moving() } }
+
+@c_fn("P_UnArchiveSpecials")
+pub fn c_read_moving() { provide { Engine, Libc, Vars, Game, Old, Kinds, std.Unsafe } { read_moving() } }
+
 pub extern service Old {
     @c_symbol("P_Ticker") fn none() -> std.ffi.CFn<Kept>
     fn player_think(a0: u64) = "P_PlayerThink"
-    fn respawn_items() = "P_RespawnSpecials"
-    fn damage_mobj(a0: u64, a1: u64, a2: u64, a3: i32) = "P_DamageMobj"
-    fn start_state(a0: u64, a1: i32) -> u32 = "P_SetMobjState"
-    fn touch_special(a0: u64, a1: u64) = "P_TouchSpecialThing"
-    fn spawn_puff(a0: i32, a1: i32, a2: i32) = "P_SpawnPuff"
-    fn spawn_blood(a0: i32, a1: i32, a2: i32, a3: i32) = "P_SpawnBlood"
-    fn spawn_mobj(a0: i32, a1: i32, a2: i32, a3: i32) -> u64 = "P_SpawnMobj"
-    fn remove_mobj(a0: u64) = "P_RemoveMobj"
-    fn somebody(a0: u64) -> u64 = "P_SubstNullMobj"
+    fn raise_first_weapon(a0: u64) = "P_SetupPsprites"
+    fn drop_weapon(a0: u64) = "P_DropWeapon"
 }
 
 pub fn player_think(a0: Player) needs { Old } { Old.player_think(a0.at) }
-pub fn respawn_items() needs { Old } { Old.respawn_items() }
-pub fn damage_mobj(a0: Mobj, a1: Mobj, a2: Mobj, a3: i32) needs { Old } { Old.damage_mobj(a0.at, a1.at, a2.at, a3) }
-pub fn start_state(a0: Mobj, a1: i32) -> bool needs { Old } { Old.start_state(a0.at, a1) != 0 }
-pub fn touch_special(a0: Mobj, a1: Mobj) needs { Old } { Old.touch_special(a0.at, a1.at) }
-pub fn spawn_puff(a0: i32, a1: i32, a2: i32) needs { Old } { Old.spawn_puff(a0, a1, a2) }
-pub fn spawn_blood(a0: i32, a1: i32, a2: i32, a3: i32) needs { Old } { Old.spawn_blood(a0, a1, a2, a3) }
-pub fn spawn_mobj(a0: i32, a1: i32, a2: i32, a3: i32) -> Mobj needs { Old } { Mobj { at: Old.spawn_mobj(a0, a1, a2, a3) } }
-pub fn remove_mobj(a0: Mobj) needs { Old } { Old.remove_mobj(a0.at) }
-pub fn somebody(a0: Mobj) -> Mobj needs { Old } { Mobj { at: Old.somebody(a0.at) } }
+pub fn raise_first_weapon(a0: Player) needs { Old } { Old.raise_first_weapon(a0.at) }
+pub fn drop_weapon(a0: Player) needs { Old } { Old.drop_weapon(a0.at) }

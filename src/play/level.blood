@@ -1,0 +1,345 @@
+/// Loading a level from its lumps. Once `p_setup.c`.
+namespace doom
+
+priv const MOST_DEATHMATCH_STARTS: i32 = 10
+priv const MAP_VERTEX: i32 = 4
+priv const MAP_SEG: i32 = 12
+priv const MAP_SUBSECTOR: i32 = 4
+priv const MAP_SECTOR: i32 = 26
+priv const MAP_NODE: i32 = 28
+priv const MAP_LINE: i32 = 14
+priv const MAP_SIDE: i32 = 30
+
+/// Zone tags from this one can be dropped at any time.
+priv const PU_PURGE: i32 = 7
+
+/// One of a level's lumps: a list of things that are all `size` bytes.
+@derive(Copy)
+priv struct Table { lump: i32, at: u64, size: i32, count: i32 }
+
+priv fn lump_size(n: i32) -> i32 needs { Engine, std.Unsafe } { lump_at(n.to_u32().to_u64()).read().size }
+
+priv fn open_table(lump: i32, size: i32) -> Table needs { Play } {
+    Table { lump, at: cache_lump(lump, PU_STATIC).raw(), size, count: lump_size(lump) / size }
+}
+
+/// The address of entry `i`.
+@overflow(wrap)
+priv fn Table.entry(t: Table, i: i32) -> u64 { t.at + (i * t.size).to_u64() }
+
+/// The 16-bit number `i` numbers after an address.
+@inline(always)
+@overflow(wrap)
+priv fn half(at: u64, i: i32) -> i32 needs { std.Unsafe } { load<i16>(at + (i * 2).to_u64()).to_i32() }
+
+/// Memory for the level, all 0.
+@overflow(wrap)
+priv fn level_memory(count: i32, size: i32) -> u64 needs { Play } {
+    let at: u64 = Game.alloc_at(count * size, PU_LEVEL, 0)
+    clear(at, count * size)
+    at
+}
+
+@overflow(wrap)
+priv fn load_vertexes(lump: i32) needs { Play } {
+    let t: Table = open_table(lump, MAP_VERTEX)
+    set_numvertexes(t.count)
+    set_vertex_at_array(level_memory(t.count, VERTEXREF_SIZE))
+    for i in 0i32..t.count {
+        vertex_at(i).set_x(half(t.entry(i), 0) << 16)
+        vertex_at(i).set_y(half(t.entry(i), 1) << 16)
+    }
+    release_lump(lump)
+}
+
+@overflow(wrap)
+priv fn load_sectors(lump: i32) needs { Play } {
+    let t: Table = open_table(lump, MAP_SECTOR)
+    set_numsectors(t.count)
+    set_sector_at_array(level_memory(t.count, SECTORREF_SIZE))
+    for i in 0i32..t.count {
+        let from: u64 = t.entry(i)
+        let s: SectorRef = sector_at(i)
+        s.set_floorheight(half(from, 0) << 16)
+        s.set_ceilingheight(half(from, 1) << 16)
+        s.set_floorpic(Game.flat_at(from + 4))
+        s.set_ceilingpic(Game.flat_at(from + 12))
+        s.set_lightlevel(half(from, 10))
+        s.set_special(half(from, 11))
+        s.set_tag(half(from, 12))
+    }
+    release_lump(lump)
+}
+
+@overflow(wrap)
+priv fn load_sides(lump: i32) needs { Play } {
+    let t: Table = open_table(lump, MAP_SIDE)
+    set_numsides(t.count)
+    set_side_at_array(level_memory(t.count, SIDEREF_SIZE))
+    for i in 0i32..t.count {
+        let from: u64 = t.entry(i)
+        let s: SideRef = side_at(i)
+        s.set_textureoffset(half(from, 0) << 16)
+        s.set_rowoffset(half(from, 1) << 16)
+        s.set_toptexture(Game.texture_at(from + 4))
+        s.set_bottomtexture(Game.texture_at(from + 12))
+        s.set_midtexture(Game.texture_at(from + 20))
+        s.set_sector(sector_at(half(from, 14)))
+    }
+    release_lump(lump)
+}
+
+@overflow(wrap)
+priv fn load_lines(lump: i32) needs { Play } {
+    let t: Table = open_table(lump, MAP_LINE)
+    set_numlines(t.count)
+    set_line_at_array(level_memory(t.count, LINEREF_SIZE))
+    for i in 0i32..t.count {
+        let from: u64 = t.entry(i)
+        let line: LineRef = line_at(i)
+        let v1: VertexRef = vertex_at(half(from, 0))
+        let v2: VertexRef = vertex_at(half(from, 1))
+        line.set_v1(v1)
+        line.set_v2(v2)
+        line.set_flags(half(from, 2))
+        line.set_special(half(from, 3))
+        line.set_tag(half(from, 4))
+        let dx: i32 = v2.x() - v1.x()
+        let dy: i32 = v2.y() - v1.y()
+        line.set_dx(dx)
+        line.set_dy(dy)
+        line.set_slopetype(if dx == 0 { ST_VERTICAL } else if dy == 0 { ST_HORIZONTAL } else if div(dy, dx) > 0 { ST_POSITIVE } else { ST_NEGATIVE })
+        line.set_bbox(BOX_LEFT, std.num.min(v1.x(), v2.x()))
+        line.set_bbox(BOX_RIGHT, std.num.max(v1.x(), v2.x()))
+        line.set_bbox(BOX_BOTTOM, std.num.min(v1.y(), v2.y()))
+        line.set_bbox(BOX_TOP, std.num.max(v1.y(), v2.y()))
+        for side in 0i32..2 { line.set_sidenum(side, half(from, 5 + side)) }
+        if line.sidenum(0) != -1 { line.set_frontsector(line.side(0).sector()) }
+        if line.sidenum(1) != -1 { line.set_backsector(line.side(1).sector()) }
+    }
+    release_lump(lump)
+}
+
+priv fn load_subsectors(lump: i32) needs { Play } {
+    let t: Table = open_table(lump, MAP_SUBSECTOR)
+    set_numsubsectors(t.count)
+    set_subsector_at_array(level_memory(t.count, SUBSECTORREF_SIZE))
+    for i in 0i32..t.count {
+        subsector_at(i).set_numlines(half(t.entry(i), 0))
+        subsector_at(i).set_firstline(half(t.entry(i), 1))
+    }
+    release_lump(lump)
+}
+
+@overflow(wrap)
+priv fn load_nodes(lump: i32) needs { Play } {
+    let t: Table = open_table(lump, MAP_NODE)
+    set_numnodes(t.count)
+    // A node has no address in it, and its size isn't a multiple of 8.
+    set_node_at_array(Game.alloc_at(t.count * NODEREF_SIZE, PU_LEVEL, 0))
+    for i in 0i32..t.count {
+        let from: u64 = t.entry(i)
+        let node: NodeRef = node_at(i)
+        node.set_x(half(from, 0) << 16)
+        node.set_y(half(from, 1) << 16)
+        node.set_dx(half(from, 2) << 16)
+        node.set_dy(half(from, 3) << 16)
+        for k in 0i32..8 { node.set_bbox(k, half(from, 4 + k) << 16) }
+        for side in 0i32..2 { node.set_child(side, half(from, 12 + side)) }
+    }
+    release_lump(lump)
+}
+
+@overflow(wrap)
+priv fn load_segs(lump: i32) needs { Play } {
+    let t: Table = open_table(lump, MAP_SEG)
+    set_numsegs(t.count)
+    set_seg_at_array(level_memory(t.count, SEGREF_SIZE))
+    for i in 0i32..t.count {
+        let from: u64 = t.entry(i)
+        let seg: SegRef = seg_at(i)
+        seg.set_v1(vertex_at(half(from, 0)))
+        seg.set_v2(vertex_at(half(from, 1)))
+        seg.set_angle((half(from, 2) << 16).to_u32())
+        let line: LineRef = line_at(half(from, 3))
+        let side: i32 = half(from, 4)
+        seg.set_offset(half(from, 5) << 16)
+        seg.set_linedef(line)
+        seg.set_sidedef(line.side(side))
+        seg.set_frontsector(line.side(side).sector())
+        if line.two_sided() {
+            let other: i32 = line.sidenum(side ^ 1)
+            // Some levels say there's something behind when there isn't.
+            let missing: bool = other < 0 || other >= numsides()
+            seg.set_backsector(if missing { SectorRef { at: Game.null_sector() } } else { side_at(other).sector() })
+        }
+    }
+    release_lump(lump)
+}
+
+@overflow(wrap)
+priv fn load_blocks(lump: i32) needs { Play } {
+    let at: u64 = Game.alloc_at(lump_size(lump), PU_LEVEL, 0)
+    read_lump(lump.to_u32(), std.ffi.MutPtr.from_raw<u8>(at))
+    set_blockmaplump_array(at)
+    set_blockmap_array(at + 8)
+    set_bmaporgx(half(at, 0) << 16)
+    set_bmaporgy(half(at, 1) << 16)
+    set_bmapwidth(half(at, 2))
+    set_bmapheight(half(at, 3))
+    set_blocklink_array(level_memory(bmapwidth() * bmapheight(), 8))
+}
+
+/// Lists each sector's lines, and works out where it is. Gives how many lines the lists have.
+@overflow(wrap)
+priv fn group_lines() -> i32 needs { Play } {
+    for i in 0i32..numsubsectors() {
+        let ss: SubsectorRef = subsector_at(i)
+        ss.set_sector(seg_at(ss.firstline()).sidedef().sector())
+    }
+    let total: i32 = 0
+    for i in 0i32..numlines() {
+        for s in sectors_of(line_at(i)) {
+            if s.some() { s.set_linecount(s.linecount() + 1); total += 1 }
+        }
+    }
+    let next: u64 = Game.alloc_at(total * 8, PU_LEVEL, 0)
+    for i in 0i32..numsectors() {
+        sector_at(i).set_lines(next)
+        next += sector_at(i).linecount().to_u64() * 8
+        sector_at(i).set_linecount(0)
+    }
+    for i in 0i32..numlines() {
+        for s in sectors_of(line_at(i)) {
+            if !s.some() { continue }
+            store_at<u64>(s.lines(), s.linecount(), line_at(i).at)
+            s.set_linecount(s.linecount() + 1)
+        }
+    }
+    for i in 0i32..numsectors() { measure(sector_at(i)) }
+    total
+}
+
+/// The sectors a line is an edge of: two, or one and none.
+priv fn sectors_of(line: LineRef) -> [SectorRef; 2] needs { std.Unsafe } {
+    let front: SectorRef = line.frontsector()
+    let back: SectorRef = line.backsector()
+    [front, if back == front { NO_SECTORREF } else { back }]
+}
+
+/// Finds the middle of a sector, for its sounds, and the blocks where things could touch it.
+@overflow(wrap)
+priv fn measure(s: SectorRef) needs { Vars, std.Unsafe } {
+    let top: i32 = std.i32.MIN
+    let bottom: i32 = std.i32.MAX
+    let left: i32 = std.i32.MAX
+    let right: i32 = std.i32.MIN
+    for i in 0i32..s.linecount() {
+        let line: LineRef = s.line(i)
+        for v in [line.v1(), line.v2()] {
+            // As the original does it: the first corner only sets one side.
+            if v.x() < left { left = v.x() } else if v.x() > right { right = v.x() }
+            if v.y() < bottom { bottom = v.y() } else if v.y() > top { top = v.y() }
+        }
+    }
+    s.soundorg().set_x((right + left) / 2)
+    s.soundorg().set_y((top + bottom) / 2)
+    s.set_blockbox(BOX_TOP, std.num.min((top - bmaporgy() + MAX_RADIUS) >> BLOCK_SHIFT, bmapheight() - 1))
+    s.set_blockbox(BOX_BOTTOM, std.num.max((bottom - bmaporgy() - MAX_RADIUS) >> BLOCK_SHIFT, 0))
+    s.set_blockbox(BOX_RIGHT, std.num.min((right - bmaporgx() + MAX_RADIUS) >> BLOCK_SHIFT, bmapwidth() - 1))
+    s.set_blockbox(BOX_LEFT, std.num.max((left - bmaporgx() - MAX_RADIUS) >> BLOCK_SHIFT, 0))
+}
+
+/// Loads the list of sectors that can't see each other. When it's too short, the original read
+/// what came next in memory: this gives the same for the first 16 bytes.
+@overflow(wrap)
+priv fn load_reject(lump: i32, total_lines: i32) needs { Play } {
+    let need: i32 = (numsectors() * numsectors() + 7) / 8
+    let have: i32 = lump_size(lump)
+    if have >= need {
+        set_rejectmatrix_array(cache_lump(lump, PU_LEVEL).raw())
+        return
+    }
+    let at: u64 = Game.alloc_at(need, PU_LEVEL, Vars.rejectmatrix().raw())
+    set_rejectmatrix_array(at)
+    read_lump(lump.to_u32(), std.ffi.MutPtr.from_raw<u8>(at))
+    let after: [u32; 4] = [(((total_lines * 4 + 3) & -4) + 24).to_u32(), 0, 50, 0x1d4a11]
+    let missing: i32 = need - have
+    if missing > 16 { Engine.warn("PadRejectArray: REJECT lump too short to pad! ($missing > 16)\n") }
+    let rest: u8 = if Game.option(c"-reject_pad_with_ff") != 0 { 0xff } else { 0 }
+    for i in 0i32..missing {
+        let byte: u8 = if i < 16 { (after[(i / 4).to_u64()] >> (i % 4 * 8).to_u32()).to_u8() } else { rest }
+        store<u8>(at + (have + i).to_u64(), byte)
+    }
+}
+
+/// Whether a thing in a level is only in Doom II.
+priv fn is_new(number: i32) -> bool {
+    match number { 64 | 65 | 66 | 67 | 68 | 69 | 71 | 84 | 88 | 89 => true, _ => false }
+}
+
+priv fn load_things(lump: i32) needs { Play } {
+    let t: Table = open_table(lump, MAPTHING_SIZE)
+    for i in 0i32..t.count {
+        let thing: MapThing = MapThing { at: t.entry(i) }
+        // The original stops here rather than passing over it.
+        if gamemode() != 2 && is_new(thing.kind()) { break }
+        spawn_map_thing(thing)
+    }
+    release_lump(lump)
+}
+
+/// Loads a level and starts everything in it. C also gives which players are in it and the skill,
+/// which are in its variables too.
+@overflow(wrap)
+pub fn load_level(episode: i32, map: i32, _players: i32, _skill: i32) needs { Play } {
+    set_totalkills(0)
+    set_totalitems(0)
+    set_totalsecret(0)
+    outcome().set_maxfrags(0)
+    outcome().set_partime(180)
+    for i in 0i32..MAX_PLAYERS {
+        player_at(i).set_killcount(0)
+        player_at(i).set_secretcount(0)
+        player_at(i).set_itemcount(0)
+    }
+    // Shows that no frame has been drawn yet: see `play_tic`.
+    player_at(consoleplayer()).set_viewz(1)
+    Game.start_music()
+    Game.free_tags(PU_LEVEL, PU_PURGE - 1)
+    init_thinkers()
+    let name: str = if gamemode() != 2 { "E${episode}M$map" } else if map < 10 { "map0$map" } else { "map$map" }
+    let lump: i32 = find_lump(key_of(name))
+    if lump < 0 { Engine.error("W_GetNumForName: $name not found!") }
+    set_leveltime(0)
+    load_blocks(lump + ML_BLOCKMAP)
+    load_vertexes(lump + ML_VERTEXES)
+    load_sectors(lump + ML_SECTORS)
+    load_sides(lump + ML_SIDEDEFS)
+    load_lines(lump + ML_LINEDEFS)
+    load_subsectors(lump + ML_SSECTORS)
+    load_nodes(lump + ML_NODES)
+    load_segs(lump + ML_SEGS)
+    load_reject(lump + ML_REJECT, group_lines())
+    set_bodyqueslot(0)
+    set_deathmatch_p(deathmatchstart(0).at)
+    load_things(lump + ML_THINGS)
+    if deathmatch() != 0 {
+        for i in 0i32..MAX_PLAYERS {
+            if !playing(i) { continue }
+            player_at(i).set_mo(NO_MOBJ)
+            Game.place_in_deathmatch(i)
+        }
+    }
+    // Forget items waiting to come back in the last level.
+    set_iquehead(0)
+    set_iquetail(0)
+    spawn_specials()
+    if precaching() { Game.precache() }
+}
+
+pub fn init_play() needs { Play } {
+    init_switches()
+    init_animations()
+    Game.find_sprites(Vars.sprnames().raw())
+}

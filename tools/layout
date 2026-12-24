@@ -73,6 +73,7 @@ STRUCTS = [
      "sector:SectorRef count:i32 maxlight:i32 minlight:i32 maxtime:i32 mintime:i32"),
     ("Strobe", "strobe_t", "A light that blinks.",
      "sector:SectorRef count:i32 minlight:i32 maxlight:i32 darktime:i32 brighttime:i32"),
+    ("Outcome", "wbstartstruct_t", "What the end of a level shows.", "maxfrags:i32 partime:i32"),
     ("Glow", "glow_t", "A light that fades up and down.", "sector:SectorRef minlight:i32 maxlight:i32 direction:i32"),
 ]
 
@@ -90,7 +91,7 @@ node_at=nodes:NodeRef^ line_at=lines:LineRef^ side_at=sides:SideRef^
 numvertexes:i32 numsegs:i32 numsectors:i32 numsubsectors:i32 numnodes:i32 numlines:i32 numsides:i32
 bmapwidth:i32 bmapheight:i32 bmaporgx:i32 bmaporgy:i32 blockmap:i16^ blockmaplump:i16^ blocklink=blocklinks:Mobj^@
 rejectmatrix:u8^ deathmatchstart=deathmatchstarts:MapThing[] deathmatch_p:u64 playerstart=playerstarts:MapThing[]
-thinkercap:@Thinker itemrespawn=itemrespawnque:MapThing[] itemrespawntime:i32[] iquehead:i32 iquetail:i32
+outcome=wminfo:@Outcome nobody:@Mobj sprnames:u64[] thinkercap:@Thinker itemrespawn=itemrespawnque:MapThing[] itemrespawntime:i32[] iquehead:i32 iquetail:i32
 opentop:i32 openbottom:i32 openrange:i32 lowfloor:i32 intercept_at=intercepts:Intercept[] intercept_p:Intercept
 tmbbox:i32[] tmthing:Mobj tmflags:i32 tmx:i32 tmy:i32 floatok:bool tmfloorz:i32 tmceilingz:i32
 tmdropoffz:i32 ceilingline:LineRef spechit:LineRef[]@ numspechit:i32 bestslidefrac:i32 bestslideline:LineRef slidemo:Mobj
@@ -135,8 +136,6 @@ T_FireFlicker = flicker_think(Flicker)
 T_LightFlash = flash_think(Flash)
 T_StrobeFlash = strobe_think(Strobe)
 T_Glow = glow_think(Glow)
-P_AddActivePlat = add_lift(Plat)
-P_AddActiveCeiling = add_ceiling(Ceiling)
 P_SpawnFireFlicker = spawn_flicker(SectorRef)
 P_SpawnLightFlash = spawn_flash(SectorRef)
 P_SpawnStrobeFlash = spawn_strobe(SectorRef i32 bool)
@@ -147,25 +146,40 @@ P_CrossSpecialLine = cross_line(i32 i32 Mobj)
 P_ShootSpecialLine = shoot_line(Mobj LineRef)
 P_UseSpecialLine = use_line(Mobj LineRef i32) bool
 P_PlayerInSpecialSector = stand_in_special(Player)
-P_InitSwitchList = init_switches()
-P_InitPicAnims = init_animations()
-P_SpawnSpecials = spawn_specials()
 EV_DoFloor = move_floors(LineRef i32) bool
 EV_DoDoor = work_doors(LineRef i32) bool
+P_SetMobjState = start_state(Mobj i32) bool
+P_MobjThinker = mobj_think(Mobj)
+P_SpawnMobj = spawn_mobj(i32 i32 i32 i32) Mobj
+P_RemoveMobj = remove_mobj(Mobj)
+P_SpawnPlayer = spawn_player(MapThing)
+P_SpawnPuff = spawn_puff(i32 i32 i32)
+P_SubstNullMobj = somebody(Mobj) Mobj
+P_SpawnMissile = spawn_missile(Mobj Mobj i32) Mobj
+P_SpawnPlayerMissile = spawn_player_missile(Mobj i32)
+P_DamageMobj = damage_mobj(Mobj Mobj Mobj i32)
+P_GivePower = give_power(Player i32) bool
+P_Init = init_play()
+P_SetupLevel = load_level(i32 i32 i32 i32)
+P_WriteSaveGameHeader = write_header(u64)
+P_ReadSaveGameHeader = read_header() bool
+P_WriteSaveGameEOF = write_end()
+P_ReadSaveGameEOF = read_end() bool
+P_ArchivePlayers = write_players()
+P_UnArchivePlayers = read_players()
+P_ArchiveWorld = write_world()
+P_UnArchiveWorld = read_world()
+P_ArchiveThinkers = write_things()
+P_UnArchiveThinkers = read_things()
+P_ArchiveSpecials = write_moving()
+P_UnArchiveSpecials = read_moving()
 """
 
 # C functions of the game logic that Blood still calls.
 OLD = """
 P_PlayerThink = player_think(Player)
-P_RespawnSpecials = respawn_items()
-P_DamageMobj = damage_mobj(Mobj Mobj Mobj i32)
-P_SetMobjState = start_state(Mobj i32) bool
-P_TouchSpecialThing = touch_special(Mobj Mobj)
-P_SpawnPuff = spawn_puff(i32 i32 i32)
-P_SpawnBlood = spawn_blood(i32 i32 i32 i32)
-P_SpawnMobj = spawn_mobj(i32 i32 i32 i32) Mobj
-P_RemoveMobj = remove_mobj(Mobj)
-P_SubstNullMobj = somebody(Mobj) Mobj
+P_SetupPsprites = raise_first_weapon(Player)
+P_DropWeapon = drop_weapon(Player)
 """
 
 HEADERS = ["doomdef.h", "doomstat.h", "doomdata.h", "d_loop.h", "d_items.h", "g_game.h", "info.h", "m_random.h", "p_local.h", "p_saveg.h",
@@ -246,6 +260,7 @@ for name, c, kind in map(split, GLOBALS):
     slots = kind.endswith("@")          # an array of pointers to Names, not of Names
     kind = kind.rstrip("@")
     many = kind[-1] == "^" or kind.endswith("[]")
+    if kind[-1] == "^": body.append(f"/// Says where C's array is.\npub fn set_{fn}_array(at: u64) {needs} {{ store<u64>({base}, at) }}")
     if kind[-1] == "^": base = f"load<u64>({base})"
     kind = kind.removesuffix("^").removesuffix("[]")
     if kind.startswith("@"):
@@ -265,13 +280,14 @@ for name, c, kind in map(split, GLOBALS):
 # The C constants the Blood code uses, by prefix: some are lower case in C.
 PREFIXES = {"MT": "MT", "S": "S", "SPR": "SPR", "SFX": "sfx", "MF": "MF", "ML": "ML", "PST": "PST", "CF": "CF", "BT": "BT",
             "WP": "wp", "AM": "am", "PW": "pw", "IT": "it", "SK": "sk", "EXE": "exe", "ST": "ST"}
-used, defined = set(), set()
+used, defined, at = set(), set(), set()
 for folder, _, files in os.walk("src"):
     for f in files:
         if f == "layout.blood" or not f.endswith(".blood"): continue
         text = re.sub(r"//.*|\"[^\"]*\"", "", open(os.path.join(folder, f)).read())
         defined |= set(re.findall(r"const (\w+)", text))
         used |= set(re.findall(r"\b(?:%s)_[A-Z0-9_]+\b" % "|".join(PREFIXES), text))
+        at |= set(re.findall(r"\b(?:%s)_AT_[A-Z0-9_]+\b" % "|".join(n.upper() for n in names), text))
 used = sorted(used - defined)
 c_name = lambda n: PREFIXES[n.split("_")[0]] + "_" + (n.split("_", 1)[1] if PREFIXES[n.split("_")[0]].isupper() else n.split("_", 1)[1].lower())
 values = ask([c_name(n) for n in used]) if used else []
@@ -289,6 +305,10 @@ pub extern service Vars {
 """)
     for fn, c in symbols: f.write(f'    @c_symbol("{c}") fn {fn}() -> std.ffi.CFn<Kept>\n')
     f.write("}\n" + "\n".join(out) + "\n\n" + "\n".join(body) + "\n\n")
+    for (t, name, _, _), o in zip(fields, offsets):
+        n = f"{t[0].upper()}_AT_{name.upper()}"
+        if n in at: f.write(f"pub const {n}: u64 = {o}\n")
+    f.write(f"pub const MOBJ_KINDS: i32 = {ask(['NUMMOBJTYPES'])[0]}\n")
     for n, v in zip(used, values): f.write(f"pub const {n}: i32 = {v}\n")
 with open("engine/b_layout.c", "w") as f:
     f.write("// doom-blood: new file, written by tools/layout. Checks the C structures match src/play/layout.blood.\n#include <stddef.h>\n")
