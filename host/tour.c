@@ -60,7 +60,7 @@ static void speak(void) {
     if (say_out < say_in) { netcmds[said[say_out].player].chatchar = said[say_out].letter; say_out++; }
 }
 
-// The replay's "finish 1 77" ends the level, by the secret exit if the first number is 1. The second,
+// The replay's "finish 1 77" ends the level, by the secret exit if the first number is 1, or not if it's 2. The second,
 // unless it's 0, makes up what everyone did in it: how much they killed and found, whom, and for how long.
 void tour_finish(const char *text) {
     int secret = 0, made_up = 0;
@@ -78,6 +78,7 @@ void tour_finish(const char *text) {
         }
         leveltime = made_up % 5 == 0 ? TICRATE * (3585 + pick(30)) : TICRATE * pick(400);
     }
+    if (secret == 2) return;
     if (secret) G_SecretExitLevel(); else G_ExitLevel();
 }
 
