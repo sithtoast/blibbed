@@ -1,0 +1,75 @@
+/// `doom-blood`: finds a WAD, opens the window and runs the game.
+namespace doom
+
+/// The C side: `host/host.c`.
+pub extern service Host {
+    fn data_dir(path: [u8]) -> i32 = "host_data_dir"
+    fn resolve(path: [u8], mut out: [u8]) -> i32 = "host_resolve"
+    fn arg(text: [u8]) = "host_arg"
+    fn open(fullscreen: i32) -> i32 = "host_open"
+    fn start() = "host_start"
+    fn tick() = "host_tick"
+    fn set_keys(f: std.ffi.CFn<KeyFn>) = "host_set_keys"
+    @c_symbol("doom_key")
+    fn key_fn() -> std.ffi.CFn<KeyFn>
+}
+
+@derive(cli.Command)
+pub struct Cli {
+    @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "the game's WAD (default: the DOOM2_WAD variable, then Steam's DOOM2.WAD)") wad: str,
+    @cli.Command(last_wins: true, default: "", value_name: "MAP", help: "start on this map, such as 1") warp: str,
+    @cli.Command(last_wins: true, default: "", value_name: "1-5", help: "difficulty, with --warp") skill: str,
+    @cli.Command(help: "fill the screen (Alt+Enter switches)") fullscreen: bool,
+}
+
+/// Where Steam keeps Doom II, inside a Steam library.
+priv const STEAM_WAD: str = "steamapps/common/Ultimate Doom/base/doom2/DOOM2.WAD"
+
+/// The WAD to play: the one asked for, else `DOOM2_WAD`, else the first Steam copy.
+priv fn find_wad(asked: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if asked.len() > 0 { return .Some(asked.clone()) }
+    if std.sys.Env.var_non_empty("DOOM2_WAD") is .Some(w) { return .Some(w.clone()) }
+    for drive in ["c", "d", "e", "f", "g", "h", "i"] {
+        for library in ["Program Files (x86)/Steam", "SteamLibrary"] {
+            let path: str = "/mnt/$drive/$library/$STEAM_WAD"
+            if std.sys.Fs.exists(path) ?? false { return .Some(path) }
+        }
+    }
+    .None
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Host } {
+        let c: Cli = try { cli.parse_versioned<Cli>("doom-blood", "0.1.0", std.os.args())? } catch { u => return cli.report(u) }
+        let .Some(wad) = find_wad(c.wad) else {
+            std.sys.Stdio.eprintln("doom-blood: no DOOM2.WAD found; give one with --wad FILE")
+            return 2
+        }
+        let full: Vec<u8> = std.Vec.filled(4096, 0u8)
+        let n: i32 = Host.resolve(wad, mut full)
+        if n <= 0 {
+            std.sys.Stdio.eprintln("doom-blood: can't open $wad")
+            return 2
+        }
+        let home: str = std.sys.Env.var("HOME") ?? "."
+        let data: str = "$home/.local/share/doom-blood"
+        try { std.sys.Fs.make_dir_all(data)? } catch { std.sys.IoError { .. } => () }
+        if Host.data_dir(data) == 0 {
+            std.sys.Stdio.eprintln("doom-blood: can't use $data")
+            return 2
+        }
+        Host.arg("doom-blood")
+        Host.arg("-nogui")
+        Host.arg("-iwad")
+        Host.arg(full[0..n.to_u64()])
+        if c.warp.len() > 0 { Host.arg("-warp"); Host.arg(c.warp) }
+        if c.skill.len() > 0 { Host.arg("-skill"); Host.arg(c.skill) }
+        if Host.open(if c.fullscreen { 1 } else { 0 }) == 0 { return 2 }
+        // Asking for its address is what keeps `doom_key` in the program: only C calls it.
+        Host.set_keys(Host.key_fn())
+        Host.start()
+        // The engine ends the program itself when you quit.
+        while true { Host.tick() }
+        0
+    }
+}

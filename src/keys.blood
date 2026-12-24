@@ -1,0 +1,54 @@
+/// Turns SDL key codes into the engine's.
+namespace doom
+
+/// Marks the address of a C function shaped like `doom_key`: `uint8_t (*)(int32_t)`.
+@derive(Copy)
+@repr(C, nopad)
+pub struct KeyFn { priv tag: u8 }
+
+/// The engine's key for the SDL key code `sym`, or 0 when it has none.
+@c_fn("doom_key")
+pub fn doom_key(sym: i32) -> u8 {
+    match sym {
+        8 => 0x7f,             // Backspace
+        9 | 13 | 27 => sym.to_u8(),
+        32 => 32,              // Space: use
+        127 => 0xd3,           // Delete
+        0x4000003a => 0xbb,    // F1
+        0x4000003b => 0xbc,
+        0x4000003c => 0xbd,
+        0x4000003d => 0xbe,
+        0x4000003e => 0xbf,
+        0x4000003f => 0xc0,
+        0x40000040 => 0xc1,
+        0x40000041 => 0xc2,
+        0x40000042 => 0xc3,
+        0x40000043 => 0xc4,    // F10
+        0x40000044 => 0xd7,
+        0x40000045 => 0xd8,    // F12
+        0x40000048 => 0xff,    // Pause
+        0x40000049 => 0xd2,    // Insert
+        0x4000004a => 0xc7,    // Home
+        0x4000004b => 0xc9,    // Page Up
+        0x4000004d => 0xcf,    // End
+        0x4000004e => 0xd1,    // Page Down
+        0x4000004f => 0xae,    // Right
+        0x40000050 => 0xac,    // Left
+        0x40000051 => 0xaf,    // Down
+        0x40000052 => 0xad,    // Up
+        0x40000058 => 13,      // Keypad Enter
+        0x400000e0 | 0x400000e4 => 0x9d, // Ctrl: fire
+        0x400000e1 | 0x400000e5 => 0xb6, // Shift: run
+        0x400000e2 | 0x400000e6 => 0xb8, // Alt: strafe
+        _ => if sym > 32 && sym < 127 { sym.to_u8() } else { 0 },
+    }
+}
+
+test "keys" {
+    assert doom_key(13) == 13
+    assert doom_key(97) == 97
+    assert doom_key(0x40000052) == 0xad
+    assert doom_key(0x400000e0) == 0x9d
+    assert doom_key(233) == 0
+    assert doom_key(-1) == 0
+}
