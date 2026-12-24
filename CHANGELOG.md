@@ -4,8 +4,10 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
-A macOS version is on its way, for Apple silicon and macOS 15 or later. So far it has no window or sound: `tools/build` and `tools/env blood test` work on a Mac, and so do scripted runs with `BLIBBED_REPLAY` and `BLIBBED_HASHES`.
+A macOS version is on its way, for Apple silicon and macOS 15 or later. So far it has no sound, and finds only the WADs you name or put in `~/.local/share/blibbed/wads`. `tools/build` and `tools/env blood test` work on a Mac, and so do scripted runs with `BLIBBED_REPLAY` and `BLIBBED_HASHES`.
 
+- It has a window of its own on a Mac, sharp on Retina displays, with the keys, the mouse and full screen. Alt is the Option key: Option+Enter fills the screen, and Option+C turns Crispy mode on and off, which shows as many frames as the display can.
+- While you play on a Mac, the game has the pointer, and the shortcuts of macOS rest, as Ctrl with an arrow would go to another desktop. They're back while you hold Command, so Command+Tab still works, and in the menu, when paused and in other programs.
 - `tools/hashes` checks that the game is the same on two computers: it plays the scripts of `tools/compare` and saves the hashes to a file, to compare on the other one.
 
 ## 0.20.0 - 2026-12-24

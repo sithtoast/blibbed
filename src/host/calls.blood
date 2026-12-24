@@ -1,5 +1,5 @@
 /// What the program asks of the system itself. Nothing is in between: no C of its own, and no library for windows
-/// or sound. On Linux those are programs that it talks to over sockets, and on Windows functions of the system.
+/// or sound. On Linux those are programs that it talks to over sockets, and on Windows and macOS functions of the system.
 ///
 /// Each of these is only there on the systems it names, so a function that calls one first leaves if it isn't on those.
 namespace doom
@@ -169,4 +169,70 @@ pub extern service Host {
     /// `window_told` in `windows.blood`, which Windows calls for all that happens to the window.
     @target(os: "windows") @c_symbol("blibbed_window")
     fn window_told() -> std.ffi.CFn<Kept>
+
+    // macOS: the window. AppKit's objects take messages: to which, which message, and what goes with it. All go
+    // through one function of the system, which has a line here for each way to call it.
+    @target(os: "macos")
+    fn object_class(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    @target(os: "macos")
+    fn message(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    @target(os: "macos")
+    fn new_class(parent: u64, name: std.ffi.CStr, more: u64) -> u64 = "objc_allocateClassPair"
+    @target(os: "macos")
+    fn add_method(class: u64, message: u64, does: u64, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    @target(os: "macos")
+    fn finish_class(class: u64) = "objc_registerClassPair"
+    @target(os: "macos")
+    fn open_pool() -> u64 = "objc_autoreleasePoolPush"
+    @target(os: "macos")
+    fn empty_pool(pool: u64) = "objc_autoreleasePoolPop"
+    @target(os: "macos")
+    fn tell(to: u64, message: u64, a: u64) -> u64 = "objc_msgSend"
+    @target(os: "macos")
+    fn tell_2(to: u64, message: u64, a: u64, b: u64) -> u64 = "objc_msgSend"
+    @target(os: "macos")
+    fn tell_3(to: u64, message: u64, a: u64, b: u64, c: u64) -> u64 = "objc_msgSend"
+    @target(os: "macos")
+    fn tell_4(to: u64, message: u64, a: u64, b: u64, c: u64, d: u64) -> u64 = "objc_msgSend"
+    @target(os: "macos")
+    fn tell_text(to: u64, message: u64, @ptr text: [u8]) -> u64 = "objc_msgSend"
+    @target(os: "macos")
+    fn ask_number(to: u64, message: u64) -> f64 = "objc_msgSend"
+    @target(os: "macos")
+    fn ask_area(to: u64, message: u64) -> Area = "objc_msgSend"
+    @target(os: "macos")
+    fn ask_spot(to: u64, message: u64) -> Point = "objc_msgSend"
+    @target(os: "macos")
+    fn set_area(to: u64, message: u64, move area: Area) = "objc_msgSend"
+    @target(os: "macos")
+    fn make_window(to: u64, message: u64, move inside: Area, style: u64, kept: u64, later: u8) -> u64 = "objc_msgSend"
+    @target(os: "macos")
+    fn session() -> u64 = "CGSessionCopyCurrentDictionary"
+    @target(os: "macos")
+    fn let_go(thing: u64) = "CFRelease"
+
+    // macOS: drawing, and the mouse.
+    @target(os: "macos")
+    fn colours_named(name: u64) -> u64 = "CGColorSpaceCreateWithName"
+    @target(os: "macos")
+    fn copy_data(how: u64, from: u64, size: i64) -> u64 = "CFDataCreate"
+    @target(os: "macos")
+    fn data_source(data: u64) -> u64 = "CGDataProviderCreateWithCFData"
+    @target(os: "macos")
+    fn make_image(w: u64, h: u64, bits: u64, bits_each: u64, row: u64, colours: u64, order: u32, from: u64, decode: u64, smooth: u8, meant: i32) -> u64 = "CGImageCreate"
+    @target(os: "macos")
+    fn event_number(event: u64, which: u32) -> f64 = "CGEventGetDoubleValueField"
+    @target(os: "macos")
+    fn put_pointer(move at: Point) -> i32 = "CGWarpMouseCursorPosition"
+    @target(os: "macos")
+    fn mouse_moves_pointer(on: i32) -> i32 = "CGAssociateMouseAndMouseCursorPosition"
+    @target(os: "macos")
+    fn find(library: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    /// Looks for something in a list by calling `compare` with it and with each thing in the list.
+    @target(os: "macos")
+    fn search(what: u64, list: u64, count: u64, size: u64, compare: u64) -> u64 = "bsearch"
+
+    /// `mac_told` in `mac.blood`, which AppKit calls for all that happens to the window.
+    @target(os: "macos") @c_symbol("blibbed_mac_told")
+    fn mac_told() -> std.ffi.CFn<Kept>
 }

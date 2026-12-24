@@ -1,0 +1,453 @@
+/// The window on macOS, by sending messages to AppKit's objects.
+///
+/// The screen itself makes the picture as big as the window: it's what a layer shows, and only the game's own pixels
+/// go to that. Sizes and places here are in the screen's pixels, and AppKit's are in points, which can be two of them.
+namespace doom
+
+/// A place and a size, as AppKit takes them: from the left and from the bottom.
+@repr(C) @derive(Copy)
+pub struct Area { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+@repr(C) @derive(Copy)
+pub struct Point { pub x: f64, pub y: f64 }
+
+/// The bits for Shift, Ctrl, Option and Command among the keys that are down.
+priv const SHIFTS: u64 = 1 << 17
+priv const CTRLS: u64 = 1 << 18
+priv const ALTS: u64 = 1 << 19
+priv const COMMANDS: u64 = 1 << 20
+/// Each of those keys that the game knows, its own bit, and the bit of either.
+priv const SIDES: [(i32, u64, u64); 6] = [
+    (LEFT_CTRL, 0x1, CTRLS), (RIGHT_CTRL, 0x2000, CTRLS), (LEFT_SHIFT, 0x2, SHIFTS), (RIGHT_SHIFT, 0x4, SHIFTS),
+    (LEFT_ALT, 0x20, ALTS), (RIGHT_ALT, 0x40, ALTS),
+]
+/// How many points of a trackpad are a notch of a wheel.
+priv const NOTCH: i64 = 30
+/// Parts of a step of the mouse.
+priv const PARTS_OF_STEP: f64 = 65536.0
+
+// Short ways to send a message: to what, which, and with what.
+priv fn tell(to: u64, what: std.ffi.CStr, with: u64) -> u64 needs { Host } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    Host.tell(to, Host.message(what), with)
+}
+priv fn ask_mac(to: u64, what: std.ffi.CStr) -> u64 needs { Host } { tell(to, what, 0) }
+priv fn kind_of(name: std.ffi.CStr) -> u64 needs { Host } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    Host.object_class(name)
+}
+priv fn fraction_of(to: u64, what: std.ffi.CStr) -> f64 needs { Host } {
+    if !(std.os.target() is .MacOs) { return 0.0 }
+    Host.ask_number(to, Host.message(what))
+}
+priv fn area_of(to: u64, what: std.ffi.CStr) -> Area needs { Host } {
+    if !(std.os.target() is .MacOs) { return Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    Host.ask_area(to, Host.message(what))
+}
+/// Text as an object, which lasts until the pool that it's made in is emptied.
+priv fn mac_text(text: str) -> u64 needs { Host } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    Host.tell_text(kind_of(c"NSString"), Host.message(c"stringWithUTF8String:"), ended(std.bytes.of_str(text)))
+}
+
+/// Opens the window, or says why it can't.
+pub fn open_mac(full: bool) -> str needs { Host, Libc, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return "" }
+    // AppKit ends the program itself when nobody is logged in at the screen, as over SSH.
+    let session: u64 = Host.session()
+    if session == 0 { return "there is no screen to open a window on" }
+    Host.let_go(session)
+    let pool: u64 = Host.open_pool()
+    defer { Host.empty_pool(pool) }
+    let app: u64 = ask_mac(kind_of(c"NSApplication"), c"sharedApplication")
+    set_mac_app(app)
+    // It has a place in the Dock and a menu bar.
+    let _ = tell(app, c"setActivationPolicy:", 0)
+
+    // One kind of view hears of all that happens to the window and in it.
+    let kind: u64 = Host.new_class(kind_of(c"NSView"), c"BlibbedView", 0)
+    for (what, about) in [
+        (c"acceptsFirstResponder", c"B@:"), (c"windowShouldClose:", c"B@:@"), (c"applicationShouldTerminate:", c"Q@:@"),
+        (c"blibbedQuit:", c"v@:@"), (c"menuOpens:", c"v@:@"), (c"keyDown:", c"v@:@"),
+        (c"windowDidBecomeKey:", c"v@:@"), (c"windowDidResignKey:", c"v@:@"),
+        (c"windowDidResize:", c"v@:@"), (c"windowDidChangeBackingProperties:", c"v@:@"), (c"windowDidChangeScreen:", c"v@:@"),
+        (c"windowWillEnterFullScreen:", c"v@:@"), (c"windowDidEnterFullScreen:", c"v@:@"), (c"windowDidFailToEnterFullScreen:", c"v@:@"),
+        (c"windowWillExitFullScreen:", c"v@:@"), (c"windowDidExitFullScreen:", c"v@:@"), (c"windowDidFailToExitFullScreen:", c"v@:@"),
+        (c"mouseDown:", c"v@:@"), (c"mouseUp:", c"v@:@"), (c"rightMouseDown:", c"v@:@"), (c"rightMouseUp:", c"v@:@"),
+        (c"otherMouseDown:", c"v@:@"), (c"otherMouseUp:", c"v@:@"), (c"scrollWheel:", c"v@:@"),
+    ] { let _ = Host.add_method(kind, Host.message(what), Host.mac_told().raw(), about) }
+    Host.finish_class(kind)
+    let view: u64 = ask_mac(ask_mac(kind, c"alloc"), c"init")
+    set_mac_view(view)
+    let _ = tell(app, c"setDelegate:", view)
+    make_menus(app, view)
+
+    // As big as other programs, but no bigger than the screen has room for, and in its middle.
+    let free: Area = area_of(ask_mac(kind_of(c"NSScreen"), c"mainScreen"), c"visibleFrame")
+    let high: i32 = std.num.min(720, std.num.min((free.h * 0.9).to_i32(), (free.w * 0.675).to_i32()))
+    if high <= 0 { high = 720 }
+    let inside: Area = Area { x: 0.0, y: 0.0, w: (high * 4 / 3).to_f64(), h: high.to_f64() }
+    let window: u64 = Host.make_window(ask_mac(kind_of(c"NSWindow"), c"alloc"), Host.message(c"initWithContentRect:styleMask:backing:defer:"), inside, 15, 2, 0)
+    if window == 0 { return "macOS didn't open a window" }
+    set_window_id(window)
+    // It has no tabs, isn't opened again by itself next time, and can have a whole screen.
+    let _ = tell(window, c"setReleasedWhenClosed:", 0)
+    let _ = tell(window, c"setTabbingMode:", 2)
+    let _ = tell(window, c"setRestorable:", 0)
+    let _ = tell(window, c"setCollectionBehavior:", 1 << 7)
+    let _ = tell(window, c"setAcceptsMouseMovedEvents:", 1)
+    let _ = tell(window, c"setDelegate:", view)
+
+    // A black layer, and on it one that shows the picture. Each pixel becomes a block, with nothing mixed.
+    let back: u64 = ask_mac(ask_mac(kind_of(c"CALayer"), c"alloc"), c"init")
+    let black: u64 = ask_mac(ask_mac(kind_of(c"NSColor"), c"blackColor"), c"CGColor")
+    let _ = tell(back, c"setBackgroundColor:", black)
+    let picture: u64 = ask_mac(ask_mac(kind_of(c"CALayer"), c"alloc"), c"init")
+    let _ = tell(picture, c"setMagnificationFilter:", mac_text("nearest"))
+    let _ = tell(picture, c"setMinificationFilter:", mac_text("nearest"))
+    let _ = tell(picture, c"setOpaque:", 1)
+    let _ = tell(back, c"addSublayer:", picture)
+    set_mac_picture(picture)
+    let name: u64 = mac_text("kCGColorSpaceSRGB")
+    set_mac_colours(Host.colours_named(name))
+    let _ = tell(view, c"setLayer:", back)
+    let _ = tell(view, c"setWantsLayer:", 1)
+    let _ = tell(window, c"setContentView:", view)
+    let _ = tell(window, c"makeFirstResponder:", view)
+    let _ = ask_mac(window, c"center")
+    name_mac("Blibbed")
+    measure_mac()
+
+    // Several movements would become one, and the parts of that don't add up.
+    let _ = tell(kind_of(c"NSEvent"), c"setMouseCoalescingEnabled:", 0)
+    // The menu bar takes the keys while a menu is open.
+    let center: u64 = ask_mac(kind_of(c"NSNotificationCenter"), c"defaultCenter")
+    let _ = Host.tell_4(center, Host.message(c"addObserver:selector:name:object:"), view, Host.message(c"menuOpens:"), mac_text("NSMenuDidBeginTrackingNotification"), 0)
+    // Demos play for a long time with nobody touching a key. This also keeps short waits short.
+    let _ = ask_mac(Host.tell_2(ask_mac(kind_of(c"NSProcessInfo"), c"processInfo"), Host.message(c"beginActivityWithOptions:reason:"), 0x1ff_00ff_ffff, mac_text("Playing")), c"retain")
+
+    let _ = ask_mac(app, c"finishLaunching")
+    let _ = tell(window, c"makeKeyAndOrderFront:", 0)
+    let _ = tell(app, c"activateIgnoringOtherApps:", 1)
+    if full { switch_mac() }
+    ""
+}
+
+/// The menu bar. macOS adds to these what every window has.
+priv fn make_menus(app: u64, view: u64) needs { Host } {
+    if !(std.os.target() is .MacOs) { return }
+    let bar: u64 = ask_mac(ask_mac(kind_of(c"NSMenu"), c"alloc"), c"init")
+    let own: u64 = add_menu(bar, "Blibbed")
+    let _ = add_line(own, "Hide Blibbed", c"hide:", "h")
+    let _ = tell(add_line(own, "Hide Others", c"hideOtherApplications:", "h"), c"setKeyEquivalentModifierMask:", ALTS | COMMANDS)
+    let _ = add_line(own, "Show All", c"unhideAllApplications:", "")
+    let _ = tell(own, c"addItem:", ask_mac(kind_of(c"NSMenuItem"), c"separatorItem"))
+    let _ = tell(add_line(own, "Quit Blibbed", c"blibbedQuit:", "q"), c"setTarget:", view)
+    let windows: u64 = add_menu(bar, "Window")
+    let _ = add_line(windows, "Close", c"performClose:", "w")
+    let _ = add_line(windows, "Minimize", c"performMiniaturize:", "m")
+    let _ = add_line(windows, "Zoom", c"performZoom:", "")
+    let _ = tell(add_line(windows, "Enter Full Screen", c"toggleFullScreen:", "f"), c"setKeyEquivalentModifierMask:", CTRLS | COMMANDS)
+    let _ = tell(app, c"setMainMenu:", bar)
+    let _ = tell(app, c"setWindowsMenu:", windows)
+}
+
+priv fn add_menu(bar: u64, name: str) -> u64 needs { Host } {
+    let menu: u64 = tell(ask_mac(kind_of(c"NSMenu"), c"alloc"), c"initWithTitle:", mac_text(name))
+    let _ = tell(add_line(bar, name, c"submenuAction:", ""), c"setSubmenu:", menu)
+    menu
+}
+
+priv fn add_line(menu: u64, name: str, does: std.ffi.CStr, key: str) -> u64 needs { Host } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    Host.tell_3(menu, Host.message(c"addItemWithTitle:action:keyEquivalent:"), mac_text(name), Host.message(does), mac_text(key))
+}
+
+/// Learns the window's size and its screen's rate, and puts the picture in its place.
+priv fn measure_mac() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    let rate: u64 = ask_mac(ask_mac(window_id(), c"screen"), c"maximumFramesPerSecond")
+    set_refresh(usual_rate(rate.to_i32()))
+    let scale: f64 = fraction_of(window_id(), c"backingScaleFactor")
+    let all: Area = area_of(mac_view(), c"bounds")
+    let (w, h) = ((all.w * scale + 0.5).to_i32(), (all.h * scale + 0.5).to_i32())
+    if w <= 0 || h <= 0 || scale <= 0.0 { return }
+    set_window_wide(w)
+    set_window_high(h)
+    let (x, y, across, down) = picture_place(w, h)
+    let place: Area = Area { x: x.to_f64() / scale, y: (h - y - down).to_f64() / scale, w: across.to_f64() / scale, h: down.to_f64() / scale }
+    begin_change()
+    Host.set_area(mac_picture(), Host.message(c"setFrame:"), place)
+    end_change()
+}
+
+/// Between these, layers change at once, and not little by little.
+priv fn begin_change() needs { Host } {
+    let _ = ask_mac(kind_of(c"CATransaction"), c"begin")
+    let _ = tell(kind_of(c"CATransaction"), c"setDisableActions:", 1)
+}
+priv fn end_change() needs { Host } { let _ = ask_mac(kind_of(c"CATransaction"), c"commit") }
+
+pub fn name_mac(text: str) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    let pool: u64 = Host.open_pool()
+    let _ = tell(window_id(), c"setTitle:", mac_text(text))
+    Host.empty_pool(pool)
+}
+
+/// Gives the screen a copy of the picture.
+pub fn show_mac() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    let pool: u64 = Host.open_pool()
+    let data: u64 = Host.copy_data(0, pixel_at_address(), 640 * 400 * 4)
+    let from: u64 = Host.data_source(data)
+    // 8 bits each for red, green and blue in 32 that start with the lowest, and nothing to see through.
+    let image: u64 = Host.make_image(640, 400, 8, 32, 640 * 4, mac_colours(), 6 | 2 << 12, from, 0, 0, 0)
+    begin_change()
+    let _ = tell(mac_picture(), c"setContents:", image)
+    end_change()
+    // Nothing else may make it go to the screen now.
+    let _ = ask_mac(kind_of(c"CATransaction"), c"flush")
+    for thing in [image, from, data] { if thing != 0 { Host.let_go(thing) } }
+    Host.empty_pool(pool)
+}
+
+/// Sees what has happened in the window.
+pub fn look_mac() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    let pool: u64 = Host.open_pool()
+    let mode: u64 = mac_text("kCFRunLoopDefaultMode")
+    while true {
+        let event: u64 = Host.tell_4(mac_app(), Host.message(c"nextEventMatchingMask:untilDate:inMode:dequeue:"), std.u64.MAX, 0, mode, 1)
+        if event == 0 { break }
+        if !take_mac(event) { let _ = tell(mac_app(), c"sendEvent:", event) }
+    }
+    // The window may have won or lost the keyboard, or a button that was down no longer is.
+    keep_mac()
+    Host.empty_pool(pool)
+}
+
+/// Acts on what the keys and the mouse do. False if AppKit should do what it usually does.
+priv fn take_mac(event: u64) -> bool needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return false }
+    let held: u64 = ask_mac(event, c"modifierFlags")
+    match ask_mac(event, c"type").to_i32() {
+        // Command and a key are for the menu bar. AppKit doesn't tell when that key is let go.
+        10 => {
+            if !window_focused() || (held & COMMANDS) != 0 { return false }
+            key_changed(mac_key(event), true)
+        },
+        11 => { key_changed(mac_key(event), false); return !window_focused() || (held & COMMANDS) == 0 },
+        12 => {
+            if window_focused() { for (key, own, either) in SIDES { let down: bool = side_down(held, own, either); if down != holds(key) { key_changed(key, down) } } }
+            quiet_shortcuts(keeps_pointer() && (held & COMMANDS) == 0)
+            return false
+        },
+        // The mouse moved, with a button down or without.
+        5 | 6 | 7 | 27 => {
+            if !keeps_pointer() { pointer_from(event); return false }
+            moved_mac(event)
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// Whether the key with the bit `own` is down. What isn't a keyboard may only say that it's one of the two.
+priv fn side_down(held: u64, own: u64, either: u64) -> bool {
+    if (held & either) == 0 { return false }
+    let both: u64 = 0
+    for (_, bit, other) in SIDES { if other == either { both |= bit } }
+    if (held & both) == 0 { own == 0x1 || own == 0x2 || own == 0x20 } else { (held & own) != 0 }
+}
+
+/// Whether a message has this name.
+priv fn called(message: u64, name: std.ffi.CStr) -> bool needs { Host } {
+    if !(std.os.target() is .MacOs) { return false }
+    Host.message(name) == message
+}
+
+/// AppKit calls this for each of the messages that `open_mac` lists, also while the window is being dragged.
+@target(os: "macos")
+@c_fn("blibbed_mac_told")
+pub fn mac_told(me: u64, message: u64, about: u64) -> u64 {
+    provide { Host, Vars, std.Unsafe } {
+        if called(message, c"acceptsFirstResponder") { return 1 }
+        // Before the program ends itself, it finishes the demo that it's recording. Otherwise nothing is left to do.
+        if called(message, c"applicationShouldTerminate:") { if !demorecording() { return 1 }; happen(CLOSED, 0, 0); return 0 }
+        if called(message, c"windowShouldClose:") || called(message, c"blibbedQuit:") { happen(CLOSED, 0, 0) }
+        else if called(message, c"menuOpens:") { let_go_keys() }
+        else if called(message, c"windowDidBecomeKey:") { focus_changed(true); keep_mac() }
+        else if called(message, c"windowDidResignKey:") { focus_changed(false); keep_mac() }
+        else if called(message, c"windowDidResize:") || called(message, c"windowDidChangeBackingProperties:") || called(message, c"windowDidChangeScreen:") { measure_mac() }
+        else if called(message, c"windowWillEnterFullScreen:") || called(message, c"windowWillExitFullScreen:") { set_mac_turning(true) }
+        else if called(message, c"windowDidEnterFullScreen:") || called(message, c"windowDidExitFullScreen:") { set_mac_turning(false); measure_mac(); hold_mac() }
+        else if called(message, c"windowDidFailToEnterFullScreen:") || called(message, c"windowDidFailToExitFullScreen:") { set_mac_turning(false) }
+        else if called(message, c"mouseDown:") { button_mac(about, 1, 1) }
+        else if called(message, c"mouseUp:") { button_mac(about, 1, 0) }
+        else if called(message, c"rightMouseDown:") { button_mac(about, 3, 1) }
+        else if called(message, c"rightMouseUp:") { button_mac(about, 3, 0) }
+        else if called(message, c"otherMouseDown:") { if ask_mac(about, c"buttonNumber") == 2 { button_mac(about, 2, 1) } }
+        else if called(message, c"otherMouseUp:") { if ask_mac(about, c"buttonNumber") == 2 { button_mac(about, 2, 0) } }
+        else if called(message, c"scrollWheel:") { wheel_mac(about) }
+        0
+    }
+}
+
+priv fn button_mac(event: u64, number: i32, down: i32) needs { Host, Vars, std.Unsafe } {
+    if !keeps_pointer() { pointer_from(event) }
+    happen(BUTTON, number, down)
+}
+
+/// Notes where the pointer is in the window.
+priv fn pointer_from(event: u64) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    if ask_mac(event, c"window") != window_id() { return }
+    let at: Point = Host.ask_spot(event, Host.message(c"locationInWindow"))
+    let scale: f64 = fraction_of(window_id(), c"backingScaleFactor")
+    set_last_x((at.x * scale).to_i32())
+    set_last_y(window_high() - (at.y * scale).to_i32())
+}
+
+/// How far the mouse itself went, before macOS makes fast movements longer. Other programs that move it may not say.
+priv fn moved_mac(event: u64) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    let raw: u64 = ask_mac(event, c"CGEvent")
+    let way: [f64; 2] = [0.0; 2]
+    if raw != 0 { way = [Host.event_number(raw, 170), Host.event_number(raw, 171)] }
+    if way[0] == 0.0 && way[1] == 0.0 { way = [fraction_of(event, c"deltaX"), fraction_of(event, c"deltaY")] }
+    let whole: [i32; 2] = [0; 2]
+    for i in 0i32..2 {
+        let far: i64 = mac_rest(i) + (std.num.clamp(way[i.to_u64()], -10000.0, 10000.0) * PARTS_OF_STEP).to_i64()
+        whole[i.to_u64()] = (far / 65536).to_i32()
+        set_mac_rest(i, far % 65536)
+    }
+    if whole[0] != 0 || whole[1] != 0 { happen(MOVED, whole[0], whole[1]) }
+}
+
+/// A wheel turns by notches, and a trackpad by points, which go on by themselves for a while.
+priv fn wheel_mac(event: u64) needs { Host, Vars, std.Unsafe } {
+    if ask_mac(event, c"momentumPhase") != 0 { return }
+    let up: f64 = fraction_of(event, c"scrollingDeltaY")
+    // With Shift, which is also for running, macOS turns a wheel sideways.
+    if up == 0.0 && (ask_mac(event, c"modifierFlags") & SHIFTS) != 0 { up = fraction_of(event, c"scrollingDeltaX") }
+    if (ask_mac(event, c"hasPreciseScrollingDeltas") & 0xff) == 0 {
+        if up != 0.0 { happen(WHEEL, if up > 0.0 { 1 } else { -1 }, 0) }
+        return
+    }
+    // A new touch starts anew.
+    if ask_mac(event, c"phase") == 1 { set_mac_rest(2, 0) }
+    let far: i64 = mac_rest(2) + (std.num.clamp(up, -10000.0, 10000.0) * PARTS_OF_STEP).to_i64()
+    set_mac_rest(2, far % (NOTCH * 65536))
+    let notches: i32 = (far / (NOTCH * 65536)).to_i32()
+    if notches != 0 { happen(WHEEL, notches, 0) }
+}
+
+/// Asks for all of the screen, or gives it back. That takes a moment, and until it's done macOS takes no other wish.
+pub fn switch_mac() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    if !mac_turning() { let _ = tell(window_id(), c"toggleFullScreen:", 0) }
+}
+
+/// Keeps the pointer in the window or lets go of it, as `wants_pointer` says, while the window has the keyboard.
+pub fn keep_mac() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    let want: bool = wants_pointer() && window_focused()
+    if want == keeps_pointer() { return }
+    // The click that brings the window to the front may be dragging it.
+    if want && ask_mac(kind_of(c"NSEvent"), c"pressedMouseButtons") != 0 { return }
+    set_keeps_pointer(want)
+    if want {
+        hold_mac()
+        for i in 0i32..2 { set_mac_rest(i, 0) }
+        let _ = ask_mac(kind_of(c"NSCursor"), c"hide")
+    } else {
+        let _ = Host.mouse_moves_pointer(1)
+        let _ = ask_mac(kind_of(c"NSCursor"), c"unhide")
+    }
+    quiet_shortcuts(want)
+}
+
+/// Holds the pointer to the middle of the window, so that clicks stay there.
+priv fn hold_mac() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    if !keeps_pointer() { return }
+    let at: Area = area_of(window_id(), c"frame")
+    // From the top of the first screen, where AppKit counts from its bottom.
+    let first: Area = area_of(ask_mac(ask_mac(kind_of(c"NSScreen"), c"screens"), c"firstObject"), c"frame")
+    let _ = Host.put_pointer(Point { x: at.x + at.w / 2.0, y: first.h - at.y - at.h / 2.0 })
+    let _ = Host.mouse_moves_pointer(0)
+}
+
+/// macOS takes Ctrl and an arrow to go to another desktop, and Ctrl and Space to change the keyboard, but here those
+/// fire while walking. So its shortcuts rest while the game has the pointer, except while Command is down, as for
+/// Command and Tab.
+///
+/// Apple doesn't document the function for this. A program that names one that isn't there doesn't start, so this
+/// looks for it, and without it the shortcuts stay on. Blood can't call what it only has the address of, but others
+/// can: AppKit when it's added to a view as a message, and a search, which gives it two numbers.
+priv fn quiet_shortcuts(on: bool) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    if on == mac_quiet() { return }
+    let (who, rest) = (Host.find(-2, c"CGSMainConnectionID"), Host.find(-2, c"CGSSetGlobalHotKeyOperatingMode"))
+    if who == 0 || rest == 0 { return }
+    set_mac_quiet(on)
+    let _ = Host.add_method(ask_mac(mac_view(), c"class"), Host.message(c"blibbedConnection"), who, c"i@:")
+    let _ = Host.search(ask_mac(mac_view(), c"blibbedConnection") & 0xffff_ffff, if on { 1 } else { 0 }, 1, 1, rest)
+}
+
+/// The number for the key of an event, or 0 if the game has no use for it.
+priv fn mac_key(event: u64) -> i32 needs { Host } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    let code: i32 = (ask_mac(event, c"keyCode") & 0xffff).to_i32()
+    let named: i32 = key_with_code(code)
+    if named != 0 { return if named < 0 { 0 } else { named } }
+    // What it types without Shift. Where digits need Shift, as on French keyboards, they still choose weapons.
+    let shifted: i32 = typed_with(event, SHIFTS)
+    if shifted >= 48 && shifted <= 57 { return shifted }
+    let plain: i32 = typed_with(event, 0)
+    if plain > 32 && plain < 127 { return if plain >= 65 && plain <= 90 { plain + 32 } else { plain } }
+    // With other alphabets, the Latin letters are where Americans have them.
+    letter_with_code(code)
+}
+
+/// What the key of an event types with these other keys down, or 0 if that isn't one character.
+priv fn typed_with(event: u64, held: u64) -> i32 needs { Host } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    let text: u64 = tell(event, c"charactersByApplyingModifiers:", held)
+    if ask_mac(text, c"length") != 1 { 0 } else { (tell(text, c"characterAtIndex:", 0) & 0xffff).to_i32() }
+}
+
+/// The number for a key that types nothing or is on the number pad: -1 if the game has no use for it, 0 if it's another.
+priv fn key_with_code(code: i32) -> i32 {
+    match code {
+        36 => 13, 48 => 9, 49 => 32, 51 => 8, 53 => 27, 76 => 0x40000058, 117 => 127,
+        122 => F1, 120 => F1 + 1, 99 => F1 + 2, 118 => F1 + 3, 96 => F1 + 4, 97 => F1 + 5,
+        98 => F1 + 6, 100 => F1 + 7, 101 => F1 + 8, 109 => F1 + 9, 103 => F1 + 10, 111 => F1 + 11,
+        // F15 and Help are where other keyboards have Pause and Insert.
+        113 => 0x40000048, 114 => 0x40000049, 115 => 0x4000004a, 116 => 0x4000004b, 119 => 0x4000004d, 121 => 0x4000004e,
+        124 => 0x4000004f, 123 => 0x40000050, 125 => 0x40000051, 126 => 0x40000052,
+        65 | 67 | 69 | 71 | 75 | 78 | 81 => -1,
+        _ => if code >= 82 && code <= 92 { -1 } else { 0 },
+    }
+}
+
+/// The letters and signs of an American keyboard, by code.
+priv const AMERICAN: str = "asdfhgzxcv bqweryt123465=97-80]ou[ip lj'k;\\,/nm.  `"
+
+priv fn letter_with_code(code: i32) -> i32 {
+    if code < 0 || code.to_u64() >= AMERICAN.len() { return 0 }
+    let letter: i32 = AMERICAN.byte(code.to_u64()).to_i32()
+    if letter == 32 { 0 } else { letter }
+}
+
+test "keys on macOS" {
+    assert key_with_code(36) == 13 && key_with_code(126) == 0x40000052 && key_with_code(122) == F1 && key_with_code(111) == 0x40000045
+    assert key_with_code(0) == 0 && key_with_code(83) == -1 && key_with_code(76) == 0x40000058
+    assert letter_with_code(0) == 'a' && letter_with_code(8) == 'c' && letter_with_code(13) == 'w' && letter_with_code(18) == '1' && letter_with_code(29) == '0'
+    assert letter_with_code(43) == ',' && letter_with_code(47) == '.' && letter_with_code(50) == '`' && letter_with_code(46) == 'm' && letter_with_code(51) == 0 && letter_with_code(-1) == 0
+}
+
+test "the two keys of a pair on macOS" {
+    assert side_down(CTRLS | 1, 0x1, CTRLS) && !side_down(CTRLS | 1, 0x2000, CTRLS) && !side_down(0x1, 0x1, CTRLS)
+    assert side_down(ALTS | 0x40, 0x40, ALTS) && !side_down(ALTS | 0x40, 0x20, ALTS) && side_down(ALTS, 0x20, ALTS) && !side_down(ALTS, 0x40, ALTS)
+}
