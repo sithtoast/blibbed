@@ -13,7 +13,7 @@ tools/build
 
 For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\blibbed\app` in your Windows home, with `blibbed.exe`, which needs no other files. The top of the script says what has to be installed.
 
-For a Mac, run `tools/build-mac` there. It makes `Blibbed.app`, to double-click or put in Applications. It needs Apple silicon, macOS 15 or later, [Blood](https://github.com/anomalyco/blood) and Apple's Command Line Tools. The app isn't signed by a known developer. On the Mac that made it, it just opens. On another, macOS refuses at first: open System Settings, then Privacy & Security, and choose Open Anyway.
+For a Mac, run `tools/build-mac` there. It makes `Blibbed.app`, to double-click or put in Applications. It needs Apple silicon, macOS 15 or later, [Blood](https://github.com/anomalyco/blood) and Apple's Command Line Tools. The app isn't signed by a known developer. On the Mac that made it, it just opens. On another, macOS refuses at first: try to open it once, then open System Settings, then Privacy & Security, and choose Open Anyway. To give it options, run the program inside it, as in `Blibbed.app/Contents/MacOS/Blibbed --help`.
 
 On Linux it needs an X11 desktop, or a Wayland one with Xwayland, as nearly all have, and PulseAudio or PipeWire for sound. It uses no libraries but the C library.
 
@@ -37,7 +37,7 @@ The mouse works too. The numbers beside the add-ons are the order they load in: 
 
 To pick another while you play, choose Quit Game (or press F10) and then C. Esc in the picker goes back to the game you were in. It ends when another starts, so save it first.
 
-Put WADs of your own, in folders or not, in `~/.local/share/blibbed/wads`, `%APPDATA%\Blibbed\wads` on Windows, or `~/Library/Application Support/Blibbed/wads` on a Mac. The Finder hides `Library`: choose Go to Folder in its Go menu, and type that. It also looks in `DOOMWADDIR` and `DOOMWADPATH`, which other Doom programs use, and where Linux distributions put games such as Freedoom.
+Put WADs of your own, in folders or not, in `~/.local/share/blibbed/wads`, `%APPDATA%\Blibbed\wads` on Windows, or `~/Library/Application Support/Blibbed/wads` on a Mac. The Finder hides `Library`: choose Go to Folder in its Go menu, and type that. It also looks in `DOOMWADDIR` and `DOOMWADPATH`, which other Doom programs use, and where Linux distributions put games such as Freedoom. On a Mac, an app that you double-click doesn't see variables that you set in the Terminal.
 
 To go past the picker, give the WADs: `--wad FILE` (or the variable `DOOM2_WAD`) for the game and `--add FILE` for each add-on.
 
@@ -68,13 +68,20 @@ Add-ons for the original Doom and Doom II work: levels, pictures, sprites, floor
 
 The game keeps the pointer while you play and lets go of it in the menu, when paused and between levels. The menu works by keyboard. If you'd rather the mouse only turned, set `mouse_walk` to `false` in `settings.json` (below) while the game is closed. If there is no such file yet, `{"mouse_walk": false}` is enough.
 
+On a Mac:
+
+- Alt is the Option key, so Option+Enter fills the screen and Option+C is Crispy mode.
+- For F1 to F12, most Mac keyboards need Fn held down too, unless System Settings says otherwise.
+- Two fingers up or down on a trackpad are the wheel.
+- The shortcuts of macOS rest while the game has the pointer, as Ctrl with an arrow would go to another desktop instead of firing. They're back while you hold Command, so Command+Tab goes to another program and Command+Q quits.
+
 Windows doesn't let a Linux window keep the pointer, so on Windows the Windows version is the one to play. The Linux version under WSL follows the pointer, and goes on turning while it's at or past the left or right edge. Play in full screen there, or clicks outside the window go to whatever is under them.
 
 On the map, `=` and `-` zoom, 0 shows the whole level, F stops it following you so the arrows move it, G shows a grid, M marks the middle and C clears the marks.
 
 Esc, then Options and Sound Volume, sets the volume of sounds and music.
 
-Saved games are in `~/.local/share/blibbed`, in `%APPDATA%\Blibbed` on Windows, or in `~/Library/Application Support/Blibbed` on a Mac. Those of games other than Doom II, or with add-on levels, are in a folder each below that, in `games`. Next to them is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed), the brightness you set with F11, and Crispy mode. Delete it to go back to the usual settings. A folder from before 0.18.0, `doom-blood` or `Doom Blood`, gets the new name, with everything in it, the first time you play.
+Saved games are in `~/.local/share/blibbed`, in `%APPDATA%\Blibbed` on Windows, or in `~/Library/Application Support/Blibbed` on a Mac. Those of games other than Doom II, or with add-on levels, are in a folder each below that, in `games`. Next to them is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed), the brightness you set with F11, and Crispy mode. Delete it to go back to the usual settings. On Linux and Windows, a folder from before 0.18.0, `doom-blood` or `Doom Blood`, gets the new name, with everything in it, the first time you play.
 
 ### Crispy mode
 
@@ -104,6 +111,7 @@ It changes only what you see: the rules, demos and saved games are the same. To 
 3. **Done:** sound and music, all in Blood (`src/sound/`): the mixer, the music player, and a copy of the FM chip in a Sound Blaster, so the music sounds as it did in 1994.
 4. **Done:** a Windows version (`tools/build-windows`).
 5. **Done:** the window, the keys, the mouse and the speakers, in place of SDL2 (`src/host/`). There is no C left in this repository. On Linux it speaks to the X server and the sound server itself, and on Windows it calls the functions that come with Windows.
+6. **Done:** a macOS version (`tools/build-mac`), for Apple silicon. The window is AppKit's and the sound goes through Core Audio, both called from Blood.
 
 ## Check a change
 
@@ -114,9 +122,9 @@ tools/compare
 
 `tools/compare` plays the same input through this tree and through an earlier version, and compares every frame (the picture, and the state of every monster, door, player and so on), every sound that starts, changes or stops, and everything it prints. The earlier version is the tag `c-data`, the last with the variables and structures that the pieces share, and what joins the pieces, in C. `tools/compare c-core` uses the last with memory, drawing, the tables of monsters and what talks to the system in C, `c-game` the last with new games, input, loading, saving and the loop in C, `c-screens` the last with the sound rules, menus, status bar, map, messages, scores and endings in C, and `c-logic` the last with the game logic in C. Those differ in the runs that need something they lack, such as the mouse or sound. It uses the demos in each game WAD you have, plus scripted runs that save and load, go through every view size and detail, and play four players at once. Some open every menu, answer every question, name saved games and type the cheats, or press those keys at random. Others move, zoom and mark the map, open it on every level, and have four players talk to each other. Others finish level after level with made-up scores, and sit through every ending. Others hold keys, move the mouse and click at random while the clock jumps, or have players die and come back where their starts are taken, turned or missing. Others leave the title screen alone until it comes round again, open menus while one screen melts into another, record demos, play demos from other versions, and start the game with each of the original's options. Others run it short of memory, spoil pictures in a WAD, and go past the limits that the original broke. For some of these it also makes other games' WADs, such as the shareware and three-episode versions of Doom, by hiding or adding names in a copy, which it deletes afterwards. In others, `src/tour.blood` sets off every kind of switch, monster, item and weapon. Saved games and recorded demos must match too, and in two of the runs, everything the speakers would play. Replays use a clock that only moves with the game, so they are exact and run faster than real time. They play nothing aloud.
 
-`tools/compare-crispy` plays every level and demo with Crispy mode and without, and compares the state of the game and its sounds.
+`tools/compare-crispy` plays every level and demo with Crispy mode and without, and compares the state of the game and its sounds. `tools/compare-change` checks that a game is the same after another one, in the same run, as it is on its own. Both work on a Mac too, with `DOOM_WADS` set to the folder that has `DOOM.WAD`.
 
-`tools/hashes save FILE` plays the same scripts, some of them in Crispy mode too, and writes the hashes of every frame, and what else came out, to a file. `tools/hashes check FILE` plays them on another computer and compares. That is how the Mac, where `tools/compare` can't build the C engine, is checked against Linux. Give it a tag to play that version instead of this tree, as in `tools/hashes save FILE v0.20.0`. The file has nothing of the games in it.
+`tools/hashes save FILE` plays the same scripts, some of them in Crispy mode too, and writes the hashes of every frame, and what else came out, to a file. `tools/hashes check FILE` plays them on another computer and compares. That is how the Mac, where `tools/compare` can't build the older versions, is checked against Linux. Both computers need the same WADs. Give it a tag to play that version instead of this tree, as in `tools/hashes save FILE v0.20.0`. The file has nothing of the games in it.
 
 `tools/compare windows EXE` plays the same games through the Windows program and this tree's Linux one. Run it straight after `tools/build-windows`.
 
@@ -134,8 +142,9 @@ The FM chip and the music player were also checked against their C originals, ou
 - `src/host/`: what it asks of the system. `window.blood` is the window, with `x11.blood` for Linux, `windows.blood` for Windows and `mac.blood` for macOS; `speakers.blood` is the sound for all three; `system.blood` has the clock, printing, and the one block of memory that holds the game's variables, as Blood has none outside functions; `calls.blood` lists the system's functions.
 - `tools/build`: builds the game
 - `tools/build-windows`: tests and builds the Windows version, from WSL
+- `tools/build-mac`: tests and builds the Mac app, draws its icon and signs it without a name, on a Mac
 - `tools/layout`: writes `src/play/layout.blood`, which says where each variable and each part of a structure is in that memory, and `src/links.blood`, through which one part of the game asks another to do something. Its lists say what there is.
-- `tools/env`: runs a command with the Clang that Blood needs
+- `tools/env`: runs a command with the Clang that Blood needs, and writes `src/build.blood`, which says which build it is
 
 ## Changes to the engine
 
@@ -143,7 +152,7 @@ The engine is [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`. 
 
 - `i_system.c`, before it became `src/leaving.blood`: choosing Quit ends the program.
 - `i_system.c`, too: an error while quitting ends the program instead of repeating forever.
-- `i_system.c`, too: on Windows, an error shows in a box only if there is no console to print it in.
+- `i_system.c`, too: on Windows and macOS, an error shows in a box only if there is no console to print it in.
 - `d_main.c`, before it became `src/start.blood`: a demo's name is kept, so the game no longer crashes when the demo ends.
 - `i_video.c`, before it became `src/video.blood`: the screen starts black instead of with whatever was in memory. The option `-gfxmode` is gone, as its only other choice garbled the window. `-scaling` takes 1 or 2 and stops at anything else, instead of writing past the end of the window's picture.
 - `w_wad.c`, before it became `src/wad.blood`: the option `-merge`, which `--add` and the picker use, puts an add-on's sprites and floors among the game's. `-file` works as it did.

@@ -4,14 +4,14 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
-A macOS version is on its way, for Apple silicon and macOS 15 or later. `tools/build` and `tools/env blood test` work on a Mac, and so do scripted runs with `BLIBBED_REPLAY` and `BLIBBED_HASHES`.
+Blibbed now runs on a Mac too, with Apple silicon and macOS 15 or later. Every frame, sound, demo and saved game that the tests compare is the same there as on Linux. The Mac version changes nothing on Linux and Windows.
 
-- It has a window of its own on a Mac, sharp on Retina displays, with the keys, the mouse and full screen. Alt is the Option key: Option+Enter fills the screen, and Option+C turns Crispy mode on and off, which shows as many frames as the display can.
-- While you play on a Mac, the game has the pointer, and the shortcuts of macOS rest, as Ctrl with an arrow would go to another desktop. They're back while you hold Command, so Command+Tab still works, and in the menu, when paused and in other programs.
-- It plays sound on a Mac through Core Audio. That goes on when you choose another output or unplug the headphones, and if there is no output, it says why and plays without.
-- On a Mac it finds the games you have from Steam, also in its libraries on other disks. Saved games and settings are in `~/Library/Application Support/Blibbed`, and WADs of your own go in `wads` there.
-- `tools/build-mac` makes `Blibbed.app`, to double-click, with an icon of its own. When something goes wrong there, it says so in a window, as on Windows.
-- `tools/hashes` checks that the game is the same on two computers: it plays the scripts of `tools/compare` and saves the hashes to a file, to compare on the other one.
+- `tools/build-mac` makes `Blibbed.app`, to double-click, with an icon of its own. When something goes wrong there, it says so in a window, as on Windows. It isn't signed by a known developer, so macOS refuses to open it at first on a Mac other than the one that made it. README.md says what to do then.
+- It has a window of its own, sharp on Retina displays, with the keys, the mouse and full screen. Alt is the Option key: Option+Enter fills the screen, and Option+C turns Crispy mode on and off, which shows as many frames as the display can.
+- While you play, the game has the pointer, and the shortcuts of macOS rest, as Ctrl with an arrow would go to another desktop. They're back while you hold Command, so Command+Tab still works, and in the menu, when paused and in other programs.
+- It plays sound through Core Audio. That goes on when you choose another output or unplug the headphones, and if there is no output, it says why and plays without.
+- It finds the games you have from Steam, also in its libraries on other disks. Saved games and settings are in `~/Library/Application Support/Blibbed`, and WADs of your own go in `wads` there.
+- `tools/hashes` checks that the game is the same on two computers: it plays the scripts of `tools/compare` and saves the hashes to a file, to compare on the other one. `tools/build`, `tools/compare-crispy` and `tools/compare-change` work on a Mac too.
 - `tools/compare` works again with 0.18.0 and later as the older version. It looked for their saved games in the folder from before the new name.
 
 ## 0.20.0 - 2026-12-24
