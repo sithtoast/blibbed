@@ -2,7 +2,7 @@
 namespace doom
 
 /// The first Doom's: nine for each of the four episodes.
-priv const DOOM_LEVELS: [str; 36] = [
+pub const DOOM_LEVELS: [str; 36] = [
     "E1M1: Hangar", "E1M2: Nuclear Plant", "E1M3: Toxin Refinery", "E1M4: Command Control",
     "E1M5: Phobos Lab", "E1M6: Central Processing", "E1M7: Computer Station", "E1M8: Phobos Anomaly",
     "E1M9: Military Base",
@@ -18,7 +18,7 @@ priv const DOOM_LEVELS: [str; 36] = [
 
 /// 32 each for Doom II, The Plutonia Experiment and TNT: Evilution. In the original they are one list
 /// too, so a game with a 33rd level shows the first of the next one's.
-priv const DOOM2_LEVELS: [str; 96] = [
+pub const DOOM2_LEVELS: [str; 96] = [
     "level 1: entryway", "level 2: underhalls", "level 3: the gantlet", "level 4: the focus",
     "level 5: the waste tunnels", "level 6: the crusher", "level 7: dead simple", "level 8: tricks and traps",
     "level 9: the pit", "level 10: refueling base", "level 11: 'o' of destruction!", "level 12: the factory",
@@ -61,12 +61,15 @@ pub fn level_name() -> str needs { Vars, std.Unsafe } {
     }
 }
 
-priv fn name_in(names: [str], i: i32) -> str {
-    if i >= 0 && i.to_u64() < names.len() { names[i.to_u64()].clone() } else { "NEWLEVEL" }
+priv fn name_in(names: [str], i: i32) -> str needs { Vars, std.Unsafe } {
+    if i >= 0 && i.to_u64() < names.len() { worded(names[i.to_u64()]) } else { "NEWLEVEL" }
 }
 
 test "names" {
-    assert name_in(DOOM_LEVELS, 0) == "E1M1: Hangar"
-    assert name_in(DOOM_LEVELS, 36) == "NEWLEVEL"
-    assert name_in(DOOM2_LEVELS, 29) == "level 30: icon of sin"
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        assert name_in(DOOM_LEVELS, 0) == "E1M1: Hangar"
+        assert name_in(DOOM_LEVELS, 36) == "NEWLEVEL"
+        assert name_in(DOOM2_LEVELS, 29) == "level 30: icon of sin"
+    }
 }

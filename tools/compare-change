@@ -3,7 +3,7 @@
 
 Plays pairs of games in one run, changing from the first to the second as pressing C when the menu asks about quitting does, and
 the second by itself. Usage: tools/compare-change [PROGRAM]     (default: ./blibbed; it can be the Windows one)
-It uses the WADs in DOOM_WADS (default: Steam's). See src/change.blood."""
+Some have add-ons, or a DeHackEd patch. It uses the WADs in DOOM_WADS (default: Steam's). See src/change.blood."""
 import concurrent.futures, os, shutil, subprocess, sys, tempfile
 
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -21,6 +21,72 @@ ORDERS = [(60, "down 27"), (62, "up 27"), (80, "down 13"), (82, "up 13"), (100, 
     (611, f"up {F3}"), (620, "down 13"), (621, "up 13"), (700, "finish 0 3")]
 LENGTH = 1000
 scratch = tempfile.mkdtemp(prefix="change.", dir=os.path.dirname(program) if windows else None)
+# A patch with something of everything that patches change, which the next game must not have.
+PATCH = """Patch File for DeHackEd v3.0
+Doom version = 19
+Patch format = 6
+
+Thing 1 (Player)
+Hit points = 100
+Speed = 0
+Width = 1441792
+
+Thing 2 (Trooper)
+Hit points = 300
+Speed = 20
+Bits = SOLID+SHOOTABLE+COUNTKILL+SHADOW
+
+Frame 2
+Duration = 3
+
+Frame 176
+Next frame = 180
+
+Pointer 6 (Frame 13)
+Codep Frame = 22
+
+Weapon 1 (Pistol)
+Ammo type = 1
+Shooting frame = 22
+
+Ammo 0 (Bullets)
+Max ammo = 77
+Per ammo = 3
+
+Misc 0
+Initial Health = 61
+Initial Bullets = 13
+Max Health = 90
+Monsters Infight = 221
+
+Sound 1
+Value = 1
+
+Cheat 0
+God mode = idqqq
+
+Text 4 4
+TROOPOSS
+Text 6 6
+runninstalks
+Text 4 4
+SKY1SKY3
+
+[STRINGS]
+GGSAVED = kept!
+HUSTR_1 = somewhere
+HUSTR_E1M1 = elsewhere
+EMPTYSTRING = nothing
+
+[PARS]
+par 1 7
+par 1 1 7
+
+[CODEPTR]
+Frame 12 = FirePlasma
+"""
+with open(f"{scratch}/patch.deh", "w") as f: f.write(PATCH)
+wads["patch"] = f"{scratch}/patch.deh"
 
 
 def path(p): return subprocess.check_output(["wslpath", "-w", p], text=True).strip() if windows else p
@@ -33,8 +99,9 @@ def run(name, games):
     orders = []
     for i, game in enumerate(games):
         if i: orders.append(f"{i * LENGTH} change " + ";".join(path(wads[w]) for w in game))
-        # One that's played again later doesn't save, as its saved game would show in the menu then.
-        again = game in games[i + 1:]
+        # One that's played again later doesn't save, as its saved game would show in the menu then. A patch has no saves of its own.
+        plain = lambda g: [w for w in g if w != "patch"]
+        again = plain(game) in map(plain, games[i + 1:])
         orders += [f"{i * LENGTH + at} {what}" for at, what in ORDERS if not (again and 430 <= at < 520)]
     env = dict(os.environ, HOME=home, APPDATA=home, BLIBBED_REPLAY=", ".join(orders + [f"{len(games) * LENGTH} quit"]),
                BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds",
@@ -52,7 +119,8 @@ def run(name, games):
 
 
 pairs = [["doom2", "doom"], ["doom", "doom2"], ["tnt", "plutonia"], ["doom2", "doom2+teeth"], ["doom2+teeth", "doom2"],
-         ["doom2+teeth+attack", "doom2+attack"], ["doom2", "doom2"], ["doom", "tnt", "doom2+attack", "plutonia", "doom"]]
+         ["doom2+teeth+attack", "doom2+attack"], ["doom2", "doom2"], ["doom", "tnt", "doom2+attack", "plutonia", "doom"],
+         ["doom2+patch", "doom2"], ["doom2", "doom2+patch"], ["doom+patch", "doom"], ["doom2+patch", "doom+patch"]]
 split = lambda games: [g.split("+") for g in games]
 pairs = [p for p in pairs if all(w in wads for g in split(p) for w in g)]
 jobs = {"+".join(g): [g] for p in pairs for g in split(p[-1:])} | {"-".join(p): split(p) for p in pairs}
@@ -68,5 +136,7 @@ with concurrent.futures.ThreadPoolExecutor(4) as pool:
         if "frames" in wrong: print("  first at", next((a.split()[0] for a, b in zip(alone[0], after[0]) if a != b), "the end"))
         print("DIFFERENT" if wrong else "same", p[-1], "after", ", ".join(p[:-1]), *wrong)
         bad |= bool(wrong)
+for game in ("doom2", "doom"):
+    if game + "+patch" in done and done[game + "+patch"].result()[0] == done[game].result()[0]: print("FAILED: the patch changes nothing in", game); bad = 1
 if bad: sys.exit(f"left in {scratch}")
 shutil.rmtree(scratch)

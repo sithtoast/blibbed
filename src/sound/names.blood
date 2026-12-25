@@ -29,7 +29,10 @@ pub const SONGS: [str; 68] = [
 ]
 
 /// How little a sound matters. When there are too many, those with the highest numbers go first.
-pub fn unimportance(id: i32) -> i32 { let (_, least) = SOUNDS[id.to_u64()]; least }
+pub fn unimportance(id: i32) -> i32 needs { Vars, std.Unsafe } {
+    let (_, least) = SOUNDS[id.to_u64()]
+    if patched_least(id) != 0 { patched_least(id) - 1 } else { least }
+}
 
 /// The sound whose recording this one uses. The chaingun borrows the pistol's.
 pub fn recording(id: i32) -> i32 { if id == SFX_CHGUN { SFX_PISTOL } else { id } }

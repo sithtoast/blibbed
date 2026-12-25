@@ -92,8 +92,8 @@ pub fn init_switches() needs { Play } {
     let n: i32 = 0
     for (off, on, since) in SWITCHES {
         if since > newest { continue }
-        set_switchlist(n, texture_named(off))
-        set_switchlist(n + 1, texture_named(on))
+        set_switchlist(n, texture_named(worded(off)))
+        set_switchlist(n + 1, texture_named(worded(on)))
         n += 2
     }
     set_numswitches(n / 2)
@@ -104,7 +104,9 @@ pub fn init_switches() needs { Play } {
 @overflow(wrap)
 pub fn init_animations() needs { Play } {
     let n: i32 = 0
-    for (on_walls, first, last) in ANIMATIONS {
+    for (on_walls, usual_first, usual_last) in ANIMATIONS {
+        let first: str = worded(usual_first)
+        let last: str = worded(usual_last)
         let known: bool = if on_walls { find_texture(key_of(first)) != -1 } else { find_lump(key_of(first)) != -1 }
         if !known { continue }
         let a: Anim = anim_at(n)

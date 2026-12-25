@@ -170,7 +170,7 @@ priv fn Messages.hear(mut m: Messages, i: i32) needs { Parts, Vars, std.Unsafe }
     if c == KEY_ENTER {
         if line.count > 0 && (m.heard_by[who] == consoleplayer() + 1 || m.heard_by[who] == EVERYONE) {
             m.begin()
-            m.line.add_all(PLAYER_NAMES[who])
+            m.line.add_all(worded(PLAYER_NAMES[who]))
             m.line.add_all(line.text[0..line.count.to_u64()])
             m.keeps = true
             start_sound(0, if gamemode() == COMMERCIAL { SFX_RADIO } else { SFX_TINK })
@@ -219,7 +219,7 @@ priv fn Messages.mumble(mut m: Messages) needs { Vars, std.Unsafe } {
 priv fn Messages.type_letter(mut m: Messages, key: i32, typed: u8) -> bool needs { Vars, std.Unsafe } {
     if m.alt {
         if key < '0' || key > '9' { return false }
-        let phrase: str = PHRASES[(key - '0').to_u64()]
+        let phrase: str = worded(PHRASES[(key - '0').to_u64()])
         // Ends the line you were typing.
         m.send(KEY_ENTER.to_u8())
         m.send_all(phrase)

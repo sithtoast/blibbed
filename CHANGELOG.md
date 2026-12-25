@@ -4,13 +4,16 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
-Choose your own keys, and record demos. Until you change something, the game plays as before.
+Choose your own keys, record demos, and play add-ons with DeHackEd patches. Until you change something, the game plays as before.
 
 - K in the picker opens a page of keys and options. Each thing you do can have two keys, and the next and last weapon can have some too. While you play, press F10, then C and K. The keys are kept in `keys.json`, beside `settings.json`.
 - 2 on that page chooses W, A, S and D with the mouse, and 1 goes back to the keys of 1994.
 - You can choose to always run, whether moving the mouse walks, and what Crispy mode does. That took editing `settings.json` before, or wasn't there.
 - `--record FILE` records a demo until you press Q or quit, and `--demo` plays files too. They're in the format of Doom 1.9.
 - `--fast`, `--respawn` and `--no-monsters` change the rules, also in the games that you start from the menu or load. The original forgot them in the first, and its `-fast` could hang in the second.
+- DeHackEd patches work, which change monsters, weapons, items, sounds and texts. They're read from the add-ons that have them. Files ending in `.deh` or `.bex` can be add-ons too, in the picker and with `--add`. The parts that Boom added work as well. Patches for newer engines, with more things and frames than the original, don't.
+- The game no longer crashes or hangs where a great many monsters or missiles stand in the way of one shot. It goes on, or stops with a message.
+- `tools/compare-dehacked` checks that patches made at random play the same as in the C engine.
 
 ## 0.21.0 - 2026-12-24
 

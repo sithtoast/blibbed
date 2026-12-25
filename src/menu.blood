@@ -75,6 +75,9 @@ priv const CHANGE: i32 = 'c'
 priv const ANY_KEY: str = "\n\npress a key."
 priv const YES_OR_NO: str = "\n\npress y or n."
 /// The longest question about a saved game, with its zero. The original cuts the end off longer ones.
+/// Questions about a saved game. A patch can change them, name and all.
+pub const SAVE_OVER: str = "quicksave over your game named\n\n'%s'?\n\npress y or n."
+pub const LOAD_NAMED: str = "do you want to quickload the game named\n\n'%s'?\n\npress y or n."
 priv const QUICK_SIZE: i32 = 80
 priv const QUESTION_SIZE: i32 = 200
 
@@ -297,7 +300,7 @@ priv fn Menu.ask_to_end(mut m: Menu) needs { Parts, Vars, std.Unsafe } {
 
 priv fn Menu.ask_to_quit(mut m: Menu) needs { Vars, std.Unsafe } {
     let i: u64 = (gametic() % 8).to_u64()
-    m.ask(.Quit, "${if first_doom() { DOOM_GOODBYES[i] } else { DOOM2_GOODBYES[i] }}\n\n${if can_change() { "press c to change game, y to quit." } else { "(press y to quit to dos.)" }}", QUESTION_SIZE)
+    m.ask(.Quit, "${worded(if first_doom() { DOOM_GOODBYES[i] } else { DOOM2_GOODBYES[i] })}\n\n${if can_change() { "press c to change game, y to quit." } else { "(press y to quit to dos.)" }}", QUESTION_SIZE)
 }
 
 priv fn say(message: std.ffi.CStr) needs { Vars, std.Unsafe } { player_at(consoleplayer()).say(message) }
@@ -340,7 +343,7 @@ priv fn Menu.read_names(mut m: Menu) needs { Libc, Vars, std.Unsafe } {
     for i in 0i32..SLOTS {
         let file: u64 = Libc.fopen(save_path(i), c"rb")
         m.saved[i.to_u64()] = file != 0
-        if file == 0 { put_text(m.name(i), NO_NAME, NAME_SIZE); continue }
+        if file == 0 { put_text(m.name(i), worded(NO_NAME), NAME_SIZE); continue }
         let _ = Libc.fread(std.ffi.MutPtr.from_raw<u8>(m.name(i)), std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(NAME_SIZE.to_u64()), file)
         let _ = Libc.fclose(file)
     }
@@ -370,7 +373,7 @@ priv fn Menu.start_saving(mut m: Menu) needs { Libc, Parts, Vars, std.Unsafe } {
 priv fn Menu.quick_save(mut m: Menu) needs { Libc, Parts, Vars, std.Unsafe } {
     if !usergame() { play(SFX_OOF); return }
     if gamestate() != GS_LEVEL { return }
-    if m.quick >= 0 { m.ask(.QuickSave, "quicksave over your game named\n\n'${m.name_text(m.quick)}'?$YES_OR_NO", QUICK_SIZE); return }
+    if m.quick >= 0 { m.ask(.QuickSave, named_in(SAVE_OVER, m.name_text(m.quick)), QUICK_SIZE); return }
     m.show()
     m.read_names()
     m.go(SAVING)
@@ -380,8 +383,11 @@ priv fn Menu.quick_save(mut m: Menu) needs { Libc, Parts, Vars, std.Unsafe } {
 priv fn Menu.quick_load(mut m: Menu) needs { Vars, std.Unsafe } {
     if netgame() { m.tell("you can't quickload during a netgame!") }
     else if m.quick < 0 { m.tell("you haven't picked a quicksave slot yet!") }
-    else { m.ask(.QuickLoad, "do you want to quickload the game named\n\n'${m.name_text(m.quick)}'?$YES_OR_NO", QUICK_SIZE) }
+    else { m.ask(.QuickLoad, named_in(LOAD_NAMED, m.name_text(m.quick)), QUICK_SIZE) }
 }
+
+/// The question `text`, with the name of a saved game in it.
+priv fn named_in(text: str, name: str) -> str needs { Vars, std.Unsafe } { worded(text).replace("%s", name) }
 
 priv fn Menu.name_text(m: Menu, slot: i32) -> str needs { std.Unsafe } { text_at(std.ffi.Ptr.from_raw<u8>(m.name(slot))) }
 
@@ -389,11 +395,11 @@ priv fn copy_name(from: u64, to: u64) needs { std.Unsafe } {
     for i in 0i32..NAME_SIZE { store_at<u8>(to, i, load_at<u8>(from, i)) }
 }
 
-priv fn Menu.start_typing(mut m: Menu, slot: i32) needs { std.Unsafe } {
+priv fn Menu.start_typing(mut m: Menu, slot: i32) needs { Vars, std.Unsafe } {
     m.typing = true
     m.slot = slot
     copy_name(m.name(slot), m.old_name())
-    if m.name_text(slot) == NO_NAME { store_at<u8>(m.name(slot), 0, 0) }
+    if m.name_text(slot) == worded(NO_NAME) { store_at<u8>(m.name(slot), 0, 0) }
     m.length = length_of(m.name(slot))
 }
 
@@ -426,7 +432,7 @@ priv fn Menu.ask(mut m: Menu, about: About, text: str, size: i32) needs { Vars, 
     m.was_open = menuactive()
     m.asking = true
     m.about = about
-    put_text(m.question(), text, size)
+    put_text(m.question(), worded(text), size)
     set_menuactive(true)
 }
 

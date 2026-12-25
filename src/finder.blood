@@ -1,4 +1,4 @@
-/// Finds WADs on this computer: Steam's copies, those in the player's own folder, and where Linux keeps games. Says
+/// Finds WADs, and patches made with DeHackEd, on this computer: Steam's copies, those in the player's own folder, and where Linux keeps games. Says
 /// what each is, from its list of lumps.
 namespace doom
 
@@ -7,7 +7,7 @@ pub const ANY_GAME: i32 = 0
 pub const FIRST_GAME: i32 = 1
 pub const SECOND_GAME: i32 = 2
 
-/// A WAD that was found.
+/// A WAD that was found, or a patch.
 @derive(std.Eq, std.Show)
 pub struct Found {
     path: str,
@@ -59,8 +59,13 @@ priv const TITLES: [(str, str); 9] = [
 /// Lumps that only add-ons for newer engines have.
 priv const NEWER: [str; 6] = ["TEXTMAP", "BEHAVIOR", "COMPLVL", "SBARDEF", "ANIMATED", "SWITCHES"]
 
+/// The longest patch to read. The longest there are have a fifth of this.
+priv const LONGEST_PATCH: u64 = 1048576
+
 /// The most lumps to read about. No WAD has nearly as many.
 priv const MOST_LUMPS: u64 = 200000
+
+priv const NEEDS_NEWER: str = "needs a newer engine"
 
 /// How far down the player's own folder to look.
 priv const FOLDERS_DEEP: i32 = 3
@@ -145,11 +150,11 @@ priv fn places_to_look(own: str) -> Vec<(str, i32)> needs { std.sys.Env, std.sys
     out
 }
 
-/// The paths of the WADs in `dir`, and in folders inside it if `deep` is more than 1.
+/// The paths of the WADs and patches in `dir`, and in folders inside it if `deep` is more than 1.
 priv fn wads_in(dir: str, deep: i32, mut out: Vec<str>) needs { std.sys.Fs } {
     for e in std.sys.Fs.list(dir) ?? [] {
         let path: str = "$dir/${e.name}"
-        if e.name.len() > 4 && is_wad(e.name) && e.name.byte(e.name.len() - 4) == '.' { out.push(path) }
+        if e.name.len() > 4 && (is_wad(e.name) || is_patch(e.name)) && e.name.byte(e.name.len() - 4) == '.' { out.push(path) }
         else if deep > 1 && !(e.kind is .File) { wads_in(path, deep - 1, mut out) }
     }
 }
@@ -207,8 +212,17 @@ priv fn size_of_file(path: str) -> i64 needs { std.sys.Fs } {
     } catch { _ => 0 }
 }
 
-/// What the WAD at `path` is, or nothing if it isn't one.
+/// What the patch at `path` is, or nothing if it isn't one.
+priv fn look_into_patch(path: str) -> Option<Found> needs { std.sys.Fs } {
+    let patch: Patch = read_patch(piece_of(path, 0, LONGEST_PATCH).view_of())
+    if patch.changes.is_empty() && !patch.newer() { return .None }
+    let name: str = file_name(path)
+    .Some(Found { path: path.clone(), title: name, file: small(name), trouble: if patch.newer() { NEEDS_NEWER } else { "" }, size: size_of_file(path) })
+}
+
+/// What the WAD or patch at `path` is, or nothing if it isn't one.
 pub fn look_into(path: str) -> Option<Found> needs { std.sys.Fs } {
+    if is_patch(path) { return look_into_patch(path) }
     let head = piece_of(path, 0, 12)
     if head.len() < 12 { return .None }
     let h: [u8] = head.view_of()
@@ -218,6 +232,9 @@ pub fn look_into(path: str) -> Option<Found> needs { std.sys.Fs } {
     if list.len() < count * 16 { return .None }
     let wad: Found = describe(path, h[0] == 'I', list.view_of())
     wad.size = size_of_file(path)
+    if !wad.whole && wad.trouble.is_empty() {
+        if find_entry(list.view_of(), "DEHACKED") is .Some(e) { if read_patch(piece_of(path, e.0, std.num.min(e.1, LONGEST_PATCH)).view_of()).newer() { wad.trouble = NEEDS_NEWER } }
+    }
     // Newer ones say what they're called.
     if !wad.whole { if find_entry(list.view_of(), "GAMECONF") is .Some(e) { if title_in(piece_of(path, e.0, std.num.min(e.1, 65536)).view_of()) is .Some(t) { wad.title = t } } }
     .Some(wad)
@@ -278,7 +295,6 @@ priv fn describe(path: str, whole: bool, list: [u8]) -> Found {
     let first: Vec<i32> = []
     let palette: bool = false
     let newer: bool = false
-    let changes: bool = false
     for i in 0u64..list.len() / 16 {
         let key: u64 = entry_key(list, i)
         let map: i32 = map_number(key)
@@ -289,7 +305,6 @@ priv fn describe(path: str, whole: bool, list: [u8]) -> Found {
         // Other id games are known by a lump that only they have.
         for other in ["IMPXA1", "ETTNA1", "AGRDA1"] { if whole && key == key_of(other) { w.trouble = "not a Doom game" } }
         for name in NEWER { if key == key_of(name) { newer = true } }
-        if key == key_of("dehacked") { changes = true }
     }
     if whole && !(palette && (second.len() > 0 || first.len() > 0)) { w.whole = false }
     if second.len() > 0 { w.goes_with = SECOND_GAME } else if first.len() > 0 { w.goes_with = FIRST_GAME }
@@ -303,9 +318,8 @@ priv fn describe(path: str, whole: bool, list: [u8]) -> Found {
         if file == "doom.wad" && first.any({ p => p > 40 }) { w.title = "The Ultimate Doom" } else if w.shareware { w.title = "${w.title} (first episode)" }
         return w
     }
-    if newer { w.trouble = "needs a newer engine" }
+    if newer { w.trouble = NEEDS_NEWER }
     else if w.goes_with == FIRST_GAME && playable == 0 { w.trouble = "needs a fifth episode" }
-    else if w.goes_with == ANY_GAME && changes && list.len() < 16 * 16 { w.trouble = "needs a newer engine" }
     w
 }
 
@@ -394,6 +408,21 @@ test "what a WAD is" {
     let .Some(heretic) = look_at_made("IWAD", ["PLAYPAL", "E1M1", "IMPXA1"]) else { assert false; return }
     assert heretic.trouble == "not a Doom game"
     assert look_at_made("ZWAD", ["MAP01"]) is .None
+}
+
+test "patches among the WADs" {
+    provide { std.sys.MemFs } {
+        try {
+            std.sys.Fs.write("/Fix.DEH", b"Doom version = 19\nPatch format = 6\n\nThing 1\nHit points = 5\n")?
+            std.sys.Fs.write("/new.bex", b"Doom version = 2021\nThing 151\nHit points = 5\n")?
+            std.sys.Fs.write("/shop.deh", b"milk and bread\n")?
+        } catch { _ => () }
+        let .Some(fix) = look_into("/Fix.DEH") else { assert false; return }
+        assert !fix.whole && fix.title == "Fix.DEH" && fix.file == "fix.deh" && fix.goes_with == ANY_GAME && fix.trouble == ""
+        let .Some(new) = look_into("/new.bex") else { assert false; return }
+        assert new.trouble == NEEDS_NEWER
+        assert look_into("/shop.deh") is .None
+    }
 }
 
 test "finding WADs" {

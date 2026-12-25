@@ -27,8 +27,22 @@ priv const NOT_ALONE: i32 = 16
 /// Starts a state: its picture, and what it does. States with no time go straight to the next.
 /// False when the thing is gone.
 pub fn start_state(m: Mobj, first: i32) -> bool needs { Play } {
+    if !patched() { return run_states(m, first) }
+    // What a state does can start another. With a patch that can go on for ever, and the original then crashed.
+    set_states_deep(states_deep() + 1)
+    if states_deep() > MOST_DEEP { stop_with("P_SetMobjState: the patch has a frame that starts itself again and again") }
+    let lives: bool = run_states(m, first)
+    set_states_deep(states_deep() - 1)
+    lives
+}
+
+@overflow(wrap)
+priv fn run_states(m: Mobj, first: i32) -> bool needs { Play } {
     let n: i32 = first
+    let turns: i32 = 0
     while true {
+        turns += 1
+        if turns > MOST_TURNS { stop_with("P_SetMobjState: Infinite state cycle detected!") }
         if n == S_NULL {
             m.set_state(NO_STATE)
             remove_mobj(m)
@@ -45,6 +59,9 @@ pub fn start_state(m: Mobj, first: i32) -> bool needs { Play } {
     }
     true
 }
+
+/// A number to divide by. A patch can make a thing's speed or weight 0, and then the original stopped.
+pub fn not_0(n: i32) -> i32 { if n == 0 { 1 } else { n } }
 
 /// Takes up to 3 tics off a thing's state, so that things started together don't stay in step.
 @overflow(wrap)
@@ -432,7 +449,7 @@ pub fn spawn_missile(from: Mobj, to: Mobj, kind: i32) -> Mobj needs { Play } {
     // Hard to see, so hard to hit.
     if to.has(MF_SHADOW) { angle += (random_spread() << 20).to_u32() }
     point(m, angle)
-    let tics: i32 = std.num.max(distance(to.x() - from.x(), to.y() - from.y()) / m.info().speed(), 1)
+    let tics: i32 = std.num.max(distance(to.x() - from.x(), to.y() - from.y()) / not_0(m.info().speed()), 1)
     m.set_momz((to.z() - from.z()) / tics)
     launch(m)
     m

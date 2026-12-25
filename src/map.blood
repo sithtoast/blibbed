@@ -273,7 +273,7 @@ priv fn Map.clear_marks(mut m: Map) {
 
 @overflow(wrap)
 priv fn Map.add_mark(mut m: Map) needs { Vars, std.Unsafe } {
-    put_text(m.text, "Marked Spot ${m.next_mark}", TEXT_SIZE)
+    put_text(m.text, "${worded("Marked Spot")} ${m.next_mark}", TEXT_SIZE)
     m.player().set_message(m.text)
     m.marks[m.next_mark.to_u64()] = Spot { x: m.x + m.w / 2, y: m.y + m.h / 2 }
     m.next_mark = (m.next_mark + 1) % MARKS
@@ -291,7 +291,7 @@ pub fn Map.take(mut m: Map, key: i32, typed: u8, down: bool) -> bool needs { Par
     }
     if !down { m.release(key); return false }
     let used: bool = m.press(key)
-    if deathmatch() == 0 && m.typing.take("iddt", 0, typed) {
+    if deathmatch() == 0 && m.typing.take(cheat_word("iddt"), 0, typed) {
         m.cheat = (m.cheat + 1) % 3
         return false
     }

@@ -173,6 +173,10 @@ pub fn next_line(mut list: u64) -> LineRef needs { Vars, std.Unsafe } {
 /// The most things and lines the original could note along a ray. Beyond it, it wrote over whatever
 /// variables came next in memory, and a few recorded games depend on that.
 priv const ROOM: i32 = 128
+/// The most that fit in the list here. What `overrun` does ends well before that.
+priv const MOST_MET: i32 = 189
+/// The most things in a block. A level has room for far fewer.
+priv const MOST_SEEN: i32 = 1000000
 
 /// Does to the variables what writing past the end of the original's list did. `at` is how far past.
 @overflow(wrap)
@@ -195,6 +199,7 @@ priv fn overrun(at: i32, value: i32) needs { Vars, std.Unsafe } {
 @overflow(wrap)
 priv fn add_intercept(frac: i32, line: LineRef, thing: Mobj) needs { Vars, std.Unsafe } {
     let in_: Intercept = intercept_p()
+    if in_.index() >= MOST_MET { return }
     let isaline: bool = line.some()
     in_.set_frac(frac)
     in_.set_isaline(isaline)
@@ -234,6 +239,14 @@ priv fn note_thing(r: Ray, m: Mobj) needs { Vars, std.Unsafe } {
     if ray_side(x1, y1, r) == ray_side(x2, y2, r) { return }
     let frac: i32 = meet(r, Ray { x: x1, y: y1, dx: x2 - x1, dy: y2 - y1 })
     if frac >= 0 { add_intercept(frac, NO_LINEREF, m) }
+}
+
+/// The thing after `m` in a block. `seen` counts them. When a shot meets more than the original had room for, what that
+/// overwrites can make the list a ring, and then the original never came out of it.
+pub fn next_in_block(m: Mobj, mut seen: i32) -> Mobj needs { Play } {
+    seen += 1
+    if seen > MOST_SEEN { stop_with("P_BlockThingsIterator: too many things in one place") }
+    m.bnext()
 }
 
 /// What a traced ray is for.
@@ -283,10 +296,11 @@ pub fn trace_path(ax: i32, ay: i32, bx: i32, by: i32, things: bool, purpose: Pur
             line = next_line(mut list)
         }
         if things {
+            let seen: i32 = 0
             let m: Mobj = first_in_block(x, y)
             while m.some() {
                 note_thing(r, m)
-                m = m.bnext()
+                m = next_in_block(m, mut seen)
             }
         }
         if x == end_x && y == end_y { break }

@@ -380,7 +380,7 @@ pub fn follow(m: Mobj) needs { Play } {
         }
     }
     point(m, angle)
-    let tics: i32 = std.num.max(distance(target.x() - m.x(), target.y() - m.y()) / m.info().speed(), 1)
+    let tics: i32 = std.num.max(distance(target.x() - m.x(), target.y() - m.y()) / not_0(m.info().speed()), 1)
     let slope: i32 = (target.z() + 40 * FRACUNIT - m.z()) / tics
     m.set_momz(if slope < m.momz() { m.momz() - FRACUNIT / 8 } else { m.momz() + FRACUNIT / 8 })
 }
@@ -424,10 +424,11 @@ pub fn vile_chase(m: Mobj) needs { Play } {
         let y: i32 = step_y(m)
         for bx in (x - bmaporgx() - MAX_RADIUS * 2) >> BLOCK_SHIFT..((x - bmaporgx() + MAX_RADIUS * 2) >> BLOCK_SHIFT) + 1 {
             for by in (y - bmaporgy() - MAX_RADIUS * 2) >> BLOCK_SHIFT..((y - bmaporgy() + MAX_RADIUS * 2) >> BLOCK_SHIFT) + 1 {
+                let seen: i32 = 0
                 let body: Mobj = first_in_block(bx, by)
                 while body.some() {
                     if can_raise(body, x, y) { raise(m, body); return }
-                    body = body.bnext()
+                    body = next_in_block(body, mut seen)
                 }
             }
         }
@@ -468,7 +469,7 @@ pub fn vile_attack(m: Mobj) needs { Play } {
     if !can_see(m, target) { return }
     m.sound(SFX_BAREXP)
     damage_mobj(target, m, m, 20)
-    m.target().set_momz(1000 * FRACUNIT / m.target().info().mass())
+    m.target().set_momz(1000 * FRACUNIT / not_0(m.target().info().mass()))
     let fire_: Mobj = m.tracer()
     if !fire_.some() { return }
     // Move the fire between them, then blow it up.
@@ -648,7 +649,7 @@ pub fn brain_spit(m: Mobj) needs { Play } {
     set_braintargeton((braintargeton() + 1) % numbraintargets())
     let cube: Mobj = spawn_missile(m, target, MT_SPAWNSHOT)
     cube.set_target(target)
-    cube.set_reactiontime((target.y() - m.y()) / cube.momy() / cube.state().tics())
+    cube.set_reactiontime((target.y() - m.y()) / not_0(cube.momy()) / not_0(cube.state().tics()))
     start_sound(0, SFX_BOSPIT)
 }
 

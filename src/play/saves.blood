@@ -311,7 +311,7 @@ pub fn read_things() needs { Play } {
     init_thinkers()
     while true {
         let tag: i32 = read_byte()
-        if tag == NO_MORE_THINGS { return }
+        if tag == NO_MORE_THINGS { break }
         if tag != A_THING { stop_with("Unknown tclass $tag in savegame") }
         let new: Thinker = read_thinker(MOBJ_SIZE, MOBJ_FORM)
         let m: Mobj = Mobj { at: new.at }
@@ -324,6 +324,8 @@ pub fn read_things() needs { Play } {
         m.set_ceilingz(m.sector().ceilingheight())
         start(new, RUN_THING)
     }
+    // A patch can make a player's own body go away, and then the game may have been saved without it.
+    for i in 0i32..MAX_PLAYERS { if playing(i) && !player_at(i).mo().some() { stop_with("P_UnArchiveThinkers: player ${i + 1} isn't in the saved game") } }
 }
 
 priv fn start(t: Thinker, run: u64) needs { Vars, std.Unsafe } {

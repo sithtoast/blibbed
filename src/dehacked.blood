@@ -1,0 +1,624 @@
+/// Patches made with DeHackEd, or in the same form: they change what things are like, what weapons do, how the game's rules
+/// count, and its texts. This reads one into a list of changes, and then makes them in the game's memory.
+///
+/// Patches name things by their places in the original's tables, starting with 1 for things. Besides DeHackEd's own form
+/// this knows the parts that Boom added: [STRINGS], [PARS] and [CODEPTR], flags by name, and [SPRITES], [SOUNDS] and [MUSIC].
+namespace doom
+
+/// One thing that a patch changes.
+@derive(std.Eq, std.Show)
+pub enum Change {
+    /// Which thing, which field, and what to.
+    Thing(i32, i32, i32),
+    Frame(i32, i32, i32),
+    Weapon(i32, i32, i32),
+    Ammo(i32, i32, i32),
+    /// Which of `RULES`, and what to.
+    Rule(i32, i32),
+    /// How little a sound matters.
+    Sound(i32, i32),
+    /// What a state does.
+    Act(i32, i32),
+    /// A text of the game's, and what to say instead.
+    Words(str, str),
+    /// A cheat, and what to type instead.
+    Cheat(str, str),
+    /// A level's place in `patched_par`, and its par time in seconds.
+    Par(i32, i32),
+}
+
+pub struct Patch {
+    changes: Vec<Change> = [],
+    /// What it asks for that can't be done, and where.
+    notes: Vec<str> = [],
+    /// The Doom it says it's for: 19 is Doom 1.9, 21 the Ultimate Doom, and above 2000 are newer engines.
+    version: i32 = 0,
+    /// Whether it changes things or frames that Doom doesn't have.
+    beyond: bool = false,
+}
+
+/// Whether it's for an engine that has more than Doom had.
+pub fn Patch.newer(p: Patch) -> bool { p.version > 2000 || p.beyond }
+
+/// What a field holds: any number, a state, a sound, or something of its own.
+priv const NUMBER: i32 = 0
+priv const FRAME: i32 = 1
+priv const NOISE: i32 = 2
+priv const SPRITE: i32 = 3
+priv const FLAGS: i32 = 4
+priv const AMMO: i32 = 5
+
+/// The fields of a kind of thing, in the order of `MobjInfo`'s.
+priv const THING_FIELDS: [(str, i32); 23] = [
+    ("ID #", NUMBER), ("Initial frame", FRAME), ("Hit points", NUMBER), ("First moving frame", FRAME), ("Alert sound", NOISE),
+    ("Reaction time", NUMBER), ("Attack sound", NOISE), ("Injury frame", FRAME), ("Pain chance", NUMBER), ("Pain sound", NOISE),
+    ("Close attack frame", FRAME), ("Far attack frame", FRAME), ("Death frame", FRAME), ("Exploding frame", FRAME),
+    ("Death sound", NOISE), ("Speed", NUMBER), ("Width", NUMBER), ("Height", NUMBER), ("Mass", NUMBER), ("Missile damage", NUMBER),
+    ("Action sound", NOISE), ("Bits", FLAGS), ("Respawn frame", FRAME),
+]
+priv const FRAME_FIELDS: [(str, i32); 6] = [
+    ("Sprite number", SPRITE), ("Sprite subnumber", NUMBER), ("Duration", NUMBER), ("Next frame", FRAME), ("Unknown 1", NUMBER),
+    ("Unknown 2", NUMBER),
+]
+/// In the order of `Weapon`'s. DeHackEd has the first two states the other way round: "Deselect" is where it comes up.
+priv const WEAPON_FIELDS: [(str, i32); 6] = [
+    ("Ammo type", AMMO), ("Deselect frame", FRAME), ("Select frame", FRAME), ("Bobbing frame", FRAME), ("Shooting frame", FRAME),
+    ("Firing frame", FRAME),
+]
+priv const AMMO_FIELDS: [(str, i32); 2] = [("Max ammo", NUMBER), ("Per ammo", NUMBER)]
+/// What "Misc" changes. The last is 221 for yes and 202 for no.
+priv const RULES: [(str, i32); 16] = [
+    ("Initial Health", NUMBER), ("Initial Bullets", NUMBER), ("Max Health", NUMBER), ("Max Armor", NUMBER), ("Green Armor Class", NUMBER),
+    ("Blue Armor Class", NUMBER), ("Max Soulsphere", NUMBER), ("Soulsphere Health", NUMBER), ("Megasphere Health", NUMBER),
+    ("God Mode Health", NUMBER), ("IDFA Armor", NUMBER), ("IDFA Armor Class", NUMBER), ("IDKFA Armor", NUMBER),
+    ("IDKFA Armor Class", NUMBER), ("BFG Cells/Shot", NUMBER), ("Monsters Infight", NUMBER),
+]
+priv const INFIGHT: i32 = 15
+
+/// The flags of things by name, from the lowest bit.
+priv const FLAG_NAMES: [str; 28] = [
+    "SPECIAL", "SOLID", "SHOOTABLE", "NOSECTOR", "NOBLOCKMAP", "AMBUSH", "JUSTHIT", "JUSTATTACKED", "SPAWNCEILING", "NOGRAVITY",
+    "DROPOFF", "PICKUP", "NOCLIP", "SLIDE", "FLOAT", "TELEPORT", "MISSILE", "DROPPED", "SHADOW", "NOBLOOD", "CORPSE", "INFLOAT",
+    "COUNTKILL", "COUNTITEM", "SKULLFLY", "NOTDMATCH", "TRANSLATION", "UNUSED1",
+]
+
+/// What a patch calls each cheat.
+priv const CHEATS: [(str, str); 17] = [
+    ("Change music", "idmus"), ("Chainsaw", "idchoppers"), ("God mode", "iddqd"), ("Ammo & Keys", "idkfa"), ("Ammo", "idfa"),
+    ("No Clipping 1", "idspispopd"), ("No Clipping 2", "idclip"), ("Invincibility", "idbeholdv"), ("Berserk", "idbeholds"),
+    ("Invisibility", "idbeholdi"), ("Radiation Suit", "idbeholdr"), ("Auto-map", "idbeholda"), ("Lite-Amp Goggles", "idbeholdl"),
+    ("BEHOLD menu", "idbehold"), ("Level Warp", "idclev"), ("Player Position", "idmypos"), ("Map cheat", "iddt"),
+]
+
+/// What [CODEPTR] calls what states do.
+priv const ACTION_NAMES: [(str, i32); 74] = [
+    ("BabyMetal", ACT_BABYMETAL), ("BFGsound", ACT_BFGSOUND), ("BFGSpray", ACT_BFGSPRAY),
+    ("BossDeath", ACT_BOSSDEATH), ("BrainAwake", ACT_BRAINAWAKE), ("BrainDie", ACT_BRAINDIE),
+    ("BrainExplode", ACT_BRAINEXPLODE), ("BrainPain", ACT_BRAINPAIN), ("BrainScream", ACT_BRAINSCREAM),
+    ("BrainSpit", ACT_BRAINSPIT), ("BruisAttack", ACT_BRUISATTACK), ("BspiAttack", ACT_BSPIATTACK),
+    ("Chase", ACT_CHASE), ("CheckReload", ACT_CHECKRELOAD), ("CloseShotgun2", ACT_CLOSESHOTGUN2),
+    ("CPosAttack", ACT_CPOSATTACK), ("CPosRefire", ACT_CPOSREFIRE), ("CyberAttack", ACT_CYBERATTACK),
+    ("Explode", ACT_EXPLODE), ("FaceTarget", ACT_FACETARGET), ("Fall", ACT_FALL), ("FatAttack1", ACT_FATATTACK1),
+    ("FatAttack2", ACT_FATATTACK2), ("FatAttack3", ACT_FATATTACK3), ("FatRaise", ACT_FATRAISE), ("Fire", ACT_FIRE),
+    ("FireBFG", ACT_FIREBFG), ("FireCGun", ACT_FIRECGUN), ("FireCrackle", ACT_FIRECRACKLE),
+    ("FireMissile", ACT_FIREMISSILE), ("FirePistol", ACT_FIREPISTOL), ("FirePlasma", ACT_FIREPLASMA),
+    ("FireShotgun", ACT_FIRESHOTGUN), ("FireShotgun2", ACT_FIRESHOTGUN2), ("GunFlash", ACT_GUNFLASH),
+    ("HeadAttack", ACT_HEADATTACK), ("Hoof", ACT_HOOF), ("KeenDie", ACT_KEENDIE), ("Light0", ACT_LIGHT0),
+    ("Light1", ACT_LIGHT1), ("Light2", ACT_LIGHT2), ("LoadShotgun2", ACT_LOADSHOTGUN2), ("Look", ACT_LOOK),
+    ("Lower", ACT_LOWER), ("Metal", ACT_METAL), ("OpenShotgun2", ACT_OPENSHOTGUN2), ("Pain", ACT_PAIN),
+    ("PainAttack", ACT_PAINATTACK), ("PainDie", ACT_PAINDIE), ("PlayerScream", ACT_PLAYERSCREAM),
+    ("PosAttack", ACT_POSATTACK), ("Punch", ACT_PUNCH), ("Raise", ACT_RAISE), ("ReFire", ACT_REFIRE),
+    ("SargAttack", ACT_SARGATTACK), ("Saw", ACT_SAW), ("Scream", ACT_SCREAM), ("SkelFist", ACT_SKELFIST),
+    ("SkelMissile", ACT_SKELMISSILE), ("SkelWhoosh", ACT_SKELWHOOSH), ("SkullAttack", ACT_SKULLATTACK),
+    ("SpawnFly", ACT_SPAWNFLY), ("SpawnSound", ACT_SPAWNSOUND), ("SpidRefire", ACT_SPIDREFIRE),
+    ("SPosAttack", ACT_SPOSATTACK), ("StartFire", ACT_STARTFIRE), ("Tracer", ACT_TRACER),
+    ("TroopAttack", ACT_TROOPATTACK), ("VileAttack", ACT_VILEATTACK), ("VileChase", ACT_VILECHASE),
+    ("VileStart", ACT_VILESTART), ("VileTarget", ACT_VILETARGET), ("WeaponReady", ACT_WEAPONREADY),
+    ("XScream", ACT_XSCREAM),
+]
+
+/// What [STRINGS] calls the game's texts, but for the names of levels and the stories, which `text_called` works out.
+priv const TEXT_NAMES: [(str, str); 121] = [
+    ("QUITMSG", "are you sure you want to\nquit this great game?"),
+    ("LOADNET", "you can't do load while in a net game!\n\npress a key."),
+    ("QLOADNET", "you can't quickload during a netgame!\n\npress a key."),
+    ("QSAVESPOT", "you haven't picked a quicksave slot yet!\n\npress a key."),
+    ("SAVEDEAD", "you can't save if you aren't playing!\n\npress a key."),
+    ("QSPROMPT", "quicksave over your game named\n\n'%s'?\n\npress y or n."),
+    ("QLPROMPT", "do you want to quickload the game named\n\n'%s'?\n\npress y or n."),
+    ("NEWGAME", "you can't start a new game\nwhile in a network game.\n\npress a key."),
+    ("NIGHTMARE", "are you sure? this skill level\nisn't even remotely fair.\n\npress y or n."),
+    ("SWSTRING", "this is the shareware version of doom.\n\nyou need to order the entire trilogy.\n\npress a key."),
+    ("MSGOFF", "Messages OFF"),
+    ("MSGON", "Messages ON"),
+    ("NETEND", "you can't end a netgame!\n\npress a key."),
+    ("ENDGAME", "are you sure you want to end the game?\n\npress y or n."),
+    ("DETAILHI", "High detail"),
+    ("DETAILLO", "Low detail"),
+    ("GAMMALVL0", "Gamma correction OFF"),
+    ("GAMMALVL1", "Gamma correction level 1"),
+    ("GAMMALVL2", "Gamma correction level 2"),
+    ("GAMMALVL3", "Gamma correction level 3"),
+    ("GAMMALVL4", "Gamma correction level 4"),
+    ("EMPTYSTRING", "empty slot"),
+    ("GGSAVED", "game saved."),
+    ("GOTARMOR", "Picked up the armor."),
+    ("GOTMEGA", "Picked up the MegaArmor!"),
+    ("GOTHTHBONUS", "Picked up a health bonus."),
+    ("GOTARMBONUS", "Picked up an armor bonus."),
+    ("GOTSTIM", "Picked up a stimpack."),
+    ("GOTMEDINEED", "Picked up a medikit that you REALLY need!"),
+    ("GOTMEDIKIT", "Picked up a medikit."),
+    ("GOTSUPER", "Supercharge!"),
+    ("GOTBLUECARD", "Picked up a blue keycard."),
+    ("GOTYELWCARD", "Picked up a yellow keycard."),
+    ("GOTREDCARD", "Picked up a red keycard."),
+    ("GOTBLUESKUL", "Picked up a blue skull key."),
+    ("GOTYELWSKUL", "Picked up a yellow skull key."),
+    ("GOTREDSKULL", "Picked up a red skull key."),
+    ("GOTINVUL", "Invulnerability!"),
+    ("GOTBERSERK", "Berserk!"),
+    ("GOTINVIS", "Partial Invisibility"),
+    ("GOTSUIT", "Radiation Shielding Suit"),
+    ("GOTMAP", "Computer Area Map"),
+    ("GOTVISOR", "Light Amplification Visor"),
+    ("GOTMSPHERE", "MegaSphere!"),
+    ("GOTCLIP", "Picked up a clip."),
+    ("GOTCLIPBOX", "Picked up a box of bullets."),
+    ("GOTROCKET", "Picked up a rocket."),
+    ("GOTROCKBOX", "Picked up a box of rockets."),
+    ("GOTCELL", "Picked up an energy cell."),
+    ("GOTCELLBOX", "Picked up an energy cell pack."),
+    ("GOTSHELLS", "Picked up 4 shotgun shells."),
+    ("GOTSHELLBOX", "Picked up a box of shotgun shells."),
+    ("GOTBACKPACK", "Picked up a backpack full of ammo!"),
+    ("GOTBFG9000", "You got the BFG9000!  Oh, yes."),
+    ("GOTCHAINGUN", "You got the chaingun!"),
+    ("GOTCHAINSAW", "A chainsaw!  Find some meat!"),
+    ("GOTLAUNCHER", "You got the rocket launcher!"),
+    ("GOTPLASMA", "You got the plasma gun!"),
+    ("GOTSHOTGUN", "You got the shotgun!"),
+    ("GOTSHOTGUN2", "You got the super shotgun!"),
+    ("PD_BLUEO", "You need a blue key to activate this object"),
+    ("PD_REDO", "You need a red key to activate this object"),
+    ("PD_YELLOWO", "You need a yellow key to activate this object"),
+    ("PD_BLUEK", "You need a blue key to open this door"),
+    ("PD_REDK", "You need a red key to open this door"),
+    ("PD_YELLOWK", "You need a yellow key to open this door"),
+    ("HUSTR_MSGU", "[Message unsent]"),
+    ("HUSTR_CHATMACRO0", "No"),
+    ("HUSTR_CHATMACRO1", "I'm ready to kick butt!"),
+    ("HUSTR_CHATMACRO2", "I'm OK."),
+    ("HUSTR_CHATMACRO3", "I'm not looking too good!"),
+    ("HUSTR_CHATMACRO4", "Help!"),
+    ("HUSTR_CHATMACRO5", "You suck!"),
+    ("HUSTR_CHATMACRO6", "Next time, scumbag..."),
+    ("HUSTR_CHATMACRO7", "Come here!"),
+    ("HUSTR_CHATMACRO8", "I'll take care of it."),
+    ("HUSTR_CHATMACRO9", "Yes"),
+    ("HUSTR_TALKTOSELF1", "You mumble to yourself"),
+    ("HUSTR_TALKTOSELF2", "Who's there?"),
+    ("HUSTR_TALKTOSELF3", "You scare yourself"),
+    ("HUSTR_TALKTOSELF4", "You start to rave"),
+    ("HUSTR_TALKTOSELF5", "You've lost it..."),
+    ("HUSTR_PLRGREEN", "Green: "),
+    ("HUSTR_PLRINDIGO", "Indigo: "),
+    ("HUSTR_PLRBROWN", "Brown: "),
+    ("HUSTR_PLRRED", "Red: "),
+    ("AMSTR_FOLLOWON", "Follow Mode ON"),
+    ("AMSTR_FOLLOWOFF", "Follow Mode OFF"),
+    ("AMSTR_GRIDON", "Grid ON"),
+    ("AMSTR_GRIDOFF", "Grid OFF"),
+    ("AMSTR_MARKEDSPOT", "Marked Spot"),
+    ("AMSTR_MARKSCLEARED", "All Marks Cleared"),
+    ("STSTR_MUS", "Music Change"),
+    ("STSTR_NOMUS", "IMPOSSIBLE SELECTION"),
+    ("STSTR_DQDON", "Degreelessness Mode On"),
+    ("STSTR_DQDOFF", "Degreelessness Mode Off"),
+    ("STSTR_KFAADDED", "Very Happy Ammo Added"),
+    ("STSTR_FAADDED", "Ammo (no keys) Added"),
+    ("STSTR_NCON", "No Clipping Mode ON"),
+    ("STSTR_NCOFF", "No Clipping Mode OFF"),
+    ("STSTR_BEHOLD", "inVuln, Str, Inviso, Rad, Allmap, or Lite-amp"),
+    ("STSTR_BEHOLDX", "Power-up Toggled"),
+    ("STSTR_CHOPPERS", "... doesn't suck - GM"),
+    ("STSTR_CLEV", "Changing Level..."),
+    ("CC_ZOMBIE", "ZOMBIEMAN"),
+    ("CC_SHOTGUN", "SHOTGUN GUY"),
+    ("CC_HEAVY", "HEAVY WEAPON DUDE"),
+    ("CC_IMP", "IMP"),
+    ("CC_DEMON", "DEMON"),
+    ("CC_LOST", "LOST SOUL"),
+    ("CC_CACO", "CACODEMON"),
+    ("CC_HELL", "HELL KNIGHT"),
+    ("CC_BARON", "BARON OF HELL"),
+    ("CC_ARACH", "ARACHNOTRON"),
+    ("CC_PAIN", "PAIN ELEMENTAL"),
+    ("CC_REVEN", "REVENANT"),
+    ("CC_MANCU", "MANCUBUS"),
+    ("CC_ARCH", "ARCH-VILE"),
+    ("CC_SPIDER", "THE SPIDER MASTERMIND"),
+    ("CC_CYBER", "THE CYBERDEMON"),
+    ("CC_HERO", "OUR HERO"),
+]
+
+/// The number at the start of a text, or nothing if there's none.
+priv fn number_at(text: str) -> Option<i32> {
+    let i: u64 = 0
+    let minus: bool = text.len() > 1 && text.byte(0) == '-'
+    if minus || (text.len() > 1 && text.byte(0) == '+') { i = 1 }
+    if i >= text.len() || text.byte(i) < '0' || text.byte(i) > '9' { return .None }
+    let n: i64 = 0
+    while i < text.len() && text.byte(i) >= '0' && text.byte(i) <= '9' {
+        n = std.num.min(n * 10 + (text.byte(i) - '0').to_i64(), 0xffffffff)
+        i += 1
+    }
+    // Flags can use the sign's bit too.
+    .Some(((if minus { -n } else { n }) & 0xffffffff).to_u32().to_i32())
+}
+
+/// The part of the text from `from` until one of the letters in `ends`, and where that is.
+priv fn until(text: str, from: u64, ends: str) -> (str, u64) {
+    let i: u64 = from
+    while i < text.len() {
+        for j in 0u64..ends.len() { if text.byte(i) == ends.byte(j) { return (text[from..i].clone(), i) } }
+        i += 1
+    }
+    (text[from..].clone(), i)
+}
+
+/// The words of a line.
+priv fn words_in(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < line.len() {
+        let (word, end) = until(line, at, " \t")
+        if !word.is_empty() { out.push(word) }
+        at = end + 1
+    }
+    out
+}
+
+/// The game's text that [STRINGS] calls `name`, or nothing.
+priv fn text_called(name: str) -> Option<str> {
+    for (known, text) in TEXT_NAMES { if alike(known, name) { return .Some(text.clone()) } }
+    let n: str = small(name)
+    // A level of Doom, such as HUSTR_E1M1.
+    if n.len() == 10 && n[0..6] == "hustr_" {
+        let place: i32 = episode_and_map(key_of(n[6..]))
+        return if place > 0 && place < 50 { .Some(DOOM_LEVELS[((place / 10 - 1) * 9 + place % 10 - 1).to_u64()].clone()) } else { .None }
+    }
+    // One of Doom II, Plutonia or TNT, such as HUSTR_1, PHUSTR_1 or THUSTR_1.
+    let skip: i32 = 0
+    for start in ["hustr_", "phustr_", "thustr_"] {
+        if n.len() > start.len() && n[0..start.len()] == start {
+            let map: i32 = number_at(n[start.len()..]) ?? 0
+            return if map >= 1 && map <= 32 { .Some(DOOM2_LEVELS[(skip + map - 1).to_u64()].clone()) } else { .None }
+        }
+        skip += 32
+    }
+    // A story, such as E1TEXT, or the floor behind it.
+    if n.len() == 6 && n[2..] == "text" {
+        let i: i32 = number_at(n[1..2]) ?? 0
+        let (first, count) = match n.byte(0) { 'e' => (0i32, 4i32), 'c' => (4i32, 6i32), 'p' => (10i32, 6i32), 't' => (16i32, 6i32), _ => (0i32, 0i32) }
+        return if i >= 1 && i <= count { .Some(STORIES[(first + i - 1).to_u64()].text.clone()) } else { .None }
+    }
+    .None
+}
+
+/// A text of [STRINGS], where \n starts a new line.
+priv fn unescaped(text: str) -> str { text.replace("\\n", "\n") }
+
+/// Which part of a patch the lines are in.
+priv enum Section { Nowhere, Thing(i32), Frame(i32), Weapon(i32), Ammo(i32), Rules, Sound(i32), Cheats, Pointer(i32), Strings, Pars, Pointers, Names, Skipped }
+
+/// A patch while it's read.
+priv struct Reader {
+    text: str,
+    at: u64 = 0,
+    line: i32 = 0,
+    part: Section = .Nowhere,
+    patch: Patch,
+}
+
+/// The next line, without the spaces around it.
+priv fn Reader.next(mut r: Reader) -> str {
+    let (line, end) = until(r.text, r.at, "\n")
+    r.at = end + 1
+    r.line += 1
+    line.trim().clone()
+}
+
+priv fn Reader.note(mut r: Reader, text: str) { r.patch.notes.push("line ${r.line}: $text") }
+
+/// Notes that something is past the end of Doom's own.
+priv fn Reader.miss(mut r: Reader, what: str, n: i32) {
+    r.patch.beyond = true
+    r.note("Doom has no $what $n")
+}
+
+/// `n` characters as they are, for a text to replace. Line ends count as one.
+priv fn Reader.take(mut r: Reader, n: i32) -> str {
+    let end: u64 = std.num.min(r.at + std.num.max(n, 0).to_u64(), r.text.len())
+    if r.at >= end { return "" }
+    let out: str = r.text[r.at..end].clone()
+    for i in 0u64..out.len() { if out.byte(i) == '\n' { r.line += 1 } }
+    r.at = end
+    out
+}
+
+/// Starts a part with the line `words`, if it does start one.
+priv fn Reader.begins(mut r: Reader, line: str) -> bool {
+    if line.byte(0) == '[' {
+        r.part = match small(line) {
+            "[strings]" => .Strings, "[pars]" => .Pars, "[codeptr]" => .Pointers, "[sprites]" | "[sounds]" | "[music]" => .Names,
+            _ => { r.note("$line isn't something this program knows"); .Skipped },
+        }
+        return true
+    }
+    let words: Vec<str> = words_in(line)
+    if words.len() < 2 { return false }
+    let .Some(n) = number_at(words[1]) else { return false }
+    // [CODEPTR] has lines such as "Frame 1 = Look".
+    if words.len() > 2 && words[2].byte(0) == '=' { return false }
+    match small(words[0]) {
+        "thing" => { if n >= 1 && n <= 137 { r.part = .Thing(n - 1) } else { r.miss("thing", n); r.part = .Skipped } },
+        "frame" => { if n >= 0 && n < 967 { r.part = .Frame(n) } else { r.miss("frame", n); r.part = .Skipped } },
+        "weapon" => { if n >= 0 && n < 9 { r.part = .Weapon(n) } else { r.miss("weapon", n); r.part = .Skipped } },
+        "ammo" => { if n >= 0 && n < 4 { r.part = .Ammo(n) } else { r.miss("kind of ammunition", n); r.part = .Skipped } },
+        "sound" => { if n >= 1 && n < SOUND_COUNT { r.part = .Sound(n) } else { r.miss("sound", n); r.part = .Skipped } },
+        "misc" => r.part = .Rules,
+        "cheat" => r.part = .Cheats,
+        "sprite" => { r.note("sprites can't be moved to others' places"); r.part = .Skipped },
+        "pointer" => {
+            // "Pointer 3 (Frame 14)": only the frame counts.
+            let frame: i32 = -1
+            for i in 2u64..words.len() { if small(words[i]) == "(frame" && i + 1 < words.len() { frame = number_at(words[i + 1]) ?? -1 } }
+            if frame >= 0 && frame < 967 { r.part = .Pointer(frame) } else { r.miss("frame", frame); r.part = .Skipped }
+        },
+        "text" => {
+            let more: i32 = if words.len() > 2 { number_at(words[2]) ?? -1 } else { -1 }
+            r.part = .Nowhere
+            if n < 0 || more < 0 { r.note("a text needs two lengths"); return true }
+            let was: str = r.take(n)
+            let now: str = r.take(more)
+            if was.len().to_i32() + now.len().to_i32() < n + more { r.note("the text ends too soon") }
+            else if was != now && !was.is_empty() { r.reword(was, now) }
+        },
+        _ => return false,
+    }
+    true
+}
+
+priv fn Reader.reword(mut r: Reader, was: str, now: str) {
+    if was.split("%").len() > 1 && was != SAVE_OVER && was != LOAD_NAMED { r.note("names with a number in them, such as $was, can't be changed"); return }
+    r.patch.changes.push(.Words(was.clone(), now.clone()))
+}
+
+/// The number of `name` in a list of fields, or -1.
+priv fn field_in(fields: [(str, i32)], name: str) -> i32 {
+    let i: i32 = 0
+    for (known, _) in fields { if alike(known, name) { return i }; i += 1 }
+    -1
+}
+
+/// What a line of a part with fields says: which field, and what to. Nothing if it can't be used.
+priv fn Reader.field(mut r: Reader, fields: [(str, i32)], key: str, value: str) -> Option<(i32, i32)> {
+    let i: i32 = field_in(fields, key)
+    if i < 0 { r.note("$key can't be changed"); return .None }
+    let (_, kind) = fields[i.to_u64()]
+    if kind == FLAGS { if number_at(value) is .None { return .Some((i, r.flags(value))) } }
+    let .Some(n) = number_at(value) else { r.note("$value isn't a number"); return .None }
+    if kind == FRAME && (n < 0 || n >= 967) { r.miss("frame", n); return .None }
+    if kind == NOISE && (n < 0 || n >= SOUND_COUNT) { r.miss("sound", n); return .None }
+    if kind == SPRITE && (n < 0 || n >= SPRITE_NAMES.len().to_i32()) { r.miss("sprite", n); return .None }
+    if kind == AMMO && (n < 0 || n > NO_AMMO || n == 4) { r.miss("kind of ammunition", n); return .None }
+    .Some((i, n))
+}
+
+/// Flags by name, with + or | between them.
+priv fn Reader.flags(mut r: Reader, text: str) -> i32 {
+    let out: u32 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let (name, end) = until(text, at, "+|, \t")
+        at = end + 1
+        if name.is_empty() { continue }
+        let found: bool = false
+        for i in 0u64..FLAG_NAMES.len() { if alike(FLAG_NAMES[i], name) { out = out | (1u32 << i.to_u32()); found = true } }
+        if !found { r.note("things can't be $name") }
+    }
+    out.to_i32()
+}
+
+/// Takes a line of the part it's in.
+priv fn Reader.takes(mut r: Reader, line: str) {
+    if r.part is .Skipped { return }
+    if r.part is .Pars {
+        let words: Vec<str> = words_in(line)
+        let n: Vec<i32> = []
+        for i in 1u64..words.len() { if number_at(words[i]) is .Some(v) { n.push(v) } else { break } }
+        let place: i32 = if n.len() == 3 { par_place(false, n[0], n[1]) } else if n.len() == 2 { par_place(true, 1, n[0]) } else { 0 }
+        if small(words[0]) != "par" || place == 0 { r.note("$line isn't a par time"); return }
+        r.patch.changes.push(.Par(place, std.num.clamp(n[n.len() - 1], 0, 100000)))
+        return
+    }
+    let (name, equals) = until(line, 0, "=")
+    let key: str = name.trim().clone()
+    if small(key[0..std.num.min(key.len(), 7)]) == "include" { r.note("it can't bring in another file"); return }
+    if equals >= line.len() { if !(r.part is .Nowhere) || r.line > 1 { r.note("can't make out '${line[0..std.num.min(line.len(), 40)]}'") }; return }
+    let value: str = line[equals + 1..].trim().clone()
+    match r.part {
+        .Thing(n) => { if r.field(THING_FIELDS, key, value) is .Some(f) { r.patch.changes.push(.Thing(n, f.0, f.1)) } },
+        .Frame(n) => { if r.field(FRAME_FIELDS, key, value) is .Some(f) { r.patch.changes.push(.Frame(n, f.0, f.1)) } },
+        .Weapon(n) => { if r.field(WEAPON_FIELDS, key, value) is .Some(f) { r.patch.changes.push(.Weapon(n, f.0, f.1)) } },
+        .Ammo(n) => { if r.field(AMMO_FIELDS, key, value) is .Some(f) { r.patch.changes.push(.Ammo(n, f.0, f.1)) } },
+        .Rules => {
+            let .Some(f) = r.field(RULES, key, value) else { return }
+            if f.0 == INFIGHT && f.1 != 221 && f.1 != 202 { r.note("$key is 221 or 202"); return }
+            r.patch.changes.push(.Rule(f.0, f.1))
+        },
+        .Sound(n) => { if alike(key, "Value") { r.patch.changes.push(.Sound(n, std.num.max(number_at(value) ?? 0, 0))) } else { r.note("a sound's $key can't be changed") } },
+        .Cheats => {
+            for (known, was) in CHEATS { if alike(known, key) { r.patch.changes.push(.Cheat(was.clone(), small(value))); return } }
+            r.note("there is no cheat called $key")
+        },
+        .Pointer(n) => {
+            if !alike(key, "Codep Frame") { r.note("$key can't be changed"); return }
+            let from: i32 = number_at(value) ?? -1
+            if from < 0 || from >= 967 { r.miss("frame", from) } else { r.patch.changes.push(.Act(n, first_action(from))) }
+        },
+        .Pointers => {
+            let words: Vec<str> = words_in(key)
+            let n: i32 = if words.len() == 2 && small(words[0]) == "frame" { number_at(words[1]) ?? -1 } else { -1 }
+            if n < 0 || n >= 967 { r.miss("frame", n); return }
+            let does: str = if small(value[0..std.num.min(value.len(), 2)]) == "a_" { value[2..].clone() } else { value }
+            if alike(does, "NULL") { r.patch.changes.push(.Act(n, 0)); return }
+            for (known, action) in ACTION_NAMES { if alike(known, does) { r.patch.changes.push(.Act(n, action)); return } }
+            r.note("Doom can't do $does")
+        },
+        .Strings => {
+            // A line that ends in \ goes on in the next.
+            while value.len() > 0 && value.byte(value.len() - 1) == '\\' && r.at < r.text.len() { value = "${value[0..value.len() - 1]}${r.next()}" }
+            if text_called(key) is .Some(was) { if !was.is_empty() { r.patch.changes.push(.Words(was, unescaped(value))) } } else { r.note("there is no text called $key") }
+        },
+        .Names => {
+            for name in SPRITE_NAMES { if alike(name, key) { r.patch.changes.push(.Words(name.clone(), value)); return } }
+            for name in SONGS { if alike(name, key) { r.patch.changes.push(.Words(name.clone(), value)); return } }
+            for id in 1i32..SOUND_COUNT { if alike(sound_name(id), key) { r.patch.changes.push(.Words(sound_name(id), value)); return } }
+            if number_at(key) is .Some(n) { r.miss("sprite, sound or song", n) } else { r.note("there is no $key") }
+        },
+        _ => {
+            if alike(key, "Doom version") { r.patch.version = number_at(value) ?? 0 }
+            else if alike(key, "Patch format") { if number_at(value) != .Some(6) { r.note("it's in an older form, and may be read wrong") } }
+            else { r.note("$key belongs to nothing") }
+        },
+    }
+}
+
+/// Reads a patch.
+pub fn read_patch(text: [u8]) -> Patch {
+    let clean = std.bytes.Bytes.new()
+    for i in 0u64..text.len() {
+        let c: u8 = text[i]
+        // The game has no letters above these, and leaves a space for each.
+        if c != 13 && c != 0 { clean.push_byte(if c < 128 { c } else { ' ' }) }
+    }
+    let r: Reader = Reader { text: std.text.from_utf8_lossy(clean.view_of()), patch: Patch {} }
+    while r.at < r.text.len() {
+        let line: str = r.next()
+        if line.is_empty() || line.byte(0) == '#' { continue }
+        if !r.begins(line) { r.takes(line) }
+    }
+    r.patch
+}
+
+/// Whether a file is a patch, by its name.
+pub fn is_patch(path: str) -> bool { let p: str = small(path); ends_with(p, ".deh") || ends_with(p, ".bex") }
+
+/// Has the game say `to` where it said `from`. In memory: the address of the one before, that of `to`, and then `from`.
+priv fn reword(from: str, to: str) needs { Engine, Vars, std.Unsafe } {
+    let size: i32 = from.len().to_i32() + 1
+    let at: u64 = alloc(16 + size, PU_STATIC, 0)
+    store<u64>(at, patched_words())
+    store<u64>(at + 8, c_text(to).raw())
+    put_text(at + 16, from, size)
+    set_patched_words(at)
+}
+
+/// The address of what a patch says instead of `text`, or 0.
+pub fn find_words(text: str) -> u64 needs { Vars, std.Unsafe } {
+    let at: u64 = patched_words()
+    while at != 0 {
+        let same: bool = true
+        for i in 0u64..text.len() { if load<u8>(at + 16 + i) != text.byte(i) { same = false; break } }
+        if same && load<u8>(at + 16 + text.len()) == 0 { return load<u64>(at + 8) }
+        at = load<u64>(at)
+    }
+    0
+}
+
+/// `text`, or what a patch says instead.
+pub fn worded(text: str) -> str needs { Vars, std.Unsafe } {
+    let at: u64 = if patched_words() == 0 { 0 } else { find_words(text) }
+    if at == 0 { text.clone() } else { text_at(std.ffi.Ptr.from_raw<u8>(at)) }
+}
+
+/// What to type for a cheat. One that a patch leaves empty can't be typed.
+pub fn cheat_word(word: str) -> str needs { Vars, std.Unsafe } {
+    if patched_words() == 0 { return word.clone() }
+    let now: str = worded("cheat $word")
+    if now == "cheat $word" { word.clone() } else if now.is_empty() { "\0" } else { now }
+}
+
+priv fn set_rule(which: i32, n: i32) needs { Vars, std.Unsafe } {
+    match which {
+        0 => set_first_health(n), 1 => set_first_bullets(n), 2 => set_most_health(n), 3 => set_most_armor(n), 4 => set_green_armor(n),
+        5 => set_blue_armor(n), 6 => set_most_soulsphere(n), 7 => set_soulsphere_health(n), 8 => set_megasphere_health(n),
+        9 => set_god_health(n), 10 => set_idfa_armor(n), 11 => set_idfa_armor_kind(n), 12 => set_idkfa_armor(n),
+        13 => set_idkfa_armor_kind(n), 14 => set_bfg_cells(n), _ => set_all_infight(n == 221),
+    }
+}
+
+/// Makes the changes in the game's memory.
+priv fn Patch.apply(p: Patch) needs { Engine, Vars, std.Unsafe } {
+    for change in p.changes {
+        match change {
+            // Both lie in memory as their fields are listed.
+            .Thing(n, field, v) => store_at<i32>(info_at(n).at, field, v),
+            .Weapon(n, field, v) => store_at<i32>(weapon_at(n).at, field, v),
+            .Frame(n, field, v) => {
+                let s: State = state_at(n)
+                match field { 0 => s.set_sprite(v), 1 => s.set_frame(v), 2 => s.set_tics(v), 3 => s.set_next(v), 4 => s.set_misc1(v), _ => s.set_misc2(v) }
+            },
+            .Ammo(n, field, v) => if field == 0 { set_maxammo(n, v) } else { set_clipammo(n, v) },
+            .Rule(which, v) => set_rule(which, v),
+            .Sound(id, least) => set_patched_least(id, std.num.min(least, 0x7ffffffe) + 1),
+            .Act(n, action) => state_at(n).set_action(action.to_u64()),
+            .Words(was, now) => reword(was, now),
+            .Cheat(was, now) => reword("cheat $was", now),
+            .Par(place, seconds) => set_patched_par(place, seconds),
+        }
+    }
+}
+
+/// The most notes about a patch to print.
+priv const MOST_NOTES: u64 = 20
+
+/// Makes the changes of every patch among the WADs' lumps, in the order they were added.
+pub fn apply_patches() needs { Play } {
+    for i in 0u64..lump_count().to_u64() {
+        let p = lump_at(i)
+        if name_key(std.ffi.Ptr.from_raw<u8>(p.raw())) != key_of("dehacked") { continue }
+        let size: i32 = p.read().size
+        if size <= 0 { continue }
+        let text: Vec<u8> = []
+        let at: u64 = cache_lump(i.to_i32(), PU_STATIC).raw()
+        for j in 0i32..size { text.push(load_at<u8>(at, j)) }
+        release_lump(i.to_i32())
+        let patch: Patch = read_patch(text)
+        print_text(" DEHACKED: ${patch.changes.len()} changes\n")
+        for j in 0u64..std.num.min(patch.notes.len(), MOST_NOTES) { print_text("  ${patch.notes[j]}\n") }
+        if patch.notes.len() > MOST_NOTES { print_text("  and ${patch.notes.len() - MOST_NOTES} more\n") }
+        patch.apply()
+        set_patched(true)
+    }
+}
+
+test "patches" {
+    let p: Patch = read_patch(b"Patch File for DeHackEd v3.0\r\n# a remark\r\nDoom version = 19\r\nPatch format = 6\r\n\r\nThing 2 (Trooper)\r\nHit points = 50\r\nBits = SOLID+SHOOTABLE | COUNTKILL\r\n\r\nFrame 5\r\nDuration = -1\r\n\r\nPointer 3 (Frame 14)\r\nCodep Frame = 1\r\n\r\nText 5 6\r\nTROO\nX\r\nYZ\r\n\r\nMisc 0\r\nMonsters Infight = 221\r\n")
+    assert p.version == 19 && !p.newer() && p.notes.is_empty()
+    assert p.changes == [.Thing(1, 2, 50), .Thing(1, 21, MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL), .Frame(5, 2, -1), .Act(14, ACT_LIGHT0), .Words("TROO\n", "X\nYZ\n\n"), .Rule(15, 221)]
+    // What Boom added.
+    let b: Patch = read_patch(b"[CODEPTR]\nFrame 10 = Refire\nFRAME 11 = NULL\n[STRINGS]\nGOTCLIP = Some \\\n    bullets\\nfor you\nHUSTR_2 = second\nHUSTR_E1M2 = E1M2: x\nTHUSTR_32 = last\n[PARS]\npar 1 3 45\npar 7 99\n[SPRITES]\ntroo = ABCD\n")
+    assert b.notes.is_empty()
+    assert b.changes == [.Act(10, ACT_REFIRE), .Act(11, 0), .Words("Picked up a clip.", "Some bullets\nfor you"), .Words("level 2: underhalls", "second"), .Words("E1M2: Nuclear Plant", "E1M2: x"), .Words("level 32: caribbean", "last"), .Par(13, 45), .Par(107, 99), .Words("TROO", "ABCD")]
+    assert number_at("-12x") == .Some(-12) && number_at("x") is .None && number_at("4294967295") == .Some(-1)
+}
+
+test "patches that ask too much" {
+    let p: Patch = read_patch(b"Doom version = 2021\nThing 151\nHit points = 5\n\nThing 3\nInitial frame = 1100\nAlert sound = 500\nDropped item = 4\nMass = many\nBits = SOLID+FRIEND\nFrame 967\nText 900 5\nabc")
+    assert p.newer() && p.beyond && p.changes == [.Thing(2, 21, MF_SOLID)] && p.notes.len() == 8
+    // Nothing that isn't a patch does any harm.
+    for bad in ["", "=", "[", "Text", "Text 5", "Text -1 -1\n", "Thing 0\n= 5", "Text 1 1\n", "[PARS]\npar\nx", "[CODEPTR]\n = Look\nFrame = x\nFrame 1 =", "[STRINGS]\nGOTCLIP = \\", "Pointer 1 (Frame"] { assert read_patch(bad).changes.len() <= 1 }
+}

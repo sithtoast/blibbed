@@ -53,9 +53,9 @@ pub fn Typing.take(mut t: Typing, word: [u8], extra: i32, key: u8) -> bool {
     true
 }
 
-priv fn Cheats.typed(mut c: Cheats, which: i32, word: [u8], extra: i32, key: u8) -> bool {
+priv fn Cheats.typed(mut c: Cheats, which: i32, word: str, extra: i32, key: u8) -> bool needs { Vars, std.Unsafe } {
     let t: Typing = c.typing[which.to_u64()]
-    let done: bool = t.take(word, extra, key)
+    let done: bool = t.take(cheat_word(word), extra, key)
     c.typing[which.to_u64()] = t
     done
 }
@@ -71,14 +71,14 @@ pub fn Cheats.take(mut c: Cheats, key: u8) needs { Play } {
             p.set_cheats(p.cheats() ^ CF_GODMODE)
             if (p.cheats() & CF_GODMODE) != 0 {
                 if p.mo().some() { p.mo().set_health(100) }
-                p.set_health(100)
+                p.set_health(god_health())
                 p.say(c"Degreelessness Mode On")
             } else { p.say(c"Degreelessness Mode Off") }
         } else if c.typed(ARSENAL, "idfa", 0, key) {
-            p.arm()
+            p.arm(idfa_armor(), idfa_armor_kind())
             p.say(c"Ammo (no keys) Added")
         } else if c.typed(ARSENAL_KEYS, "idkfa", 0, key) {
-            p.arm()
+            p.arm(idkfa_armor(), idkfa_armor_kind())
             for i in 0i32..6 { p.set_card(i, true) }
             p.say(c"Very Happy Ammo Added")
         } else if c.typed(MUSIC, "idmus", 2, key) {
@@ -104,10 +104,10 @@ pub fn Cheats.take(mut c: Cheats, key: u8) needs { Play } {
     if !netgame() && c.typed(WARP, "idclev", 2, key) { warp(p, c.typing[WARP.to_u64()]) }
 }
 
-/// Every weapon, all the ammunition there's room for, and the best armour.
-priv fn Player.arm(p: Player) needs { std.Unsafe } {
-    p.set_armorpoints(200)
-    p.set_armortype(2)
+/// Every weapon, all the ammunition there's room for, and armour.
+priv fn Player.arm(p: Player, armor: i32, kind: i32) needs { std.Unsafe } {
+    p.set_armorpoints(armor)
+    p.set_armortype(kind)
     for i in 0i32..9 { p.set_owns(i, true) }
     for i in 0i32..4 { p.set_ammo(i, p.maxammo(i)) }
 }

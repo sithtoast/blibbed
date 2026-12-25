@@ -60,7 +60,10 @@ pub fn Mobj.sound(m: Mobj, sound: i32) needs { Parts, Vars, std.Unsafe } { start
 pub fn SectorRef.sound(s: SectorRef, sound: i32) needs { Parts, Vars, std.Unsafe } { start_sound(s.soundorg().at, sound) }
 
 /// Shows a message at the top of the player's screen.
-pub fn Player.say(p: Player, message: std.ffi.CStr) needs { std.Unsafe } { p.set_message(message.as_ptr()) }
+pub fn Player.say(p: Player, message: std.ffi.CStr) needs { Vars, std.Unsafe } {
+    let changed: u64 = if patched_words() == 0 { 0 } else { find_words(text_at(std.ffi.Ptr.from_raw<u8>(message.as_ptr()))) }
+    p.set_message(if changed != 0 { changed } else { message.as_ptr() })
+}
 
 /// The sine and cosine of angle `i` of 8192.
 @inline(always)

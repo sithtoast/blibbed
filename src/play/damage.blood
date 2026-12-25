@@ -30,7 +30,7 @@ pub fn give_ammo(p: Player, kind: i32, clips: i32) -> bool needs { Play } {
 /// Gives a player a weapon, and some ammunition for it. True when it should then disappear.
 @overflow(wrap)
 priv fn give_weapon(p: Player, weapon: i32, dropped: bool) -> bool needs { Play } {
-    let ammo: i32 = WEAPONS[weapon.to_u64()].ammo
+    let ammo: i32 = weapon_at(weapon).ammo()
     if netgame() && deathmatch() != 2 && !dropped {
         // Weapons stay, so that everyone can have one.
         if p.owns(weapon) { return false }
@@ -118,18 +118,18 @@ priv fn take(p: Player, item: Mobj) -> Taken needs { Play } {
     let took: bool = true
     let what: Taken = .Item
     match sprite {
-        SPR_ARM1 => { took = give_armor(p, 1); message = c"Picked up the armor." },
-        SPR_ARM2 => { took = give_armor(p, 2); message = c"Picked up the MegaArmor!" },
-        SPR_BON1 => { set_player_health(p, std.num.min(p.health() + 1, 200)); message = c"Picked up a health bonus." },
+        SPR_ARM1 => { took = give_armor(p, green_armor()); message = c"Picked up the armor." },
+        SPR_ARM2 => { took = give_armor(p, blue_armor()); message = c"Picked up the MegaArmor!" },
+        SPR_BON1 => { set_player_health(p, std.num.min(p.health() + 1, most_health())); message = c"Picked up a health bonus." },
         SPR_BON2 => {
-            p.set_armorpoints(std.num.min(p.armorpoints() + 1, 200))
+            p.set_armorpoints(std.num.min(p.armorpoints() + 1, most_armor()))
             if p.armortype() == 0 { p.set_armortype(1) }
             message = c"Picked up an armor bonus."
         },
-        SPR_SOUL => { set_player_health(p, std.num.min(p.health() + 100, 200)); what = .Power; message = c"Supercharge!" },
+        SPR_SOUL => { set_player_health(p, std.num.min(p.health() + soulsphere_health(), most_soulsphere())); what = .Power; message = c"Supercharge!" },
         SPR_MEGA => {
             if gamemode() != 2 { return .No }
-            set_player_health(p, 200)
+            set_player_health(p, megasphere_health())
             let _ = give_armor(p, 2)
             what = .Power
             message = c"MegaSphere!"
@@ -235,7 +235,7 @@ priv fn kill(source: Mobj, m: Mobj) needs { Play } {
 @overflow(wrap)
 priv fn push(m: Mobj, inflictor: Mobj, damage: i32) needs { Play } {
     let angle: u32 = angle_to(inflictor.x(), inflictor.y(), m.x(), m.y())
-    let thrust: i32 = damage * (FRACUNIT >> 3) * 100 / m.info().mass()
+    let thrust: i32 = damage * (FRACUNIT >> 3) * 100 / not_0(m.info().mass())
     // Sometimes make it fall forwards.
     if damage < 40 && damage > m.health() && m.z() - inflictor.z() > 64 * FRACUNIT && (random() & 1) != 0 {
         angle += ANG180

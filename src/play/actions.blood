@@ -63,7 +63,8 @@ pub fn act(n: i32, m: Mobj) needs { Play } {
         ACT_BRAINSPIT => brain_spit(m),
         ACT_SPAWNSOUND => { m.sound(SFX_BOSCUB); spawn_fly(m) },
         ACT_SPAWNFLY => spawn_fly(m),
-        _ => stop_with("act: $n isn't an action for a thing"),
+        // A patch can give a thing what weapons do. Without a player there's nothing to do.
+        _ => (),
     }
 }
 
@@ -77,7 +78,7 @@ pub fn act_weapon(n: i32, p: Player, w: Psp) needs { Play } {
         ACT_CHECKRELOAD => { let _ = check_ammo(p) },
         ACT_GUNFLASH => {
             let _ = start_state(p.mo(), S_PLAY_ATK2)
-            set_sprite_state(p, FLASH, WEAPONS[p.readyweapon().to_u64()].flash)
+            set_sprite_state(p, FLASH, weapon_at(p.readyweapon()).flash())
         },
         ACT_PUNCH => punch(p),
         ACT_SAW => saw(p),
@@ -86,7 +87,7 @@ pub fn act_weapon(n: i32, p: Player, w: Psp) needs { Play } {
         ACT_FIRESHOTGUN2 => fire_super_shotgun(p),
         ACT_FIRECGUN => fire_chaingun(p, w),
         ACT_FIREMISSILE => fire_missile(p, MT_ROCKET, 1),
-        ACT_FIREBFG => fire_missile(p, MT_BFG, BFG_CELLS),
+        ACT_FIREBFG => fire_missile(p, MT_BFG, bfg_cells()),
         ACT_FIREPLASMA => fire_plasma(p),
         ACT_BFGSOUND => p.mo().sound(SFX_BFG),
         ACT_OPENSHOTGUN2 => p.mo().sound(SFX_DBOPN),
@@ -95,6 +96,7 @@ pub fn act_weapon(n: i32, p: Player, w: Psp) needs { Play } {
         ACT_LIGHT0 => p.set_extralight(0),
         ACT_LIGHT1 => p.set_extralight(1),
         ACT_LIGHT2 => p.set_extralight(2),
-        _ => stop_with("act_weapon: $n isn't an action for a weapon"),
+        // A patch can give a weapon what things do, and then the player does it.
+        _ => act(n, p.mo()),
     }
 }

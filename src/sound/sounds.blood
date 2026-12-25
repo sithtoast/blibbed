@@ -22,7 +22,7 @@ priv fn named_lump(prefix: str, name: str) -> i32 needs { Engine, Vars, std.Unsa
 
 /// Loads every sound, and sets the volumes from the menu, each from 0 to 127.
 pub fn Sound.prepare(mut s: Sound, volume: i32, music_volume: i32) needs { Raw } {
-    for id in 1i32..SOUND_COUNT { s.add(id, named_lump("ds", sound_name(recording(id)))) }
+    for id in 1i32..SOUND_COUNT { s.add(id, named_lump("ds", worded(sound_name(recording(id))))) }
     s.set_volume(volume)
     s.set_music_volume(music_volume)
 }
@@ -133,11 +133,11 @@ pub fn Sound.begin_level(mut s: Sound) needs { Raw } {
 /// Plays a song unless it's already the one playing.
 pub fn Sound.change_music(mut s: Sound, song: i32, looping: bool) needs { Raw } {
     // A version of the title music made for this sound card.
-    let n: i32 = if song == MUS_INTRO && named_lump("d_", SONGS[MUS_INTROA.to_u64()]) >= 0 { MUS_INTROA } else { song }
+    let n: i32 = if song == MUS_INTRO && named_lump("d_", worded(SONGS[MUS_INTROA.to_u64()])) >= 0 { MUS_INTROA } else { song }
     if n <= 0 || n >= SONG_COUNT { stop_with("Bad music number $n") }
     if s.playing_song == n { return }
     s.end_music()
-    let name: str = SONGS[n.to_u64()].clone()
+    let name: str = worded(SONGS[n.to_u64()])
     let lump: i32 = named_lump("d_", name)
     if lump < 0 { stop_with("W_GetNumForName: d_$name not found!") }
     s.play_music(lump, looping)

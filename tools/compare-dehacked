@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Plays the same input through this tree and through the last version with the rules of the game in C (the tag c-logic),
+with the same DeHackEd patches in both, and compares every frame: the picture and the state of the game.
+Usage: tools/compare-dehacked [EXE] [-n PATCHES] [-s FIRST]     (default: the program that tools/build makes, and 24 patches)
+
+It makes the patches up: things, frames, weapons, ammunition, rules, texts, cheats and par times, changed at random but so
+that the original could play them. This tree reads them as files or from a WAD, and the C engine gets each change without
+having to read a patch, so that a mistake in reading shows. It leaves its files in .compare/dehacked when something differs.
+
+Where a patch makes the original crash, only what comes before counts. One difference means nothing: a dead monster can
+have a target that is gone, and the hash then has what is left in that memory. It shows in very few patches, such as 50."""
+import argparse, os, random, re, shutil, struct, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+ap = argparse.ArgumentParser()
+ap.add_argument("exe", nargs="?"); ap.add_argument("-n", type=int, default=24); ap.add_argument("-s", type=int, default=1)
+args = ap.parse_args()
+wads = os.environ.get("DOOM_WADS", "/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base")
+root = os.path.abspath(".compare")
+ref, out = root + "/c-dehacked", root + "/dehacked"
+
+# What the C engine gets: a file with a change on each line, as numbers or as text in hexadecimal.
+C = r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "info.h"
+#include "d_items.h"
+#include "sounds.h"
+#include "m_cheat.h"
+#include "deh_misc.h"
+#include "d_englsh.h"
+#undef printf
+extern int maxammo[], clipammo[], pars[4][10], cpars[32];
+extern cheatseq_t cheat_mus, cheat_god, cheat_ammo, cheat_ammonokey, cheat_noclip, cheat_commercial_noclip, cheat_powerup[7], cheat_choppers,
+    cheat_clev, cheat_mypos, cheat_amap;
+int deh_initial_health = 100, deh_initial_bullets = 50, deh_max_health = 200, deh_max_armor = 200, deh_green_armor_class = 1,
+    deh_blue_armor_class = 2, deh_max_soulsphere = 200, deh_soulsphere_health = 100, deh_megasphere_health = 200, deh_god_mode_health = 100,
+    deh_idfa_armor = 200, deh_idfa_armor_class = 2, deh_idkfa_armor = 200, deh_idkfa_armor_class = 2, deh_bfg_cells_per_shot = 40,
+    deh_species_infighting = 0;
+static int *rules[] = { &deh_initial_health, &deh_initial_bullets, &deh_max_health, &deh_max_armor, &deh_green_armor_class, &deh_blue_armor_class,
+    &deh_max_soulsphere, &deh_soulsphere_health, &deh_megasphere_health, &deh_god_mode_health, &deh_idfa_armor, &deh_idfa_armor_class,
+    &deh_idkfa_armor, &deh_idkfa_armor_class, &deh_bfg_cells_per_shot, &deh_species_infighting };
+static cheatseq_t *cheats[] = { &cheat_mus, &cheat_choppers, &cheat_god, &cheat_ammo, &cheat_ammonokey, &cheat_noclip, &cheat_commercial_noclip,
+    &cheat_powerup[0], &cheat_powerup[1], &cheat_powerup[2], &cheat_powerup[3], &cheat_powerup[4], &cheat_powerup[5], &cheat_powerup[6],
+    &cheat_clev, &cheat_mypos, &cheat_amap };
+@EXTERNS@
+static void (*const actions[])() = { 0, @ACTIONS@ };
+static struct { char *from, *to; } words[1000];
+static int word_count;
+char *DEH_String(char *s) { for (int i = 0; i < word_count; i++) if (!strcmp(words[i].from, s)) return words[i].to; return s; }
+static char *text(const char *hex) {
+    size_t n = strlen(hex) / 2; char *t = calloc(n + 1, 1);
+    for (size_t i = 0; i < n; i++) { unsigned c; sscanf(hex + 2 * i, "%2x", &c); t[i] = c; }
+    return t;
+}
+__attribute__((constructor)) static void change(void) {
+    if (getenv("DEH_DUMP")) {
+        for (int i = 0; i < NUMMOBJTYPES; i++) { printf("T"); for (int f = 0; f < 23; f++) printf(" %d", ((int *)&mobjinfo[i])[f]); puts(""); }
+        for (int i = 0; i < NUMSTATES; i++) {
+            int a = 0; for (int j = 1; j < sizeof actions / sizeof *actions; j++) if ((void *)states[i].action.acv == (void *)actions[j]) a = j;
+            printf("F %d %d %d %d %d\n", states[i].sprite, states[i].frame, states[i].tics, states[i].nextstate, a);
+        }
+        for (int i = 0; i < NUMWEAPONS; i++) { printf("W"); for (int f = 0; f < 6; f++) printf(" %d", ((int *)&weaponinfo[i])[f]); puts(""); }
+        const char *stories[] = { C1TEXT, C2TEXT, C3TEXT, C4TEXT, C5TEXT, C6TEXT };
+        for (int i = 0; i < 6; i++) { printf("Y "); for (const char *c = stories[i]; *c; c++) printf("%02x", *c); puts(""); }
+        exit(0);
+    }
+    const char *path = getenv("DEH_CHANGES"); if (!path) return;
+    FILE *f = fopen(path, "r"); if (!f) abort();
+    static char line[9000], a[4000], b[4000], *first[NUMSPRITES]; int n, k, v;
+    for (int i = 0; i < NUMSPRITES; i++) first[i] = sprnames[i];
+    while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, "T %d %d %d", &n, &k, &v) == 3) ((int *)&mobjinfo[n])[k] = v;
+        else if (sscanf(line, "W %d %d %d", &n, &k, &v) == 3) ((int *)&weaponinfo[n])[k] = v;
+        else if (sscanf(line, "A %d %d %d", &n, &k, &v) == 3) *(k ? &clipammo[n] : &maxammo[n]) = v;
+        else if (sscanf(line, "F %d %d %d", &n, &k, &v) == 3) {
+            state_t *s = &states[n];
+            if (k == 0) s->sprite = v; else if (k == 1) s->frame = v; else if (k == 2) s->tics = v; else if (k == 3) s->nextstate = v;
+            else if (k == 4) s->misc1 = v; else s->misc2 = v;
+        }
+        else if (sscanf(line, "R %d %d", &n, &v) == 2) *rules[n] = n == 15 ? v == 221 : v;
+        else if (sscanf(line, "S %d %d", &n, &v) == 2) S_sfx[n].priority = v;
+        else if (sscanf(line, "P %d %d", &n, &v) == 2) states[n].action.acv = (actionf_v)actions[v];
+        else if (sscanf(line, "L %d %d %d", &n, &k, &v) == 3) { if (n) pars[n][k] = v; else cpars[k - 1] = v; }
+        else if (sscanf(line, "C %d %3999s", &n, a) == 2) { strcpy(cheats[n]->sequence, text(a)); cheats[n]->sequence_len = strlen(cheats[n]->sequence); }
+        else if (sscanf(line, "X %3999s %3999s", a, b) == 2) {
+            words[word_count].from = text(a); words[word_count++].to = text(b);
+            for (int i = 0; i < NUMSPRITES; i++) if (!strcmp(first[i], text(a))) sprnames[i] = text(b);
+        }
+    }
+    fclose(f);
+}
+'''
+
+
+def run(command, **more): return subprocess.run(command, capture_output=True, text=True, errors="replace", **more)
+
+
+def build_reference():
+    if os.path.exists(ref + "/done") and open(ref + "/done").read() == C: return
+    shutil.rmtree(ref, ignore_errors=True); os.makedirs(ref)
+    subprocess.run("git archive c-logic | tar -x -C '%s'" % ref, shell=True, check=True)
+    e = ref + "/engine/"
+    # What plays the scripts and sums up the game, from a later version, without the sound that this one hasn't got.
+    for f in ("tour.c", "replay.c"):
+        text = subprocess.run(["git", "show", "c-game:host/" + f], check=True, capture_output=True, text=True).stdout
+        if f == "replay.c": text = "#define SOUND_RATE 49716\n#define sound_mix(p, n) ((void)(p))\n" + text
+        open(ref + "/host/" + f, "w").write(text)
+    names = sorted(set(re.findall(r"\{A_([A-Za-z0-9]+)\}", open(e + "info.c").read())), key=str.lower)
+    open(e + "deh_changes.c", "w").write(C.replace("@EXTERNS@", "".join("void A_%s();\n" % n for n in names)).replace("@ACTIONS@", ", ".join("A_" + n for n in names)))
+    open(ref + "/actions", "w").write("\n".join(names))
+    t = open(e + "deh_str.h").read()
+    t = t.replace("#define DEH_String(x) (x)", "char *DEH_String(char *s);").replace("#define DEH_snprintf snprintf", "#define DEH_snprintf(b, n, f, ...) snprintf(b, n, DEH_String(f), __VA_ARGS__)")
+    open(e + "deh_str.h", "w").write(t)
+    t = open(e + "deh_misc.h").read()
+    open(e + "deh_misc.h", "w").write(re.sub(r"#define (deh_\w+) +DEH_DEFAULT_\w+\n", r"extern int \1;\n", t))
+    p = open(ref + "/package.blood").read()
+    open(ref + "/package.blood", "w").write(p.replace('"engine/d_event.c",', '"engine/d_event.c",\n            "engine/deh_changes.c",', 1))
+    b = run(["tools/env", "blood", "build", "doom.main", "-o", "./doom-blood"], cwd=ref)
+    if b.returncode: sys.exit("compare-dehacked: can't build the C engine\n" + (b.stdout + b.stderr)[-4000:])
+    d = run([ref + "/doom-blood"], env=dict(os.environ, DEH_DUMP="1"))
+    open(ref + "/tables", "w").write(d.stdout)
+    open(ref + "/done", "w").write(C)
+
+
+build_reference()
+tables, stories = {"T": [], "F": [], "W": []}, []
+for l in open(ref + "/tables"):
+    k, *v = l.split()
+    if k == "Y": stories.append(bytes.fromhex(v[0]).decode())
+    else: tables[k].append([int(x) for x in v])
+things, frames, weapons = tables["T"], tables["F"], tables["W"]
+actions = [""] + open(ref + "/actions").read().split("\n")
+assert len(things) == 137 and len(frames) == 967 and len(weapons) == 9
+own = open("src/dehacked.blood").read()
+
+
+def names_of(which):
+    body = re.search(r"priv const %s: .*?= \[\n(.*?)\n\]" % which, own, re.S).group(1)
+    return re.findall(r'\("([^"]*)", ', body)
+
+
+FIELDS = {"T": names_of("THING_FIELDS"), "F": names_of("FRAME_FIELDS"), "W": names_of("WEAPON_FIELDS"), "A": ["Max ammo", "Per ammo"]}
+RULES, CHEATS = names_of("RULES"), re.findall(r'\("([^"]*)", "(id\w+)"\)', own)
+FLAGS = re.findall(r'"(\w+)"', re.search(r"FLAG_NAMES.*?\[\n(.*?)\n\]", own, re.S).group(1))
+UNTEXT = {"\\n": "\n", '\\"': '"', "\\$": "$", "\\\\": "\\"}
+TEXTS = [(a, re.sub(r'\\[n"$\\]', lambda m: UNTEXT[m.group()], b)) for a, b in re.findall(r'^    \("([A-Z_0-9]+)", "(.*)"\),$', own, re.M)]
+assert len(TEXTS) > 100 and len(CHEATS) == 17
+levels = re.findall(r'"(level \d+: [^"]*)"', open("src/names.blood").read())[:96]
+assert len(levels) == 96
+
+SOLID_FRAMES = 90          # those before are weapons'
+MISSILE, SPECIAL, KILL = 0x10000, 1, 0x400000
+# These need something that only some things have, or the original stops or goes wrong.
+RISKY = {"SpawnFly", "SpawnSound", "BrainSpit", "BrainAwake", "BFGSpray", "BrainDie", "BrainExplode", "BrainScream", "FireCGun"}
+used_by_weapons = {f[4] for f in frames[:SOLID_FRAMES]} - {0}
+for_things = [i for i, a in enumerate(actions) if a and a not in RISKY and i not in used_by_weapons]
+for_weapons = [actions.index(a) for a in ("FirePistol", "FireShotgun", "FireShotgun2", "FireMissile", "FirePlasma", "FireBFG", "Punch", "Saw")]
+
+
+def kind(t): return (bool(t[21] & MISSILE), bool(t[21] & SPECIAL), bool(t[21] & KILL), t[22] != 0)
+
+
+def make_patch(seed):
+    """A patch's text, and its changes for the C engine."""
+    r = random.Random(seed); out = []; c = []
+    par = []; strings = []; pointers = []
+    say = lambda *w: c.append(" ".join(str(x) for x in w))
+    head = lambda s: out.append("\n" + s)
+    line = lambda k, v: out.append(r.choice(["%s = %s", "%s=%s", "%s = %s  "]) % (k, v))
+    for n in range(137):
+        if r.random() > 0.5: continue
+        t = things[n]; like = [x for x in things if kind(x) == kind(t)]
+        some = []
+        for f in range(1, 23):
+            if r.random() > 0.3 or n == 0 and f in (1, 3, 7, 11, 12, 13): continue
+            v = t[f]
+            if f == 21:
+                if not t[21] & KILL: continue
+                v ^= r.choice([0x200, 0x4000, 0x40000, 0x80000, 0x20, 0x4200])
+                names = [FLAGS[b] for b in range(28) if v >> b & 1]
+                some.append((n, f, v, r.choice(["+", " | ", " + ", ","]).join(names) if r.random() < 0.5 else v)); continue
+            others = [x[f] for x in like if x[f]]
+            if t[f] and others: v = r.choice(others)
+            if f == 2 and t[f]: v = r.choice([1, 20, 55, 300, 1000])
+            if f == 8: v = r.randrange(257)
+            if f == 19 and t[f]: v = r.randrange(1, 40)
+            if v != t[f]: some.append((n, f, v, v))
+        if some:
+            head(r.choice(["Thing %d (Some (odd) name)", "Thing %d", "THING %d (x = y)"]) % (n + 1))
+            for n, f, v, shown in some: line(FIELDS["T"][f], shown); say("T", n, f, v)
+    for n in range(1, 967):
+        s = frames[n]; weapon = n < SOLID_FRAMES; some = []
+        if r.random() > 0.25: continue
+        if s[2] > 0 and r.random() < 0.7: some.append((2, r.randrange(1, 13)))
+        if r.random() < 0.3:
+            o = r.choice([x for x in frames[1:] if (x in frames[:SOLID_FRAMES]) == weapon] if weapon else frames[SOLID_FRAMES:])
+            some += [(0, o[0]), (1, o[1])]
+        if not weapon and s[2] > 0 and s[3] and r.random() < 0.15: some.append((3, r.choice([x for x in range(SOLID_FRAMES, 967) if frames[x][2]])))
+        if weapon and r.random() < 0.1: some += [(4, r.randrange(1, 40)), (5, r.randrange(20, 60))]
+        if some:
+            head(r.choice(["Frame %d", "Frame %d (x)"]) % n)
+            for f, v in some: line(FIELDS["F"][f], v); say("F", n, f, v)
+        if r.random() < 0.3 and s[4] and (not weapon or s[4] in for_weapons):
+            a = r.choice(for_weapons if weapon else for_things); say("P", n, a)
+            if r.random() < 0.5: pointers.append("%s %d = %s%s" % (r.choice(["FRAME", "Frame"]), n, r.choice(["", "A_"]), actions[a]))
+            else: head("Pointer %d (Frame %d)" % (r.randrange(448), n)); line("Codep Frame", r.choice([i for i in range(967) if frames[i][4] == a]))
+    for n in range(9):
+        if r.random() > 0.4: continue
+        head("Weapon %d (x)" % n); v = r.choice([0, 1, 2, 3, 5]); line("Ammo type", v); say("W", n, 0, v)
+        if r.random() < 0.5: v = r.choice(weapons)[4]; line("Shooting frame", v); say("W", n, 4, v)
+    for n in range(4):
+        head("Ammo %d (x)" % n)
+        for f, v in ((0, r.randrange(1, 900)), (1, r.randrange(1, 60))): line(FIELDS["A"][f], v); say("A", n, f, v)
+    head("Misc 0")
+    for i, name in enumerate(RULES):
+        if r.random() < 0.6:
+            v = r.choice([221, 202]) if i == 15 else r.randrange(1, 4) if "Class" in name else r.randrange(1, 90) if i == 14 else r.randrange(1, 260)
+            line(name, v); say("R", i, v)
+    for n in range(1, 109):
+        if r.random() < 0.2: v = r.randrange(1, 128); head("Sound %d" % n); line("Value", v); say("S", n, v)
+
+    def reword(name, was, now):
+        say("X", was.encode().hex(), now.encode().hex())
+        if name and r.random() < 0.5: strings.append("%s = %s" % (name, now.replace("\n", "\\n").replace(" ", " \\\n   ", r.randrange(2))))
+        else: out.append("\nText %d %d\n%s%s" % (len(was), len(now), was, now))
+    word = lambda n: "".join(r.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!'.,-") for _ in range(n))
+    prose = lambda n: " ".join(word(r.randrange(1, 9)) for _ in range(n))
+    for name, was in TEXTS:
+        # The C engine never changes this one, though Boom does.
+        if name != "EMPTYSTRING" and r.random() < 0.6 and was: reword(name, was, prose(r.randrange(1, 3)) + ("'%s'?" + prose(1) if "%s" in was else "\n\n" + prose(2) if "\n" in was else ""))
+    for i, was in enumerate(levels):
+        if r.random() < 0.5: reword("%sHUSTR_%d" % ("" if i < 32 else "P" if i < 64 else "T", i % 32 + 1), was, prose(3))
+    for i, was in enumerate(stories):
+        if r.random() < 0.5: reword("C%dTEXT" % (i + 1), was, "\n".join(prose(4) for _ in range(r.randrange(1, 14))))
+    for group in (["BON1", "BON2"], ["CLIP", "SHEL", "ROCK", "BROK", "CELL"], ["pistol", "shotgn", "plasma", "itemup"], ["runnin", "stalks", "countd", "openin"],
+                  ["SKY1", "SKY2", "SKY3"], ["M_DOOM", "M_NEWG"], ["RROCK14", "SLIME16", "RROCK07"]):
+        to = group[:]; r.shuffle(to)
+        for a, b in zip(group, to):
+            if a != b and r.random() < 0.7: reword(None, a, b)
+    typed = []
+    head("Cheat 0")
+    for i, (name, was) in enumerate(CHEATS):
+        if r.random() < 0.5: now = "".join(r.choice("bcefghjkm") for _ in was); line(name, now); say("C", i, now.encode().hex()); typed.append(now)
+        else: typed.append(was)
+    for m in range(1, 33):
+        if r.random() < 0.3: v = r.randrange(1, 900); par.append("par %d %d" % (m, v)); say("L", 0, m, v)
+    text = "Patch File for DeHackEd v3.0\n# made by tools/compare-dehacked\n\nDoom version = 19\nPatch format = 6\n" + "\n".join(out)
+    text += "\n\n[CODEPTR]\n" + "\n".join(pointers) + "\n\n[STRINGS]\n# texts\n" + "\n".join(strings) + "\n\n[PARS]\n" + "\n".join(par) + "\n"
+    return text.replace("\n", r.choice(["\n", "\r\n"])), "\n".join(c) + "\n", typed
+
+
+shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
+program = args.exe or out + "/new"
+if not args.exe:
+    b = run(["tools/build", program])
+    if b.returncode: sys.exit(b.stdout + b.stderr)
+wad = next((os.path.join(d, f) for d, _, fs in os.walk(wads) for f in fs if f.lower() == "doom2.wad"), None)
+if not wad: sys.exit("compare-dehacked: no doom2.wad in " + wads)
+subprocess.run(["tools/compare", "list", out + "/scripts"], check=True, stdout=subprocess.DEVNULL)
+scripts = {}
+for l in open(out + "/scripts/list"):
+    f = l.rstrip("\n").split("|")
+    if f[1].lower().endswith("/doom2/doom2.wad") and not f[2]: scripts[f[0]] = f
+
+
+def typing(words):
+    """Types cheats: a script like those of tools/compare."""
+    s, t = "", 60
+    for w in words:
+        for ch in w + ("01" if w in (words[0], words[14]) else ""): s += "%d down %d, %d up %d, " % (t, ord(ch), t + 2, ord(ch)); t += 4
+        t += 12
+    return s + "%d quit" % (t + 60)
+
+
+# Each patch is played in some of these.
+PLAYS = [["tour-monsters7", "names-doom2-a", "typed"], ["tour-weapons", "menus-doom2", "typed"], ["tour-monsters15", "ending-doom2-6", "map-doom2"],
+         ["tour-items", "names-doom2-b", "keys"], ["tour-monsters2", "cheats-doom2", "count-doom2"], ["wander-doom21", "ending-doom2-11", "sound"],
+         ["tour-lines28", "typed", "ending-doom2-20"], ["wander-doom23", "tour-rare30", "views-doom2-7"]]
+
+
+def play(job):
+    seed, name, typed = job
+    script, where, skill = (typing(typed), "1", "3") if name == "typed" else (scripts[name][3], scripts[name][4] or "1", scripts[name][5] or "4")
+    seen = {}
+    for side in ("old", "new"):
+        home = "%s/%d-%s-%s" % (out, seed, name, side); os.makedirs(home)
+        env = dict(os.environ, HOME=home, DEH_CHANGES="%s/%d.changes" % (out, seed)); w, h = wad, home + "/hashes"
+        words = [ref + "/doom-blood" if side == "old" else program]
+        for key, value in (("REPLAY", script), ("HASHES", h), ("SOUNDS", home + "/sounds")): env["DOOM_BLOOD_" + key] = env["BLIBBED_" + key] = value
+        words += ["--warp", where, "--skill", skill]
+        if side == "new": words += ["--add", "%s/%d.%s" % (out, seed, "wad" if seed % 2 else "deh")]
+        if side == "new" and program.endswith(".exe"):
+            win = lambda p: run(["wslpath", "-w", p]).stdout.strip()
+            open(h, "w").close(); w = win(wad); words[-1] = win(words[-1])
+            env["APPDATA"] = home; env["WSLENV"] = "BLIBBED_REPLAY:BLIBBED_HASHES/p:BLIBBED_SOUNDS/p:APPDATA/p"
+        try: p = run(words + ["--wad", w], env=env, timeout=40); code, said = p.returncode, p.stdout + p.stderr
+        except subprocess.TimeoutExpired: code, said = "too slow", ""
+        open(home + "/out", "w").write(said)
+        lines = open(h).read().split("\n") if os.path.exists(h) else []
+        seen[side] = (lines, code, said)
+    a, b = seen["old"], seen["new"]
+    # Some patches make the original crash. Blibbed must then have played the same until there, and not crash itself.
+    crashed = a[1] != "too slow" and a[1] < 0
+    if crashed: a = (a[0][:-1], a[1], a[2])
+    n = min(len(a[0]), len(b[0]))
+    first = next((i for i in range(n) if a[0][i] != b[0][i]), None if len(a[0]) == len(b[0]) or crashed and len(b[0]) > n else n)
+    ends = b[1] in (0, 255) if crashed else a[1] == b[1] and n > 50
+    if first is None and ends: shutil.rmtree("%s/%d-%s-old" % (out, seed, name)); shutil.rmtree("%s/%d-%s-new" % (out, seed, name)); return seed, name, n, ""
+    return seed, name, n, "frame %s of %d and %d differs: %s, %s; exit %s and %s: %s | %s" % (first, len(a[0]), len(b[0]),
+        *(x[0][first] if first is not None and first < len(x[0]) else "-" for x in (a, b)), a[1], b[1], *(x[2].strip().split("\n")[-1][:150] for x in (a, b)))
+
+
+# Number 0 changes nothing, to show that the scripts play the same in both.
+jobs = [(0, name, [was for _, was in CHEATS]) for name in sorted({name for names in PLAYS for name in names})]
+open(out + "/0.deh", "w").write("Patch File for DeHackEd v3.0\nDoom version = 19\nPatch format = 6\n"); open(out + "/0.changes", "w").close()
+for seed in range(args.s, args.s + args.n):
+    text, changes, typed = make_patch(seed)
+    open("%s/%d.deh" % (out, seed), "w", newline="").write(text)
+    open("%s/%d.changes" % (out, seed), "w").write(changes)
+    body = text.encode()
+    open("%s/%d.wad" % (out, seed), "wb").write(b"PWAD" + struct.pack("<ii", 1, 12) + struct.pack("<ii8s", 28, len(body), b"DEHACKED") + body)
+    jobs += [(seed, name, typed) for name in PLAYS[seed % len(PLAYS)]]
+bad = frames_seen = 0
+with ThreadPoolExecutor(max(1, os.cpu_count() * 2 // 3)) as pool:
+    for seed, name, n, wrong in pool.map(play, jobs):
+        frames_seen += n
+        if wrong: bad += 1; print("patch %d, %s: %s" % (seed, name, wrong))
+print("%d of %d the same, %d frames with %d patches" % (len(jobs) - bad, len(jobs), frames_seen, args.n))
+if not bad: shutil.rmtree(out)
+sys.exit(bad != 0)

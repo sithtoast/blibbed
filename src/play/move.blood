@@ -66,10 +66,11 @@ pub fn teleport_move(m: Mobj, x: i32, y: i32) -> bool needs { Play } {
     let b: Blocks = blocks_around(MAX_RADIUS)
     for bx in b.x1..b.x2 + 1 {
         for by in b.y1..b.y2 + 1 {
+            let seen: i32 = 0
             let other: Mobj = first_in_block(bx, by)
             while other.some() {
                 if !stomp(other) { return false }
-                other = other.bnext()
+                other = next_in_block(other, mut seen)
             }
         }
     }
@@ -104,6 +105,9 @@ priv fn too_many_lines(line: LineRef) needs { Play } {
     else { warn("SpechitOverrun: Warning: unable to emulatean overrun where numspechit=$n\n") }
 }
 
+/// The most special lines that fit in the list of those touched.
+priv const MOST_TOUCHED: i32 = 20
+
 /// Whether the moving thing can cross `line`, if it touches it. Narrows the gap it's in.
 @overflow(wrap)
 priv fn check_line(line: LineRef) -> bool needs { Play } {
@@ -125,9 +129,11 @@ priv fn check_line(line: LineRef) -> bool needs { Play } {
     if lowfloor() < tmdropoffz() { set_tmdropoffz(lowfloor()) }
     if line.special() != 0 {
         let n: i32 = numspechit()
-        set_spechit(n, line)
-        set_numspechit(n + 1)
-        if n + 1 > 8 { too_many_lines(line) }
+        if n < MOST_TOUCHED {
+            set_spechit(n, line)
+            set_numspechit(n + 1)
+            if n + 1 > 8 { too_many_lines(line) }
+        }
     }
     true
 }
@@ -140,9 +146,11 @@ priv fn check_thing(m: Mobj) -> bool needs { Play } {
     if mover.has(MF_SKULLFLY) {
         let damage: i32 = (random() % 8 + 1) * mover.info().damage()
         damage_mobj(m, mover, mover, damage)
-        mover.turn_off(MF_SKULLFLY)
-        mover.stop()
-        let _ = start_state(mover, mover.info().spawnstate())
+        // With a patch, what was hit can move something at once. The original then stopped that instead.
+        let now: Mobj = tmthing()
+        now.turn_off(MF_SKULLFLY)
+        now.stop()
+        let _ = start_state(now, now.info().spawnstate())
         return false
     }
     if mover.has(MF_MISSILE) {
@@ -151,10 +159,10 @@ priv fn check_thing(m: Mobj) -> bool needs { Play } {
         if shooter.some() {
             let a: i32 = shooter.kind()
             let b: i32 = m.kind()
-            // Monsters aren't hurt by missiles of their own kind.
+            // Monsters aren't hurt by missiles of their own kind, unless a patch says so.
             if a == b || (a == MT_KNIGHT && b == MT_BRUISER) || (a == MT_BRUISER && b == MT_KNIGHT) {
                 if m == shooter { return true }
-                if b != MT_PLAYER { return false }
+                if b != MT_PLAYER && !all_infight() { return false }
             }
         }
         if !m.has(MF_SHOOTABLE) { return !m.has(MF_SOLID) }
@@ -178,10 +186,11 @@ pub fn check_position(m: Mobj, x: i32, y: i32) -> bool needs { Play } {
     let near: Blocks = blocks_around(MAX_RADIUS)
     for bx in near.x1..near.x2 + 1 {
         for by in near.y1..near.y2 + 1 {
+            let seen: i32 = 0
             let other: Mobj = first_in_block(bx, by)
             while other.some() {
                 if !check_thing(other) { return false }
-                other = other.bnext()
+                other = next_in_block(other, mut seen)
             }
         }
     }
@@ -477,10 +486,11 @@ pub fn explode(spot: Mobj, source: Mobj, damage: i32) needs { Play } {
     set_bombdamage(damage)
     for y in y1..y2 + 1 {
         for x in x1..x2 + 1 {
+            let seen: i32 = 0
             let m: Mobj = first_in_block(x, y)
             while m.some() {
                 blast(m)
-                m = m.bnext()
+                m = next_in_block(m, mut seen)
             }
         }
     }
@@ -516,10 +526,11 @@ pub fn change_sector(s: SectorRef, crush: bool) -> u32 needs { Play } {
     set_crushchange(if crush { 1 } else { 0 })
     for x in s.blockbox(BOX_LEFT)..s.blockbox(BOX_RIGHT) + 1 {
         for y in s.blockbox(BOX_BOTTOM)..s.blockbox(BOX_TOP) + 1 {
+            let seen: i32 = 0
             let m: Mobj = first_in_block(x, y)
             while m.some() {
                 squeeze(m)
-                m = m.bnext()
+                m = next_in_block(m, mut seen)
             }
         }
     }

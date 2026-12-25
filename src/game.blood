@@ -30,6 +30,12 @@ priv fn par(doom_2: bool, episode: i32, map: i32) -> i32 {
     if i < 32 { PARS_2[i.to_u64()] } else { 0 }
 }
 
+/// Where `patched_par` has the time a patch gives a level, or 0, where it has none.
+pub fn par_place(doom_2: bool, episode: i32, map: i32) -> i32 {
+    if doom_2 { return if map >= 1 && map <= 99 { 100 + map } else { 0 } }
+    if episode >= 1 && episode <= 9 && map >= 1 && map <= 9 { episode * 10 + map } else { 0 }
+}
+
 /// Starts a game in the next tic.
 pub fn plan_game(skill: i32, episode: i32, map: i32) needs { Vars, std.Unsafe } {
     plans().set_skill(skill)
@@ -83,9 +89,9 @@ priv fn sky_2(map: i32) -> str { if map < 12 { "SKY1" } else if map < 21 { "SKY2
 
 /// Starts the level that the game has got to.
 pub fn start_level() needs { Play } {
-    set_skyflatnum(flat_named("F_SKY1"))
+    set_skyflatnum(flat_named(worded("F_SKY1")))
     // Only later versions change Doom II's sky with the level. The others do so when you start or load a game.
-    if gamemode() == COMMERCIAL && (gameversion() == EXE_FINAL2 || gameversion() == EXE_CHEX) { set_skytexture(texture_named(sky_2(gamemap()))) }
+    if gamemode() == COMMERCIAL && (gameversion() == EXE_FINAL2 || gameversion() == EXE_CHEX) { set_skytexture(texture_named(worded(sky_2(gamemap())))) }
     // The screen melts, even from one level to the next.
     if wipegamestate() == GS_LEVEL { set_wipegamestate(-1) }
     set_gamestate(GS_LEVEL)
@@ -150,7 +156,7 @@ pub fn begin_game(skill: i32, episode: i32, map: i32) needs { Play } {
     let sky: str = if gamemode() == COMMERCIAL { sky_2(number) } else {
         match chapter { 2 => "SKY2", 3 => "SKY3", 4 => "SKY4", _ => "SKY1" }
     }
-    set_skytexture(texture_named(sky))
+    set_skytexture(texture_named(worded(sky)))
     start_level()
 }
 
@@ -203,7 +209,8 @@ priv fn finish_map() needs { Play } {
     o.set_maxitems(totalitems())
     o.set_maxsecret(totalsecret())
     o.set_maxfrags(0)
-    o.set_partime(TICRATE * par(doom_2, gameepisode(), map))
+    let changed: i32 = patched_par(par_place(doom_2, gameepisode(), map))
+    o.set_partime(TICRATE * if changed != 0 { changed } else { par(doom_2, gameepisode(), map) })
     o.set_me(consoleplayer())
     for i in 0i32..MAX_PLAYERS {
         let p: Player = player_at(i)

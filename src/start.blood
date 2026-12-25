@@ -139,18 +139,31 @@ priv fn game_name() -> str needs { Engine, Vars, std.Unsafe } {
 /// Has the window say which game it is.
 pub fn name_window() needs { Engine, Host, Vars, std.Unsafe } { set_title(game_name()) }
 
-/// Adds the WADs after `name`, merging each with what's there if `merge`; says whether there were any.
+/// Adds the patch that word `p` names, as the lump that it would be in a WAD.
+priv fn add_patch(p: i32) needs { Play } {
+    print_text(" adding ${argument(p)}\n")
+    if add_file(word(p)) == 0 { return }
+    let lump = lump_at(lump_count().to_u64() - 1)
+    let now: Lump = lump.read()
+    now.name = short_name("DEHACKED")
+    lump.write(now)
+}
+
+/// Adds the WADs after `name`, merging each with what's there if `merge`; says whether there were any. Patches can be among them.
 priv fn add_files(name: str, merge: bool) -> bool needs { Play } {
     let p: i32 = option(name, 1)
     if p == 0 { return false }
     p += 1
+    let some: bool = false
     while p != word_count() && word(p).read_at(0) != '-' {
+        if is_patch(argument(p)) { add_patch(p); p += 1; continue }
+        some = true
         let first: u32 = lump_count()
         print_text(" ${if merge { "merging" } else { "adding" }} ${argument(p)}\n")
         if add_file(word(p)) != 0 && merge { merge_lumps(first) }
         p += 1
     }
-    true
+    some
 }
 
 /// Has New Game start at the first level that the add-ons bring, in each episode where that isn't the first there is.
@@ -276,6 +289,7 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     open_angles()
     open_states()
     open_kinds()
+    open_weapons()
     read_rules()
     print_text("V_Init: allocate screens.\n")
 
@@ -297,6 +311,7 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     if merged { find_first_maps() }
     let demo: Option<[u8; 8]> = add_demo()
     make_hash()
+    apply_patches()
     if modifiedgame() { check_added() }
     if has_lump("SS_START") || has_lump("FF_END") {
         print_text("$LINE WARNING: The loaded WAD file contains modified sprites or\n floor textures.  You may want to use the '-merge' command\n line option instead of '-file'.\n")

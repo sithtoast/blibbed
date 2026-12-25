@@ -122,7 +122,7 @@ pub fn Bar.start(mut b: Bar) needs { Engine, Libc, Parts, Vars, std.Unsafe } {
 
 /// The kind of ammunition the player's weapon uses, or -1.
 priv fn Player.ammo_kind(p: Player) -> i32 needs { Vars, std.Unsafe } {
-    let kind: i32 = WEAPONS[p.readyweapon().to_u64()].ammo
+    let kind: i32 = weapon_at(p.readyweapon()).ammo()
     if kind == AM_NOAMMO { -1 } else { kind }
 }
 
@@ -141,7 +141,7 @@ pub fn Bar.tic(mut b: Bar) needs { Vars, std.Unsafe } {
 
 /// The first of the faces for the player's health.
 priv fn Player.pain(p: Player) -> i32 needs { std.Unsafe } {
-    (100 - std.num.min(p.health(), 100)) * 5 / 101 * PAIN_FACES
+    (100 - std.num.max(std.num.min(p.health(), 100), 0)) * 5 / 101 * PAIN_FACES
 }
 
 priv fn set_mood(mut b: Bar, face: i32, tics: i32) { b.mood = face; b.mood_tics = tics }
@@ -292,7 +292,7 @@ priv fn Bar.number(b: Bar, x: i32, y: i32, digits: [Picture], places: i32, value
     copy_rect(left, y - BAR_Y, b.behind, wide * places, digits[0].height(), left, y)
     if value == NO_NUMBER { return }
     // What doesn't fit is cut: negative numbers to their limit, others to their last digits.
-    let rest: i32 = if value >= 0 { value } else if places == 2 { std.num.min(-value, 9) } else { std.num.min(-value, 99) }
+    let rest: i32 = if value >= 0 { value } else { -std.num.max(value, if places == 2 { -9i32 } else { -99i32 }) }
     let at: i32 = x
     if rest == 0 { digits[0].draw(x - wide, y) }
     for i in 0i32..places {
