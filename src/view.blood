@@ -48,6 +48,8 @@ pub struct World {
     added: bool,
     /// How far the picture is from the last tic to this one, of `FRACUNIT`, and how high the floors and ceilings were then.
     blend: i32, was_floor: u64, was_ceiling: u64,
+    /// Whether some things look different: see `guise_of`.
+    guises: bool,
     sky_flat: i32, sky_texture: i32,
     texture_count: i32, first_flat: i32, flat_count: i32, first_sprite: i32, sprite_lumps: i32, sprite_count: i32,
 }
@@ -118,6 +120,8 @@ pub struct Vis {
     /// An offset into the colormaps, or `SHADOW`.
     shade: i32,
     flags: i32,
+    /// As in `Column`, but for the colours that other players wear.
+    dye: u64, mixes: u64,
 }
 
 /// Everything the renderer remembers. It starts as all zeros. It has room for a view of 1712 by 400, which Crispy mode
@@ -458,7 +462,7 @@ pub fn world_now() -> World needs { Vars, std.Unsafe } {
         sprites: sprites(),
         side_count: numsides(), sector_count: numsectors(), subsector_count: numsubsectors(), node_count: numnodes(),
         frame: validcount(), added: added_level(),
-        blend: FRACUNIT, was_floor: was_floor_address(), was_ceiling: was_ceiling_address(),
+        blend: FRACUNIT, was_floor: was_floor_address(), was_ceiling: was_ceiling_address(), guises: has_guises(),
         sky_flat: skyflatnum(), sky_texture: skytexture(),
         texture_count: texture_count(), first_flat: first_flat(), flat_count: numflats(),
         first_sprite: firstspritelump(), sprite_lumps: sprite_lumps(), sprite_count: sprite_count(),
@@ -542,6 +546,7 @@ pub fn Render.draw(mut r: Render, p: Player, mut screen: [u8]) needs { Play } {
     catch_up()
     // A view to one side shows no weapon.
     draw_masked(mut r, mut screen, w, eye, viewangleoffset() == 0)
+    if extra(EXTRA_CROSSHAIR) && viewangleoffset() == 0 && p.health() > 0 { draw_crosshair(r, mut screen, crosshair().to_u8()) }
     catch_up()
 }
 

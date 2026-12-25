@@ -12,8 +12,10 @@ pub struct Column {
     source: u64,
     /// The brightness, as an offset into the colormaps, or `SHADOW`.
     shade: i32,
-    /// Which recolouring to use for another player, or -1.
-    dye: i32,
+    /// The address of the recolouring for another player, or for blood, or 0.
+    dye: u64,
+    /// The address of the mixes with what's behind it (`src/extras.blood`), or 0.
+    mixes: u64,
 }
 
 /// The shade of something nearly invisible, which blurs what's behind it.
@@ -35,17 +37,17 @@ priv fn Render.place(r: Render, x: i32, y: i32) -> u64 {
 pub fn draw_column(mut r: Render, mut screen: [u8], w: World, c: Column) needs { std.Unsafe } {
     if c.shade == SHADOW { draw_shadow(mut r, mut screen, w, c); return }
     if c.y2 < c.y1 { return }
+    if c.mixes != 0 { draw_clear(r, mut screen, w, c); return }
     let wide: bool = r.low != 0
     let at: u64 = r.place(c.x, c.y1)
     let row: i32 = c.mid + (c.y1 - r.center_y) * c.step
     let map: u64 = w.colormaps + c.shade.to_u64()
     let down: u64 = r.stride.to_u64()
-    if c.dye >= 0 {
-        let dye: u64 = w.translations + c.dye.to_u64()
+    if c.dye != 0 {
         for y in c.y1..c.y2 + 1 {
             // Unlike the loop below, this one doesn't wrap at 128, as in the original.
             let texel: u8 = load<u8>(c.source + (row >> 16).to_i64().to_u64())
-            let pixel: u8 = load<u8>(map + load<u8>(dye + texel.to_u64()).to_u64())
+            let pixel: u8 = load<u8>(map + load<u8>(c.dye + texel.to_u64()).to_u64())
             screen[at] = pixel
             if wide { screen[at + 1] = pixel }
             at += down
@@ -80,6 +82,35 @@ pub fn draw_tall(mut r: Render, mut screen: [u8], w: World, c: Column, height: i
         let pixel: u8 = load<u8>(map + load<u8>(c.source + row.to_u64()).to_u64())
         screen[at] = pixel
         if r.low != 0 { screen[at + 1] = pixel }
+    }
+}
+
+/// Mixes the column with what's already there.
+@overflow(wrap)
+priv fn draw_clear(r: Render, mut screen: [u8], w: World, c: Column) needs { std.Unsafe } {
+    let map: u64 = w.colormaps + c.shade.to_u64()
+    let at: u64 = r.place(c.x, c.y1)
+    let row: i32 = c.mid + (c.y1 - r.center_y) * c.step
+    for y in c.y1..c.y2 + 1 {
+        let texel: u8 = load<u8>(c.source + ((row >> 16) & 127).to_u64())
+        if c.dye != 0 { texel = load<u8>(c.dye + texel.to_u64()) }
+        let mixes: u64 = c.mixes + load<u8>(map + texel.to_u64()).to_u64() * 256
+        screen[at] = load<u8>(mixes + screen[at].to_u64())
+        if r.low != 0 { screen[at + 1] = load<u8>(mixes + screen[at + 1].to_u64()) }
+        at += r.stride.to_u64()
+        row += c.step
+    }
+}
+
+/// Marks the middle of the view with four short lines around it.
+pub fn draw_crosshair(r: Render, mut screen: [u8], colour: u8) {
+    // With twice as many pixels, the middle is between two of them, and the lines are two wide.
+    let across: i32 = r.view.x + r.view.scaled / 2 - r.fine / 2
+    let down: i32 = r.view.y + r.center_y - r.fine / 2
+    for i in 2i32 * r.fine..5 * r.fine {
+        for n in 0i32..r.fine {
+            for (x, y) in [(i, n), (r.fine - 1 - i, n), (n, i), (n, r.fine - 1 - i)] { screen[((down + y) * r.stride + across + x).to_u64()] = colour }
+        }
     }
 }
 

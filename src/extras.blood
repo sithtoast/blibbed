@@ -1,0 +1,269 @@
+/// The extras of Crispy mode, each of which you can turn on by itself. All start off, and none looks at more than
+/// `extra` until it's on.
+///
+/// Like the rest of Crispy mode they only change what shows. Who bled, and which way round a monster falls, isn't part of the
+/// game, so it isn't in saved games either: blood from a saved game is red.
+namespace doom
+
+pub const EXTRAS: i32 = 8
+/// A mark in the middle of the view.
+pub const EXTRA_CROSSHAIR: i32 = 0
+/// Kills, items, secrets and time on the map.
+pub const EXTRA_COUNTS: i32 = 1
+/// A message when you find a secret: see `src/messages.blood`.
+pub const EXTRA_SECRETS: i32 = 2
+/// Numbers in the status bar that change colour.
+pub const EXTRA_COLOURS: i32 = 3
+/// Numbers without the status bar, when the view fills the screen. `src/bar.blood` draws them.
+pub const EXTRA_BARE: i32 = 4
+/// See-through fireballs, explosions and the like.
+pub const EXTRA_CLEAR: i32 = 5
+/// Blood in the colour of whose it is.
+pub const EXTRA_BLOOD: i32 = 6
+/// Corpses that lie the other way round.
+pub const EXTRA_MIRROR: i32 = 7
+
+/// Whether to show this one.
+@inline
+pub fn extra(which: i32) -> bool needs { Vars, std.Unsafe } { crispy() && extra_on(which) }
+
+/// The recolourings: what each turns the reds of numbers, letters and blood into. `RED_INK` leaves them.
+pub const RED_INK: u64 = 0
+pub fn green_ink() -> u64 needs { Vars, std.Unsafe } { dyes_address() }
+pub fn gold_ink() -> u64 needs { Vars, std.Unsafe } { dyes_address() + 256 }
+pub fn blue_ink() -> u64 needs { Vars, std.Unsafe } { dyes_address() + 512 }
+
+/// How much of what's behind a see-through thing shows, of 256.
+priv const SHOWS_THROUGH: i32 = 90
+
+/// Makes the recolourings and mixes from the game's own colours, once, if any extra is on.
+pub fn prepare_extras() needs { Raw } {
+    if has_colours() || !crispy() { return }
+    let any: bool = false
+    for i in 0i32..EXTRAS { any = any || extra_on(i) }
+    if !any { return }
+    let palette: u64 = cache_lump(must_find_named("PLAYPAL"), PU_CACHE).raw()
+    let colours: Vec<Rgb> = []
+    for i in 0i32..256 { colours.push(Rgb { r: load_at<u8>(palette, i * 3).to_i32(), g: load_at<u8>(palette, i * 3 + 1).to_i32(), b: load_at<u8>(palette, i * 3 + 2).to_i32() }) }
+    for i in 0i32..256 {
+        let c: Rgb = colours[i.to_u64()]
+        for (n, to) in [(0i32, as_green(c)), (1, as_gold(c)), (2, as_blue(c))] { set_dyes(n * 256 + i, if is_red(c) { nearest(colours, to) } else { i }) }
+    }
+    // Many mixes are almost the same, so each is only looked for once in steps of 4.
+    let known: Vec<i32> = std.Vec.filled(64 * 64 * 64, -1i32)
+    for over in 0i32..256 {
+        for under in 0i32..256 {
+            let m: Rgb = mixed(colours[over.to_u64()], colours[under.to_u64()])
+            let cell: u64 = ((m.r >> 2) * 4096 + (m.g >> 2) * 64 + (m.b >> 2)).to_u64()
+            if known[cell] < 0 { known[cell] = nearest(colours, m) }
+            set_mixes(over * 256 + under, known[cell])
+        }
+    }
+    set_crosshair(nearest(colours, Rgb { r: 120, g: 255, b: 110 }))
+    set_has_colours(true)
+}
+
+@derive(Copy, std.Eq, std.Show)
+priv struct Rgb { r: i32, g: i32, b: i32 }
+
+priv fn nearest(colours: [Rgb], c: Rgb) -> i32 {
+    let best: i32 = 0
+    let least: i32 = 0x7fffffff
+    for i in 0u64..colours.len() {
+        let (r, g, b) = (colours[i].r - c.r, colours[i].g - c.g, colours[i].b - c.b)
+        let off: i32 = r * r + g * g + b * b
+        if off < least { best = i.to_i32(); least = off }
+    }
+    best
+}
+
+priv fn is_red(c: Rgb) -> bool { c.r > 30 && c.r > c.g * 2 && c.r > c.b * 2 }
+priv fn as_green(c: Rgb) -> Rgb { Rgb { r: c.r * 2 / 5, g: c.r * 9 / 10, b: c.r / 3 } }
+priv fn as_gold(c: Rgb) -> Rgb { Rgb { r: c.r, g: c.r * 4 / 5, b: c.r / 5 } }
+priv fn as_blue(c: Rgb) -> Rgb { Rgb { r: c.r / 3, g: c.r / 3, b: c.r } }
+
+/// What `over` looks like in front of `under`.
+priv fn mixed(over: Rgb, under: Rgb) -> Rgb {
+    Rgb { r: mixed_part(over.r, under.r), g: mixed_part(over.g, under.g), b: mixed_part(over.b, under.b) }
+}
+priv fn mixed_part(over: i32, under: i32) -> i32 { (over * (256 - SHOWS_THROUGH) + under * SHOWS_THROUGH) / 256 }
+
+// Things in the level.
+
+/// How a thing looks different: its recolouring or `RED_INK`, the mixes if it's see-through, or 0, and whether it's mirrored.
+@derive(Copy, std.Eq, std.Show)
+pub struct Guise { dye: u64, mixes: u64, mirrored: bool }
+pub const NO_GUISE: Guise = Guise { dye: 0, mixes: 0, mirrored: false }
+
+/// Whether any extra changes how things look.
+pub fn has_guises() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_CLEAR) || extra(EXTRA_BLOOD) || extra(EXTRA_MIRROR) }
+
+/// How the thing `m` looks, whose picture is `frame` of `sprite`.
+pub fn guise_of(m: Mobj, sprite: i32, frame: i32) -> Guise needs { Vars, std.Unsafe } {
+    let g: Guise = NO_GUISE
+    if extra(EXTRA_CLEAR) && is_clear(sprite, frame & 0x7fff) { g.mixes = mixes_address() }
+    if extra(EXTRA_BLOOD) {
+        // What a door or a crusher leaves of a monster is all blood.
+        if sprite == SPR_BLUD && m.kind() == MT_BLOOD { g.dye = blood_of(whose_blood(m.at)) } else if sprite == SPR_POL5 { g.dye = blood_of(m.kind()) }
+    }
+    // Commander Keen hangs from the ceiling.
+    if extra(EXTRA_MIRROR) && m.has(MF_CORPSE) && m.has(MF_COUNTKILL) && m.kind() != MT_KEEN {
+        let start: MapThing = m.spawnpoint()
+        g.mirrored = falls_mirrored(start.x(), start.y(), m.health())
+    }
+    g
+}
+
+/// Goes by the picture, not the kind of thing, as patches give things others.
+priv fn is_clear(sprite: i32, frame: i32) -> bool {
+    match sprite {
+        SPR_BAL1 | SPR_BAL2 | SPR_BAL7 | SPR_PLSS | SPR_PLSE | SPR_BFS1 | SPR_BFE1 | SPR_BFE2 | SPR_APLS | SPR_APBX | SPR_MANF | SPR_FBXP => true,
+        SPR_PUFF | SPR_TFOG | SPR_IFOG | SPR_FIRE => true,
+        // Not the rocket before it hits something, nor the barrel while there's much of it.
+        SPR_MISL => frame >= 1,
+        SPR_BEXP => frame >= 2,
+        _ => false,
+    }
+}
+
+/// The recolouring for a kind of thing's blood.
+priv fn blood_of(kind: i32) -> u64 needs { Vars, std.Unsafe } {
+    match kind {
+        MT_BRUISER | MT_KNIGHT => green_ink(),
+        MT_HEAD => blue_ink(),
+        _ => RED_INK,
+    }
+}
+
+/// Whether a monster that began at (`x`, `y`) falls the other way round. Asking the game for a random number would change the
+/// game, so this goes by things that stay the same once it's dead: the place, and the health that the last hit left.
+@overflow(wrap)
+priv fn falls_mirrored(x: i32, y: i32, health: i32) -> bool {
+    let n: u32 = (x.to_u32() * 0x9e37_79b1) ^ (y.to_u32() * 0x85eb_ca6b) ^ (health.to_u32() * 0xc2b2_ae35)
+    ((n ^ (n >> 15)) >> 7) & 1 != 0
+}
+
+/// How many splashes of blood it knows about. The oldest make room for new ones, and each only shows for a moment.
+priv const SPLASHES: i32 = 256
+
+/// `blood` is from a thing of this kind.
+pub fn note_blood(blood: Mobj, kind: i32) needs { Vars, std.Unsafe } {
+    if !extra(EXTRA_BLOOD) { return }
+    let at: i32 = bled_next()
+    set_bled_thing(at, blood.at)
+    set_bled_kind(at, kind)
+    set_bled_next((at + 1) % SPLASHES)
+}
+
+/// Whose blood it is, or -1. The newest is the right one, as things take the places of others that are gone.
+priv fn whose_blood(blood: u64) -> i32 needs { Vars, std.Unsafe } {
+    for i in 1i32..SPLASHES + 1 {
+        let at: i32 = (bled_next() + SPLASHES - i) % SPLASHES
+        if bled_thing(at) == blood { return bled_kind(at) }
+    }
+    -1
+}
+
+// Numbers and letters.
+
+/// The colour for something there's `amount` percent of: red, gold, green, and blue for more than there usually is.
+pub fn amount_ink(amount: i32) -> u64 needs { Vars, std.Unsafe } {
+    if !extra(EXTRA_COLOURS) || amount < 25 { RED_INK } else if amount < 50 { gold_ink() } else if amount <= 100 { green_ink() } else { blue_ink() }
+}
+
+/// How many percent `have` is of `most`. A patch can make both very big.
+pub fn percent_of(have: i32, most: i32) -> i32 { std.num.clamp(have.to_i64() * 100 / std.num.max(most, 1).to_i64(), 0, 1000).to_i32() }
+
+/// Writes in the game's own letters, and returns where the text ends.
+pub fn write_letters(x: i32, y: i32, text: str, ink: u64) -> i32 needs { Engine, Vars, std.Unsafe } {
+    let at: i32 = x
+    for i in 0u64..text.len() {
+        let p: Picture = letter(text.byte(i))
+        if p.some() { draw_dyed(at, y, p.at, ink) }
+        at += letter_width(text.byte(i))
+    }
+    at
+}
+
+pub fn letters_width(text: str) -> i32 needs { Vars, std.Unsafe } {
+    let wide: i32 = 0
+    for i in 0u64..text.len() { wide += letter_width(text.byte(i)) }
+    wide
+}
+
+/// Where the counts start on the map, below the lines for messages, and how far apart they are.
+priv const COUNTS_X: i32 = 2
+priv const COUNTS_Y: i32 = 20
+priv const COUNTS_STEP: i32 = 9
+
+/// Shows how much of the level is done, on the map. In a deathmatch that's only the time.
+pub fn draw_counts() needs { Engine, Vars, std.Unsafe } {
+    let y: i32 = COUNTS_Y
+    if deathmatch() == 0 {
+        // Players who are in it together share what there is.
+        let done: [i32; 3] = [0; 3]
+        for i in 0i32..MAX_PLAYERS {
+            if !playing(i) { continue }
+            let p: Player = player_at(i)
+            done[0] += p.killcount()
+            done[1] += p.itemcount()
+            done[2] += p.secretcount()
+        }
+        let row: u64 = 0
+        for (name, all) in [("Kills ", totalkills()), ("Items ", totalitems()), ("Secrets ", totalsecret())] {
+            let x: i32 = write_letters(COUNTS_X, y, name, RED_INK)
+            let _ = write_letters(x, y, "${done[row]}/$all", if done[row] >= all { green_ink() } else { gold_ink() })
+            row += 1
+            y += COUNTS_STEP
+        }
+    }
+    let x: i32 = write_letters(COUNTS_X, y, "Time ", RED_INK)
+    let _ = write_letters(x, y, as_time(leveltime() / TICRATE), gold_ink())
+}
+
+priv fn clock_part(n: i32) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Seconds as minutes and seconds, or with hours when there are any.
+priv fn as_time(seconds: i32) -> str {
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60)
+    if hours > 0 { "$hours:${clock_part(minutes)}:${clock_part(seconds % 60)}" } else { "$minutes:${clock_part(seconds % 60)}" }
+}
+
+test "how much there is" {
+    assert percent_of(50, 200) == 25 && percent_of(0, 50) == 0 && percent_of(5, 0) == 500 && percent_of(-3, 50) == 0
+    assert percent_of(0x7fffffff, 0x7fffffff) == 100 && percent_of(0x7fffffff, 1) == 1000
+}
+
+test "times" {
+    assert as_time(0) == "0:00" && as_time(65) == "1:05" && as_time(3599) == "59:59" && as_time(3600) == "1:00:00" && as_time(36061) == "10:01:01"
+}
+
+test "colours" {
+    let colours: Vec<Rgb> = [Rgb { r: 0, g: 0, b: 0 }, Rgb { r: 250, g: 0, b: 0 }, Rgb { r: 0, g: 250, b: 0 }, Rgb { r: 160, g: 90, b: 0 }]
+    assert nearest(colours, Rgb { r: 200, g: 20, b: 20 }) == 1 && nearest(colours, as_green(colours[1])) == 2 && nearest(colours, Rgb { r: 9, g: 9, b: 9 }) == 0
+    assert mixed(colours[1], colours[1]) == colours[1] && nearest(colours, mixed(colours[1], colours[2])) == 3
+    assert is_red(colours[1]) && !is_red(colours[0]) && !is_red(colours[2]) && !is_red(colours[3])
+}
+
+test "which way monsters fall" {
+    // About half of them, and the same ones each time.
+    let mirrored: i32 = 0
+    for x in 0i32..20 { for y in 0i32..20 { for h in 0i32..5 { if falls_mirrored(x * 64 - 512, y * 32, h * -5) { mirrored += 1 } } } }
+    assert mirrored > 850 && mirrored < 1150 && falls_mirrored(64, 128, -5) == falls_mirrored(64, 128, -5)
+}
+
+test "whose blood it is" {
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        // Off, it notes nothing.
+        note_blood(Mobj { at: 4096 }, MT_HEAD)
+        assert whose_blood(4096) == -1
+        set_crispy(true)
+        set_extra_on(EXTRA_BLOOD, true)
+        for i in 0i32..SPLASHES + 8 { note_blood(Mobj { at: 4096 + i.to_u64() * 8 }, i) }
+        assert whose_blood(4096) == -1 && whose_blood(4096 + 64) == 8 && whose_blood(4096 + 263 * 8) == 263
+        // Something new in the same place.
+        note_blood(Mobj { at: 4096 + 64 }, MT_HEAD)
+        assert whose_blood(4096 + 64) == MT_HEAD && blood_of(MT_HEAD) == blue_ink() && blood_of(-1) == RED_INK
+    }
+}

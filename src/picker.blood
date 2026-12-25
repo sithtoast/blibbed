@@ -14,8 +14,11 @@ priv const BUTTON_X: u64 = 68
 priv const BUTTON_W: u64 = 10
 priv const BUTTON_Y: u64 = 24
 /// And what turns Crispy mode on and off.
-priv const CRISPY_X: u64 = 30
+priv const CRISPY_X: u64 = 11
 priv const CRISPY_W: u64 = 19
+/// And what opens the page of its options.
+priv const CHOICES_PAGE_X: u64 = 32
+priv const CHOICES_PAGE_W: u64 = 17
 /// And what opens the page of keys.
 priv const KEYS_PAGE_X: u64 = 51
 priv const KEYS_PAGE_W: u64 = 19
@@ -48,8 +51,11 @@ pub struct Picker {
     /// Whether Crispy mode is on.
     crispy: bool = false,
     /// The page of keys and options (`src/controls.blood`), and whether that shows.
-    controls: Controls = Controls { keys: first_keys(), on: [false, true, true, true, true] },
+    controls: Controls = Controls { keys: first_keys(), on: [false, true] },
     controlling: bool = false,
+    /// The page of Crispy mode's options (`src/choices.blood`), and whether that shows.
+    choices: Choices = Choices { on: usual_choices() },
+    choosing: bool = false,
     /// The keys that went down here. The game never saw them.
     down: Vec<i32> = [],
 }
@@ -128,11 +134,13 @@ pub fn Picker.press(mut p: Picker, key: i32) -> Next { p.press_again(key, false)
 /// The same, where `again` says that it's still down from before.
 priv fn Picker.press_again(mut p: Picker, key: i32, again: bool) -> Next {
     if p.controlling { p.controlling = p.controls.press(key, again); return .Stay }
+    if p.choosing { p.choosing = p.choices.press(key, again); p.crispy = p.choices.on[0]; return .Stay }
     match key {
         27 => return .Leave,
         'r' => return .Look,
         'c' => p.crispy = !p.crispy,
         'k' => p.controlling = true,
+        'x' => p.open_choices(),
         13 | 0x40000058 => return if p.games.is_empty() { .Stay } else { .Play },
         32 => if p.right { p.toggle() },
         9 => p.turn(!p.right),
@@ -149,12 +157,20 @@ priv fn Picker.press_again(mut p: Picker, key: i32, again: bool) -> Next {
     .Stay
 }
 
+/// Shows the page of Crispy mode's options.
+priv fn Picker.open_choices(mut p: Picker) {
+    p.choices.on[0] = p.crispy
+    p.choosing = true
+}
+
 /// Moves the keys to the other list, if there's anything in it.
 priv fn Picker.turn(mut p: Picker, right: bool) { p.right = right && !p.shown().is_empty() }
 
 /// The mouse was clicked at this letter.
 pub fn Picker.click(mut p: Picker, x: u64, y: u64) -> Next {
     if p.controlling { p.controls.click(x, y); return .Stay }
+    if p.choosing { p.choices.click(x, y); p.crispy = p.choices.on[0]; return .Stay }
+    if y == 0 && x >= CHOICES_PAGE_X && x < CHOICES_PAGE_X + CHOICES_PAGE_W { p.open_choices(); return .Stay }
     if y == 0 && x >= KEYS_PAGE_X && x < KEYS_PAGE_X + KEYS_PAGE_W { p.controlling = true; return .Stay }
     if y == 0 && x >= CRISPY_X && x < CRISPY_X + CRISPY_W { p.crispy = !p.crispy; return .Stay }
     if y == BUTTON_Y && x >= BUTTON_X && x < BUTTON_X + BUTTON_W && !p.games.is_empty() { return .Play }
@@ -172,7 +188,7 @@ pub fn Picker.click(mut p: Picker, x: u64, y: u64) -> Next {
 
 /// The wheel was turned with the mouse at column `x`: it moves along the list there.
 pub fn Picker.roll(mut p: Picker, x: u64, up: bool) {
-    if p.controlling { return }
+    if p.controlling || p.choosing { return }
     p.turn(x >= ADDS_X - 1)
     let by: i64 = if p.right { 3 } else { 1 }
     p.move_by(if up { -by } else { by })
@@ -195,12 +211,14 @@ priv fn Picker.leaving(p: Picker) -> str { if p.playing { "back" } else { "quit"
 
 pub fn Picker.draw(p: Picker) -> Sheet {
     if p.controlling { return p.controls.draw() }
+    if p.choosing { return p.choices.draw() }
     let s: Sheet = new_sheet()
     s.band(0, 0, SHEET_W, BAR)
-    s.write(2, 0, 20, "Blibbed", BRIGHT_INK)
+    s.write(2, 0, 8, "Blibbed", BRIGHT_INK)
     s.write(CRISPY_X, 0, CRISPY_W, if p.crispy { "C: Crispy mode [on]" } else { "C: Crispy mode [ ]" }, if p.crispy { BRIGHT_INK } else { PLAIN_INK })
+    s.write(CHOICES_PAGE_X, 0, CHOICES_PAGE_W, "X: Crispy options", PLAIN_INK)
     s.write(KEYS_PAGE_X, 0, KEYS_PAGE_W, "K: Keys and options", PLAIN_INK)
-    s.write(SHEET_W - 2 - VERSION.len(), 0, 20, VERSION, PLAIN_INK)
+    s.write(SHEET_W - 2 - VERSION.len(), 0, 8, VERSION, PLAIN_INK)
     if p.games.is_empty() {
         s.write(4, 5, 72, "No games found.", BRIGHT_INK)
         s.write(4, 7, 72, "Blibbed needs a game's WAD, such as DOOM2.WAD. It looks for Steam's", PLAIN_INK)
@@ -379,10 +397,12 @@ priv fn show_picker(mut p: Picker, playing: Vec<Found>, data: str) -> bool needs
     let kept: LastKept = LastKept { settings: current_settings(), keys: current_keys() }
     p.crispy = crispy()
     p.controls = current_controls()
+    p.choices = current_choices()
     p.draw().show()
     while true {
         let next: Next = wait_for_player(mut p)
-        set_crispy(p.crispy)
+        p.choices.on[0] = p.crispy
+        p.choices.apply()
         p.controls.apply()
         kept.keep(data)
         match next {
@@ -395,6 +415,7 @@ priv fn show_picker(mut p: Picker, playing: Vec<Found>, data: str) -> bool needs
                 p.playing = back
                 p.crispy = crispy()
                 p.controls = current_controls()
+                p.choices = current_choices()
                 p.unsaved = unsaved
                 p.draw().show()
             },
@@ -529,6 +550,9 @@ test "picking with the mouse" {
     assert p.click(KEYS_PAGE_X, 0) == .Stay && p.controlling && p.draw().row(0) == "Keys and options" && p.click(BUTTON_X, BUTTON_Y) == .Stay
     p.roll(GAMES_X, false)
     assert p.press('c') == .Stay && !p.crispy && p.press(27) == .Stay && !p.controlling && p.press('k') == .Stay && p.controlling && p.press(27) == .Stay && p.right
+    // So does the page of Crispy mode's options, which has that too.
+    assert p.click(CHOICES_PAGE_X, 0) == .Stay && p.choosing && p.draw().row(0) == "Crispy mode" && p.press(32) == .Stay && p.crispy && p.press('k') == .Stay && !p.controlling
+    assert p.press('c') == .Stay && !p.crispy && p.press(27) == .Stay && !p.choosing && p.press('x') == .Stay && p.choosing && p.click(0, 0) == .Stay && p.press(27) == .Stay
     assert p.click(BUTTON_X, BUTTON_Y) == .Play && p.click(BUTTON_X - 1, BUTTON_Y) == .Stay
     assert letter_under(0, 0, 960, 720) == .Some((0, 0)) && letter_under(959, 719, 960, 720) == .Some((79, 24)) && letter_under(960, 0, 960, 720) is .None
     // A wide window has empty sides, and a tall one an empty top and bottom.

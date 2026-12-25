@@ -3,12 +3,13 @@
 
 Usage: tools/compare-crispy [PROGRAM]     (default: ./blibbed; it can be the Windows one)
 Every level of each game in DOOM_WADS (default: Steam's) is played twice by the same random input, once with the finer picture.
+All the extras of Crispy mode are on then, and the view fills the screen in some, as one of them needs.
 There are more frames with the smoother motion, so input that goes by frames would come at other times. Demos go by tics, so
 those are played with all of it, and so is every other level with nobody touching a key; those compare each tic. The window has
 another shape from game to game, and in some it changes on the way. When more sounds
 overlap than there is room for, which are left out depends on when frames show, as on a faster computer: one in 50 may differ.
 See src/crispy.blood."""
-import collections, concurrent.futures, itertools, json, os, random, shutil, subprocess, sys, tempfile
+import collections, concurrent.futures, itertools, json, os, random, shutil, subprocess, sys, tempfile, zlib
 
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 program = os.path.realpath(sys.argv[1] if len(sys.argv) > 1 else "blibbed")
@@ -19,6 +20,7 @@ wads = {n: p for n, p in wads.items() if os.path.exists(p)}
 scratch = tempfile.mkdtemp(prefix="crispy.", dir=os.path.dirname(program) if windows else None)
 UP, DOWN, LEFT, RIGHT, CTRL, SHIFT = 0x40000052, 0x40000051, 0x40000050, 0x4000004f, 0x400000e0, 0x400000e1
 FRAMES = 700
+EXTRAS = ["crosshair", "level_counts", "secret_found", "coloured_numbers", "numbers_without_bar", "see_through", "coloured_blood", "mirrored_corpses"]
 SHAPES = ["1920 1080", "960 720", "1280 800", "3440 1440", "3840 1080"]
 
 
@@ -53,7 +55,8 @@ def play(name, args, orders, sharp, smooth):
     home = f"{scratch}/{name}-{sharp:d}{smooth:d}"
     folder = f"{home}/Blibbed" if windows else f"{home}/Library/Application Support/Blibbed" if sys.platform == "darwin" else f"{home}/.local/share/blibbed"
     os.makedirs(folder)
-    json.dump(dict(crispy=sharp or smooth, crispy_sharp=sharp, crispy_smooth=smooth), open(f"{folder}/settings.json", "w"))
+    full = 11 if zlib.crc32(name.encode()) % 3 == 0 else 10
+    json.dump(dict(crispy=sharp or smooth, crispy_sharp=sharp, crispy_smooth=smooth, screen_size=full, **{f"crispy_{e}": True for e in EXTRAS}), open(f"{folder}/settings.json", "w"))
     env = dict(os.environ, HOME=home, APPDATA=home, BLIBBED_UNMAPPED="1", BLIBBED_REPLAY=", ".join(orders),
                BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds",
                WSLENV="APPDATA/p:BLIBBED_REPLAY:BLIBBED_UNMAPPED:BLIBBED_HASHES/p:BLIBBED_SOUNDS/p")

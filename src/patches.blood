@@ -30,6 +30,24 @@ pub fn draw_patch(x: i32, y: i32, patch: u64) needs { Engine, Vars, std.Unsafe }
     if fills_screen(p, left, top) { picture_sides(patch, 0) }
 }
 
+/// Draws a patch in other colours: `dye` is the address of the one for each, or 0 for its own.
+pub fn draw_dyed(x: i32, y: i32, patch: u64, dye: u64) needs { Engine, Vars, std.Unsafe } {
+    draw_patch(x, y, patch)
+    if dye == 0 { return }
+    let (left, top) = corner_of(x, y, patch)
+    let corner: u64 = canvas_at() + (top * SCREEN_W + left).to_u64()
+    let p: Picture = Picture { at: patch }
+    for i in 0i32..p.width() {
+        let post: u64 = patch_column(patch, i)
+        while load<u8>(post) != 255 {
+            let to: u64 = corner + i.to_u64() + load<u8>(post).to_u64() * SCREEN_W.to_u64()
+            let count: i32 = load<u8>(post + 1).to_i32()
+            for n in 0i32..count { store<u8>(to + (n * SCREEN_W).to_u64(), load<u8>(dye + load_at<u8>(post + 3, n).to_u64())) }
+            post += count.to_u64() + 4
+        }
+    }
+}
+
 /// Whether a picture covers the whole screen, and there's something beside that.
 priv fn fills_screen(p: Picture, left: i32, top: i32) -> bool needs { Vars, std.Unsafe } {
     margin() > 0 && canvas_at() == screen_at() && left == 0 && top == 0 && p.width() >= SCREEN_W && p.height() == SCREEN_H

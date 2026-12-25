@@ -2,6 +2,15 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
+## Unreleased
+
+Crispy mode has eight extras. All are off until you turn them on, and none changes how the game plays.
+
+- A crosshair. Kills, items, secrets and time on the map. A message when you find a secret. Health, armor and ammo that change colour as they get low or high. Ammo, health, armor and keys without the status bar, when the view fills the screen.
+- See-through fireballs, explosions and the like. Green blood for Barons and Hell Knights, and blue for Cacodemons. Monsters that sometimes fall the other way round.
+- X in the picker opens a page for these and the rest of what Crispy mode does, which was on the page of keys and options before. While you play, press F10, then C and X. In `settings.json` they're `crispy_crosshair` and the seven after it.
+- `tools/compare-crispy`, `tools/compare-levels` and `tools/hashes` play Crispy mode with all of them.
+
 ## 0.23.0 - 2026-12-25
 
 Crispy mode fills wide windows. Without it, the game looks and plays as before.

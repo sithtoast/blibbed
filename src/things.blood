@@ -143,7 +143,10 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, Vars, std.U
     } else { 0 }
     let lump: i32 = frame.lumps[turn].to_i32()
     let size: SpriteSize = load_at<SpriteSize>(w.sprite_sizes, lump)
-    let left: i32 = side - size.left
+    let guise: Guise = if w.guises { guise_of(Mobj { at }, t.sprite, t.frame) } else { NO_GUISE }
+    // One that looks different from each side already has a picture for this one.
+    let mirrored: bool = guise.mirrored && frame.turns == 0
+    let left: i32 = side - (if mirrored { size.width - size.left } else { size.left })
     let x1: i32 = (r.center_xf + mul(left, scale)) >> 16
     if x1 > r.view.width { return }
     let x2: i32 = ((r.center_xf + mul(left + size.width, scale)) >> 16) - 1
@@ -152,7 +155,7 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, Vars, std.U
     if r.vis_count == r.most_vis { return }
 
     let step: i32 = div(FRACUNIT, scale)
-    let flip: bool = frame.mirrored[turn] != 0
+    let flip: bool = (frame.mirrored[turn] != 0) != mirrored
     let top: i32 = t.z + size.top
     let v: Vis = Vis {
         x1: std.num.max(x1, 0), x2: std.num.min(x2, r.view.width - 1),
@@ -166,6 +169,7 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, Vars, std.U
             else if r.fixed_shade >= 0 { r.fixed_shade }
             else if (t.frame & BRIGHT) != 0 { 0 }
             else { r.scale_light[r.sprite_light.to_u64()][std.num.min(scale >> (r.shade_shift.to_i32() - r.low), 47).to_u64()] },
+        dye: guise.dye, mixes: guise.mixes,
     }
     if v.x1 > x1 { v.start += v.step * (v.x1 - x1) }
     r.vis[r.vis_count] = v
@@ -220,7 +224,7 @@ priv fn draw_vis(mut r: Render, mut screen: [u8], w: World, v: Vis, top_clip: i3
         let c: Column = Column {
             x, y1: 0, y2: 0, step: abs(v.step) >> r.low, mid: v.mid,
             source: patch_column(patch, u), shade: v.shade,
-            dye: if color != 0 { (color >> 18) - 256 } else { -1 },
+            dye: if color != 0 { w.translations + ((color >> 18) - 256).to_u64() } else { v.dye }, mixes: v.mixes,
         }
         draw_posts(mut r, mut screen, w, c, v.scale, top, top_clip, bottom_clip)
         at += v.step
@@ -296,6 +300,7 @@ priv fn draw_hand(mut r: Render, mut screen: [u8], w: World, eye: Eye, h: Hand) 
             else if r.fixed_shade >= 0 { r.fixed_shade }
             else if (h.frame & BRIGHT) != 0 { 0 }
             else { r.scale_light[r.sprite_light.to_u64()][47] },
+        dye: 0, mixes: 0,
     }
     if v.x1 > x1 { v.start += v.step * (v.x1 - x1) }
     draw_vis(mut r, mut screen, w, v, CLIP_NEG_ONE, CLIP_HEIGHT)

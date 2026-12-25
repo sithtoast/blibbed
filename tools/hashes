@@ -7,7 +7,8 @@
 PROGRAM is the program to play, or a commit or tag to build and play, such as v0.20.0. Without it, that is this tree.
 For each game FILE has the hashes of every frame (the picture, and the state of every monster, door, player and so on), every
 sound, what the game printed and how it ended, and hashes of its saved games and recorded demos, and for two games of all that the
-speakers would play. It has nothing of the games themselves. The demos, tours and views are also played in Crispy mode, in a wide window.
+speakers would play. It has nothing of the games themselves. The demos, tours and views are also played in Crispy mode with all its
+extras, in a wide window.
 It uses the WADs in DOOM_WADS (default: Steam's). Both computers need the same ones, and FILE says which those were.
 Python writes some of the scripts, and an older one can write them a little differently (3.9 does, compared with 3.14).
 Nothing is played aloud, and each game has a scratch HOME."""
@@ -23,6 +24,7 @@ run = os.path.realpath(tempfile.mkdtemp(prefix="hashes."))
 atexit.register(shutil.rmtree, run, ignore_errors=True)
 # The scripts give the game options with paths in them, and it takes those apart at spaces.
 if " " in run: sys.exit("hashes: set TMPDIR to a folder with no space in its path")
+EXTRAS = ["crosshair", "level_counts", "secret_found", "coloured_numbers", "numbers_without_bar", "see_through", "coloured_blood", "mirrored_corpses"]
 
 
 def build(name):
@@ -77,8 +79,13 @@ def play(game, line, saves=None):
     if game != name:
         args.append("--crispy")
         if WIDE: script = f"1 window 1920 1080, {script}"
+        # With all the extras, which older versions leave unread. One needs a view that fills the screen.
+        folder = f"{home}/Library/Application Support/Blibbed" if sys.platform == "darwin" else f"{home}/.local/share/blibbed"
+        os.makedirs(folder, exist_ok=True)
+        json.dump(dict(screen_size=11 if game.endswith(("demo2-crispy", "demo4-crispy")) else 10, **{f"crispy_{e}": True for e in EXTRAS}), open(f"{folder}/settings.json", "w"))
     # What went in, so that two computers that play something else say so. Paths count as what is there.
     parts = [script, skill, *args[2:]] + [p.replace(run, "") for p in (demo, level)]
+    if game != name: parts += EXTRAS
     parts += [hash_of(p) for p in [wad, demo + ".lmp", *level.split(" ")] if p.startswith("/") and os.path.isfile(p)]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED_", "DOOM"))}
     env.update(HOME=home, BLIBBED_REPLAY=script, BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds")

@@ -71,6 +71,9 @@ pub struct Bar {
     health_was: i32, owned: [bool; 9],
     /// This tic's random number.
     chance: i32,
+
+    /// The colours that the percent signs beside health and armour have now: see `amount_ink`.
+    percent_inks: [u64; 2],
 }
 
 /// Loads the pictures.
@@ -244,16 +247,17 @@ pub fn Bar.draw(mut b: Bar, full: bool, refresh: bool) needs { Engine, Libc, Par
         draw_on_screen()
         copy_rect(0, 0, b.behind, SCREEN_W, BAR_H, 0, BAR_Y)
     }
-    b.number(44, 171, b.tall, 3, if b.ammo_kind < 0 { NO_NUMBER } else { p.ammo(b.ammo_kind) })
+    b.wipe_number(44, 171, b.tall, 3)
+    b.draw_ammo(p)
     for i in 0i32..4 {
         let y: i32 = AMMO_ROWS[i.to_u64()]
         b.number(288, y, b.small, 3, p.ammo(i))
         b.number(314, y, b.small, 3, p.maxammo(i))
     }
-    if all { b.percent.draw(90, 171) }
-    b.number(90, 171, b.tall, 3, p.health())
-    if all { b.percent.draw(221, 171) }
-    b.number(221, 171, b.tall, 3, p.armorpoints())
+    b.wipe_number(90, 171, b.tall, 3)
+    b.wipe_number(221, 171, b.tall, 3)
+    b.draw_percent(0, 90, p.health(), all)
+    b.draw_percent(1, 221, p.armorpoints(), all)
     let alone: bool = deathmatch() == 0
     if b.arms_shown != alone || all {
         if alone { b.arms_back.draw(104, 168) } else { b.wipe(b.arms_back, 104, 168) }
@@ -268,6 +272,31 @@ pub fn Bar.draw(mut b: Bar, full: bool, refresh: bool) needs { Engine, Libc, Par
     b.face = b.icon(b.face, b.faces, b.mood, all)
     for i in 0i32..3 { b.key_boxes[i.to_u64()] = b.icon(b.key_boxes[i.to_u64()], b.keys, b.held[i.to_u64()], all) }
     if !alone { b.number(138, 171, b.tall, 2, b.frags) }
+}
+
+/// The number of shots left for the weapon in use, if it needs any.
+priv fn Bar.draw_ammo(b: Bar, p: Player) needs { Engine, Vars, std.Unsafe } {
+    if b.ammo_kind < 0 { return }
+    let have: i32 = p.ammo(b.ammo_kind)
+    b.draw_number(44, 171, b.tall, 3, have, amount_ink(percent_of(have, p.maxammo(b.ammo_kind))))
+}
+
+/// Health or armour, whichever `which` is, in front of its percent sign. That's drawn again only when `all` is, or it has another colour now.
+priv fn Bar.draw_percent(mut b: Bar, which: u64, x: i32, value: i32, all: bool) needs { Engine, Vars, std.Unsafe } {
+    let ink: u64 = amount_ink(value)
+    if all || ink != b.percent_inks[which] { draw_dyed(x, 171, b.percent.at, ink) }
+    b.percent_inks[which] = ink
+    b.draw_number(x, 171, b.tall, 3, value, ink)
+}
+
+/// Ammunition, health, armour and keys where the bar has them, but over the level, for a view that covers the bar. That's drawn again in
+/// every frame, so nothing needs wiping.
+pub fn Bar.draw_bare(mut b: Bar) needs { Engine, Vars, std.Unsafe } {
+    let p: Player = player_at(consoleplayer())
+    b.draw_ammo(p)
+    b.draw_percent(0, 90, p.health(), true)
+    b.draw_percent(1, 221, p.armorpoints(), true)
+    for i in 0u64..3 { if b.held[i] >= 0 { b.keys[b.held[i].to_u64()].draw(b.key_boxes[i].x, b.key_boxes[i].y) } }
 }
 
 /// Puts back the empty bar where `picture` was drawn.
@@ -285,21 +314,31 @@ priv fn Bar.icon(b: Bar, icon: Icon, pictures: [Picture], which: i32, all: bool)
     Icon { x: icon.x, y: icon.y, shown: which }
 }
 
-/// Draws a number that ends at `x`, with at most `places` digits.
+/// Draws a number that ends at `x`, with at most `places` digits, in place of the one there.
 priv fn Bar.number(b: Bar, x: i32, y: i32, digits: [Picture], places: i32, value: i32) needs { Engine, Parts, Vars, std.Unsafe } {
-    let wide: i32 = digits[0].width()
-    let left: i32 = x - places * wide
-    copy_rect(left, y - BAR_Y, b.behind, wide * places, digits[0].height(), left, y)
+    b.wipe_number(x, y, digits, places)
+    b.draw_number(x, y, digits, places, value, RED_INK)
+}
+
+/// Puts back the empty bar behind a number.
+priv fn Bar.wipe_number(b: Bar, x: i32, y: i32, digits: [Picture], places: i32) needs { Engine, Vars, std.Unsafe } {
+    let wide: i32 = digits[0].width() * places
+    copy_rect(x - wide, y - BAR_Y, b.behind, wide, digits[0].height(), x - wide, y)
+}
+
+/// Draws one over what's there, with its reds as `ink` has them.
+priv fn Bar.draw_number(b: Bar, x: i32, y: i32, digits: [Picture], places: i32, value: i32, ink: u64) needs { Engine, Vars, std.Unsafe } {
     if value == NO_NUMBER { return }
+    let wide: i32 = digits[0].width()
     // What doesn't fit is cut: negative numbers to their limit, others to their last digits.
     let rest: i32 = if value >= 0 { value } else { -std.num.max(value, if places == 2 { -9i32 } else { -99i32 }) }
     let at: i32 = x
-    if rest == 0 { digits[0].draw(x - wide, y) }
+    if rest == 0 { draw_dyed(x - wide, y, digits[0].at, ink) }
     for i in 0i32..places {
         if rest == 0 { break }
         at -= wide
-        digits[(rest % 10).to_u64()].draw(at, y)
+        draw_dyed(at, y, digits[(rest % 10).to_u64()].at, ink)
         rest /= 10
     }
-    if value < 0 { b.minus.draw(at - 8, y) }
+    if value < 0 { draw_dyed(at - 8, y, b.minus.at, ink) }
 }

@@ -28,6 +28,7 @@ wads = {n: p for n, p in wads.items() if os.path.exists(p)}
 scratch = tempfile.mkdtemp(prefix="levels.", dir=os.path.dirname(program) if windows else None)
 UP, DOWN, LEFT, RIGHT, CTRL, SHIFT = 0x40000052, 0x40000051, 0x40000050, 0x4000004f, 0x400000e0, 0x400000e1
 FRAMES, MANY = 700, 33000
+EXTRAS = ["crosshair", "level_counts", "secret_found", "coloured_numbers", "numbers_without_bar", "see_through", "coloured_blood", "mirrored_corpses"]
 LUMPS = "THINGS LINEDEFS SIDEDEFS VERTEXES SEGS SSECTORS NODES SECTORS REJECT BLOCKMAP".split()
 
 
@@ -135,7 +136,7 @@ def play(name, options, orders, program=program, crispy=False):
     home = f"{scratch}/{name}"
     folder = f"{home}/Blibbed" if windows else f"{home}/Library/Application Support/Blibbed" if sys.platform == "darwin" else f"{home}/.local/share/blibbed"
     os.makedirs(folder)
-    json.dump(dict(crispy=crispy, crispy_sharp=True, crispy_smooth=False), open(f"{folder}/settings.json", "w"))
+    json.dump(dict(crispy=crispy, crispy_sharp=True, crispy_smooth=False, **{f"crispy_{e}": True for e in EXTRAS}), open(f"{folder}/settings.json", "w"))
     env = dict(os.environ, HOME=home, APPDATA=home, BLIBBED_UNMAPPED="1", BLIBBED_REPLAY=", ".join(orders), BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds",
                WSLENV="APPDATA/p:BLIBBED_REPLAY:BLIBBED_UNMAPPED:BLIBBED_HASHES/p:BLIBBED_SOUNDS/p")
     r = subprocess.run([program, *options], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=110)

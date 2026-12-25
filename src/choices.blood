@@ -1,0 +1,114 @@
+/// The picker's page of Crispy mode's options: what of it you want, and its extras.
+namespace doom
+
+/// Crispy mode itself, three parts of it, and the extras, each at its row.
+priv const CHOICE_ROWS: u64 = 12
+priv const ROW_Y: [u64; 12] = [2, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17]
+priv const ROW_NAMES: [str; 12] = [
+    "Crispy mode", "A sharper picture", "Smoother motion", "Fill wide windows and screens",
+    "Crosshair in the middle of the view", "Kills, items, secrets and time on the map", "Say when you find a secret",
+    "Health, armor and ammo change colour as they get low or high", "Numbers without the status bar, when the view fills the screen",
+    "See-through fireballs, explosions and the like", "Barons, Hell Knights and Cacodemons bleed in their own colours", "Some monsters fall the other way round",
+]
+/// The row of the first extra.
+priv const FIRST_EXTRA: u64 = 4
+priv const ROW_X: u64 = 4
+priv const ROW_W: u64 = 70
+
+@derive(std.Eq, std.Show)
+pub struct Choices {
+    /// Those of `ROW_NAMES`.
+    on: [bool; 12],
+    /// Which row the keys are at.
+    at: u64 = 0,
+}
+
+/// What a first game has.
+pub fn usual_choices() -> [bool; 12] {
+    let on: [bool; 12] = [false; 12]
+    for i in 1u64..FIRST_EXTRA { on[i] = true }
+    on
+}
+
+/// What's in use now.
+pub fn current_choices() -> Choices needs { Vars, std.Unsafe } {
+    let c: Choices = Choices { on: usual_choices() }
+    c.on[0] = crispy()
+    c.on[1] = crispy_sharp()
+    c.on[2] = crispy_smooth()
+    c.on[3] = crispy_wide()
+    for i in 0i32..EXTRAS { c.on[FIRST_EXTRA + i.to_u64()] = extra_on(i) }
+    c
+}
+
+pub fn Choices.apply(c: Choices) needs { Vars, std.Unsafe } {
+    set_crispy(c.on[0])
+    set_crispy_sharp(c.on[1])
+    set_crispy_smooth(c.on[2])
+    set_crispy_wide(c.on[3])
+    for i in 0i32..EXTRAS { set_extra_on(i, c.on[FIRST_EXTRA + i.to_u64()]) }
+}
+
+priv fn Choices.change(mut c: Choices, row: u64) { c.on[row] = !c.on[row] }
+
+/// A key was pressed, by SDL's number. `again` says that it's still down from before. False when the page is done with.
+pub fn Choices.press(mut c: Choices, sym: i32, again: bool) -> bool {
+    match sym {
+        27 => return false,
+        13 | 32 | 0x40000058 => if !again { c.change(c.at) },
+        'c' => if !again { c.change(0) },
+        0x40000051 => c.at = std.num.min(c.at + 1, CHOICE_ROWS - 1),
+        0x40000052 => c.at = std.num.max(c.at, 1) - 1,
+        0x4000004a => c.at = 0,
+        0x4000004d => c.at = CHOICE_ROWS - 1,
+        _ => (),
+    }
+    true
+}
+
+/// The mouse was clicked at this letter.
+pub fn Choices.click(mut c: Choices, x: u64, y: u64) {
+    if x < ROW_X - 1 || x >= ROW_X - 1 + ROW_W { return }
+    for i in 0u64..CHOICE_ROWS { if ROW_Y[i] == y { c.at = i; c.change(i) } }
+}
+
+pub fn Choices.draw(c: Choices) -> Sheet {
+    let s: Sheet = new_sheet()
+    s.band(0, 0, SHEET_W, BAR)
+    s.write(2, 0, 40, "Crispy mode", BRIGHT_INK)
+    s.write(ROW_X, ROW_Y[FIRST_EXTRA] - 2, 40, "Extras", ACCENT)
+    for i in 0u64..CHOICE_ROWS {
+        let here: bool = c.at == i
+        if here { s.band(ROW_X - 1, ROW_Y[i], ROW_W, CURSOR) }
+        // What's chosen for Crispy mode does nothing without it.
+        s.write(ROW_X, ROW_Y[i], ROW_W - 2, "${if c.on[i] { "[x]" } else { "[ ]" }} ${ROW_NAMES[i]}", if here { BRIGHT_INK } else if i > 0 && !c.on[0] { DIM } else { PLAIN_INK })
+    }
+    s.write(2, 20, 76, if c.on[0] { "None of this changes how the game plays, only what shows." } else { "These show once Crispy mode is on." }, PLAIN_INK)
+    s.write(2, 21, 76, "Alt+C turns Crispy mode on and off while you play.", PLAIN_INK)
+    s.band(0, 24, SHEET_W, BAR)
+    s.write(2, 24, 76, "Arrows: move   Enter: on or off   Esc: back", PLAIN_INK)
+    s
+}
+
+test "choosing what Crispy mode does" {
+    let c: Choices = Choices { on: usual_choices() }
+    assert c.draw().row(2) == "[ ] Crispy mode" && c.draw().row(4) == "[x] A sharper picture" && c.draw().row(10).starts_with("[ ] Crosshair") && c.draw().row(20).starts_with("These show once")
+    // A key that's still down does nothing more, but for the arrows.
+    assert c.press(13, false) && c.on[0] && c.press(13, true) && c.on[0] && c.press(0x40000051, true) && c.at == 1 && c.press(32, false) && !c.on[1]
+    assert c.press(0x4000004d, false) && c.press(0x40000051, false) && c.at == CHOICE_ROWS - 1 && c.press(32, false) && c.on[11] && c.press('c', false) && !c.on[0]
+    assert c.press(0x4000004a, false) && c.press(0x40000052, false) && c.at == 0 && !c.press(27, false)
+    c.click(ROW_X, 10)
+    assert c.on[4] && c.at == 4
+    c.click(ROW_X, 9); c.click(1, 11); c.click(ROW_X + ROW_W, 11)
+    assert !c.on[5] && c.at == 4
+    for name in ROW_NAMES { assert name.len() + 4 <= ROW_W - 2 }
+}
+
+test "what Crispy mode does now" {
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        let c: Choices = Choices { on: [true, false, true, false, true, false, true, false, true, false, true, false] }
+        c.apply()
+        assert current_choices() == c && crispy() && !crispy_sharp() && !crispy_wide() && extra_on(EXTRA_CROSSHAIR) && extra_on(EXTRA_BLOOD) && !extra_on(EXTRA_MIRROR)
+    }
+}

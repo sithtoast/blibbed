@@ -42,6 +42,10 @@ pub struct Messages {
     /// The level's name.
     title: Line,
 
+    /// For the extra that says when you find a secret: for how many more tics it does, how many frames its place still needs the
+    /// border put back, and how many secrets you had found, or -1 when that isn't known.
+    secret_tics: i32, secret_stale: i32, secrets: i32,
+
     /// What you are typing, and whether you were on the last frame.
     typing: Line, was_typing: bool,
     /// Whether Alt is down.
@@ -97,6 +101,10 @@ priv fn Line.draw(l: Line, y: i32, cursor: bool) needs { Engine, Vars, std.Unsaf
 priv fn Line.erase(mut l: Line, y: i32) needs { Parts, Vars, std.Unsafe } {
     if l.stale == 0 { return }
     l.stale -= 1
+    put_border_back(y)
+}
+
+priv fn put_border_back(y: i32) needs { Parts, Vars, std.Unsafe } {
     let side: i32 = viewwindowx()
     if automapactive() || side == 0 { return }
     for row in y..y + font_height() + 1 {
@@ -125,6 +133,9 @@ pub fn Messages.start(mut m: Messages) needs { Vars, std.Unsafe } {
     m.typing.clear()
     m.title.clear()
     m.title.add_all(level_name())
+    m.secret_tics = 0
+    // A saved game brings its own count after this.
+    m.secrets = -1
     for i in 0u64..4 { m.heard[i].count = 0 }
 }
 
@@ -151,9 +162,18 @@ pub fn Messages.tic(mut m: Messages) needs { Parts, Vars, std.Unsafe } {
         m.keeps = must
         set_message_dontfuckwithme(false)
     }
+    m.watch_secrets(me)
     if netgame() {
         for i in 0i32..MAX_PLAYERS { if playing(i) && i != consoleplayer() { m.hear(i) } }
     }
+}
+
+/// Notes when the player has found another secret, if they want to know.
+priv fn Messages.watch_secrets(mut m: Messages, me: Player) needs { Vars, std.Unsafe } {
+    if m.secret_tics > 0 { m.secret_tics -= 1 }
+    if !extra(EXTRA_SECRETS) { m.secrets = -1; m.secret_tics = 0; return }
+    if m.secrets >= 0 && me.secretcount() > m.secrets && show_messages() != 0 { m.secret_tics = MESSAGE_TICS }
+    m.secrets = me.secretcount()
 }
 
 /// Takes the letter that player `i` sent with their last move, if any.
@@ -266,8 +286,16 @@ priv fn title_y() -> i32 needs { Vars, std.Unsafe } { SCREEN_H - BAR_H - 1 - fon
 pub fn Messages.draw(m: Messages) needs { Engine, Vars, std.Unsafe } {
     if m.shows { m.line.draw(0, false) }
     if chat_on() { m.typing.draw(typing_y(), true) }
-    if automapactive() { m.title.draw(title_y(), false) }
+    if m.secret_tics > 0 { let _ = write_letters((SCREEN_W - letters_width(SECRET_TEXT)) / 2, SECRET_Y, SECRET_TEXT, gold_ink()) }
+    if automapactive() {
+        m.title.draw(title_y(), false)
+        if extra(EXTRA_COUNTS) { draw_counts() }
+    }
 }
+
+/// What says that you found a secret. It has a place of its own, as there's often something to pick up there too.
+priv const SECRET_TEXT: str = "A secret is revealed!"
+priv const SECRET_Y: i32 = 40
 
 /// Puts back the border where lines were, before the next frame.
 pub fn Messages.erase(mut m: Messages) needs { Parts, Vars, std.Unsafe } {
@@ -278,6 +306,8 @@ pub fn Messages.erase(mut m: Messages) needs { Parts, Vars, std.Unsafe } {
     m.typing.erase(typing_y())
     m.was_typing = chat_on()
     m.title.erase(title_y())
+    if m.secret_tics > 0 { m.secret_stale = 4 }
+    if m.secret_stale > 0 { m.secret_stale -= 1; put_border_back(SECRET_Y) }
 }
 
 test "a line" {
@@ -289,4 +319,39 @@ test "a line" {
     assert l.count == 2
     for i in 0i32..100 { let _ = l.take('x') }
     assert l.count == LINE_SIZE
+}
+
+test "finding secrets" {
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        let l: Line = Line { text: [0; 80], count: 0, stale: 0 }
+        let m: Messages = Messages {
+            line: l, shows: false, showed: false, tics: 0, keeps: false, title: l, secret_tics: 0, secret_stale: 0, secrets: -1, typing: l, was_typing: false, alt: false, mumbles: 0,
+            queue: [0; 128], queue_in: 0, queue_out: 0, heard: [l; 4], heard_by: [0; 4], said: 0,
+        }
+        let me: Player = player_at(0)
+        set_show_messages(1)
+        set_crispy(true)
+        set_extra_on(EXTRA_SECRETS, true)
+        // Those that a saved game brings were found before.
+        me.set_secretcount(3)
+        m.watch_secrets(me)
+        assert m.secret_tics == 0 && m.secrets == 3
+        me.set_secretcount(4)
+        m.watch_secrets(me)
+        assert m.secret_tics == MESSAGE_TICS
+        m.watch_secrets(me)
+        assert m.secret_tics == MESSAGE_TICS - 1
+        // Off, it forgets, so that turning it on again says nothing of the ones since.
+        set_crispy(false)
+        me.set_secretcount(5)
+        m.watch_secrets(me)
+        set_crispy(true)
+        m.watch_secrets(me)
+        assert m.secret_tics == 0 && m.secrets == 5
+        set_show_messages(0)
+        me.set_secretcount(6)
+        m.watch_secrets(me)
+        assert m.secret_tics == 0
+    }
 }

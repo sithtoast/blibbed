@@ -395,8 +395,9 @@ pub fn spawn_puff(x: i32, y: i32, z: i32) needs { Play } {
 }
 
 @overflow(wrap)
-pub fn spawn_blood(x: i32, y: i32, z: i32, damage: i32) needs { Play } {
+pub fn spawn_blood(x: i32, y: i32, z: i32, damage: i32, from: Mobj) needs { Play } {
     let blood: Mobj = spawn_mobj(x, y, z + (random_spread() << 10), MT_BLOOD)
+    note_blood(blood, from.kind())
     blood.set_momz(2 * FRACUNIT)
     unstep(blood)
     if damage < 9 { let _ = start_state(blood, S_BLOOD3) }

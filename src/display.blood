@@ -39,6 +39,8 @@ pub fn Display.draw(mut d: Display) needs { Play } {
         if sharp() { flatten(sharp_old_address()) }
     }
 
+    prepare_extras()
+
     // Before the first tic there's no level to draw.
     let level: bool = state == GS_LEVEL
     let ready: bool = level && gametic() != 0
@@ -54,6 +56,7 @@ pub fn Display.draw(mut d: Display) needs { Play } {
         if !automapactive() {
             draw_view(player_at(displayplayer()))
             if coarse() { widen_coarse() }
+            if full && extra(EXTRA_BARE) { draw_bare_bar() }
         }
         draw_messages()
     } else if state == GS_INTERMISSION {
