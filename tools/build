@@ -1,8 +1,10 @@
 #!/bin/sh
 # Builds ./blibbed, or the file named. The build number is the number of commits; a + after it
 # means the files have changed since the last one.
+# The last option joins the parts of the program before it is optimized. Without that, each `load` and `store` of a pixel is
+# two calls to Blood's own functions, and drawing takes about three times as long.
 set -eu
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^    version: "\(.*\)"$/\1/p' package.blood)
 grep -q "VERSION: str = \"$version\"" src/version.blood || { echo "build: package.blood and src/version.blood have different versions" >&2; exit 1; }
-exec tools/env blood build doom.main -o "${1:-./blibbed}"
+exec tools/env blood build doom.main --lto full -o "${1:-./blibbed}"
