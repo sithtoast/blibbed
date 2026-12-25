@@ -286,7 +286,7 @@ priv fn title_y() -> i32 needs { Vars, std.Unsafe } { SCREEN_H - BAR_H - 1 - fon
 pub fn Messages.draw(m: Messages) needs { Engine, Vars, std.Unsafe } {
     if m.shows { m.line.draw(0, false) }
     if chat_on() { m.typing.draw(typing_y(), true) }
-    if m.secret_tics > 0 { let _ = write_letters((SCREEN_W - letters_width(SECRET_TEXT)) / 2, SECRET_Y, SECRET_TEXT, gold_ink()) }
+    if m.secret_tics > 0 { let _ = write_letters((SCREEN_W - letters_width(SECRET_TEXT)) / 2, secret_y(automapactive()), SECRET_TEXT, gold_ink()) }
     if automapactive() {
         m.title.draw(title_y(), false)
         if extra(EXTRA_COUNTS) { draw_counts() }
@@ -296,6 +296,9 @@ pub fn Messages.draw(m: Messages) needs { Engine, Vars, std.Unsafe } {
 /// What says that you found a secret. It has a place of its own, as there's often something to pick up there too.
 priv const SECRET_TEXT: str = "A secret is revealed!"
 priv const SECRET_Y: i32 = 40
+
+/// Where it shows. On the map it goes below the counts, as a long one of those would run into it.
+priv fn secret_y(on_map: bool) -> i32 { if on_map { below_counts() } else { SECRET_Y } }
 
 /// Puts back the border where lines were, before the next frame.
 pub fn Messages.erase(mut m: Messages) needs { Parts, Vars, std.Unsafe } {
@@ -307,7 +310,8 @@ pub fn Messages.erase(mut m: Messages) needs { Parts, Vars, std.Unsafe } {
     m.was_typing = chat_on()
     m.title.erase(title_y())
     if m.secret_tics > 0 { m.secret_stale = 4 }
-    if m.secret_stale > 0 { m.secret_stale -= 1; put_border_back(SECRET_Y) }
+    // Only for the row in the level: the map draws all of its picture in each frame, and closing it draws the whole border.
+    if m.secret_stale > 0 { m.secret_stale -= 1; put_border_back(secret_y(false)) }
 }
 
 test "a line" {
@@ -319,6 +323,14 @@ test "a line" {
     assert l.count == 2
     for i in 0i32..100 { let _ = l.take('x') }
     assert l.count == LINE_SIZE
+}
+
+test "where a found secret shows" {
+    // The last count on the map is the time, after three others, and letters are up to 8 high.
+    let last: i32 = COUNTS_Y + 3 * COUNTS_STEP
+    assert secret_y(true) >= last + 8 && secret_y(true) == below_counts()
+    // In the level it stays where it was, and what clears it looks there.
+    assert secret_y(false) == SECRET_Y
 }
 
 test "finding secrets" {
