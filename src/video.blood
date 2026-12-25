@@ -1,7 +1,7 @@
 /// Turns the engine's picture, a byte for each pixel, into colours for the window. Once `i_video.c`.
 namespace doom
 
-/// How big the picture for the window is. It holds the screen twice over each way.
+/// How big the picture for the window is, but in wide windows. It holds the screen twice over each way.
 pub const PIXELS_W: i32 = 640
 pub const PIXELS_H: i32 = 400
 
@@ -29,8 +29,9 @@ pub fn show_screen() needs { Play } {
         let _ = Engine.colour_fine_fn()
         Engine.colour_fine(
             screen_at(), (SCREEN_W * SCREEN_H).to_u64(), cover_at_address(), (SCREEN_W * SCREEN_H).to_u64(), sharp_at_address(), SHARP_SIZE,
-            colour_at_address(), 256, pixel_at_address(), (PIXELS_W * PIXELS_H).to_u64(),
+            beside_at_address(), BESIDE_SIZE, colour_at_address(), 256, pixel_at_address(), SHARP_SIZE, screen_wide(), side_rows(),
         )
+        size_picture(screen_wide() * 2)
         show_picture()
         return
     }
@@ -40,6 +41,7 @@ pub fn show_screen() needs { Play } {
         screen_at(), (SCREEN_W * SCREEN_H).to_u64(), colour_at_address(), 256,
         pixel_at_address(), (PIXELS_W * PIXELS_H).to_u64(), if pixel_scale() == 2 { 1 } else { 0 },
     )
+    size_picture(PIXELS_W)
     show_picture()
 }
 

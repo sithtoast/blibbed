@@ -34,7 +34,7 @@ pub extern service Parts {
     @c_symbol("part_open_map") fn open_map_fn() -> std.ffi.CFn<Kept>
     fn map_tic(at: u64) = "part_map_tic"
     @c_symbol("part_map_tic") fn map_tic_fn() -> std.ffi.CFn<Kept>
-    fn draw_map(at: u64, a0: u64, n0: u64) = "part_draw_map"
+    fn draw_map(at: u64, a0: u64, n0: u64, a1: u64, n1: u64) = "part_draw_map"
     @c_symbol("part_draw_map") fn draw_map_fn() -> std.ffi.CFn<Kept>
     fn close_map(at: u64) = "part_close_map"
     @c_symbol("part_close_map") fn close_map_fn() -> std.ffi.CFn<Kept>
@@ -102,7 +102,7 @@ pub extern service Parts {
     @c_symbol("part_start_melt") fn start_melt_fn() -> std.ffi.CFn<Kept>
     fn run_melt(at: u64, a0: i32, a1: u64, n1: u64) -> i32 = "part_run_melt"
     @c_symbol("part_run_melt") fn run_melt_fn() -> std.ffi.CFn<Kept>
-    fn melt_sharp(at: u64, a0: u64, n0: u64, a1: u64, n1: u64, a2: u64, n2: u64) = "part_melt_sharp"
+    fn melt_sharp(at: u64, a0: i32, a1: u64, n1: u64, a2: u64, n2: u64, a3: u64, n3: u64) = "part_melt_sharp"
     @c_symbol("part_melt_sharp") fn melt_sharp_fn() -> std.ffi.CFn<Kept>
     fn open_renderer(at: u64) = "part_open_renderer"
     @c_symbol("part_open_renderer") fn open_renderer_fn() -> std.ffi.CFn<Kept>
@@ -276,10 +276,10 @@ pub fn map_tic() needs { Parts, Vars, std.Unsafe } {
 }
 
 @c_fn("part_draw_map")
-pub fn part_draw_map(mut p: Map, mut a0: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw(mut a0) } }
+pub fn part_draw_map(mut p: Map, mut a0: [u8], mut a1: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw(mut a0, mut a1) } }
 pub fn draw_map() needs { Parts, Vars, std.Unsafe } {
     let _ = Parts.draw_map_fn()
-    Parts.draw_map(map_part(), screen_at(), 64000)
+    Parts.draw_map(map_part(), screen_at(), 64000, beside_at_address(), BESIDE_SIZE)
 }
 
 @c_fn("part_close_map")
@@ -515,10 +515,10 @@ pub fn run_melt(a0: i32) -> bool needs { Parts, Vars, std.Unsafe } {
 }
 
 @c_fn("part_melt_sharp")
-pub fn part_melt_sharp(mut p: Melt, a0: [u8], a1: [u8], mut a2: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.sharpen(a0, a1, mut a2) } }
-pub fn melt_sharp() needs { Parts, Vars, std.Unsafe } {
+pub fn part_melt_sharp(mut p: Melt, a0: i32, a1: [u8], a2: [u8], mut a3: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.sharpen(a0, a1, a2, mut a3) } }
+pub fn melt_sharp(a0: i32) needs { Parts, Vars, std.Unsafe } {
     let _ = Parts.melt_sharp_fn()
-    Parts.melt_sharp(melt_part(), sharp_old_address(), SHARP_SIZE, sharp_new_address(), SHARP_SIZE, sharp_at_address(), SHARP_SIZE)
+    Parts.melt_sharp(melt_part(), a0, sharp_old_address(), SHARP_SIZE, sharp_new_address(), SHARP_SIZE, sharp_at_address(), SHARP_SIZE)
 }
 
 @c_fn("part_open_renderer")

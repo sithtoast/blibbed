@@ -1,7 +1,7 @@
 /// Crispy mode: a sharper picture of the level, and motion between the tics. It is off unless you turn it on, and it
 /// changes nothing in the game itself: only what is drawn, and how often.
 ///
-/// The level is drawn twice as fine, on a picture of its own. Everything else is drawn on the screen as always, and
+/// The level is drawn twice as fine, on a picture of its own, which is wider than the screen in a wide window: see `wide.blood`. Everything else is drawn on the screen as always, and
 /// `cover_at` says where the screen hides that picture: 1 for each of its pixels that does.
 ///
 /// For the motion, `remember_places` notes where everything is before each tic, and the renderer draws things on their
@@ -9,7 +9,7 @@
 namespace doom
 
 /// The renderer's fine picture, and how many of the screen's pixels it covers.
-pub const SHARP_SIZE: u64 = 256000
+pub const SHARP_SIZE: u64 = 684800
 priv const COVER_SIZE: i32 = 64000
 
 /// Turns it on or off, as Alt+C does.
@@ -23,7 +23,7 @@ pub fn switch_crispy() needs { Vars, std.Unsafe } {
 pub fn wants_sharp() -> bool needs { Vars, std.Unsafe } { crispy() && crispy_sharp() && pixel_scale() == 2 }
 
 /// Where the renderer draws, and how many pixels that has.
-pub fn view_at() -> u64 needs { Vars, std.Unsafe } { if sharp() { sharp_at_address() } else { screen_at() } }
+pub fn view_at() -> u64 needs { Vars, std.Unsafe } { if !sharp() { screen_at() } else if coarse() { sharp_new_address() } else { sharp_at_address() } }
 pub fn view_size() -> u64 needs { Vars, std.Unsafe } { if sharp() { SHARP_SIZE } else { COVER_SIZE.to_u64() } }
 
 /// Says that the screen hides all of the fine picture, or none of it.
@@ -44,26 +44,40 @@ pub fn uncover_view() needs { Vars, std.Unsafe } {
 /// Puts what shows now, twice as fine, at `to`.
 pub fn flatten(to: u64) needs { Engine, Vars, std.Unsafe } {
     let _ = Engine.flatten_fn()
-    Engine.flatten(screen_at(), COVER_SIZE.to_u64(), cover_at_address(), COVER_SIZE.to_u64(), sharp_at_address(), SHARP_SIZE, to, SHARP_SIZE)
+    Engine.flatten(
+        screen_at(), COVER_SIZE.to_u64(), cover_at_address(), COVER_SIZE.to_u64(), sharp_at_address(), SHARP_SIZE,
+        beside_at_address(), BESIDE_SIZE, to, SHARP_SIZE, screen_wide(), side_rows(),
+    )
 }
 
 @c_fn("part_flatten")
-pub fn part_flatten(screen: [u8], cover: [u8], fine: [u8], mut to: [u8]) {
+pub fn part_flatten(screen: [u8], cover: [u8], fine: [u8], beside: [u8], mut to: [u8], wide: i32, rows: i32) {
+    let across: u64 = wide.to_u64() * 2
+    let side: u64 = across / 2 - 320
     for y in 0u64..200u64 {
         for x in 0u64..320u64 {
             let from: u64 = y * 320 + x
-            let at: u64 = y * 1280 + x * 2
+            let at: u64 = y * 2 * across + side + x * 2
             if cover[from] != 0 {
                 let p: u8 = screen[from]
                 to[at] = p
                 to[at + 1] = p
-                to[at + 640] = p
-                to[at + 641] = p
+                to[at + across] = p
+                to[at + across + 1] = p
             } else {
                 to[at] = fine[at]
                 to[at + 1] = fine[at + 1]
-                to[at + 640] = fine[at + 640]
-                to[at + 641] = fine[at + 641]
+                to[at + across] = fine[at + across]
+                to[at + across + 1] = fine[at + across + 1]
+            }
+        }
+        // Beside the screen, on the left and the right.
+        for start in [0u64, side + 640] {
+            for i in 0u64..side {
+                let at: u64 = y * 2 * across + start + i
+                let p: u8 = beside[beside_place(y, start + i, across)]
+                to[at] = if y < rows.to_u64() { fine[at] } else { p }
+                to[at + across] = if y < rows.to_u64() { fine[at + across] } else { p }
             }
         }
     }
@@ -71,26 +85,45 @@ pub fn part_flatten(screen: [u8], cover: [u8], fine: [u8], mut to: [u8]) {
 
 /// Gives each pixel of the window's picture its colour.
 @c_fn("part_colour_fine")
-pub fn part_colour_fine(screen: [u8], cover: [u8], fine: [u8], colours: [u32], mut pixels: [u32]) {
+pub fn part_colour_fine(screen: [u8], cover: [u8], fine: [u8], beside: [u8], colours: [u32], mut pixels: [u32], wide: i32, rows: i32) {
+    let across: u64 = wide.to_u64() * 2
+    let side: u64 = across / 2 - 320
     for y in 0u64..200u64 {
         for x in 0u64..320u64 {
             let from: u64 = y * 320 + x
-            let at: u64 = y * 1280 + x * 2
+            let at: u64 = y * 2 * across + side + x * 2
             if cover[from] != 0 {
                 let c: u32 = colours[screen[from].to_u64()]
                 pixels[at] = c
                 pixels[at + 1] = c
-                pixels[at + 640] = c
-                pixels[at + 641] = c
+                pixels[at + across] = c
+                pixels[at + across + 1] = c
             } else {
                 pixels[at] = colours[fine[at].to_u64()]
                 pixels[at + 1] = colours[fine[at + 1].to_u64()]
-                pixels[at + 640] = colours[fine[at + 640].to_u64()]
-                pixels[at + 641] = colours[fine[at + 641].to_u64()]
+                pixels[at + across] = colours[fine[at + across].to_u64()]
+                pixels[at + across + 1] = colours[fine[at + across + 1].to_u64()]
+            }
+        }
+        for start in [0u64, side + 640] {
+            for i in 0u64..side {
+                let at: u64 = y * 2 * across + start + i
+                if y < rows.to_u64() {
+                    pixels[at] = colours[fine[at].to_u64()]
+                    pixels[at + across] = colours[fine[at + across].to_u64()]
+                } else {
+                    let c: u32 = colours[beside[beside_place(y, start + i, across)].to_u64()]
+                    pixels[at] = c
+                    pixels[at + across] = c
+                }
             }
         }
     }
 }
+
+/// Which pixel of `beside` is at column `x` of a fine picture `across` wide, in the screen's row `y`.
+@inline(always)
+priv fn beside_place(y: u64, x: u64, across: u64) -> u64 { y * WIDEST.to_u64() + (WIDEST.to_u64() - across / 2) / 2 + x / 2 }
 
 // Motion between the tics.
 
@@ -225,11 +258,20 @@ test "the fine picture and the screen" {
     let screen: Vec<u8> = std.Vec.filled(64000, 7u8)
     let cover: Vec<u8> = std.Vec.filled(64000, 1u8)
     let fine: Vec<u8> = []
-    for i in 0u64..256000u64 { fine.push((i % 5).to_u8()) }
-    let out: Vec<u8> = std.Vec.filled(256000, 0u8)
+    let beside: Vec<u8> = std.Vec.filled(BESIDE_SIZE, 8u8)
+    for i in 0u64..SHARP_SIZE { fine.push((i % 5).to_u8()) }
+    let out: Vec<u8> = std.Vec.filled(SHARP_SIZE, 0u8)
     cover[321] = 0
-    part_flatten(screen, cover, fine, mut out)
+    part_flatten(screen, cover, fine, beside, mut out, 320, 0)
     // The second pixel of the second row: columns 2 and 3 of rows 2 and 3.
     for at in [1282u64, 1283, 1922, 1923] { assert out[at] == fine[at] }
     for at in [1281u64, 1284, 643, 2562] { assert out[at] == 7 }
+    // Wider, with the fine picture beside the first row only. The first pixel of row 1 on each side is marked.
+    for x in [BESIDE_AT.to_u64() - 52, BESIDE_AT.to_u64() + 320] { beside[WIDEST.to_u64() + x] = 9 }
+    part_flatten(screen, cover, fine, beside, mut out, 424, 1)
+    for at in [0u64, 103, 848 + 103, 104 + 640, 847, 1695] { assert out[at] == fine[at] }
+    for at in [104u64, 743, 848 + 104] { assert out[at] == 7 }
+    for at in [848u64 * 2, 848 * 2 + 1, 848 * 3, 848 * 2 + 744, 848 * 3 + 745] { assert out[at] == 9 }
+    for at in [848u64 * 2 + 2, 848 * 2 + 103, 848 * 2 + 746, 848 * 400 - 1] { assert out[at] == 8 }
+    for at in [848u64 * 2 + 106, 848 * 3 + 107] { assert out[at] == fine[at] }
 }

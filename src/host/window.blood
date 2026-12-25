@@ -37,7 +37,17 @@ pub fn set_title(text: str) needs { Host, Vars, std.Unsafe } {
     if on_windows() { name_windows(text) } else if on_mac() { name_mac(text) } else { name_x(text) }
 }
 
-/// Shows the picture for the window: 640 by 400 pixels, each 0xRRGGBB.
+/// Says how many pixels the picture for the window is wide, from 640 on.
+pub fn size_picture(wide: i32) needs { Vars, std.Unsafe } {
+    if picture_wide() == wide { return }
+    set_picture_wide(wide)
+    set_x_stale(true)
+}
+
+/// The shape a new window has, across and down.
+pub fn first_shape() -> (i32, i32) needs { Vars, std.Unsafe } { if wants_wide() { (16, 9) } else { (4, 3) } }
+
+/// Shows the picture for the window: `picture_wide` by 400 pixels, each 0xRRGGBB.
 pub fn show_pixels() needs { Host, Vars, std.Unsafe } { if on_windows() { draw_windows() } else if on_mac() { show_mac() } else { show_x() } }
 
 /// What happened next: its kind, and up to two numbers in `what`. 0 when nothing did.
@@ -128,15 +138,25 @@ pub fn pointer_place(mut at: [i32]) -> bool needs { Vars, std.Unsafe } {
 }
 
 /// Where the picture goes in a window: its left, top, width and height. It was made for a 4:3 screen, so its pixels
-/// are taller than wide.
-pub fn picture_place(w: i32, h: i32) -> (i32, i32, i32, i32) {
+/// are taller than wide. In a wide window it can be wider, and fill it.
+pub fn picture_place(w: i32, h: i32) -> (i32, i32, i32, i32) needs { Vars, std.Unsafe } { place_for(std.num.max(picture_wide() / 2, SCREEN_W), w, h) }
+
+/// The same for a picture that is `wide` of the screen's pixels wide.
+priv fn place_for(wide: i32, w: i32, h: i32) -> (i32, i32, i32, i32) {
+    if fills(wide, w, h) { return (0, 0, w, h) }
+    if wide > SCREEN_W {
+        let (across, down) = if w * 240 > h * wide { (std.num.max(h * wide / 240, 1), h) } else { (w, std.num.max(w * 240 / wide, 1)) }
+        return ((w - across) / 2, (h - down) / 2, across, down)
+    }
     let (across, down) = if w * 3 > h * 4 { (std.num.max(h * 4 / 3, 1), std.num.max(h, 1)) } else { (std.num.max(w, 1), std.num.max(w * 3 / 4, 1)) }
     ((w - across) / 2, (h - down) / 2, across, down)
 }
 
 /// The parts of a window that the picture leaves black, each as left, top, width and height.
-pub fn bars(w: i32, h: i32) -> [(i32, i32, i32, i32); 2] {
-    let (x, y, across, down) = picture_place(w, h)
+pub fn bars(w: i32, h: i32) -> [(i32, i32, i32, i32); 2] needs { Vars, std.Unsafe } { bars_for(std.num.max(picture_wide() / 2, SCREEN_W), w, h) }
+
+priv fn bars_for(wide: i32, w: i32, h: i32) -> [(i32, i32, i32, i32); 2] {
+    let (x, y, across, down) = place_for(wide, w, h)
     if x > 0 { [(0, 0, x, h), (x + across, 0, w - x - across, h)] } else { [(0, 0, w, y), (0, y + down, w, h - y - down)] }
 }
 
@@ -175,10 +195,13 @@ test "what happened waits in order" {
 }
 
 test "where the picture goes" {
-    assert picture_place(960, 720) == (0i32, 0i32, 960i32, 720i32)
-    assert picture_place(1920, 1080) == (240i32, 0i32, 1440i32, 1080i32)
-    assert picture_place(600, 900) == (0i32, 225i32, 600i32, 450i32)
-    assert picture_place(1, 1) == (0i32, 0i32, 1i32, 1i32)
-    assert bars(1920, 1080) == [(0i32, 0i32, 240i32, 1080i32), (1680i32, 0i32, 240i32, 1080i32)]
-    assert bars(600, 900) == [(0i32, 0i32, 600i32, 225i32), (0i32, 675i32, 600i32, 225i32)]
+    assert place_for(320, 960, 720) == (0i32, 0i32, 960i32, 720i32)
+    assert place_for(320, 1920, 1080) == (240i32, 0i32, 1440i32, 1080i32)
+    assert place_for(320, 600, 900) == (0i32, 225i32, 600i32, 450i32)
+    assert place_for(320, 1, 1) == (0i32, 0i32, 1i32, 1i32)
+    assert bars_for(320, 1920, 1080) == [(0i32, 0i32, 240i32, 1080i32), (1680i32, 0i32, 240i32, 1080i32)]
+    assert bars_for(320, 600, 900) == [(0i32, 0i32, 600i32, 225i32), (0i32, 675i32, 600i32, 225i32)]
+    // A wide one fills the window it is for, and for a moment another, while the window changes.
+    assert place_for(424, 1920, 1080) == (0i32, 0i32, 1920i32, 1080i32) && place_for(424, 960, 720) == (0i32, 88i32, 960i32, 543i32)
+    assert place_for(856, 4800, 1080) == (474i32, 0i32, 3852i32, 1080i32) && bars_for(856, 4800, 1080)[1] == (4326i32, 0i32, 474i32, 1080i32)
 }

@@ -4,7 +4,16 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+Crispy mode fills wide windows. Without it, the game looks and plays as before.
+
+- In a wide window, or in full screen on a wide display, Crispy mode shows more of the level to the left and right instead of black bars, up to 32:9. What you see changes with the window's shape as you play.
+- The map, the melt and the stories between levels fill the window too. Stone goes beside the status bar, as around a small view. Titles, help, status bars and other pictures made for wide screens, as in Steam's newer versions of the games, show all of themselves.
+- With Crispy mode on, the window starts at 16:9 instead of 4:3.
+- The page of keys and options, K in the picker, can turn this off. In `settings.json` it's `crispy_wide`.
+- On a Mac the picture stays 4:3 for now.
 - What you change in the picker, such as your keys, is kept at once. On a Mac it was lost if you then chose Quit in the Dock while the picker was open.
+- The rabbit at the end of Doom's third episode no longer has a seam in its sky, with or without Crispy mode, in Steam's newer version of the game.
+- `tools/compare-crispy`, `tools/compare-levels` and `tools/hashes` play in wide windows too. In a replay, `window` sets the window's size.
 
 ## 0.22.0 - 2026-12-25
 

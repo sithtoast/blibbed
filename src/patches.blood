@@ -18,11 +18,21 @@ pub fn draw_patch(x: i32, y: i32, patch: u64) needs { Engine, Vars, std.Unsafe }
     let (left, top) = corner_of(x, y, patch)
     let p: Picture = Picture { at: patch }
     let extra: i32 = extra_width(p.width())
-    if extra > 0 && left == 0 && on_screen(0, top, SCREEN_W, p.height()) { draw_columns(0, top, patch, false, extra); return }
+    if extra > 0 && left == 0 && on_screen(0, top, SCREEN_W, p.height()) {
+        draw_columns(0, top, patch, false, extra)
+        if fills_screen(p, 0, top) { picture_sides(patch, extra) }
+        return
+    }
     if !can_draw(left, top, patch) {
         stop_with("Bad V_DrawPatch x=$left y=$top patch.width=${p.width()} patch.height=${p.height()} topoffset=${p.topoffset()} leftoffset=${p.leftoffset()}")
     }
     draw_columns(left, top, patch, false, 0)
+    if fills_screen(p, left, top) { picture_sides(patch, 0) }
+}
+
+/// Whether a picture covers the whole screen, and there's something beside that.
+priv fn fills_screen(p: Picture, left: i32, top: i32) -> bool needs { Vars, std.Unsafe } {
+    margin() > 0 && canvas_at() == screen_at() && left == 0 && top == 0 && p.width() >= SCREEN_W && p.height() == SCREEN_H
 }
 
 /// Draws a patch the other way round.

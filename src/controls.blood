@@ -16,17 +16,18 @@ priv const DEED_NAMES: [str; 12] = [
     "Walk forward", "Walk back", "Turn left", "Turn right", "Step left", "Step right", "Run", "Step with the turning keys", "Fire",
     "Open doors, use switches", "Next weapon", "Last weapon",
 ]
-priv const CHOICES: u64 = 4
-priv const CHOICE_NAMES: [str; 4] = [
+priv const CHOICES: u64 = 5
+priv const CHOICE_NAMES: [str; 5] = [
     "Always run (the key for running walks)", "Moving the mouse forward and back walks", "Crispy mode has a sharper picture", "Crispy mode has smoother motion",
+    "Crispy mode fills wide windows and screens",
 ]
-priv const PAGE_ROWS: u64 = 16
+priv const PAGE_ROWS: u64 = 17
 
 @derive(std.Eq, std.Show)
 pub struct Controls {
     keys: Bindings,
     /// Those of `CHOICE_NAMES`.
-    on: [bool; 4],
+    on: [bool; 5],
     /// Which row the keys are at, and whether at its second key.
     at: u64 = 0,
     second: bool = false,
@@ -38,7 +39,7 @@ pub struct Controls {
 
 /// What's in use now.
 pub fn current_controls() -> Controls needs { Vars, std.Unsafe } {
-    Controls { keys: current_keys(), on: [always_run(), mouse_walk() != 0, crispy_sharp(), crispy_smooth()] }
+    Controls { keys: current_keys(), on: [always_run(), mouse_walk() != 0, crispy_sharp(), crispy_smooth(), crispy_wide()] }
 }
 
 pub fn Controls.apply(c: Controls) needs { Vars, std.Unsafe } {
@@ -47,6 +48,7 @@ pub fn Controls.apply(c: Controls) needs { Vars, std.Unsafe } {
     set_mouse_walk(if c.on[1] { 1 } else { 0 })
     set_crispy_sharp(c.on[2])
     set_crispy_smooth(c.on[3])
+    set_crispy_wide(c.on[4])
 }
 
 priv fn Controls.slot(c: Controls) -> u64 { c.at * 2 + if c.second { 1 } else { 0 } }
@@ -154,7 +156,7 @@ pub fn Controls.draw(c: Controls) -> Sheet {
 }
 
 test "choosing keys" {
-    let c: Controls = Controls { keys: first_keys(), on: [false, true, true, true] }
+    let c: Controls = Controls { keys: first_keys(), on: [false, true, true, true, true] }
     assert c.draw().row(DEEDS_Y) == "Walk forward                      Up            -" && c.draw().row(DEEDS_Y + 9).ends_with("Space         -")
     // Enter waits for a key, and isn't one itself while it's still down.
     assert c.press(13, false) && c.waiting && c.press(13, true) && c.waiting && c.note.is_empty() && c.draw().row(DEEDS_Y).contains("Which?")
@@ -171,12 +173,12 @@ test "choosing keys" {
     assert c.keys.of[DO_FIRE.to_u64() * 2] == 32 && c.keys.of[DO_USE.to_u64() * 2] == 0
     assert c.press('2', false) && c.keys == mouse_keys() && !c.on[1] && c.press('1', false) && c.keys == first_keys() && c.on[1]
     let _ = c.press(0x4000004d, false); let _ = c.press(0x4000004f, false); let _ = c.press(32, false)
-    assert !c.second && !c.on[3] && c.press(13, true) && !c.on[3] && c.press(8, false) && c.keys == first_keys()
-    assert c.draw().row(CHOICES_Y + 3) == "[ ] Crispy mode has smoother motion" && !c.press(27, false)
+    assert !c.second && !c.on[4] && c.press(13, true) && !c.on[4] && c.press(8, false) && c.keys == first_keys()
+    assert c.draw().row(CHOICES_Y + 4) == "[ ] Crispy mode fills wide windows and screens" && !c.press(27, false)
 }
 
 test "choosing keys with the mouse" {
-    let c: Controls = Controls { keys: first_keys(), on: [false, true, true, true] }
+    let c: Controls = Controls { keys: first_keys(), on: [false, true, true, true, true] }
     c.click(OTHER_X, DEEDS_Y + 1)
     assert c.waiting && c.at == 1 && c.second && c.press('s', false) && c.keys.of[3] == 's'
     c.click(NAME_X, CHOICES_Y)
@@ -193,7 +195,7 @@ test "choosing keys with the mouse" {
 test "the controls in use" {
     provide { Vars, std.Unsafe } {
         let _ = make_memory()
-        let c: Controls = Controls { keys: mouse_keys(), on: [true, false, true, false] }
+        let c: Controls = Controls { keys: mouse_keys(), on: [true, false, true, false, true] }
         c.apply()
         assert current_controls() == c && always_run() && mouse_walk() == 0 && is_bound('w') && !is_bound('q')
     }

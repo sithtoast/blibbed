@@ -8,10 +8,10 @@ namespace doom
 /// Keys, buttons, the pointer, the window's size and focus, and when it has to be drawn again.
 priv const TELLS: u32 = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x8000 | 0x20000 | 0x200000
 priv const ATOM: u32 = 4
-priv const SENT_W: u32 = 640
+priv const SENT_W: u32 = 1712
 priv const SENT_H: u32 = 400
 /// Rows of the picture in one request, which can be 262140 bytes long.
-priv const ROWS: u32 = 100
+priv const ROWS: u32 = 25
 priv const ODD: str = "the display sent something unexpected"
 
 /// Sends a request: its number, a byte that belongs to it, and the rest, filled up to whole words.
@@ -191,7 +191,8 @@ pub fn open_x(full: bool) -> str needs { Engine, Host, Libc, Vars, std.Unsafe, s
     ask(render, 0, words([0, 11]))
     let _ = answer_x()
 
-    set_window_wide(960)
+    let (across, down) = first_shape()
+    set_window_wide(720 * across / down)
     set_window_high(720)
     set_window_id(new_id().to_u64())
     let window: u32 = window_id().to_u32()
@@ -199,7 +200,7 @@ pub fn open_x(full: bool) -> str needs { Engine, Host, Libc, Vars, std.Unsafe, s
     set_x_gc(gc)
     set_x_pixmap(pixmap)
     // No background, so resizing doesn't flash.
-    ask(1, 0, words([window, x_root(), 0, 960 | 720 << 16, 1 << 16, 0, 0x800, TELLS]))
+    ask(1, 0, words([window, x_root(), 0, window_wide().to_u32() | 720 << 16, 1 << 16, 0, 0x800, TELLS]))
     ask(53, 24, words([pixmap, window, SENT_W | SENT_H << 16]))
     ask(55, 0, words([gc, pixmap, 0]))
     let trouble: str = make_pictures(window, pixmap)
@@ -426,10 +427,11 @@ pub fn switch_x() needs { Host, Vars, std.Unsafe } {
 
 /// Gives the display the picture, and has it drawn.
 pub fn show_x() needs { Host, Vars, std.Unsafe } {
-    let size: u64 = (SENT_W * ROWS * 4).to_u64()
+    let wide: u32 = picture_wide().to_u32()
+    let size: u64 = (wide * ROWS * 4).to_u64()
     for strip in 0u32..SENT_H / ROWS {
         if x_file() < 0 { return }
-        ask_more(72, 2, words([x_pixmap(), x_gc(), SENT_W | ROWS << 16, strip * ROWS << 16, 24 << 8]), size)
+        ask_more(72, 2, words([x_pixmap(), x_gc(), wide | ROWS << 16, strip * ROWS << 16, 24 << 8]), size)
         let have: u64 = x_have()
         let good: bool = send_memory(x_file(), pixel_at_address() + strip.to_u64() * size, size, x_inbox(), mut have)
         set_x_have(have)
@@ -445,7 +447,7 @@ priv fn draw_x() needs { Host, Vars, std.Unsafe } {
     let render: u8 = x_render().to_u8()
     if x_stale() {
         // Where each of the window's pixels comes from, in parts of 65536. Rounded down, none is past the edge.
-        ask(render, 28, words([x_from(), SENT_W * 65536 / across.to_u32(), 0, 0, 0, SENT_H * 65536 / down.to_u32(), 0, 0, 0, 65536]))
+        ask(render, 28, words([x_from(), picture_wide().to_u32() * 65536 / across.to_u32(), 0, 0, 0, SENT_H * 65536 / down.to_u32(), 0, 0, 0, 65536]))
         for (bx, by, bw, bh) in bars(w, h) {
             if bw > 0 && bh > 0 { ask(70, 0, words([window_id().to_u32(), x_black(), bx.to_u32() | by.to_u32() << 16, bw.to_u32() | bh.to_u32() << 16])) }
         }

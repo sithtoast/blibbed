@@ -11,8 +11,8 @@ Writes levels of the games in DOOM_WADS (default: Steam's) again as add-ons, and
   many    after so many unused corners, sides and parts of sides that the numbers of the real ones are above 32767. The
           state has how many sides there are in it, so only the picture and the sounds are compared
   lines   the same for lines
-It also plays the levels of Sigil and other add-ons that came with newer versions of the games, if they're there, with Crispy mode and
-without: the state must be the same. With the Windows program, it must be the same as with ./blibbed too.
+It also plays the levels of Sigil and other add-ons that came with newer versions of the games, if they're there, with Crispy mode, in
+windows of three shapes, and without: the state must be the same. With the Windows program, it must be the same as with ./blibbed too.
 Long nodes don't say at which angle a wall is, so the picture may differ a little there, and isn't compared."""
 import concurrent.futures, itertools, json, os, random, shutil, struct, subprocess, sys, tempfile, zlib
 
@@ -185,7 +185,7 @@ def both_ways(job):
     label = f"{addon} {name}"
     try:
         here = play(f"{addon}-{name}", [path(o) if "/" in o else o for o in options], orders)
-        others = [("in Crispy mode", play(f"{addon}-{name}-crispy", [path(o) if "/" in o else o for o in options], orders, crispy=True))]
+        others = [("in Crispy mode", play(f"{addon}-{name}-crispy", [path(o) if "/" in o else o for o in options], [f"1 window {('1920 1080', '960 720', '3840 1080')[seed % 3]}", *orders], crispy=True))]
         if windows: others.append(("on Linux", play(f"{addon}-{name}-linux", options, orders, os.path.realpath("blibbed"))))
     except (RuntimeError, subprocess.TimeoutExpired) as e: return [f"FAILED {label}: {e!r}"]
     wrong = [f"{what} {where}" for where, there in others for i, what in enumerate(("trouble", "picture", "state", "sounds"))

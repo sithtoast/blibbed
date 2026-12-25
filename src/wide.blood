@@ -1,0 +1,149 @@
+/// Wide windows, in Crispy mode: the level shows more to the left and right instead of black bars.
+///
+/// The screen stays 320 by 200, in the middle, and all that isn't the level is drawn there as always. The level's own
+/// picture (`src/crispy.blood`) is wider. Beside the screen, the first `side_rows` rows show that, and those below show
+/// `beside`, which has the stone beside the status bar, the sides of the map, and those of pictures made for wide screens.
+namespace doom
+
+/// The most of the screen's pixels that the picture can be wide, a little more than 32:9. The view is 139 degrees wide then.
+pub const WIDEST: i32 = 856
+/// Where the screen's first column is in a row of `beside`, which is always `WIDEST` long.
+pub const BESIDE_AT: i32 = (WIDEST - SCREEN_W) / 2
+pub const BESIDE_SIZE: u64 = 171200
+
+/// How many of the screen's pixels show on each side of it.
+@inline
+pub fn margin() -> i32 needs { Vars, std.Unsafe } { std.num.max(screen_wide() - SCREEN_W, 0) / 2 }
+
+/// How wide the picture should be to fill a window. The screen's pixels are taller than wide: 240 of its width are as
+/// long as its height. In steps of 4, so that both halves are whole also with low detail.
+pub fn wide_for(w: i32, h: i32) -> i32 { if w <= 0 || h <= 0 { SCREEN_W } else { std.num.clamp(fitting(w, h), SCREEN_W, WIDEST) } }
+priv fn fitting(w: i32, h: i32) -> i32 { (w.to_i64() * 60 / h.to_i64()).to_i32() * 4 }
+
+/// Whether a picture this wide is what fits a window, but for a few pixels.
+pub fn fills(wide: i32, w: i32, h: i32) -> bool { wide > SCREEN_W && h > 0 && fitting(w, h) == wide }
+
+/// Whether the player wants the level to fill a wide window.
+pub fn wants_wide() -> bool needs { Vars, std.Unsafe } { crispy() && crispy_wide() }
+
+/// How wide the picture should be now. The window on a Mac can't show another width yet.
+pub fn wide_wanted() -> i32 needs { Vars, std.Unsafe } {
+    if !wants_wide() || pixel_scale() != 2 || (on_mac() && !hidden()) { SCREEN_W } else { wide_for(window_wide(), window_high()) }
+}
+
+/// Shows black beside the screen.
+pub fn black_sides() needs { Vars, std.Unsafe } {
+    set_side_rows(0)
+    for i in 0i32..(BESIDE_SIZE / 8).to_i32() { store_at<u64>(beside_at_address(), i, 0) }
+}
+
+/// Covers what's beside the screen with the flat at `tile`, from row `from` on, as if the screen's own went on.
+pub fn tile_sides(tile: u64, from: i32) needs { Vars, std.Unsafe } {
+    let m: i32 = margin()
+    for y in from..SCREEN_H {
+        let row: u64 = beside_at_address() + (y * WIDEST + BESIDE_AT).to_u64()
+        for i in 0i32..m {
+            for x in [-1 - i, SCREEN_W + i] { store<u8>((row.to_i64() + x.to_i64()).to_u64(), load_at<u8>(tile, (y & 63) * 64 + (x & 63))) }
+        }
+    }
+}
+
+/// Draws column `from` of a patch at column `x`, from row `top`, on what's beside the screen.
+pub fn draw_beside_column(x: i32, top: i32, patch: u64, from: i32) needs { Vars, std.Unsafe } {
+    if x < -BESIDE_AT || x >= SCREEN_W + BESIDE_AT { return }
+    let post: u64 = patch_column(patch, from)
+    while load<u8>(post) != 255 {
+        let row: i32 = top + load<u8>(post).to_i32()
+        let count: i32 = load<u8>(post + 1).to_i32()
+        for n in 0i32..count {
+            if row + n >= 0 && row + n < SCREEN_H { store_at<u8>(beside_at_address(), (row + n) * WIDEST + BESIDE_AT + x, load_at<u8>(post + 3, n)) }
+        }
+        post += count.to_u64() + 4
+    }
+}
+
+/// Draws as much of a patch as fits beside the screen, and behind it, with its corner at (`left`, `top`).
+pub fn draw_beside(left: i32, top: i32, patch: u64) needs { Vars, std.Unsafe } {
+    let p: Picture = Picture { at: patch }
+    for i in 0i32..p.width() { draw_beside_column(left + i, top, patch, i) }
+}
+
+/// A picture that fills the screen was drawn there. Those for wide screens have `extra` more on each side.
+pub fn picture_sides(patch: u64, extra: i32) needs { Vars, std.Unsafe } {
+    black_sides()
+    if extra > 0 { draw_beside(-extra, 0, patch) }
+}
+
+/// Gets what's beside the screen ready for a level: more of the level, or the stone that is around a small view.
+pub fn dress_level() needs { Raw } {
+    let full: bool = viewheight() == SCREEN_H
+    let widened: bool = scaledviewwidth() == SCREEN_W && !automapactive()
+    set_side_rows(if widened { viewheight() } else { 0 })
+    if widened && full { return }
+    let bar_y: i32 = SCREEN_H - BAR_H
+    let small: bool = !widened && !automapactive()
+    tile_sides(cache_lump(must_find_named(border_name()), PU_CACHE).raw(), if small { 0 } else { bar_y })
+    if !small {
+        // The edge that a small view has below it.
+        let edge: u64 = cache_lump(must_find_named("brdr_b"), PU_CACHE).raw()
+        for i in 0i32..(margin() + 7) / 8 { draw_beside(-8 - i * 8, bar_y, edge); draw_beside(SCREEN_W + i * 8, bar_y, edge) }
+    }
+    let bar: u64 = cache_lump(must_find_named("STBAR"), PU_STATIC).raw()
+    let p: Picture = Picture { at: bar }
+    let extra: i32 = extra_width(p.width())
+    if extra > 0 { draw_beside(-extra, bar_y, bar) }
+}
+
+/// Makes a level that was drawn no finer than the screen as fine as its picture is.
+pub fn widen_coarse() needs { Engine, Vars, std.Unsafe } {
+    let _ = Engine.double_fn()
+    Engine.double(sharp_new_address(), SHARP_SIZE, sharp_at_address(), SHARP_SIZE, screen_wide())
+}
+
+@c_fn("part_double")
+pub fn part_double(from: [u8], mut to: [u8], wide: i32) {
+    let across: u64 = wide.to_u64() * 2
+    for y in 0u64..200u64 {
+        for x in 0u64..wide.to_u64() {
+            let p: u8 = from[y * wide.to_u64() + x]
+            let at: u64 = (y * across + x) * 2
+            to[at] = p
+            to[at + 1] = p
+            to[at + across] = p
+            to[at + across + 1] = p
+        }
+    }
+}
+
+test "how wide a window is" {
+    // 4:3 and narrower stay as they are, then 16:10, 16:9, 21:9 and 32:9, and no wider than that.
+    assert wide_for(960, 720) == 320 && wide_for(720, 960) == 320 && wide_for(0, 0) == 320
+    assert wide_for(1280, 800) == 384 && wide_for(1920, 1080) == 424 && wide_for(1366, 768) == 424 && wide_for(3440, 1440) == 572
+    assert wide_for(7680, 2160) == 852 && wide_for(4800, 1080) == WIDEST && fills(424, 1920, 1080) && !fills(WIDEST, 4800, 1080) && !fills(320, 960, 720) && !fills(424, 1280, 800)
+}
+
+test "beside the screen" {
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        assert margin() == 0
+        set_screen_wide(424)
+        assert margin() == 52
+        let tile: u64 = sharp_old_address()
+        for i in 0i32..4096 { store_at<u8>(tile, i, (i % 64).to_u8()) }
+        black_sides()
+        tile_sides(tile, 168)
+        // The pattern goes on from the screen's, which starts with column 0 and ends with column 63.
+        for (x, y, is) in [(-1i32, 168i32, 63u8), (-52, 199, 12), (320, 170, 0), (371, 170, 51), (-1, 167, 0), (-53, 170, 0), (372, 170, 0)] {
+            assert load_at<u8>(beside_at_address(), y * WIDEST + BESIDE_AT + x) == is
+        }
+    }
+}
+
+test "a coarse picture made finer" {
+    let from: Vec<u8> = std.Vec.filled(424 * 200, 0u8)
+    let to: Vec<u8> = std.Vec.filled(848 * 400, 0u8)
+    from[424 + 3] = 9
+    part_double(from, mut to, 424)
+    for at in [848u64 * 2 + 6, 848 * 2 + 7, 848 * 3 + 6, 848 * 3 + 7] { assert to[at] == 9 }
+    assert to[848 * 2 + 5] == 0 && to[848 * 2 + 8] == 0 && to[848 * 4 + 6] == 0
+}

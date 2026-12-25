@@ -103,8 +103,8 @@ pub const NO_ROWS: u16 = 0xffff
 pub struct Plane {
     height: i32, flat: i32, light: i32,
     min_x: i32, max_x: i32,
-    top: [u16; 642],
-    bottom: [u16; 642],
+    top: [u16; 1714],
+    bottom: [u16; 1714],
 }
 
 /// A sprite to draw.
@@ -120,14 +120,15 @@ pub struct Vis {
     flags: i32,
 }
 
-/// Everything the renderer remembers. It starts as all zeros. It has room for a view of 640 by 400, which Crispy mode
-/// draws. The original's was half that.
+/// Everything the renderer remembers. It starts as all zeros. It has room for a view of 1712 by 400, which Crispy mode
+/// draws in the widest window. The original's was 320 by 200.
 @repr(C)
 pub struct Render {
     /// The view's size and place in the picture it's drawn on, and on the screen.
     view: View,
     plain: View,
-    /// How many of that picture's pixels there are for each of the screen's, each way, and how wide it is.
+    /// How many of that picture's pixels there are for each of the screen's, each way, and how wide it is. The view is more
+    /// than 90 degrees wide in a wide window: `projection` is half the width that is 90 degrees.
     fine: i32, stride: i32,
     /// How many walls, floors and ceilings, and sprites can show. The original's limits, or more in Crispy mode and in
     /// levels from add-ons.
@@ -142,9 +143,9 @@ pub struct Render {
     clip_angle: u32,
     /// The column for each angle, and the angle for each column.
     angle_x: [i32; 4096],
-    x_angle: [u32; 641],
+    x_angle: [u32; 1713],
     row_slope: [i32; 400],
-    x_stretch: [i32; 640],
+    x_stretch: [i32; 1712],
     scale_light: [[i32; 48]; 16],
     depth_light: [[i32; 128]; 16],
 
@@ -154,10 +155,10 @@ pub struct Render {
     fixed_shade: i32,
 
     /// The rows still free in each column.
-    floor_clip: [i16; 640],
-    ceiling_clip: [i16; 640],
+    floor_clip: [i16; 1712],
+    ceiling_clip: [i16; 1712],
     /// The columns already full, in order. Room for the most there can be: every other column.
-    solid: [Range; 324],
+    solid: [Range; 860],
     solid_end: u64,
 
     walls: [DrawSeg; 8192],
@@ -184,8 +185,8 @@ pub struct Render {
     vis_count: u64,
     /// The brightness row for the sprites being added.
     sprite_light: i32,
-    clip_bottom: [i16; 640],
-    clip_top: [i16; 640],
+    clip_bottom: [i16; 1712],
+    clip_top: [i16; 1712],
     fuzz: u64,
     /// The border around a small view, or 0.
     border: u64,
@@ -369,30 +370,35 @@ priv fn plain_view(blocks: i32, low: i32) -> View {
 }
 
 /// Sets the view's size: `blocks` from 3 to 11, where 11 fills the screen. `fine` is 2 for twice as many pixels each way.
+/// `wide` is how many of the screen's pixels the picture is wide. A view as wide as the screen becomes as wide as that, and
+/// what the middle shows stays the same.
 @overflow(wrap)
-priv fn resize(mut r: Render, w: World, blocks: i32, low: i32, fine: i32) needs { std.Unsafe } {
+priv fn resize(mut r: Render, w: World, blocks: i32, low: i32, fine: i32, wide: i32) needs { std.Unsafe } {
     let plain: View = plain_view(blocks, low)
-    let (width, height) = (plain.width * fine, plain.height * fine)
+    let side: i32 = (wide - SCREEN_W) / 2
+    let more: i32 = if plain.scaled == SCREEN_W { side } else { 0 }
+    let base: i32 = plain.width * fine
+    let (width, height) = (base + (more >> low) * fine * 2, plain.height * fine)
     r.low = low
     r.fine = fine
-    r.stride = SCREEN_W * fine
+    r.stride = wide * fine
     r.shade_shift = if fine == 2 { 13 } else { 12 }
     r.plain = plain
-    r.view = View { width, scaled: plain.scaled * fine, height, x: plain.x * fine, y: plain.y * fine }
+    r.view = View { width, scaled: (plain.scaled + more * 2) * fine, height, x: (plain.x + side - more) * fine, y: plain.y * fine }
     r.center_x = width / 2
     r.center_y = height / 2
     r.center_xf = r.center_x << 16
     r.center_yf = r.center_y << 16
-    r.projection = r.center_xf
-    r.hand_scale = FRACUNIT * width / SCREEN_W
-    r.hand_step = FRACUNIT * SCREEN_W / width
+    r.projection = base / 2 << 16
+    r.hand_scale = FRACUNIT * base / SCREEN_W
+    r.hand_step = FRACUNIT * SCREEN_W / base
 
-    // The first column right of each angle, for a view 90 degrees wide.
-    let focal: i32 = div(r.center_xf, load_at<i32>(w.tangent, 3072))
+    // The first column right of each angle. Without the sides of a wide window, the view is 90 degrees wide.
+    let focal: i32 = div(r.projection, load_at<i32>(w.tangent, 3072))
     for i in 0i32..4096i32 {
         let t: i32 = load_at<i32>(w.tangent, i)
-        r.angle_x[i.to_u64()] = if t > FRACUNIT * 2 { -1 }
-            else if t < -FRACUNIT * 2 { width + 1 }
+        r.angle_x[i.to_u64()] = if t > FRACUNIT * 3 { -1 }
+            else if t < -FRACUNIT * 3 { width + 1 }
             else { std.num.min(std.num.max((r.center_xf - mul(t, focal) + FRACUNIT - 1) >> 16, -1), width + 1) }
     }
     // And the smallest angle that lands on each column.
@@ -408,7 +414,7 @@ priv fn resize(mut r: Render, w: World, blocks: i32, low: i32, fine: i32) needs 
     r.clip_angle = r.x_angle[0]
 
     for y in 0i32..height {
-        r.row_slope[y.to_u64()] = div((width << low) / 2 * FRACUNIT, abs(((y - height / 2) << 16) + FRACUNIT / 2))
+        r.row_slope[y.to_u64()] = div((base << low) / 2 * FRACUNIT, abs(((y - height / 2) << 16) + FRACUNIT / 2))
     }
     for x in 0u64..width.to_u64() { r.x_stretch[x] = div(FRACUNIT, abs(cosine(w, r.x_angle[x]))) }
     for i in 0i32..LIGHTS {
@@ -432,7 +438,7 @@ priv fn begin(mut r: Render, w: World, eye: Eye) needs { std.Unsafe } {
     r.solid[0] = Range { first: -0x7fffffff, last: -1 }
     r.solid[1] = Range { first: r.view.width, last: 0x7fffffff }
     r.solid_end = 2
-    let more: bool = r.fine == 2 || w.added
+    let more: bool = r.fine == 2 || r.stride != SCREEN_W || w.added
     r.most_walls = if more { r.walls.len() } else { 256 }
     r.most_planes = if more { r.planes.len() } else { 128 }
     r.most_vis = if more { r.vis.len() } else { 128 }
@@ -488,10 +494,14 @@ pub fn set_view(blocks: i32, detail: i32) needs { Vars, std.Unsafe } {
 /// Makes the change that `set_view` asked for.
 pub fn Render.change_size(mut r: Render) needs { Vars, std.Unsafe } {
     set_setsizeneeded(false)
-    let finer: bool = wants_sharp()
-    if finer && !sharp() { cover_all(true) }
-    set_sharp(finer)
-    resize(mut r, world_now(), view_blocks(), view_detail(), if finer { 2 } else { 1 })
+    let wide: i32 = wide_wanted()
+    // A wide picture is one of its own too, even if it's no finer than the screen.
+    let own: bool = wants_sharp() || wide != SCREEN_W
+    if own && (!sharp() || wide != screen_wide()) { cover_all(true); black_sides() }
+    set_sharp(own)
+    set_coarse(own && !wants_sharp())
+    set_screen_wide(wide)
+    resize(mut r, world_now(), view_blocks(), view_detail(), if wants_sharp() { 2 } else { 1 }, wide)
     set_viewwidth(r.plain.width)
     set_scaledviewwidth(r.plain.scaled)
     set_viewheight(r.plain.height)

@@ -25,6 +25,8 @@ pub fn Display.open(mut d: Display, hidden: bool) {
 
 pub fn Display.draw(mut d: Display) needs { Play } {
     if d.hidden { return }
+    // The window can have another shape now.
+    if wide_wanted() != screen_wide() { set_view(screenblocks(), detail_level()) }
     if setsizeneeded() {
         change_view()
         d.last = -1
@@ -41,6 +43,7 @@ pub fn Display.draw(mut d: Display) needs { Play } {
     let level: bool = state == GS_LEVEL
     let ready: bool = level && gametic() != 0
     if sharp() { if ready && !automapactive() { uncover_view() } else if ready || !level { cover_all(true) } }
+    if margin() > 0 { if ready { dress_level() } else if !level { black_sides() } }
     if ready {
         erase_messages()
         if automapactive() { draw_map() }
@@ -48,7 +51,10 @@ pub fn Display.draw(mut d: Display) needs { Play } {
         let refresh: bool = melts || (!full && d.was_full) || (d.help_was_open && !inhelpscreens())
         draw_bar(full, refresh)
         d.was_full = full
-        if !automapactive() { draw_view(player_at(displayplayer())) }
+        if !automapactive() {
+            draw_view(player_at(displayplayer()))
+            if coarse() { widen_coarse() }
+        }
         draw_messages()
     } else if state == GS_INTERMISSION {
         draw_scores()
@@ -99,7 +105,7 @@ priv fn melt() needs { Play } {
         }
         let done: bool = run_melt(now - last)
         last = now
-        if fine { melt_sharp(); cover_all(false) }
+        if fine { melt_sharp(screen_wide()); cover_all(false); set_side_rows(SCREEN_H) }
         draw_menu()
         show_screen()
         if done { return }

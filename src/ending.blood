@@ -197,6 +197,7 @@ priv fn draw_tale(e: Ending, mut screen: [u8]) needs { Raw } {
     for y in 0u64..SCREEN_H.to_u64() {
         for x in 0u64..SCREEN_W.to_u64() { screen[y * SCREEN_W.to_u64() + x] = load<u8>(floor + (y & 63) * 64 + (x & 63)) }
     }
+    if margin() > 0 { tile_sides(floor, 0) }
     }
     let count: i32 = std.num.min(std.num.max((e.age - FIRST_LETTER_TIC) / LETTER_TICS, 0), text.len().to_i32())
     let x: i32 = TALE_X
@@ -232,11 +233,19 @@ priv fn draw_rabbit(mut e: Ending, mut screen: [u8]) needs { Raw, Parts } {
     // Both must stay loaded.
     let left: u64 = cache_lump(must_find_named("PFUB2"), PU_LEVEL).raw()
     let right: u64 = cache_lump(must_find_named("PFUB1"), PU_LEVEL).raw()
-    let gone: i32 = scroll(e.age)
-    let extra: i32 = extra_width(Picture { at: left }.width())
+    // The first of them can be wider than the screen, and what it has more on its right comes before the second too.
+    let (a, b) = (Picture { at: left }, Picture { at: right })
+    let first: i32 = scroll(e.age) + extra_width(a.width())
     for x in 0i32..SCREEN_W {
-        if x + gone < SCREEN_W { draw_strip(mut screen, x, left, x + gone + extra) }
-        else { draw_strip(mut screen, x, right, x + gone - SCREEN_W) }
+        if x + first < a.width() { draw_strip(mut screen, x, left, x + first) }
+        else { draw_strip(mut screen, x, right, x + first - a.width()) }
+    }
+    for i in 0i32..margin() {
+        for x in [-1 - i, SCREEN_W + i] {
+            let from: i32 = x + first
+            if from >= 0 && from < a.width() { draw_beside_column(x, 0, left, from) }
+            else if from >= a.width() && from < a.width() + b.width() { draw_beside_column(x, 0, right, from - a.width()) }
+        }
     }
     if e.age < END_TIC { return }
     let stage: i32 = 0

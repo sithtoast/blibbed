@@ -105,10 +105,13 @@ Saved games are in `~/.local/share/blibbed`, in `%APPDATA%\Blibbed` on Windows, 
 
 Blibbed looks and moves as Doom did in 1994, unless you turn Crispy mode on, with Alt+C while you play, C in the picker, or `--crispy`. It's named after [Crispy Doom](https://github.com/fabiangreffrath/crispy-doom), which does the same and more. It's kept for next time.
 
-- The level is drawn at 640 by 400 instead of 320 by 200. The menus, the status bar, the messages and the map stay as they are.
+- The level is drawn at 640 by 400 instead of 320 by 200. The menus, the status bar, the messages and the map are as coarse as before.
 - Everything moves smoothly between the 35 steps a second that the game takes, with as many frames as your display shows.
+- In a wide window, and in full screen on a wide display, you see more of the level to the left and right, up to 32:9, where there are black bars otherwise. The middle shows what it did. The map, the melt and the stories fill the window too, and stone goes beside the status bar. So do pictures made for wide screens, which Steam's newer versions of the games have. Others keep their bars, and so do the picker and, so far, the game on a Mac.
 
-It changes only what you see: the rules, demos and saved games are the same. To have just one of the two, press K in the picker and turn the other off.
+The window starts at 16:9 if Crispy mode was on when you last played, and at 4:3 if not. Make it wider, or press Alt+Enter, to see more.
+
+It changes only what you see: the rules, demos and saved games are the same. To have only some of it, press K in the picker and turn the rest off.
 
 ### Demos and other rules
 
@@ -146,7 +149,7 @@ tools/compare
 
 `tools/compare` plays the same input through this tree and through an earlier version, and compares every frame (the picture, and the state of every monster, door, player and so on), every sound that starts, changes or stops, and everything it prints. The earlier version is the tag `c-data`, the last with the variables and structures that the pieces share, and what joins the pieces, in C. `tools/compare c-core` uses the last with memory, drawing, the tables of monsters and what talks to the system in C, `c-game` the last with new games, input, loading, saving and the loop in C, `c-screens` the last with the sound rules, menus, status bar, map, messages, scores and endings in C, and `c-logic` the last with the game logic in C. Those differ in the runs that need something they lack, such as the mouse or sound. It uses the demos in each game WAD you have, plus scripted runs that save and load, go through every view size and detail, and play four players at once. Some open every menu, answer every question, name saved games and type the cheats, or press those keys at random. Others move, zoom and mark the map, open it on every level, and have four players talk to each other. Others finish level after level with made-up scores, and sit through every ending. Others hold keys, move the mouse and click at random while the clock jumps, or have players die and come back where their starts are taken, turned or missing. Others leave the title screen alone until it comes round again, open menus while one screen melts into another, record demos, play demos from other versions, and start the game with each of the original's options. Others run it short of memory, spoil pictures in a WAD, and go past the limits that the original broke. For some of these it also makes other games' WADs, such as the shareware and three-episode versions of Doom, by hiding or adding names in a copy, which it deletes afterwards. In others, `src/tour.blood` sets off every kind of switch, monster, item and weapon. Saved games and recorded demos must match too, and in two of the runs, everything the speakers would play. Replays use a clock that only moves with the game, so they are exact and run faster than real time. They play nothing aloud.
 
-`tools/compare-crispy` plays every level and demo with Crispy mode and without, and compares the state of the game and its sounds. `tools/compare-change` checks that a game is the same after another one, in the same run, as it is on its own. Both work on a Mac too, with `DOOM_WADS` set to the folder that has `DOOM.WAD`.
+`tools/compare-crispy` plays every level and demo with Crispy mode and without, and compares the state of the game and its sounds. The windows for those have different shapes. `tools/compare-change` checks that a game is the same after another one, in the same run, as it is on its own. Both work on a Mac too, with `DOOM_WADS` set to the folder that has `DOOM.WAD`.
 
 `tools/compare-levels` writes the games' levels again as add-ons in the forms that bigger ones need, and checks that they play the same as before. If Sigil and other add-ons from Steam's newer versions of the games are there, it plays those with Crispy mode and without, and with the Windows program also with this tree's Linux one.
 
@@ -169,7 +172,7 @@ The FM chip and the music player were also checked against their C originals, ou
 - `src/dehacked.blood` reads DeHackEd patches and makes their changes.
 - `src/levels.blood` reads what add-ons say about their levels. `src/play/nodes.blood` has what bigger levels need.
 - `src/bindings.blood`: which keys do what, and `src/controls.blood`, the picker's page to choose them.
-- `src/crispy.blood`: Crispy mode, which draws the level on a finer picture of its own, and works out where things are between the steps.
+- `src/crispy.blood`: Crispy mode, which draws the level on a finer picture of its own, and works out where things are between the steps. `src/wide.blood` has what a wide window shows beside the screen.
 - `src/host/`: what it asks of the system. `window.blood` is the window, with `x11.blood` for Linux, `windows.blood` for Windows and `mac.blood` for macOS; `speakers.blood` is the sound for all three; `system.blood` has the clock, printing, and the one block of memory that holds the game's variables, as Blood has none outside functions; `calls.blood` lists the system's functions.
 - `tools/build`: builds the game
 - `tools/build-windows`: tests and builds the Windows version, from WSL
@@ -189,7 +192,7 @@ The engine is [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`. 
 - `w_wad.c`, before it became `src/wad.blood`: the option `-merge`, which `--add` and the picker use, puts an add-on's sprites and floors among the game's. `-file` works as it did.
 - DeHackEd patches work, which the C engine here was built without. Where a patch made the original crash, the game goes on or stops with a message: when frames follow or start each other without end, when a monster that shoots has a speed of 0, when a thing weighs nothing, when a monster has a frame that does what only a weapon can, and when you load a game that was saved after the patch made the player's own body go away.
 - `m_menu.c`, too: with those add-ons, New Game starts at the first level they have in the episode. The question about quitting also offers another game.
-- `v_video.c`, before it became `src/patches.blood`: pictures for wide screens, as in Steam's newer versions of the games, show their middle instead of stopping the game.
+- `v_video.c`, before it became `src/patches.blood`: pictures for wide screens, as in Steam's newer versions of the games, show their middle instead of stopping the game, or all that fits in a wide window in Crispy mode. The rabbit at the end of the third episode walks on through both of its pictures when one is wide.
 - `z_zone.c`, before it became `src/zone.blood`: a gap of zeros after each block, so textures that read past their end don't flicker.
 - `r_data.c`, before it became `src/textures.blood`: holes in a texture are cleared, for the same reason.
 - `p_saveg.c`, before it became `src/play/saves.blood`: saved games hold no memory addresses.
@@ -216,7 +219,7 @@ The engine is [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`. 
 - `g_game.c`, too: with `--fast`, `--respawn` and `--no-monsters`, the games that the menu starts and that you load have those rules too. The original's `-fast` made monsters faster again each time you loaded a game, until it hung.
 - `m_controls.c`, before it became part of `src/input.blood`: the mouse wheel changes weapons, and fire, use and strafe have their original keys again.
 - `g_game.c`, before it became `src/game.blood`: joysticks, keys for the next and last weapon, and taking pictures of the screen are gone, as nothing here could start them. So is checking that computers in a network game agree, as nothing here connects any. A deathmatch where one of the first players is missing no longer crashes as it starts.
-- The renderer, `d_loop.c` and `f_wipe.c`, too: Crispy mode, when it's on, draws the level twice as fine, and frames between the steps of the game. More walls, floors and sprites can show at once then.
+- The renderer, `d_loop.c` and `f_wipe.c`, too: Crispy mode, when it's on, draws the level twice as fine, wider in a wide window, and frames between the steps of the game. The map is wider then too. More walls, floors and sprites can show at once then.
 - `d_loop.c`, before it became `src/loop.blood`: keeping several computers in step is gone, for the same reason. The game no longer freezes after 17 hours, when the C ran out of room to count the time.
 
 ## Licence

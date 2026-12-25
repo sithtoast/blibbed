@@ -158,11 +158,6 @@ pub fn main() -> u8 {
             complain("can't use $data")
             return 2
         }
-        if !hidden() {
-            if !open_window(c.fullscreen) { return 2 }
-            // There, the window is on Windows' screen.
-            set_follows(!on_windows() && (std.sys.Fs.exists("/mnt/wslg") ?? false))
-        }
         // A relative path would mean something else once the program moves to a game's own folder.
         data = whole_path(".") ?? data
         own = "$data/wads"
@@ -171,6 +166,12 @@ pub fn main() -> u8 {
         kept.apply()
         kept_keys.apply()
         if c.crispy { set_crispy(true) }
+        // After the settings, which say what shape it has.
+        if !hidden() {
+            if !open_window(c.fullscreen) { return 2 }
+            // There, the window is on Windows' screen.
+            set_follows(!on_windows() && (std.sys.Fs.exists("/mnt/wslg") ?? false))
+        }
         let can_keep: bool = true
         if picking {
             let choice: Choice = pick_game(own, data, c.pick)

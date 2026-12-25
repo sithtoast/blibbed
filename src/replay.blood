@@ -6,7 +6,7 @@
 /// "60 wait 200" makes the frame take that many ms more. "60 late 200 3" does so when the engine has looked at
 /// the clock 3 more times, which can be in the middle of anything.
 /// "60 change /a/doom2.wad;/a/add-on.wad" goes on with another game, without the picker.
-/// "60 crispy" is Alt+C.
+/// "60 crispy" is Alt+C. "60 window 1280 720" makes the window that size, where there is none.
 /// "tour", "say", "finish" and what `tour_do` knows are in `tour.blood`. BLIBBED_HASHES=FILE writes two hashes for each
 /// frame there, of the picture and of the state of the game, and opens no window. BLIBBED_SOUNDS=FILE writes a
 /// line for each sound that starts, changes or stops, after the frame's number. BLIBBED_WAV=FILE records it all.
@@ -202,7 +202,7 @@ pub fn replay_input() -> Deed needs { Vars, std.Unsafe } {
 priv fn picture_hash() -> u64 needs { Vars, std.Unsafe } {
     let at: u64 = pixel_at_address()
     let h: u64 = FIRST_HASH
-    for i in 0u64..PIXELS_W.to_u64() * PIXELS_H.to_u64() { h = (h ^ load<u32>(at + i * 4).to_u64()) * HASH_STEP }
+    for i in 0u64..picture_wide().to_u64() * PIXELS_H.to_u64() { h = (h ^ load<u32>(at + i * 4).to_u64()) * HASH_STEP }
     h
 }
 
@@ -233,6 +233,7 @@ pub fn replay_show() needs { Play } {
             "quit" => quit_game(),
             "change" => plan_change(o.rest),
             "crispy" => switch_crispy(),
+            "window" => if hidden() { set_window_wide(number_in(o.rest, 0)); set_window_high(number_in(o.rest, 1)) },
             "shot" => save_picture(o.rest),
             // What's left is for `replay_input`.
             _ => if !tour_do(o.verb, o.rest) { return },
@@ -245,8 +246,8 @@ pub fn replay_show() needs { Play } {
 priv fn save_picture(name: str) needs { Engine, Libc, Vars, std.Unsafe } {
     let file: u64 = Libc.fopen(c_text(name), c"wb")
     if file == 0 { return }
-    put(file, "P6\n$PIXELS_W $PIXELS_H\n255\n")
-    for i in 0i32..PIXELS_W * PIXELS_H {
+    put(file, "P6\n${picture_wide()} $PIXELS_H\n255\n")
+    for i in 0i32..picture_wide() * PIXELS_H {
         let p: u32 = pixel_at(i)
         for shift in [16u32, 8u32, 0u32] { let _ = Libc.fputc(((p >> shift) & 255).to_i32(), file) }
     }

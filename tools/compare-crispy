@@ -4,7 +4,8 @@
 Usage: tools/compare-crispy [PROGRAM]     (default: ./blibbed; it can be the Windows one)
 Every level of each game in DOOM_WADS (default: Steam's) is played twice by the same random input, once with the finer picture.
 There are more frames with the smoother motion, so input that goes by frames would come at other times. Demos go by tics, so
-those are played with all of it, and so is every other level with nobody touching a key; those compare each tic. When more sounds
+those are played with all of it, and so is every other level with nobody touching a key; those compare each tic. The window has
+another shape from game to game, and in some it changes on the way. When more sounds
 overlap than there is room for, which are left out depends on when frames show, as on a faster computer: one in 50 may differ.
 See src/crispy.blood."""
 import collections, concurrent.futures, itertools, json, os, random, shutil, subprocess, sys, tempfile
@@ -18,6 +19,7 @@ wads = {n: p for n, p in wads.items() if os.path.exists(p)}
 scratch = tempfile.mkdtemp(prefix="crispy.", dir=os.path.dirname(program) if windows else None)
 UP, DOWN, LEFT, RIGHT, CTRL, SHIFT = 0x40000052, 0x40000051, 0x40000050, 0x4000004f, 0x400000e0, 0x400000e1
 FRAMES = 700
+SHAPES = ["1920 1080", "960 720", "1280 800", "3440 1440", "3840 1080"]
 
 
 def path(p): return subprocess.check_output(["wslpath", "-w", p], text=True).strip() if windows else p
@@ -37,6 +39,13 @@ def script(seed):
         # What opens closes again.
         if key in (9, 27): orders += [f"{at + long + 20} down {key}", f"{at + long + 22} up {key}"]; long += 25
         at += long + 2
+    return sorted(orders, key=lambda o: int(o.split()[0]))
+
+
+def window(i):
+    """What `script` makes, in a window that is another shape for each level, and changes in some."""
+    orders = script(i) + [f"1 window {SHAPES[i % 5]}"]
+    if i % 4 == 0: orders += [f"{at} window {SHAPES[(i + at // 100) % 5]}" for at in range(100, FRAMES, 100)]
     return sorted(orders, key=lambda o: int(o.split()[0]))
 
 
@@ -82,11 +91,11 @@ def both(job):
 jobs = []
 for game, wad in paths.items():
     maps = [f"{e} {m}" for e in range(1, 5) for m in range(1, 10)] if game == "doom" else [str(m) for m in range(1, 33)]
-    for i in range(1, 5 if game == "doom" else 4): jobs.append((f"demo-{game}-{i}", ["--wad", wad, "--demo", f"demo{i}"], ["60000 quit"], True, True))
+    for i in range(1, 5 if game == "doom" else 4): jobs.append((f"demo-{game}-{i}", ["--wad", wad, "--demo", f"demo{i}"], [f"1 window {SHAPES[i % 5]}", "60000 quit"], True, True))
     for i, m in enumerate(maps):
         where = ["--wad", wad, "--warp", m, "--skill", "4"]
-        jobs.append((f"play-{game}-{m.replace(' ', '')}", where, script(i) + [f"{FRAMES} quit"], True, False))
-        if i % 2 == 0: jobs.append((f"idle-{game}-{m.replace(' ', '')}", where, ["500 quit"], i % 4 == 0, True))
+        jobs.append((f"play-{game}-{m.replace(' ', '')}", where, window(i) + [f"{FRAMES} quit"], True, False))
+        if i % 2 == 0: jobs.append((f"idle-{game}-{m.replace(' ', '')}", where, [f"1 window {SHAPES[i // 2 % 5]}", "500 quit"], i % 4 == 0, True))
 bad = 0
 with concurrent.futures.ThreadPoolExecutor(max(2, min(12, (os.cpu_count() or 4) * 3 // 4))) as pool:
     results = list(pool.map(both, jobs))

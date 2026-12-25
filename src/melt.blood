@@ -50,16 +50,21 @@ pub fn Melt.run(mut m: Melt, tics: i32, mut screen: [u8]) -> bool {
     done
 }
 
-/// Draws the melt as it is now, twice as fine, from pictures as fine as that.
-pub fn Melt.sharpen(m: Melt, old: [u8], new: [u8], mut to: [u8]) {
-    for strip in 0u64..STRIPS.to_u64() {
-        let sunk: u64 = std.num.clamp(m.sunk[strip], 0, SCREEN_H).to_u64() * 2
+/// Draws the melt as it is now, twice as fine, from pictures as fine as that and `wide` of the screen's pixels wide.
+pub fn Melt.sharpen(m: Melt, wide: i32, old: [u8], new: [u8], mut to: [u8]) {
+    let across: u64 = wide.to_u64() * 2
+    let side: i32 = (wide - SCREEN_W) / 4
+    for n in 0i32..STRIPS + side * 2 {
+        let sunk: u64 = std.num.clamp(m.sunk[mirrored(n - side)], 0, SCREEN_H).to_u64() * 2
         for row in 0u64..400u64 {
-            let at: u64 = row * 640 + strip * 4
-            for i in at..at + 4 { to[i] = if row < sunk { new[i] } else { old[i - sunk * 640] } }
+            let at: u64 = row * across + n.to_u64() * 4
+            for i in at..at + 4 { to[i] = if row < sunk { new[i] } else { old[i - sunk * across] } }
         }
     }
 }
+
+/// The strip that one beside the screen goes with: as in a mirror at the screen's edge.
+priv fn mirrored(strip: i32) -> u64 { (if strip < 0 { -1 - strip } else if strip >= STRIPS { STRIPS * 2 - 1 - strip } else { strip }).to_u64() }
 
 @inline(always)
 priv fn copy_pair(mut screen: [u8], to_row: i32, from: [u8], from_row: i32, strip: i32) {
@@ -67,4 +72,8 @@ priv fn copy_pair(mut screen: [u8], to_row: i32, from: [u8], from_row: i32, stri
     let at: u64 = (from_row * SCREEN_W + strip * 2).to_u64()
     screen[to] = from[at]
     screen[to + 1] = from[at + 1]
+}
+
+test "strips beside the screen" {
+    assert mirrored(0) == 0 && mirrored(159) == 159 && mirrored(-1) == 0 && mirrored(-134) == 133 && mirrored(160) == 159 && mirrored(293) == 26
 }

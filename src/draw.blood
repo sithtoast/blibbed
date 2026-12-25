@@ -134,6 +134,9 @@ pub fn init_translations(mut w: World) needs { Engine, Vars, std.Unsafe } {
     }
 }
 
+/// The flat around a small view.
+pub fn border_name() -> str needs { Vars, std.Unsafe } { if gamemode() == COMMERCIAL { "GRNROCK" } else { "FLOOR7_2" } }
+
 /// Draws the border for a small view into memory, for `draw_border` and `erase` to copy from.
 pub fn Render.fill_border(mut r: Render) needs { Raw } {
     let v: View = r.plain
@@ -142,7 +145,7 @@ pub fn Render.fill_border(mut r: Render) needs { Raw } {
         return
     }
     if r.border == 0 { r.border = alloc(SCREEN_W * (SCREEN_H - BAR_H), PU_STATIC, 0) }
-    let tile: u64 = cache_lump(must_find_named(if gamemode() == COMMERCIAL { "GRNROCK" } else { "FLOOR7_2" }), PU_CACHE).raw()
+    let tile: u64 = cache_lump(must_find_named(border_name()), PU_CACHE).raw()
     for y in 0i32..SCREEN_H - BAR_H {
         for x in 0i32..SCREEN_W {
             store_at<u8>(r.border, y * SCREEN_W + x, load_at<u8>(tile, (y & 63) * 64 + (x & 63)))

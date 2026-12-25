@@ -26,8 +26,9 @@ pub fn open_windows(full: bool) -> str needs { Engine, Host, Libc, Vars, std.Uns
     // As big as other programs, but no bigger than the screen has room for, and in its middle.
     let dpi: u32 = Host.density(window)
     let (_, free) = screen_of(window)
-    let high: i32 = std.num.min(720 * dpi.to_i32() / 96, std.num.min((free.3 - free.1) * 9 / 10, (free.2 - free.0) * 27 / 40))
-    let r: [i32; 4] = [0, 0, high * 4 / 3, high]
+    let shape: (i32, i32) = first_shape()
+    let high: i32 = std.num.min(720 * dpi.to_i32() / 96, std.num.min((free.3 - free.1) * 9 / 10, (free.2 - free.0) * 9 / 10 * shape.1 / shape.0))
+    let r: [i32; 4] = [0, 0, high * shape.0 / shape.1, high]
     let _ = Host.around(mut r, FRAMED.to_u32(), 0, 0, dpi)
     let (w, h) = (r[2] - r[0], r[3] - r[1])
     let _ = Host.place(window, 0, free.0 + (free.2 - free.0 - w) / 2, free.1 + (free.3 - free.1 - h) / 2, w, h, 0x14)
@@ -74,9 +75,10 @@ pub fn draw_windows() needs { Host, Vars, std.Unsafe } {
     let canvas: u64 = Host.canvas(window_id())
     // Each pixel becomes a block, with nothing mixed.
     let _ = Host.stretching(canvas, 3)
-    // The size of this, 640 wide, 400 high from the top down, and 32 bits a pixel.
-    let info: [u32; 10] = [40, 640, 0xffff_fe70, 1 | 32 << 16, 0, 0, 0, 0, 0, 0]
-    let _ = Host.stretch(canvas, x, y, across, down, 0, 0, 640, 400, pixel_at_address(), info, 0, COPY)
+    let wide: u32 = picture_wide().to_u32()
+    // The size of this, how wide it is, 400 high from the top down, and 32 bits a pixel.
+    let info: [u32; 10] = [40, wide, 0xffff_fe70, 1 | 32 << 16, 0, 0, 0, 0, 0, 0]
+    let _ = Host.stretch(canvas, x, y, across, down, 0, 0, picture_wide(), 400, pixel_at_address(), info, 0, COPY)
     for (bx, by, bw, bh) in bars(w, h) { if bw > 0 && bh > 0 { let _ = Host.fill(canvas, bx, by, bw, bh, FILL_BLACK) } }
     let _ = Host.end_canvas(window_id(), canvas)
 }
