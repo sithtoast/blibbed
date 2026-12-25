@@ -1,0 +1,202 @@
+/// Which keys do what while you play. You change them on the picker's page of keys (`src/controls.blood`), and they're
+/// kept in `keys.json` beside the settings. Once `m_controls.c`.
+namespace doom
+
+/// What a key can do. Each has room for two keys.
+pub const DO_FORWARD: i32 = 0
+pub const DO_BACK: i32 = 1
+pub const DO_LEFT: i32 = 2
+pub const DO_RIGHT: i32 = 3
+pub const DO_STEP_LEFT: i32 = 4
+pub const DO_STEP_RIGHT: i32 = 5
+pub const DO_RUN: i32 = 6
+/// Held, turning steps sideways instead.
+pub const DO_SIDEWAYS: i32 = 7
+pub const DO_FIRE: i32 = 8
+pub const DO_USE: i32 = 9
+pub const DO_NEXT_WEAPON: i32 = 10
+pub const DO_LAST_WEAPON: i32 = 11
+pub const DEEDS: u64 = 12
+pub const KEY_SLOTS: u64 = 24
+
+/// The keys, two for each deed, by the engine's numbers. 0 is none.
+@derive(Copy, std.Eq, std.Show)
+pub struct Bindings { of: [i32; 24] }
+
+/// The keys of 1994.
+pub fn first_keys() -> Bindings {
+    Bindings { of: [
+        KEY_UPARROW, 0, KEY_DOWNARROW, 0, KEY_LEFTARROW, 0, KEY_RIGHTARROW, 0, ',', 0, '.', 0,
+        KEY_RSHIFT, 0, KEY_RALT, 0, KEY_RCTRL, 0, 32, 0, 0, 0, 0, 0,
+    ] }
+}
+
+/// W, A, S and D to walk, for playing with the mouse. The arrows still work.
+pub fn mouse_keys() -> Bindings {
+    Bindings { of: [
+        'w', KEY_UPARROW, 's', KEY_DOWNARROW, KEY_LEFTARROW, 0, KEY_RIGHTARROW, 0, 'a', ',', 'd', '.',
+        KEY_RSHIFT, 0, KEY_RALT, 0, KEY_RCTRL, 0, 'e', 32, 0, 0, 0, 0,
+    ] }
+}
+
+/// Gives `key` a place, and takes it from where it was: no key does two things.
+pub fn Bindings.give(mut b: Bindings, slot: u64, key: i32) {
+    for i in 0u64..KEY_SLOTS { if key != 0 && b.of[i] == key { b.of[i] = 0 } }
+    b.of[slot] = key
+}
+
+/// Whether `key` can do something else. The menu, the map and the weapons always have theirs.
+pub fn is_free(key: i32) -> bool {
+    key > 0 && key < 256 && key != KEY_ESCAPE && key != KEY_TAB && key != KEY_ENTER && key != KEY_MINUS && key != KEY_EQUALS && key != KEY_PAUSE
+        && !(key >= '1' && key <= '8') && !(key >= KEY_F1 && key <= KEY_F10) && key != KEY_F11 && key != KEY_F12
+}
+
+/// What a key is called, here and in `keys.json`.
+pub fn key_name(key: i32) -> str {
+    match key {
+        32 => "Space",
+        0x7f => "Backspace",
+        KEY_RCTRL => "Ctrl",
+        KEY_RSHIFT => "Shift",
+        KEY_RALT => "Alt",
+        KEY_UPARROW => "Up",
+        KEY_DOWNARROW => "Down",
+        KEY_LEFTARROW => "Left",
+        KEY_RIGHTARROW => "Right",
+        0xc7 => "Home",
+        0xcf => "End",
+        0xc9 => "Page Up",
+        0xd1 => "Page Down",
+        0xd2 => "Insert",
+        0xd3 => "Delete",
+        _ => if key > 32 && key < 127 { std.text.from_utf8_lossy([capital(key).to_u8()]) } else { "" },
+    }
+}
+
+/// The free key with a name, or 0. Capitals don't matter.
+pub fn key_called(name: str) -> i32 {
+    if name.is_empty() { return 0 }
+    // From the end, as a letter's capital has a number of its own, before it, that no key gives.
+    for i in 0i32..256 { let key: i32 = 255 - i; if is_free(key) && alike(key_name(key), name) { return key } }
+    0
+}
+
+/// Whether `slot`, of the keys in use, holds `key`.
+pub fn is_bound(key: i32) -> bool needs { Vars, std.Unsafe } {
+    for i in 0i32..KEY_SLOTS.to_i32() { if bound_key(i) == key { return true } }
+    false
+}
+
+/// The keys in use.
+pub fn current_keys() -> Bindings needs { Vars, std.Unsafe } {
+    let b: Bindings = Bindings { of: [0; 24] }
+    for i in 0u64..KEY_SLOTS { b.of[i] = bound_key(i.to_i32()) }
+    b
+}
+
+pub fn Bindings.apply(b: Bindings) needs { Vars, std.Unsafe } {
+    for i in 0u64..KEY_SLOTS { set_bound_key(i.to_i32(), b.of[i]) }
+}
+
+/// How `keys.json` has them: up to two names for each. One that's left out keeps its first keys.
+@derive(std.Json, std.Eq, std.Show)
+priv struct NamedKeys {
+    forward: Vec<str> = ["Up"],
+    back: Vec<str> = ["Down"],
+    turn_left: Vec<str> = ["Left"],
+    turn_right: Vec<str> = ["Right"],
+    step_left: Vec<str> = [","],
+    step_right: Vec<str> = ["."],
+    run: Vec<str> = ["Shift"],
+    step_with_turn_keys: Vec<str> = ["Alt"],
+    fire: Vec<str> = ["Ctrl"],
+    use_things: Vec<str> = ["Space"],
+    next_weapon: Vec<str> = [],
+    last_weapon: Vec<str> = [],
+}
+
+priv const KEYS_FILE: str = "keys.json"
+
+priv fn Bindings.names(b: Bindings, deed: i32) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in deed.to_u64() * 2..deed.to_u64() * 2 + 2 { if b.of[i] != 0 { out.push(key_name(b.of[i])) } }
+    out
+}
+
+/// The keys in a file's text, and the names in it that aren't keys that can be used, or are there twice.
+priv fn keys_in_text(text: [u8]) -> (Bindings, Vec<str>) fails { std.json.Bad } {
+    let n: NamedKeys = std.json.Cursor.new(text).decode<NamedKeys>()?
+    let b: Bindings = Bindings { of: [0; 24] }
+    let wrong: Vec<str> = []
+    let deed: u64 = 0
+    for names in [n.forward, n.back, n.turn_left, n.turn_right, n.step_left, n.step_right, n.run, n.step_with_turn_keys, n.fire, n.use_things, n.next_weapon, n.last_weapon] {
+        let at: u64 = 0
+        for name in names {
+            let key: i32 = key_called(name)
+            if key == 0 || at == 2 || b.of.any({ k => k == key }) { wrong.push(name.clone()); continue }
+            b.of[deed * 2 + at] = key
+            at += 1
+        }
+        deed += 1
+    }
+    (b, wrong)
+}
+
+/// The keys kept in `dir`. A missing file is a first game; a damaged one is reported.
+pub fn load_keys(dir: str) -> Bindings needs { std.sys.Stdio, std.sys.Fs } {
+    let path: str = "$dir/$KEYS_FILE"
+    if !(std.sys.Fs.exists(path) ?? false) { return first_keys() }
+    try {
+        let (keys, wrong) = keys_in_text(std.sys.Fs.read_text(path)?)?
+        for name in wrong { std.sys.Stdio.eprintln("blibbed: \"$name\" in $path isn't a key it can use there") }
+        keys
+    } catch {
+        _ => {
+            std.sys.Stdio.eprintln("blibbed: can't read the keys in $path, so using the usual ones")
+            first_keys()
+        }
+    }
+}
+
+pub fn save_keys(dir: str, b: Bindings) needs { std.sys.Stdio, std.sys.Fs } {
+    let path: str = "$dir/$KEYS_FILE"
+    let n: NamedKeys = NamedKeys {
+        forward: b.names(DO_FORWARD), back: b.names(DO_BACK), turn_left: b.names(DO_LEFT), turn_right: b.names(DO_RIGHT),
+        step_left: b.names(DO_STEP_LEFT), step_right: b.names(DO_STEP_RIGHT), run: b.names(DO_RUN), step_with_turn_keys: b.names(DO_SIDEWAYS),
+        fire: b.names(DO_FIRE), use_things: b.names(DO_USE), next_weapon: b.names(DO_NEXT_WEAPON), last_weapon: b.names(DO_LAST_WEAPON),
+    }
+    try { std.sys.Fs.write_atomic(path, "${std.json.encode(n)}\n")? } catch {
+        _ => std.sys.Stdio.eprintln("blibbed: can't keep the keys in $path")
+    }
+}
+
+test "which keys do what" {
+    for keys in [first_keys(), mouse_keys()] { for k in keys.of { assert k == 0 || (is_free(k) && key_called(key_name(k)) == k) } }
+    for k in 1i32..256 { if is_free(k) && !key_name(k).is_empty() && !(k >= 'A' && k <= 'Z') { assert key_called(key_name(k)) == k } }
+    assert key_called("page up") == 0xc9 && key_called("w") == 'w' && key_called("W") == 'w' && key_called("Esc") == 0 && key_called("1") == 0 && key_called("") == 0
+    assert !is_free(KEY_F5) && !is_free(KEY_F12) && !is_free(KEY_TAB) && !is_free('=') && is_free('9') && is_free('q') && !is_free(0)
+    let b: Bindings = first_keys()
+    b.give(1, 32)
+    assert b.of[1] == 32 && b.of[DO_USE.to_u64() * 2] == 0
+    b.give(1, 0)
+    assert b.of[1] == 0 && b.of[0] == KEY_UPARROW
+}
+
+test "keeping the keys" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/data")?
+        assert load_keys("/data") == first_keys()
+        let b: Bindings = mouse_keys()
+        b.give(20, ']')
+        b.give(23, 0xc9)
+        save_keys("/data", b)
+        let again: Bindings = load_keys("/data")
+        // A second key without a first one becomes the first.
+        assert again.of[20] == ']' && again.of[22] == 0xc9 && again.of[23] == 0 && again.of[0] == 'w' && again.of[1] == KEY_UPARROW
+        std.sys.Fs.write_atomic("/data/$KEYS_FILE", "{\"fire\": [\"F\", \"F1\", \"f\", \"Delete\", \"G\"], \"run\": []}")?
+        let some: Bindings = load_keys("/data")
+        assert some.of[16] == 'f' && some.of[17] == 0xd3 && some.of[12] == 0 && some.of[0] == KEY_UPARROW
+        std.sys.Fs.write_atomic("/data/$KEYS_FILE", "{\"fire\": 3")?
+        assert load_keys("/data") == first_keys()
+    }
+}

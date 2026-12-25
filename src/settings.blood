@@ -14,8 +14,10 @@ pub struct Settings {
     /// From 0 to 9.
     mouse_speed: i64 = 5,
     /// Whether moving the mouse forward and back walks, as it does in the original. The menu has no
-    /// place for this one.
+    /// place for this one, but the picker's page of keys does.
     mouse_walk: bool = true,
+    /// Whether you run until you hold the key for running, and not the other way round.
+    always_run: bool = false,
     /// From 0 to 4.
     brightness: i64 = 0,
     /// Crispy mode, which Alt+C turns on and off, and what of it you want: the level drawn twice as fine, and
@@ -68,6 +70,7 @@ pub fn Settings.apply(s: Settings) needs { Vars, std.Unsafe } {
     set_screenblocks(s.screen_size.to_i32())
     set_mouse_sensitivity(s.mouse_speed.to_i32())
     set_mouse_walk(if s.mouse_walk { 1 } else { 0 })
+    set_always_run(s.always_run)
     set_usegamma(s.brightness.to_i32())
     set_crispy(s.crispy)
     set_crispy_sharp(s.crispy_sharp)
@@ -84,6 +87,7 @@ pub fn current_settings() -> Settings needs { Vars, std.Unsafe } {
         screen_size: screenblocks().to_i64(),
         mouse_speed: mouse_sensitivity().to_i64(),
         mouse_walk: mouse_walk() != 0,
+        always_run: always_run(),
         brightness: usegamma().to_i64(),
         crispy: crispy(),
         crispy_sharp: crispy_sharp(),

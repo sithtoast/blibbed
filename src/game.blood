@@ -114,6 +114,8 @@ priv fn hurry_monsters(faster: bool) needs { Vars, std.Unsafe } {
     info_at(MT_TROOPSHOT).set_speed((if faster { 20i32 } else { 10i32 }) * FRACUNIT)
 }
 
+priv fn are_hurried() -> bool needs { Vars, std.Unsafe } { info_at(MT_TROOPSHOT).speed() == 20 * FRACUNIT }
+
 /// Starts a game at once.
 pub fn begin_game(skill: i32, episode: i32, map: i32) needs { Play } {
     if paused() != 0 {
@@ -128,7 +130,11 @@ pub fn begin_game(skill: i32, episode: i32, map: i32) needs { Play } {
 
     clear_random()
     set_respawnmonsters(level == SK_NIGHTMARE || respawnparm())
-    if fastparm() || (level == SK_NIGHTMARE && gameskill() != SK_NIGHTMARE) {
+    if keeps_rules() {
+        // The original makes them twice as fast again with each game that's loaded, until it hangs.
+        let faster: bool = fastparm() || level == SK_NIGHTMARE
+        if faster != are_hurried() { hurry_monsters(faster) }
+    } else if fastparm() || (level == SK_NIGHTMARE && gameskill() != SK_NIGHTMARE) {
         hurry_monsters(true)
     } else if level != SK_NIGHTMARE && gameskill() == SK_NIGHTMARE {
         hurry_monsters(false)
@@ -155,9 +161,7 @@ priv fn new_game() needs { Play } {
     set_netgame(false)
     set_deathmatch(0)
     for i in 1i32..MAX_PLAYERS { set_playing(i, false) }
-    set_respawnparm(false)
-    set_fastparm(false)
-    set_nomonsters(false)
+    usual_rules()
     set_consoleplayer(0)
     begin_game(plans().skill(), plans().episode(), plans().map())
     set_gameaction(GA_NOTHING)
@@ -234,6 +238,8 @@ priv fn load_game() needs { Play } {
     set_savegame_error(false)
     if !read_header() { let _ = Libc.fclose(file); return }
     let time: i32 = leveltime()
+    // One can be loaded while a demo plays, which has rules of its own.
+    if keeps_rules() { usual_rules() }
     // The level as it was at first, then all that has changed.
     begin_game(gameskill(), gameepisode(), gamemap())
     set_leveltime(time)

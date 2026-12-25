@@ -9,7 +9,11 @@ pub struct Cli {
     @cli.Command(help: "list the WADs it finds, then quit") list: bool,
     @cli.Command(last_wins: true, default: "", value_name: "MAP", help: "start on this map, such as 1, or '1 8' for Doom's episode 1, map 8") warp: str,
     @cli.Command(last_wins: true, default: "", value_name: "1-5", help: "difficulty, with --warp") skill: str,
-    @cli.Command(last_wins: true, default: "", value_name: "NAME", help: "play a recorded demo, such as demo1, then quit") demo: str,
+    @cli.Command(last_wins: true, default: "", value_name: "NAME", help: "play a recorded demo, then quit: one of the game's, such as demo1, or a file") demo: str,
+    @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "record a demo to this file, until you press Q or quit") record: str,
+    @cli.Command(help: "monsters and what they throw are faster, as in Nightmare") fast: bool,
+    @cli.Command(help: "monsters come back, as in Nightmare") respawn: bool,
+    @cli.Command(help: "there are no monsters") no_monsters: bool,
     @cli.Command(help: "fill the screen (Alt+Enter switches)") fullscreen: bool,
     @cli.Command(help: "turn Crispy mode on: a sharper picture and smoother motion (Alt+C switches)") crispy: bool,
 }
@@ -63,6 +67,28 @@ priv fn given(path: str, whole: bool) -> Found needs { std.sys.Fs } {
     w
 }
 
+/// The demo to play: the whole path of a file, if there is one, or else the name of one in the game.
+priv fn demo_called(name: str) -> str needs { Host } {
+    if !ends_with(name, ".lmp") { if whole_path("$name.lmp") is .Some(path) { return path } }
+    if ends_with(name, ".lmp") { whole_path(name) ?? name.clone() } else { name.clone() }
+}
+
+/// Where to record the demo `name`, without the ".lmp" that the game adds, or why it can't.
+priv fn place_for_demo(name: str) -> Result<str, str> needs { Host, std.sys.Fs } {
+    let short: str = if ends_with(name, ".lmp") { name[0..name.len() - 4].clone() } else { name.clone() }
+    // Where the name in the path starts.
+    let from: u64 = 0
+    for i in 0u64..short.len() { if short.byte(i) == '/' || (on_windows() && short.byte(i) == '\\') { from = i + 1 } }
+    if from == short.len() { return .Err("$name isn't a name for a demo") }
+    let folder: str = if from == 0 { "." } else { short[0..from].clone() }
+    let .Some(whole) = whole_path(folder) else { return .Err("there is no folder $folder") }
+    let path: str = "$whole/${short[from..]}"
+    if std.sys.Fs.exists("$path.lmp") ?? true { return .Err("$path.lmp is already there; give the demo another name") }
+    // The game only writes it at the end, so this is to find out before playing.
+    try { std.sys.Fs.write("$path.lmp", [])?; std.sys.Fs.remove("$path.lmp")? } catch { std.sys.IoError { .. } => return .Err("can't write $path.lmp") }
+    .Ok(path)
+}
+
 /// Asks what to play next, unless a replay says.
 priv fn change_game(own: str, data: str, now: Found, add_ons: Vec<Found>) -> Choice needs { Host, Vars, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     release_pointer()
@@ -111,6 +137,11 @@ pub fn main() -> u8 {
             let .Some(full) = whole_path(asked) else { complain("can't open $asked"); return 2 }
             game = .Some(given(full, true))
         }
+        let record: str = ""
+        if !c.record.is_empty() {
+            match place_for_demo(c.record) { .Ok(path) => record = path, .Err(why) => { complain(why); return 2 } }
+        }
+        let demo: str = if c.demo.is_empty() { "" } else { demo_called(c.demo) }
         open_replay()
         // Asking for a level, a demo or an add-on says enough, and nobody is there to pick in a test.
         let picking: bool = game is .None && !replaying() && (c.pick || (c.warp.is_empty() && c.demo.is_empty() && add_ons.is_empty()))
@@ -136,17 +167,27 @@ pub fn main() -> u8 {
         data = whole_path(".") ?? data
         own = "$data/wads"
         let kept: Settings = load_settings(data)
-        set_crispy(kept.crispy || c.crispy)
+        let kept_keys: Bindings = load_keys(data)
+        kept.apply()
+        kept_keys.apply()
+        if c.crispy { set_crispy(true) }
+        let can_keep: bool = true
         if picking {
-            match pick_game(own, data, c.pick) {
+            let choice: Choice = pick_game(own, data, c.pick)
+            // The picker may have changed these, whatever comes next.
+            let now: Settings = current_settings()
+            if now != kept { can_keep = save_settings(data, now) }
+            kept = now
+            if current_keys() != kept_keys { kept_keys = current_keys(); save_keys(data, kept_keys) }
+            match choice {
                 .Play(picked, more) => { game = .Some(picked.clone()); add_ons = more.clone() },
                 _ => return 0,
             }
         }
         let .Some(wad) = game else { return 2 }
-        let can_keep: bool = true
         let first: bool = true
-        let crisp: bool = crispy()
+        // What to play with. `--crispy` can have changed what was kept, which is then kept below.
+        let wanted: Settings = current_settings()
         while true {
             if !enter_folder(data, folder_for(wad, add_ons)) { return 2 }
             add_word("blibbed")
@@ -156,11 +197,16 @@ pub fn main() -> u8 {
             // These are only for the game they were given with.
             if first && c.warp.len() > 0 { add_word("-warp"); for part in c.warp.split(" ") { add_word(part) } }
             if first && c.skill.len() > 0 { add_word("-skill"); add_word(c.skill) }
-            if first && c.demo.len() > 0 { add_word("-playdemo"); add_word(c.demo) }
+            if first && c.demo.len() > 0 { add_word("-playdemo"); add_word(demo) }
+            if first && record.len() > 0 { add_word("-record"); add_word(record) }
+            if first && (c.fast || c.respawn || c.no_monsters) {
+                add_word("-keeprules")
+                if c.fast { add_word("-fast") }
+                if c.respawn { add_word("-respawn") }
+                if c.no_monsters { add_word("-nomonsters") }
+            }
             first = false
-            kept.apply()
-            // The picker may have changed this, which is then kept below.
-            set_crispy(crisp)
+            wanted.apply()
             set_can_change(!replaying())
             start_game()
             // The engine ends the program itself when you quit.
@@ -173,13 +219,15 @@ pub fn main() -> u8 {
                 kept = now
                 if !wants_change() { continue }
                 set_wants_change(false)
-                match change_game(own, data, wad, add_ons) {
+                let choice: Choice = change_game(own, data, wad, add_ons)
+                if current_keys() != kept_keys { kept_keys = current_keys(); save_keys(data, kept_keys) }
+                match choice {
                     .Play(picked, more) => { wad = picked.clone(); add_ons = more.clone(); changed = true },
                     .Back => name_window(),
-                    .End => quit_game(),
+                    .End => { if can_keep && current_settings() != kept { let _ = save_settings(data, current_settings()) }; quit_game() },
                 }
             }
-            crisp = crispy()
+            wanted = current_settings()
             forget_game()
         }
         0

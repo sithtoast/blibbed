@@ -192,6 +192,18 @@ priv fn check_added() needs { Engine, Vars, std.Unsafe } {
     }
 }
 
+/// Whether the rules that the options ask for are for every game, as with `--fast` and the like. The original forgets them
+/// once the menu starts one.
+pub fn keeps_rules() -> bool needs { Engine, Vars, std.Unsafe } { option("-keeprules", 0) != 0 }
+
+/// The rules for a game that the menu starts, and after a demo.
+pub fn usual_rules() needs { Engine, Vars, std.Unsafe } {
+    let kept: bool = keeps_rules()
+    set_nomonsters(kept && option("-nomonsters", 0) != 0)
+    set_respawnparm(kept && option("-respawn", 0) != 0)
+    set_fastparm(kept && option("-fast", 0) != 0)
+}
+
 /// Reads the options that change how the game plays.
 priv fn read_rules() needs { Play } {
     set_nomonsters(option("-nomonsters", 0) != 0)

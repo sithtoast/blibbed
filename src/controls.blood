@@ -1,0 +1,200 @@
+/// The picker's page of keys and options, for what Doom's own menu has no place for.
+namespace doom
+
+/// The rows, and the columns of a deed and its two keys.
+priv const DEEDS_Y: u64 = 4
+priv const CHOICES_Y: u64 = 17
+priv const NAME_X: u64 = 4
+priv const KEYS_X: u64 = 38
+priv const OTHER_X: u64 = 52
+priv const KEY_W: u64 = 12
+/// The two sets of keys to choose, for the mouse.
+priv const SETS_Y: u64 = 23
+priv const SECOND_SET_X: u64 = 30
+
+priv const DEED_NAMES: [str; 12] = [
+    "Walk forward", "Walk back", "Turn left", "Turn right", "Step left", "Step right", "Run", "Step with the turning keys", "Fire",
+    "Open doors, use switches", "Next weapon", "Last weapon",
+]
+priv const CHOICES: u64 = 4
+priv const CHOICE_NAMES: [str; 4] = [
+    "Always run (the key for running walks)", "Moving the mouse forward and back walks", "Crispy mode has a sharper picture", "Crispy mode has smoother motion",
+]
+priv const PAGE_ROWS: u64 = 16
+
+@derive(std.Eq, std.Show)
+pub struct Controls {
+    keys: Bindings,
+    /// Those of `CHOICE_NAMES`.
+    on: [bool; 4],
+    /// Which row the keys are at, and whether at its second key.
+    at: u64 = 0,
+    second: bool = false,
+    /// Whether the next key pressed is the one to use.
+    waiting: bool = false,
+    /// What went wrong, if anything.
+    note: str = "",
+}
+
+/// What's in use now.
+pub fn current_controls() -> Controls needs { Vars, std.Unsafe } {
+    Controls { keys: current_keys(), on: [always_run(), mouse_walk() != 0, crispy_sharp(), crispy_smooth()] }
+}
+
+pub fn Controls.apply(c: Controls) needs { Vars, std.Unsafe } {
+    c.keys.apply()
+    set_always_run(c.on[0])
+    set_mouse_walk(if c.on[1] { 1 } else { 0 })
+    set_crispy_sharp(c.on[2])
+    set_crispy_smooth(c.on[3])
+}
+
+priv fn Controls.slot(c: Controls) -> u64 { c.at * 2 + if c.second { 1 } else { 0 } }
+
+/// Changes what the keys are at: waits for a key, or turns something on or off.
+priv fn Controls.change(mut c: Controls) {
+    if c.at < DEEDS { c.waiting = true } else { c.on[c.at - DEEDS] = !c.on[c.at - DEEDS] }
+}
+
+/// Chooses a set of keys, and whether the mouse walks, as it's only in the way of the keys for the mouse.
+priv fn Controls.choose(mut c: Controls, keys: Bindings, mouse_walks: bool) {
+    c.keys = keys
+    c.on[1] = mouse_walks
+}
+
+/// The key to use was pressed.
+priv fn Controls.take(mut c: Controls, sym: i32) {
+    if sym == 27 { c.waiting = false; return }
+    let key: i32 = doom_key(sym).to_i32()
+    if !is_free(key) || key_name(key).is_empty() {
+        c.note = "The game has another use for that key. Press another, or Esc to leave it."
+        return
+    }
+    c.keys.give(c.slot(), key)
+    c.waiting = false
+}
+
+/// A key was pressed, by SDL's number. `again` says that it's still down from before. False when the page is done with.
+pub fn Controls.press(mut c: Controls, sym: i32, again: bool) -> bool {
+    if again && (c.waiting || sym == 13 || sym == 32) { return true }
+    c.note = ""
+    if c.waiting { c.take(sym); return true }
+    match sym {
+        27 => return false,
+        13 | 32 | 0x40000058 => c.change(),
+        8 | 127 => if c.at < DEEDS { c.keys.give(c.slot(), 0) },
+        '1' => c.choose(first_keys(), true),
+        '2' => c.choose(mouse_keys(), false),
+        9 => c.second = !c.second && c.at < DEEDS,
+        0x4000004f => c.second = c.at < DEEDS,
+        0x40000050 => c.second = false,
+        0x40000051 => c.go_to(std.num.min(c.at + 1, PAGE_ROWS - 1)),
+        0x40000052 => c.go_to(std.num.max(c.at, 1) - 1),
+        0x4000004a => c.go_to(0),
+        0x4000004d => c.go_to(PAGE_ROWS - 1),
+        _ => (),
+    }
+    true
+}
+
+priv fn Controls.go_to(mut c: Controls, row: u64) {
+    c.at = row
+    if row >= DEEDS { c.second = false }
+}
+
+/// The mouse was clicked at this letter.
+pub fn Controls.click(mut c: Controls, x: u64, y: u64) {
+    c.note = ""
+    // A click anywhere else stops waiting for a key.
+    c.waiting = false
+    if y == SETS_Y {
+        if x >= NAME_X - 2 && x < SECOND_SET_X - 2 { c.choose(first_keys(), true) } else if x >= SECOND_SET_X && x < SECOND_SET_X + 32 { c.choose(mouse_keys(), false) }
+    } else if y >= DEEDS_Y && y < DEEDS_Y + DEEDS {
+        if x < KEYS_X || x >= OTHER_X + KEY_W { return }
+        c.at = y - DEEDS_Y
+        c.second = x >= OTHER_X
+        c.change()
+    } else if y >= CHOICES_Y && y < CHOICES_Y + CHOICES && x >= NAME_X && x < OTHER_X {
+        c.go_to(DEEDS + y - CHOICES_Y)
+        c.change()
+    }
+}
+
+pub fn Controls.draw(c: Controls) -> Sheet {
+    let s: Sheet = new_sheet()
+    s.band(0, 0, SHEET_W, BAR)
+    s.write(2, 0, 40, "Keys and options", BRIGHT_INK)
+    s.write(NAME_X, 2, 30, "To", ACCENT)
+    s.write(KEYS_X, 2, KEY_W, "Press", ACCENT)
+    s.write(OTHER_X, 2, KEY_W, "Or", ACCENT)
+    for i in 0u64..DEEDS {
+        let y: u64 = DEEDS_Y + i
+        s.write(NAME_X, y, 32, DEED_NAMES[i], if i == c.at { BRIGHT_INK } else { PLAIN_INK })
+        for n in 0u64..2 {
+            let x: u64 = if n == 0 { KEYS_X } else { OTHER_X }
+            let here: bool = i == c.at && c.second == (n == 1)
+            if here { s.band(x - 1, y, KEY_W, CURSOR) }
+            let name: str = key_name(c.keys.of[i * 2 + n])
+            s.write(x, y, KEY_W - 2, if here && c.waiting { "Which?" } else if name.is_empty() { "-" } else { name }, if here { BRIGHT_INK } else if name.is_empty() { DIM } else { PLAIN_INK })
+        }
+    }
+    for i in 0u64..CHOICES {
+        let here: bool = c.at == DEEDS + i
+        if here { s.band(NAME_X - 1, CHOICES_Y + i, 48, CURSOR) }
+        s.write(NAME_X, CHOICES_Y + i, 46, "${if c.on[i] { "[x]" } else { "[ ]" }} ${CHOICE_NAMES[i]}", if here { BRIGHT_INK } else { PLAIN_INK })
+    }
+    if !c.note.is_empty() { s.write(2, 22, 76, c.note, ACCENT) }
+    s.write(2, SETS_Y, 26, "1: the keys of 1994", PLAIN_INK)
+    s.write(SECOND_SET_X, SETS_Y, 32, "2: W, A, S, D and the mouse", PLAIN_INK)
+    s.band(0, 24, SHEET_W, BAR)
+    s.write(2, 24, 76, if c.waiting { "Press the key to use   Esc: leave it as it is" }
+        else if c.at < DEEDS { "Arrows: move   Enter: choose a key   Backspace: no key   Esc: back" }
+        else { "Arrows: move   Enter: on or off   Esc: back" }, PLAIN_INK)
+    s
+}
+
+test "choosing keys" {
+    let c: Controls = Controls { keys: first_keys(), on: [false, true, true, true] }
+    assert c.draw().row(DEEDS_Y) == "Walk forward                      Up            -" && c.draw().row(DEEDS_Y + 9).ends_with("Space         -")
+    // Enter waits for a key, and isn't one itself while it's still down.
+    assert c.press(13, false) && c.waiting && c.press(13, true) && c.waiting && c.note.is_empty() && c.draw().row(DEEDS_Y).contains("Which?")
+    assert c.press('w', false) && !c.waiting && c.keys.of[0] == 'w'
+    // One that the game needs isn't taken.
+    let _ = c.press(0x4000004f, false); let _ = c.press(13, false); let _ = c.press(9, false)
+    assert c.waiting && c.draw().row(22).starts_with("The game has another use") && c.press(0x40000052, false) && !c.waiting && c.keys.of[1] == KEY_UPARROW && c.draw().row(22).is_empty()
+    // Esc leaves it as it was, and Backspace takes it away.
+    let _ = c.press(13, false)
+    assert c.press(27, false) && !c.waiting && c.keys.of[1] == KEY_UPARROW && c.press(8, false) && c.keys.of[1] == 0
+    // A key that did something else doesn't any more.
+    for _ in 0i32..8 { let _ = c.press(0x40000051, false) }
+    let _ = c.press(0x40000050, false); let _ = c.press(13, false); let _ = c.press(32, false)
+    assert c.keys.of[DO_FIRE.to_u64() * 2] == 32 && c.keys.of[DO_USE.to_u64() * 2] == 0
+    assert c.press('2', false) && c.keys == mouse_keys() && !c.on[1] && c.press('1', false) && c.keys == first_keys() && c.on[1]
+    let _ = c.press(0x4000004d, false); let _ = c.press(0x4000004f, false); let _ = c.press(32, false)
+    assert !c.second && !c.on[3] && c.press(13, true) && !c.on[3] && c.press(8, false) && c.keys == first_keys()
+    assert c.draw().row(CHOICES_Y + 3) == "[ ] Crispy mode has smoother motion" && !c.press(27, false)
+}
+
+test "choosing keys with the mouse" {
+    let c: Controls = Controls { keys: first_keys(), on: [false, true, true, true] }
+    c.click(OTHER_X, DEEDS_Y + 1)
+    assert c.waiting && c.at == 1 && c.second && c.press('s', false) && c.keys.of[3] == 's'
+    c.click(NAME_X, CHOICES_Y)
+    assert c.on[0] && !c.waiting && c.at == DEEDS && !c.second
+    c.click(KEYS_X, DEEDS_Y)
+    c.click(0, 2)
+    assert !c.waiting
+    c.click(SECOND_SET_X, SETS_Y)
+    assert c.keys == mouse_keys()
+    c.click(2, SETS_Y)
+    assert c.keys == first_keys() && c.on[0]
+}
+
+test "the controls in use" {
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        let c: Controls = Controls { keys: mouse_keys(), on: [true, false, true, false] }
+        c.apply()
+        assert current_controls() == c && always_run() && mouse_walk() == 0 && is_bound('w') && !is_bound('q')
+    }
+}

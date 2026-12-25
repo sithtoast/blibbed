@@ -30,6 +30,7 @@ If there's something to choose, a picker opens first: games on the left, and add
 | Space | add an add-on, or take it off |
 | Enter | play |
 | C | turn Crispy mode (below) on or off |
+| K | choose the keys and other options (below) |
 | R | look for WADs again |
 | Esc | quit |
 
@@ -44,6 +45,8 @@ To go past the picker, give the WADs: `--wad FILE` (or the variable `DOOM2_WAD`)
 Add-ons for the original Doom and Doom II work: levels, pictures, sprites, floors, sounds and music. If one has no first level, New Game starts at the first it has. Those that need a newer engine, such as Legacy of Rust and Sigil, are shown dimmed. Not every such add-on says so. One that the game can't play stops it with a message.
 
 ### Keys and mouse
+
+These are the keys at first, those of 1994. You can choose others, as below.
 
 | Key | Does |
 |---|---|
@@ -66,7 +69,18 @@ Add-ons for the original Doom and Doom II work: levels, pictures, sprites, floor
 | Middle button | walk forward |
 | Wheel | next and last weapon |
 
-The game keeps the pointer while you play and lets go of it in the menu, when paused and between levels. The menu works by keyboard. If you'd rather the mouse only turned, set `mouse_walk` to `false` in `settings.json` (below) while the game is closed. If there is no such file yet, `{"mouse_walk": false}` is enough.
+The game keeps the pointer while you play and lets go of it in the menu, when paused and between levels. The menu works by keyboard. If you'd rather the mouse only turned, turn that off on the page of keys and options.
+
+#### Keys and options of your own
+
+Press K in the picker. While you play, choose Quit Game (or press F10), then C and K. Esc goes back, one page at a time. If the picker doesn't show at the start, as there's only one game, `./blibbed --pick` shows it.
+
+- Each thing you do can have two keys. Move to one, press Enter and then the key to use. Backspace takes a key away.
+- 2 chooses W, A, S and D to walk, E to open doors, and turning with the mouse only. The arrows and Space still work. 1 goes back to the keys of 1994.
+- The next and last weapon can have keys too.
+- You can also choose to always run, whether the mouse walks, and what Crispy mode does.
+
+Esc, Tab, Enter, Pause, F1 to F12, `-`, `=` and 1 to 8 always do what they did. So do the letters of the map while it's open. The menu keeps the arrows and Enter, and the mouse buttons can't be changed. The keys are kept in `keys.json`, next to `settings.json`.
 
 On a Mac:
 
@@ -81,7 +95,7 @@ On the map, `=` and `-` zoom, 0 shows the whole level, F stops it following you 
 
 Esc, then Options and Sound Volume, sets the volume of sounds and music.
 
-Saved games are in `~/.local/share/blibbed`, in `%APPDATA%\Blibbed` on Windows, or in `~/Library/Application Support/Blibbed` on a Mac. Those of games other than Doom II, or with add-on levels, are in a folder each below that, in `games`. Next to them is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed), the brightness you set with F11, and Crispy mode. Delete it to go back to the usual settings. On Linux and Windows, a folder from before 0.18.0, `doom-blood` or `Doom Blood`, gets the new name, with everything in it, the first time you play.
+Saved games are in `~/.local/share/blibbed`, in `%APPDATA%\Blibbed` on Windows, or in `~/Library/Application Support/Blibbed` on a Mac. Those of games other than Doom II, or with add-on levels, are in a folder each below that, in `games`. Next to them is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed), the brightness you set with F11, Crispy mode, and the options you choose in the picker. Delete it to go back to the usual settings. On Linux and Windows, a folder from before 0.18.0, `doom-blood` or `Doom Blood`, gets the new name, with everything in it, the first time you play.
 
 ### Crispy mode
 
@@ -90,7 +104,13 @@ Blibbed looks and moves as Doom did in 1994, unless you turn Crispy mode on, wit
 - The level is drawn at 640 by 400 instead of 320 by 200. The menus, the status bar, the messages and the map stay as they are.
 - Everything moves smoothly between the 35 steps a second that the game takes, with as many frames as your display shows.
 
-It changes only what you see: the rules, demos and saved games are the same. To have just one of the two, set `crispy_smooth` or `crispy_sharp` to `false` in `settings.json` while the game is closed.
+It changes only what you see: the rules, demos and saved games are the same. To have just one of the two, press K in the picker and turn the other off.
+
+### Demos and other rules
+
+`./blibbed --record FILE` records what you do to `FILE.lmp`, in the folder you start it from, until you press Q or quit. It starts on the first level at once, or where `--warp` and `--skill` say. If you play with Q, quit instead. It never writes over a file. `--demo FILE` plays it again. It has to be the same game, with the same add-ons. The files are in the format of Doom 1.9.
+
+`--fast` makes monsters faster, `--respawn` brings them back and `--no-monsters` leaves them out, in every game you start or load until you quit or change to another in the picker.
 
 ## Stages
 
@@ -138,6 +158,7 @@ The FM chip and the music player were also checked against their C originals, ou
 
 - `src/`: the Blood program, with the game's rules in `src/play/` and its sound in `src/sound/`. For tests, `src/replay.blood` runs scripted keys and saves or hashes frames and records sound, and `src/tour.blood` sets things off.
 - `src/finder.blood` finds the WADs, and `src/picker.blood` shows the picker, with the letters in `src/letters.blood`. `src/change.blood` goes from one game to another.
+- `src/bindings.blood`: which keys do what, and `src/controls.blood`, the picker's page to choose them.
 - `src/crispy.blood`: Crispy mode, which draws the level on a finer picture of its own, and works out where things are between the steps.
 - `src/host/`: what it asks of the system. `window.blood` is the window, with `x11.blood` for Linux, `windows.blood` for Windows and `mac.blood` for macOS; `speakers.blood` is the sound for all three; `system.blood` has the clock, printing, and the one block of memory that holds the game's variables, as Blood has none outside functions; `calls.blood` lists the system's functions.
 - `tools/build`: builds the game
@@ -167,12 +188,14 @@ The engine is [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`. 
 - `i_timer.c`, before it became `src/clock.blood`: quitting waits for the last sound, as in the original. The clock no longer starts again from 0 after 34 hours.
 - `s_sound.c`, before it became `src/sound/sounds.blood`: the number of sounds at once isn't a setting. It is always eight, as in the original.
 - `i_input.c` and `g_game.c`, before they became Blood: the mouse works, one event for each tic, with none of its movement lost. `src/mouse.blood` makes the events.
-- `m_menu.c`, before it became `src/menu.blood`: the mouse doesn't work the menu. The Blood menu also has no joystick, no choice of keys and no mode for testing the controls, as nothing here could turn those on.
+- `m_menu.c`, before it became `src/menu.blood`: the mouse doesn't work the menu. The Blood menu also has no joystick, no choice of keys, which is in the picker, and no mode for testing the controls, as nothing here could turn those on.
 - `wi_stuff.c`, before it became `src/scores.blood`: nothing frees the pictures of the screens between levels, as each one is loaded when it's drawn.
 - `g_game.c`, before its demos became `src/demos.blood`: a demo that is cut short ends there, and a lump too short to be a demo is refused, instead of reading on through memory. Recorded demos say 1 for the options `-respawn`, `-fast` and `-nomonsters`, not where those were on the command line.
 - `d_main.c`: `-loadgame` stops with a message if there is no such saved game, instead of crashing. `-testcontrols`, `-devparm` and `-statdump` are gone, as they did nothing here, and so are searching for a WAD, which `src/main.blood` does, and what a demo needed to be longer than the original allowed, as nothing could turn that on.
 - `v_video.c`, before it became `src/patches.blood`: the box for testing the mouse is gone with `-testcontrols`, and so is what drew for other games.
 - `i_system.c`, `i_video.c`, too: the banners and the window's name are in `src/start.blood`.
+- `m_controls.c`, too: the keys can be chosen, and running can be the usual. `src/bindings.blood` has them now.
+- `g_game.c`, too: with `--fast`, `--respawn` and `--no-monsters`, the games that the menu starts and that you load have those rules too. The original's `-fast` made monsters faster again each time you loaded a game, until it hung.
 - `m_controls.c`, before it became part of `src/input.blood`: the mouse wheel changes weapons, and fire, use and strafe have their original keys again.
 - `g_game.c`, before it became `src/game.blood`: joysticks, keys for the next and last weapon, and taking pictures of the screen are gone, as nothing here could start them. So is checking that computers in a network game agree, as nothing here connects any. A deathmatch where one of the first players is missing no longer crashes as it starts.
 - The renderer, `d_loop.c` and `f_wipe.c`, too: Crispy mode, when it's on, draws the level twice as fine, and frames between the steps of the game. More walls, floors and sprites can show at once then.

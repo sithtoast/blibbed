@@ -4,6 +4,14 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+Choose your own keys, and record demos. Until you change something, the game plays as before.
+
+- K in the picker opens a page of keys and options. Each thing you do can have two keys, and the next and last weapon can have some too. While you play, press F10, then C and K. The keys are kept in `keys.json`, beside `settings.json`.
+- 2 on that page chooses W, A, S and D with the mouse, and 1 goes back to the keys of 1994.
+- You can choose to always run, whether moving the mouse walks, and what Crispy mode does. That took editing `settings.json` before, or wasn't there.
+- `--record FILE` records a demo until you press Q or quit, and `--demo` plays files too. They're in the format of Doom 1.9.
+- `--fast`, `--respawn` and `--no-monsters` change the rules, also in the games that you start from the menu or load. The original forgot them in the first, and its `-fast` could hang in the second.
+
 ## 0.21.0 - 2026-12-24
 
 Blibbed now runs on a Mac too, with Apple silicon and macOS 15 or later. Every frame, sound, demo and saved game that the tests compare is the same there as on Linux. The Mac version changes nothing on Linux and Windows.

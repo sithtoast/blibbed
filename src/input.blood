@@ -1,14 +1,7 @@
 /// Turns keys and the mouse into what the player does in each tic. Once part of `g_game.c`.
 namespace doom
 
-/// The keys that play the game. The original could change them in its setup program.
-priv const KEY_ATTACK: i32 = KEY_RCTRL
-priv const KEY_OPEN: i32 = 32
-priv const KEY_RUN: i32 = KEY_RSHIFT
-/// Held, the arrows step sideways instead of turning.
-priv const KEY_SIDEWAYS: i32 = KEY_RALT
-priv const KEY_STEP_LEFT: i32 = ','
-priv const KEY_STEP_RIGHT: i32 = '.'
+/// `src/bindings.blood` has the keys that you can change.
 priv const KEY_FIRST_WEAPON: i32 = '1'
 priv const KEY_STOP_DEMO: i32 = 'q'
 
@@ -67,11 +60,25 @@ pub fn Input.let_go(mut i: Input) {
     i.pausing = false
 }
 
-pub fn Input.stops_demo(i: Input) -> bool { i.holds(KEY_STOP_DEMO) }
+/// Whether the player wants to stop recording. If you play with that key, it doesn't do this.
+pub fn Input.stops_demo(i: Input) -> bool needs { Vars, std.Unsafe } { i.holds(KEY_STOP_DEMO) && !is_bound(KEY_STOP_DEMO) }
 
 priv fn Input.holds(i: Input, key: i32) -> bool { i.keys[key.to_u64()] }
 
-pub fn Input.key(mut i: Input, key: i32, down: bool) {
+/// Whether a key for `deed` is down.
+priv fn Input.does(i: Input, deed: i32) -> bool needs { Vars, std.Unsafe } {
+    let (one, other) = (bound_key(deed * 2), bound_key(deed * 2 + 1))
+    (one != 0 && i.holds(one)) || (other != 0 && i.holds(other))
+}
+
+pub fn Input.key(mut i: Input, key: i32, down: bool) needs { Vars, std.Unsafe } {
+    // Once for each time it goes down, though the system repeats keys that are held.
+    if down && key > 0 && key < 256 && !i.holds(key) {
+        for n in 0i32..2 {
+            if key == bound_key(DO_NEXT_WEAPON * 2 + n) { i.weapon = 1 }
+            if key == bound_key(DO_LAST_WEAPON * 2 + n) { i.weapon = -1 }
+        }
+    }
     if down && key == KEY_PAUSE { i.pausing = true } else if key >= 0 && key < 256 { i.keys[key.to_u64()] = down }
 }
 
@@ -126,26 +133,26 @@ priv fn short(v: i32) -> i32 { v.to_i16().to_i32() }
 /// Writes down in `c` what the player does in one tic. `typed` is a letter they send to the others.
 @overflow(wrap)
 pub fn Input.command(mut i: Input, c: Command, typed: u8) needs { Vars, std.Unsafe } {
-    let strafes: bool = i.holds(KEY_SIDEWAYS) || (i.buttons & STRAFE) != 0
-    let runs: bool = i.holds(KEY_RUN)
+    let strafes: bool = i.does(DO_SIDEWAYS) || (i.buttons & STRAFE) != 0
+    let runs: bool = i.does(DO_RUN) != always_run()
     let walk: i32 = forwardmove(if runs { 1 } else { 0 })
     let step: i32 = sidemove(if runs { 1 } else { 0 })
     // Up and down, right and left cancel each other out.
-    let ahead: i32 = if i.holds(KEY_UPARROW) { walk } else { 0 }
-    if i.holds(KEY_DOWNARROW) { ahead -= walk }
-    let right: i32 = if i.holds(KEY_RIGHTARROW) { 1 } else { 0 }
-    if i.holds(KEY_LEFTARROW) { right -= 1 }
-    i.turning = if i.holds(KEY_RIGHTARROW) || i.holds(KEY_LEFTARROW) { i.turning + 1 } else { 0 }
+    let ahead: i32 = if i.does(DO_FORWARD) { walk } else { 0 }
+    if i.does(DO_BACK) { ahead -= walk }
+    let right: i32 = if i.does(DO_RIGHT) { 1 } else { 0 }
+    if i.does(DO_LEFT) { right -= 1 }
+    i.turning = if i.does(DO_RIGHT) || i.does(DO_LEFT) { i.turning + 1 } else { 0 }
     let side: i32 = if strafes { right * step } else { 0 }
     let turn: i32 = if strafes { 0 } else {
         0 - right * (if i.turning < SLOW_TICS { TURN_SLOWLY } else if runs { TURN_RUNNING } else { TURN_WALKING })
     }
-    if i.holds(KEY_STEP_LEFT) { side -= step }
-    if i.holds(KEY_STEP_RIGHT) { side += step }
+    if i.does(DO_STEP_LEFT) { side -= step }
+    if i.does(DO_STEP_RIGHT) { side += step }
 
     let buttons: i32 = 0
-    if i.holds(KEY_ATTACK) || (i.buttons & FIRE) != 0 { buttons |= BT_ATTACK }
-    if i.holds(KEY_OPEN) {
+    if i.does(DO_FIRE) || (i.buttons & FIRE) != 0 { buttons |= BT_ATTACK }
+    if i.does(DO_USE) {
         buttons |= BT_USE
         i.walk_clicks.count = 0
     }
@@ -202,4 +209,31 @@ test "double clicks" {
     when = 0
     for t in 1i32..80 { if c.tic((t > 2 && t < 6) || t > 50) && when == 0 { when = t } }
     assert when == 0
+}
+
+test "keys of your own" {
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        let still: Clicks = Clicks { tics: 0, held: false, count: 0 }
+        let i: Input = Input {
+            keys: [false; 256], buttons: 0, right: 0, forward: 0, walk_clicks: still, strafe_clicks: still, turning: 0, weapon: 0, pausing: false, rest: 0,
+        }
+        first_keys().apply()
+        i.key('w', true)
+        i.key('q', true)
+        i.key(KEY_UPARROW, true)
+        assert !i.does(DO_RUN) && i.does(DO_FORWARD) && i.stops_demo()
+        i.key(KEY_UPARROW, false)
+        assert !i.does(DO_FORWARD)
+        let b: Bindings = mouse_keys()
+        b.give(DO_NEXT_WEAPON.to_u64() * 2 + 1, 'q')
+        b.apply()
+        // Q does something else now, and W walks. A key that repeats while it's held changes weapons once.
+        assert i.does(DO_FORWARD) && !i.does(DO_BACK) && !i.stops_demo()
+        i.key('q', true)
+        assert i.weapon == 0
+        i.key('q', false)
+        i.key('q', true)
+        assert i.weapon == 1
+    }
 }
