@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Checks that levels in the forms that bigger ones need play the same as in the original's.
+
+Usage: tools/compare-levels [PROGRAM] [-e EVERY]     (default: ./blibbed, every third level; it can be the Windows one)
+Writes levels of the games in DOOM_WADS (default: Steam's) again as add-ons, and plays each by the same random input as the game's own:
+  plain   as they are
+  long    with the nodes in one lump, with 32-bit numbers (XNOD), and the corners that the node builder added in there too
+  packed  the same, compressed (ZNOD)
+  deep    with DeePBSP's nodes
+  blocks  without a block map, so the program has to make one, against one that this makes
+  many    after so many unused corners, sides and parts of sides that the numbers of the real ones are above 32767. The
+          state has how many sides there are in it, so only the picture and the sounds are compared
+  lines   the same for lines
+It also plays the levels of Sigil and other add-ons that came with newer versions of the games, if they're there, with Crispy mode and
+without: the state must be the same. With the Windows program, it must be the same as with ./blibbed too.
+Long nodes don't say at which angle a wall is, so the picture may differ a little there, and isn't compared."""
+import concurrent.futures, itertools, json, os, random, shutil, struct, subprocess, sys, tempfile, zlib
+
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+args = sys.argv[1:]
+every = int(args.pop(args.index("-e") + 1)) if "-e" in args else 3
+args = [a for a in args if a != "-e"]
+program = os.path.realpath(args[0] if args else "blibbed")
+windows = program.endswith(".exe")
+base = os.environ.get("DOOM_WADS", "/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base")
+wads = {n: f"{base}/{p}" for n, p in dict(doom2="doom2/DOOM2.WAD", doom="DOOM.WAD", tnt="tnt/TNT.WAD", plutonia="plutonia/PLUTONIA.WAD").items()}
+wads = {n: p for n, p in wads.items() if os.path.exists(p)}
+scratch = tempfile.mkdtemp(prefix="levels.", dir=os.path.dirname(program) if windows else None)
+UP, DOWN, LEFT, RIGHT, CTRL, SHIFT = 0x40000052, 0x40000051, 0x40000050, 0x4000004f, 0x400000e0, 0x400000e1
+FRAMES, MANY = 700, 33000
+LUMPS = "THINGS LINEDEFS SIDEDEFS VERTEXES SEGS SSECTORS NODES SECTORS REJECT BLOCKMAP".split()
+
+
+def path(p): return subprocess.check_output(["wslpath", "-w", p], text=True).strip() if windows else p
+
+
+def read_levels(wad):
+    data = open(wad, "rb").read()
+    count, at = struct.unpack("<ii", data[4:12])
+    entries = [struct.unpack("<ii8s", data[at + 16 * i:at + 16 * i + 16]) for i in range(count)]
+    names = [e[2].split(b"\0")[0].decode("latin1") for e in entries]
+    return {names[i]: {n: data[entries[i + 1 + k][0]:][:entries[i + 1 + k][1]] for k, n in enumerate(LUMPS)}
+            for i in range(count - 10) if names[i + 1:i + 11] == LUMPS}
+
+
+def rows(data, form): return [list(r) for r in struct.iter_unpack("<" + form, data[:len(data) // struct.calcsize("<" + form) * struct.calcsize("<" + form)])]
+
+
+def pack(table, form): return b"".join(struct.pack("<" + form, *r) for r in table)
+
+
+def child(n): return (n & 0x7fff) | 0x80000000 if n & 0x8000 else n
+
+
+def change(level, form):
+    """The level's lumps, in one of the forms above."""
+    level = dict(level)
+    lines, vertexes = rows(level["LINEDEFS"], "7H"), rows(level["VERTEXES"], "2h")
+    segs, parts, nodes = rows(level["SEGS"], "6H"), rows(level["SSECTORS"], "2H"), rows(level["NODES"], "12h2H")
+    if form in ("long", "packed"):
+        own = max(max(l[:2]) for l in lines) + 1
+        added = vertexes[own:]
+        level["VERTEXES"] = pack(vertexes[:own], "2h")
+        body = struct.pack("<ii", own, len(added)) + pack([[x << 16, y << 16] for x, y in added], "2i")
+        # In the order of the parts of sectors: that form leaves out where each starts.
+        order = [i for n, first in parts for i in range(first, first + n)]
+        body += struct.pack("<i", len(parts)) + pack([[n] for n, _ in parts], "I")
+        body += struct.pack("<i", len(order)) + pack([[segs[i][0], segs[i][1], segs[i][3], segs[i][4]] for i in order], "IIHB")
+        body += struct.pack("<i", len(nodes)) + pack([n[:12] + [child(c) for c in n[12:]] for n in nodes], "12h2I")
+        level.update(SEGS=b"", SSECTORS=b"", NODES=b"XNOD" + body if form == "long" else b"ZNOD" + zlib.compress(body))
+    elif form == "deep":
+        level["SEGS"] = pack(segs, "2I4H")
+        level["SSECTORS"] = pack(parts, "HI")
+        level["NODES"] = b"xNd4\0\0\0\0" + pack([n[:12] + [child(c) for c in n[12:]] for n in nodes], "12h2I")
+    elif form == "blocks": level["BLOCKMAP"] = b""
+    elif form == "made": level["BLOCKMAP"] = make_blocks(lines, vertexes)
+    elif form == "many":
+        level["VERTEXES"] = bytes(4 * MANY) + level["VERTEXES"]
+        level["SIDEDEFS"] = struct.pack("<2h8s8s8sh", 0, 0, b"-", b"-", b"-", 0) * MANY + level["SIDEDEFS"]
+        level["LINEDEFS"] = pack([[l[0] + MANY, l[1] + MANY, *l[2:5], *(s if s == 0xffff else s + MANY for s in l[5:])] for l in lines], "7H")
+        level["SEGS"] = level["SEGS"][:0] + pack([[MANY, MANY, 0, 0, 0, 0]] * MANY + [[s[0] + MANY, s[1] + MANY, *s[2:]] for s in segs], "6H")
+        level["SSECTORS"] = pack([[n, first + MANY] for n, first in parts], "2H")
+    elif form == "lines":
+        # They lie somewhere real, but in no block and in no part of a sector.
+        level["LINEDEFS"] = pack([[lines[0][0], lines[0][1], 0x80, 0, 0, lines[0][5], 0xffff]] * MANY + lines, "7H")
+        level["SEGS"] = pack([[*s[:3], s[3] + MANY, *s[4:]] for s in segs], "6H")
+        b = list(struct.unpack(f"<{len(level['BLOCKMAP']) // 2}H", level["BLOCKMAP"]))
+        lists = 4 + b[2] * b[3]
+        level["BLOCKMAP"] = pack([b[:lists] + [n if n == 0xffff else n + MANY for n in b[lists:]]], f"{len(b)}H")
+    return level
+
+
+def make_blocks(lines, vertexes):
+    """The lines that touch each block of 128 by 128, with line 0 before them."""
+    ends = [(*vertexes[l[0]], *vertexes[l[1]]) for l in lines]
+    left, bottom = min(min(e[0], e[2]) for e in ends) - 8, min(min(e[1], e[3]) for e in ends) - 8
+    wide, high = (max(max(e[0], e[2]) for e in ends) - left) // 128 + 1, (max(max(e[1], e[3]) for e in ends) - bottom) // 128 + 1
+    lists = [[0] for _ in range(wide * high)]
+    for n, (x1, y1, x2, y2) in enumerate(ends):
+        for y in range((min(y1, y2) - bottom) // 128, (max(y1, y2) - bottom) // 128 + 1):
+            for x in range((min(x1, x2) - left) // 128, (max(x1, x2) - left) // 128 + 1):
+                sides = [(x2 - x1) * (bottom + (y + b) * 128 - y1) - (y2 - y1) * (left + (x + a) * 128 - x1) for a in (0, 1) for b in (0, 1)]
+                if min(sides) <= 0 <= max(sides): lists[y * wide + x].append(n)
+    starts = list(itertools.accumulate((len(l) + 1 for l in lists), initial=4 + wide * high))[:-1]
+    return struct.pack("<4h", left, bottom, wide, high) + struct.pack(f"<{len(starts)}H", *starts) + b"".join(struct.pack(f"<{len(l) + 1}H", *l, 0xffff) for l in lists)
+
+
+def write_wad(file, name, level):
+    body, table = b"", [(12, 0, name)]
+    for n in LUMPS:
+        table.append((12 + len(body), len(level[n]), n))
+        body += level[n]
+    with open(file, "wb") as f:
+        f.write(struct.pack("<4sii", b"PWAD", len(table), 12 + len(body)) + body)
+        for at, size, n in table: f.write(struct.pack("<ii8s", at, size, n.encode()))
+
+
+def script(seed, tour, save=False):
+    r, at, orders = random.Random(seed), 20, []
+    if tour: orders.append(f"40 tour {seed}")
+    # Saves the game under the name "a", and loads it again.
+    if save:
+        F2, F3 = 0x4000003b, 0x4000003c
+        for t, key in ((300, F2), (308, 13), (316, 97), (324, 13), (500, F3), (508, 13)): orders += [f"{t} down {key}", f"{t + 2} up {key}"]
+    while at < FRAMES - 60:
+        key = r.choice([UP, UP, UP, UP, LEFT, RIGHT, DOWN, CTRL, CTRL, 32, 32, SHIFT])
+        long = r.randrange(20, 70) if key in (UP, DOWN, CTRL) else r.randrange(3, 14)
+        orders += [f"{at} down {key}", f"{at + long} up {key}"]
+        at += long + 2
+    return sorted(orders, key=lambda o: int(o.split()[0])) + [f"{FRAMES} quit"]
+
+
+def play(name, options, orders, program=program, crispy=False):
+    windows = program.endswith(".exe")
+    home = f"{scratch}/{name}"
+    folder = f"{home}/Blibbed" if windows else f"{home}/Library/Application Support/Blibbed" if sys.platform == "darwin" else f"{home}/.local/share/blibbed"
+    os.makedirs(folder)
+    json.dump(dict(crispy=crispy, crispy_sharp=True, crispy_smooth=False), open(f"{folder}/settings.json", "w"))
+    env = dict(os.environ, HOME=home, APPDATA=home, BLIBBED_UNMAPPED="1", BLIBBED_REPLAY=", ".join(orders), BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds",
+               WSLENV="APPDATA/p:BLIBBED_REPLAY:BLIBBED_UNMAPPED:BLIBBED_HASHES/p:BLIBBED_SOUNDS/p")
+    r = subprocess.run([program, *options], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=110)
+    trouble = "" if r.returncode == 0 else f"exit {r.returncode}: " + r.stdout.decode(errors="replace").strip().split("\n")[-1]
+    frames = [l.split() for l in open(f"{home}/hashes")]
+    sounds = open(f"{home}/sounds").read()
+    shutil.rmtree(home)
+    return trouble, [f[1] for f in frames], [f[2] for f in frames], sounds
+
+
+def play_changed(game, name, form, level, where, orders):
+    file = f"{scratch}/{game}-{name}-{form}.wad"
+    write_wad(file, name, change(level, form))
+    out = play(f"{game}-{name}-{form}", where + ["--add", path(file)], orders)
+    os.remove(file)
+    return out
+
+
+def compare(job):
+    game, wad, name, level, seed = job
+    where = ["--wad", wad, "--warp", " ".join(name[1::2]) if game == "doom" else str(int(name[3:])), "--skill", "4"]
+    out, was = [], {}
+    for form in ("plain", "long", "packed", "deep", "blocks", "many", "lines"):
+        # Tours count lines and sides.
+        tour = seed % 3 == 0 and form not in ("many", "lines")
+        orders = script(seed, tour)
+        try:
+            if form == "blocks": then = play_changed(game, name, "made", level, where, orders)
+            else:
+                if tour not in was: was[tour] = play(f"{game}-{name}-{tour}", where, orders)
+                then = was[tour]
+            now = play_changed(game, name, form, level, where, orders)
+        except (RuntimeError, subprocess.TimeoutExpired, struct.error) as e: out.append(f"FAILED {game} {name} {form}: {e!r}"); continue
+        wrong = []
+        for i, what in enumerate(("trouble", "picture", "state", "sounds")):
+            if (what == "picture" and form in ("long", "packed")) or (what == "state" and form in ("many", "lines")) or then[i] == now[i]: continue
+            wrong.append(f"{what} from {next((k for k, (a, b) in enumerate(zip(then[i], now[i])) if a != b), 'the end')}" if i in (1, 2) else f"{what} {now[i][-160:] if i == 0 else ''}")
+        if len(now[1]) < 100: wrong.append("nothing played")
+        out.append(f"DIFFERENT {game} {name} {form}: " + ", ".join(wrong) if wrong else f"same {game} {name} {form} ({len(now[1])})")
+    return out
+
+
+def both_ways(job):
+    addon, wad, file, name, seed = job
+    options = ["--wad", wad, "--add", file, "--warp", " ".join(name[1::2]) if name[0] == "E" else str(int(name[3:])), "--skill", "4"]
+    orders = script(seed, seed % 2 == 0, True)
+    label = f"{addon} {name}"
+    try:
+        here = play(f"{addon}-{name}", [path(o) if "/" in o else o for o in options], orders)
+        others = [("in Crispy mode", play(f"{addon}-{name}-crispy", [path(o) if "/" in o else o for o in options], orders, crispy=True))]
+        if windows: others.append(("on Linux", play(f"{addon}-{name}-linux", options, orders, os.path.realpath("blibbed"))))
+    except (RuntimeError, subprocess.TimeoutExpired) as e: return [f"FAILED {label}: {e!r}"]
+    wrong = [f"{what} {where}" for where, there in others for i, what in enumerate(("trouble", "picture", "state", "sounds"))
+             if here[i] != there[i] and not (where == "in Crispy mode" and what in ("picture", "sounds"))]
+    # The original stops at some of what a tour does, such as a weapon with less than no ammunition.
+    if here[0] and "Bad V_DrawPatch" not in here[0]: wrong.append(here[0][-160:])
+    if len(here[1]) < 100: wrong.append("nothing played")
+    return [f"DIFFERENT {label}: " + ", ".join(wrong) if wrong else f"same {label} ({len(here[1])})"]
+
+
+jobs = []
+for game, wad in wads.items():
+    levels = read_levels(wad)
+    for i, name in enumerate(sorted(levels)):
+        if i % every == 0: jobs.append((game, path(wad), name, levels[name], i))
+with concurrent.futures.ThreadPoolExecutor(max(2, min(12, (os.cpu_count() or 4) * 3 // 4))) as pool:
+    added = []
+    for addon, game in dict(sigil="doom", sigil2="doom", nerve="doom2", masterlevels="doom2").items():
+        file = f"{base}/../rerelease/{addon}.wad"
+        if os.path.exists(file) and game in wads: added += [(addon, wads[game], file, name, i) for i, name in enumerate(sorted(read_levels(file)))]
+    first, second = pool.map(compare, jobs), pool.map(both_ways, added)
+    results = [r for out in itertools.chain(first, second) for r in out]
+bad = [r for r in results if not r.startswith("same")]
+for r in bad: print(r)
+print(f"{len(results) - len(bad)} of {len(results)} the same, {sum(int(r.split('(')[1][:-1]) for r in results if r.startswith('same'))} frames")
+shutil.rmtree(scratch)
+sys.exit(1 if bad else 0)

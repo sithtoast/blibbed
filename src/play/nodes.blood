@@ -1,0 +1,313 @@
+/// What bigger levels need: nodes with 32-bit numbers, in the forms that newer node builders write, and a block map for
+/// levels that have none, or one too big for its own numbers.
+namespace doom
+
+/// The forms a level's nodes come in.
+@derive(Copy, Eq)
+pub enum NodeForm { Usual, Deep, Long, Packed }
+
+/// How big things are in the lumps of the form that DeePBSP writes.
+priv const DEEP_SEG: u64 = 16
+priv const DEEP_SUBSECTOR: u64 = 6
+priv const DEEP_NODE: u64 = 32
+
+/// The most that packed nodes may unpack to.
+priv const MOST_UNPACKED: u64 = 268435456
+
+/// Numbers one after the other, in a lump or in what was unpacked from one.
+priv struct Feed { at: u64, end: u64 }
+
+priv fn Feed.skip(mut f: Feed, bytes: u64) -> u64 needs { Engine } {
+    let at: u64 = f.at
+    if bytes > f.end - at { stop_with("The level's nodes end too soon") }
+    f.at = at + bytes
+    at
+}
+priv fn Feed.byte(mut f: Feed) -> i32 needs { Engine, std.Unsafe } { load<u8>(f.skip(1)).to_i32() }
+priv fn Feed.short(mut f: Feed) -> i32 needs { Engine, std.Unsafe } { load<i16>(f.skip(2)).to_i32() }
+priv fn Feed.count(mut f: Feed) -> i32 needs { Engine, std.Unsafe } { load<u16>(f.skip(2)).to_i32() }
+priv fn Feed.long(mut f: Feed) -> i32 needs { Engine, std.Unsafe } { load<i32>(f.skip(4)) }
+
+/// How many of something follow, each at least `size` bytes.
+priv fn Feed.many(mut f: Feed, size: u64) -> i32 needs { Engine, std.Unsafe } {
+    let n: i32 = f.long()
+    if n < 0 || n.to_u64() > (f.end - f.at) / size { stop_with("The level's nodes end too soon") }
+    n
+}
+
+/// Stops when a level speaks of something it hasn't got.
+priv fn must_have(n: i32, count: i32, what: str) -> i32 needs { Engine } {
+    if n < 0 || n >= count { stop_with("The level has no $what $n") }
+    n
+}
+
+/// The form of the nodes in a lump.
+pub fn node_form(lump: i32) -> NodeForm needs { Play } {
+    if lump_size(lump) < 8 { return .Usual }
+    let at: u64 = cache_lump(lump, PU_CACHE).raw()
+    let name: u64 = name_key(std.ffi.Ptr.from_raw<u8>(at)) & 0xffffffff
+    if name == key_of("xNd4") && load<u32>(at + 4) == 0 { .Deep } else if name == key_of("XNOD") { .Long } else if name == key_of("ZNOD") { .Packed } else { .Usual }
+}
+
+/// How many corners the nodes add to the level's own.
+pub fn added_corners(lump: i32, form: NodeForm) -> i32 needs { Play } {
+    if form != .Long && form != .Packed { return 0 }
+    let (f, room) = open_long_nodes(lump, form)
+    let _ = f.long()
+    let n: i32 = f.many(8)
+    if room != 0 { free_block(room) }
+    n
+}
+
+/// Loads the parts of sectors, the parts of sides and the nodes that are all in one lump, and the corners they add.
+pub fn load_long_nodes(lump: i32, form: NodeForm) needs { Play } {
+    let (f, room) = open_long_nodes(lump, form)
+    read_long_nodes(mut f)
+    if room != 0 { free_block(room) } else { release_lump(lump) }
+}
+
+/// The numbers in such a lump, and what to free after them, or 0.
+priv fn open_long_nodes(lump: i32, form: NodeForm) -> (Feed, u64) needs { Play } {
+    let at: u64 = cache_lump(lump, PU_STATIC).raw()
+    let size: u64 = lump_size(lump).to_u64()
+    if form == .Long { return (Feed { at: at + 4, end: at + size }, 0) }
+    // Two bytes say how it's packed.
+    let packed = std.bytes.Bytes.new()
+    for i in 6u64..size { packed.push_byte(load<u8>(at + i)) }
+    release_lump(lump)
+    let unpacked: Option<std.compress.deflate.Inflated> = try {
+        .Some(std.compress.deflate.inflate_consumed(packed.view_of(), std.compress.deflate.Options { max_out: MOST_UNPACKED }, 32768)?)
+    } catch { _ => .None }
+    let .Some(whole) = unpacked else { stop_with("The level's nodes can't be unpacked"); return (Feed { at, end: at }, 0) }
+    let room: u64 = alloc(whole.bytes.len().to_i32() + 8, PU_STATIC, 0)
+    for i in 0u64..whole.bytes.len() { store<u8>(room + i, whole.bytes[i]) }
+    (Feed { at: room, end: room + whole.bytes.len() }, room)
+}
+
+priv fn read_long_nodes(mut f: Feed) needs { Play } {
+    // Corners that the node builder added come after the level's own.
+    let own: i32 = f.long()
+    let added: i32 = f.many(8)
+    let first: i32 = numvertexes() - added
+    if own < 0 || own > first { stop_with("The level's nodes are for another version of it") }
+    for i in 0i32..added {
+        vertex_at(first + i).set_x(f.long())
+        vertex_at(first + i).set_y(f.long())
+    }
+    let parts: i32 = f.many(4)
+    set_numsubsectors(parts)
+    set_subsector_at_array(level_memory(parts, SUBSECTORREF_SIZE))
+    let next: i32 = 0
+    for i in 0i32..parts {
+        let count: i32 = f.long()
+        if count < 1 || count > 10000000 - next { stop_with("The level's nodes make no sense") }
+        subsector_at(i).set_numlines(count)
+        subsector_at(i).set_firstline(next)
+        next += count
+    }
+    let segs: i32 = f.many(11)
+    if segs != next { stop_with("The level's nodes make no sense") }
+    set_numsegs(segs)
+    set_seg_at_array(level_memory(segs, SEGREF_SIZE))
+    for i in 0i32..segs {
+        let a: i32 = f.long()
+        let b: i32 = f.long()
+        let line: i32 = f.count()
+        let side: i32 = f.byte()
+        set_long_seg(seg_at(i), corner(a, own, first), corner(b, own, first), line, side)
+    }
+    let nodes: i32 = f.many(32)
+    set_numnodes(nodes)
+    set_node_at_array(level_memory(nodes, NODEREF_SIZE))
+    for i in 0i32..nodes { read_node(mut f, node_at(i), nodes) }
+}
+
+/// Where a corner is now, by its number in the nodes.
+priv fn corner(n: i32, own: i32, first: i32) -> i32 needs { Engine, Vars, std.Unsafe } {
+    must_have(if n >= own { n - own + first } else { n }, numvertexes(), "corner")
+}
+
+/// Fills in a part of a side for which the nodes only say where it is and what it's part of.
+@overflow(wrap)
+priv fn set_long_seg(seg: SegRef, a: i32, b: i32, n: i32, side: i32) needs { Play } {
+    let line: LineRef = line_at(must_have(n, numlines(), "line"))
+    let v1: VertexRef = vertex_at(a)
+    let v2: VertexRef = vertex_at(b)
+    let from: VertexRef = if side == 0 { line.v1() } else { line.v2() }
+    let dx: f64 = v1.x().to_f64() - from.x().to_f64()
+    let dy: f64 = v1.y().to_f64() - from.y().to_f64()
+    set_seg(seg, v1, v2, angle_to(v1.x(), v1.y(), v2.x(), v2.y()), n, must_have(side, 2, "side"), std.f64.sqrt(dx * dx + dy * dy).to_i64().to_i32())
+}
+
+/// A node with 32 bits for each of what's on its sides.
+@overflow(wrap)
+priv fn read_node(mut f: Feed, node: NodeRef, nodes: i32) needs { Play } {
+    node.set_x(f.short() << 16)
+    node.set_y(f.short() << 16)
+    node.set_dx(f.short() << 16)
+    node.set_dy(f.short() << 16)
+    for k in 0i32..8 { node.set_bbox(k, f.short() << 16) }
+    for side in 0i32..2 {
+        let n: i32 = f.long()
+        // They're in order, so none can lead back to itself.
+        let _ = if n < 0 { must_have(n & 0x7fffffff, numsubsectors(), "part") } else { must_have(n, node.index(), "node") }
+        node.set_child(side, n)
+    }
+}
+
+/// Loads the three lumps that DeePBSP writes, after its name in the last.
+pub fn load_deep_nodes(level: i32) needs { Play } {
+    let n: i32 = level + ML_SSECTORS
+    let f: Feed = Feed { at: cache_lump(n, PU_STATIC).raw(), end: 0 }
+    let parts: i32 = (lump_size(n).to_u64() / DEEP_SUBSECTOR).to_i32()
+    f.end = f.at + lump_size(n).to_u64()
+    set_numsubsectors(parts)
+    set_subsector_at_array(level_memory(parts, SUBSECTORREF_SIZE))
+    for i in 0i32..parts {
+        subsector_at(i).set_numlines(f.count())
+        subsector_at(i).set_firstline(f.long())
+    }
+    release_lump(n)
+
+    n = level + ML_SEGS
+    f = Feed { at: cache_lump(n, PU_STATIC).raw(), end: 0 }
+    let segs: i32 = (lump_size(n).to_u64() / DEEP_SEG).to_i32()
+    f.end = f.at + lump_size(n).to_u64()
+    set_numsegs(segs)
+    set_seg_at_array(level_memory(segs, SEGREF_SIZE))
+    for i in 0i32..segs {
+        let a: i32 = must_have(f.long(), numvertexes(), "corner")
+        let b: i32 = must_have(f.long(), numvertexes(), "corner")
+        let angle: i32 = f.count()
+        let line: i32 = f.count()
+        let side: i32 = f.short()
+        let offset: i32 = f.short()
+        set_seg(seg_at(i), vertex_at(a), vertex_at(b), (angle << 16).to_u32(), must_have(line, numlines(), "line"), must_have(side, 2, "side"), offset << 16)
+    }
+    release_lump(n)
+    for i in 0i32..parts {
+        let s: SubsectorRef = subsector_at(i)
+        if s.numlines() < 1 || s.firstline() < 0 || s.numlines() > segs - s.firstline() { stop_with("The level's nodes make no sense") }
+    }
+
+    n = level + ML_NODES
+    f = Feed { at: cache_lump(n, PU_STATIC).raw() + 8, end: 0 }
+    let nodes: i32 = ((lump_size(n).to_u64() - 8) / DEEP_NODE).to_i32()
+    f.end = f.at + lump_size(n).to_u64() - 8
+    set_numnodes(nodes)
+    set_node_at_array(level_memory(nodes, NODEREF_SIZE))
+    for i in 0i32..nodes { read_node(mut f, node_at(i), nodes) }
+    release_lump(n)
+}
+
+/// How far past its lines a block map reaches.
+priv const BLOCK_EDGE: i32 = 8
+priv const BLOCK_WIDE: i32 = 128
+
+/// Whether a line touches the block whose lowest corner is (`x`, `y`), all in whole units.
+priv fn touches(x1: i32, y1: i32, x2: i32, y2: i32, x: i32, y: i32) -> bool {
+    let dx: i64 = (x2 - x1).to_i64()
+    let dy: i64 = (y2 - y1).to_i64()
+    let left: bool = false
+    let right: bool = false
+    for (cx, cy) in [(x, y), (x + BLOCK_WIDE, y), (x, y + BLOCK_WIDE), (x + BLOCK_WIDE, y + BLOCK_WIDE)] {
+        let side: i64 = dx * (cy - y1).to_i64() - dy * (cx - x1).to_i64()
+        if side >= 0 { left = true }
+        if side <= 0 { right = true }
+    }
+    left && right
+}
+
+/// Works out which blocks each line is in, for a level that doesn't say.
+pub fn make_blocks() needs { Play } {
+    let (left, bottom, right, top) = (32767i32, 32767i32, -32768i32, -32768i32)
+    for i in 0i32..numlines() {
+        for v in [line_at(i).v1(), line_at(i).v2()] {
+            left = std.num.min(left, v.x() >> 16)
+            right = std.num.max(right, v.x() >> 16)
+            bottom = std.num.min(bottom, v.y() >> 16)
+            top = std.num.max(top, v.y() >> 16)
+        }
+    }
+    if left > right { stop_with("The level has no lines") }
+    left = std.num.max(left - BLOCK_EDGE, -32768)
+    bottom = std.num.max(bottom - BLOCK_EDGE, -32768)
+    let wide: i32 = (right - left) / BLOCK_WIDE + 1
+    let high: i32 = (top - bottom) / BLOCK_WIDE + 1
+    let blocks: i32 = wide * high
+    // First how many lines each block has, then where its list starts, and then the lists, each with a -1 at the end. Every list
+    // starts with line 0, as in the original's levels: it does no harm, and so they play the same.
+    let counts: u64 = alloc(blocks * 4, PU_STATIC, 0)
+    clear(counts, blocks * 4)
+    each_touched(left, bottom, wide, counts, 0)
+    let total: i32 = 4 + blocks
+    for i in 0i32..blocks {
+        let n: i32 = load_at<i32>(counts, i)
+        store_at<i32>(counts, i, total)
+        total += n + 2
+    }
+    let at: u64 = alloc(total * 4, PU_LEVEL, 0)
+    for i in 0i32..total { store_at<i32>(at, i, -1) }
+    for (i, v) in [(0i32, left), (1i32, bottom), (2i32, wide), (3i32, high)] { store_at<i32>(at, i, v) }
+    for i in 0i32..blocks {
+        let start: i32 = load_at<i32>(counts, i)
+        store_at<i32>(at, 4 + i, start)
+        store_at<i32>(at, start, 0)
+        store_at<i32>(counts, i, start + 1)
+    }
+    each_touched(left, bottom, wide, counts, at)
+    free_block(counts)
+    use_blocks(at)
+}
+
+/// Counts the lines in each block, or with `lists`, writes them down where `counts` says and moves that on.
+priv fn each_touched(left: i32, bottom: i32, wide: i32, counts: u64, lists: u64) needs { Vars, std.Unsafe } {
+    for i in 0i32..numlines() {
+        let line: LineRef = line_at(i)
+        let (x1, y1, x2, y2) = (line.v1().x() >> 16, line.v1().y() >> 16, line.v2().x() >> 16, line.v2().y() >> 16)
+        for y in (std.num.min(y1, y2) - bottom) / BLOCK_WIDE..(std.num.max(y1, y2) - bottom) / BLOCK_WIDE + 1 {
+            for x in (std.num.min(x1, x2) - left) / BLOCK_WIDE..(std.num.max(x1, x2) - left) / BLOCK_WIDE + 1 {
+                if !touches(x1, y1, x2, y2, left + x * BLOCK_WIDE, bottom + y * BLOCK_WIDE) { continue }
+                let n: i32 = y * wide + x
+                let value: i32 = load_at<i32>(counts, n)
+                if lists != 0 { store_at<i32>(lists, value, i) }
+                store_at<i32>(counts, n, value + 1)
+            }
+        }
+    }
+}
+
+/// Stops if a node leads to one that isn't there, or back to one before it, as going through the level would never end then.
+/// The node builders write what's on a node's sides before the node itself, so there's less to look for where that is so.
+pub fn check_nodes() needs { Play } {
+    let fine: bool = true
+    for i in 0i32..numnodes() {
+        for side in 0i32..2 {
+            let n: i32 = node_at(i).child(side)
+            if (n & IS_SUBSECTOR) != 0 { if (n & 0x7fffffff) >= numsubsectors() { fine = false } } else if n >= i { fine = false }
+        }
+    }
+    if fine { return }
+    // What nothing leads to does no harm. In a tree, no node is met twice, and each leaves at most one more to go to than it took.
+    let left: u64 = alloc((numnodes() + 2) * 4, PU_STATIC, 0)
+    store_at<i32>(left, 0, numnodes() - 1)
+    let waiting: i32 = 1
+    let met: i32 = 0
+    while waiting > 0 {
+        waiting -= 1
+        let n: i32 = load_at<i32>(left, waiting)
+        if (n & IS_SUBSECTOR) != 0 { let _ = must_have(n & 0x7fffffff, numsubsectors(), "part"); continue }
+        let _ = must_have(n, numnodes(), "node")
+        met += 1
+        if met > numnodes() { stop_with("The level's nodes make no sense"); return }
+        for side in 0i32..2 { store_at<i32>(left, waiting, node_at(n).child(side)); waiting += 1 }
+    }
+    free_block(left)
+}
+
+test "which blocks a line touches" {
+    assert touches(0, 0, 100, 100, 0, 0) && touches(-50, 300, 50, -100, 0, 0)
+    assert !touches(0, 300, 300, 0, 0, 0) && touches(0, 256, 256, 0, 0, 0)
+    // Those that cover the whole map, too.
+    assert touches(-32768, -32768, 32767, 32767, 0, 0) && !touches(-32768, 32767, 32767, -32768, 128, 128)
+}

@@ -119,8 +119,8 @@ pub struct Menu {
     last: [i32; 9],
     /// Which picture of the skull shows, and how many tics are left of it.
     skull: i32, skull_tics: i32,
-    /// The episode you chose, from 1.
-    episode: i32,
+    /// The episode you chose, from 1, and the level it starts with, or 0 for the usual one.
+    episode: i32, map: i32,
 
     /// Whether there is a message to put away, whether it's a question, what about, and whether a menu
     /// was open behind it.
@@ -180,7 +180,7 @@ priv fn lines_of(page: i32) -> i32 needs { Vars, std.Unsafe } {
     match page {
         // Doom II has no "Read This!".
         MAIN => if gamemode() == COMMERCIAL { 5 } else { 6 },
-        EPISODES => if gameversion() < EXE_ULTIMATE { 3 } else { 4 },
+        EPISODES => std.num.min(own_episodes() + chapters(), MOST_CHAPTERS),
         SKILLS => 5,
         OPTIONS => 8,
         VOLUMES => 4,
@@ -189,16 +189,29 @@ priv fn lines_of(page: i32) -> i32 needs { Vars, std.Unsafe } {
     }
 }
 
+/// How many of the game's own episodes are in the menu. Those of add-ons come after them.
+priv fn own_episodes() -> i32 needs { Vars, std.Unsafe } {
+    if own_chapters_gone() || gamemode() == COMMERCIAL { 0 } else if gameversion() < EXE_ULTIMATE { 3 } else { 4 }
+}
+
+/// Whether a line for an episode has a picture.
+priv fn has_picture(c: ChapterInfo) -> bool needs { Engine, Vars, std.Unsafe } { lump_if(c.picture()) >= 0 }
+
+/// The line for an episode. The picture is one that the add-on brings.
+priv fn chapter_item(c: ChapterInfo) -> Item needs { Engine, Vars, std.Unsafe } {
+    Item { picture: if has_picture(c) { key_text(c.picture()) } else { "" }, does: PICK, letter: c.letter() }
+}
+
 /// Which of `MAIN_ITEMS` a line of the main menu is.
 priv fn main_item(line: i32) -> i32 needs { Vars, std.Unsafe } {
     if gamemode() == COMMERCIAL && line >= READ_THIS { line + 1 } else { line }
 }
 
-priv fn Menu.item(m: Menu, line: i32) -> Item needs { Vars, std.Unsafe } {
+priv fn Menu.item(m: Menu, line: i32) -> Item needs { Engine, Vars, std.Unsafe } {
     let i: u64 = line.to_u64()
     match m.page {
         MAIN => MAIN_ITEMS[main_item(line).to_u64()].clone(),
-        EPISODES => EPISODE_ITEMS[i].clone(),
+        EPISODES => if line < own_episodes() { EPISODE_ITEMS[i].clone() } else { chapter_item(chapter_at(line - own_episodes())) },
         SKILLS => SKILL_ITEMS[i].clone(),
         OPTIONS => OPTION_ITEMS[i].clone(),
         VOLUMES => VOLUME_ITEMS[i].clone(),
@@ -208,11 +221,14 @@ priv fn Menu.item(m: Menu, line: i32) -> Item needs { Vars, std.Unsafe } {
     }
 }
 
+/// Whether Doom II asks for an episode: only with add-ons that have more than one, or a picture for it.
+priv fn asks_episode() -> bool needs { Engine, Vars, std.Unsafe } { chapters() > 1 || (chapters() == 1 && has_picture(chapter_at(0))) }
+
 /// The menu that Backspace goes to, or -1.
-priv fn back_from(page: i32) -> i32 needs { Vars, std.Unsafe } {
+priv fn back_from(page: i32) -> i32 needs { Engine, Vars, std.Unsafe } {
     match page {
         MAIN => -1,
-        SKILLS => if gamemode() == COMMERCIAL { MAIN } else { EPISODES },
+        SKILLS => if gamemode() == COMMERCIAL && !asks_episode() { MAIN } else { EPISODES },
         MORE_HELP => HELP,
         VOLUMES => OPTIONS,
         _ => MAIN,
@@ -246,15 +262,17 @@ priv fn Menu.use_line(mut m: Menu, right: bool) needs { Play } {
             _ => m.ask_to_quit(),
         },
         EPISODES => {
-            if gamemode() == SHAREWARE && line != 0 {
+            let own: i32 = own_episodes()
+            if line >= own { m.choose(chapter_at(line - own)); m.go(SKILLS) }
+            else if gamemode() == SHAREWARE && line != 0 {
                 m.tell("this is the shareware version of doom.\n\nyou need to order the entire trilogy.")
                 m.go(HELP)
-            } else { m.episode = line + 1; m.go(SKILLS) }
+            } else { m.episode = line + 1; m.map = 0; m.go(SKILLS) }
         },
         SKILLS => {
             if line == SK_NIGHTMARE {
                 m.ask(.Nightmare, "are you sure? this skill level\nisn't even remotely fair.$YES_OR_NO", QUESTION_SIZE)
-            } else { plan_game(line, m.episode, std.num.max(first_map(m.episode), 1)); close() }
+            } else { plan_game(line, m.episode, m.first_level()); close() }
         },
         OPTIONS => match line {
             0 => m.ask_to_end(),
@@ -281,15 +299,26 @@ priv fn Menu.use_line(mut m: Menu, right: bool) needs { Play } {
     }
 }
 
+/// The level that the chosen episode starts with.
+priv fn Menu.first_level(m: Menu) -> i32 needs { Vars, std.Unsafe } { if m.map != 0 { m.map } else { std.num.max(first_map(m.episode), 1) } }
+
+priv fn Menu.choose(mut m: Menu, c: ChapterInfo) needs { std.Unsafe } {
+    let (episode, map) = level_at_place(c.place())
+    m.episode = episode
+    m.map = map
+}
+
 /// `value` one step along a slider that goes from 0 to `most`.
 priv fn slide(value: i32, right: bool, most: i32) -> i32 {
     if right { if value < most { value + 1 } else { value } } else if value > 0 { value - 1 } else { value }
 }
 
-priv fn Menu.start_new(mut m: Menu) needs { Vars, std.Unsafe } {
+priv fn Menu.start_new(mut m: Menu) needs { Engine, Vars, std.Unsafe } {
     if netgame() && !demoplayback() { m.tell("you can't start a new game\nwhile in a network game."); return }
     // Chex Quest and Doom II have no episodes.
-    m.go(if gamemode() == COMMERCIAL || gameversion() == EXE_CHEX { SKILLS } else { EPISODES })
+    let single: bool = gamemode() == COMMERCIAL && !asks_episode()
+    if single && chapters() == 1 { m.choose(chapter_at(0)) }
+    m.go(if single || gameversion() == EXE_CHEX { SKILLS } else { EPISODES })
 }
 
 priv fn Menu.ask_to_end(mut m: Menu) needs { Parts, Vars, std.Unsafe } {
@@ -455,7 +484,7 @@ priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { Play } {
     if key == YES {
         match m.about {
             .Telling => (),
-            .Nightmare => plan_game(SK_NIGHTMARE, m.episode, std.num.max(first_map(m.episode), 1)),
+            .Nightmare => plan_game(SK_NIGHTMARE, m.episode, m.first_level()),
             .EndGame => { m.last[m.page.to_u64()] = m.line; start_title() },
             .Quit => say_goodbye(),
             .QuickSave => { m.save_slot(m.quick); play(SFX_SWTCHX) },
@@ -506,7 +535,7 @@ pub fn Menu.take(mut m: Menu, key: i32, typed: i32) -> bool needs { Play } {
 }
 
 /// Moves the skull up or down, past any gaps and round the ends.
-priv fn Menu.step(mut m: Menu, by: i32) needs { Parts, Vars, std.Unsafe } {
+priv fn Menu.step(mut m: Menu, by: i32) needs { Engine, Parts, Vars, std.Unsafe } {
     let count: i32 = lines_of(m.page)
     while true {
         m.line = (m.line + by + count) % count
@@ -516,7 +545,7 @@ priv fn Menu.step(mut m: Menu, by: i32) needs { Parts, Vars, std.Unsafe } {
 }
 
 /// Moves the skull to the next line with this letter, if there is one.
-priv fn Menu.jump(mut m: Menu, letter: i32) -> bool needs { Parts, Vars, std.Unsafe } {
+priv fn Menu.jump(mut m: Menu, letter: i32) -> bool needs { Engine, Parts, Vars, std.Unsafe } {
     let count: i32 = lines_of(m.page)
     for i in 1i32..count + 1 {
         let line: i32 = (m.line + i) % count
@@ -606,6 +635,10 @@ pub fn Menu.draw(m: Menu) needs { Engine, Libc, Vars, std.Unsafe } {
     for i in 0i32..lines_of(m.page) {
         let picture: str = m.item(i).picture
         if picture.len() > 0 { draw_picture(x, y + LINE_H * i, picture) }
+        else if m.page == EPISODES {
+            let title: u64 = chapter_at(i - own_episodes()).title()
+            if title != 0 { write(x, y + 4 + LINE_H * i, title, text_at(std.ffi.Ptr.from_raw<u8>(title)).len().to_i32()) }
+        }
     }
     draw_picture(x + SKULL_X, y - 5 + LINE_H * m.line, if m.skull == 0 { "M_SKULL1" } else { "M_SKULL2" })
 }

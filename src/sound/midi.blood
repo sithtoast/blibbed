@@ -1,0 +1,184 @@
+/// Songs in the format of MIDI files, which newer add-ons bring. They play on the FM chip like the game's own.
+namespace doom
+
+/// The most tracks in a song, all of which play at once.
+pub const MOST_TRACKS: u64 = 64
+
+/// A track: where to read next and where it ends, when that is due, counted in the song's own steps, and the kind of the
+/// last event, which the next needn't repeat. A `due` of -1 is one that's over.
+@derive(Copy)
+@repr(C)
+pub struct Track { at: u64, end: u64, due: i64, status: i32, gap: i32 }
+
+@repr(C)
+pub struct Midi {
+    /// How many tracks there are, or 0 for a song in the game's own format.
+    count: u64,
+    tracks: [Track; 64],
+    /// How many steps a beat has, how many millionths of a second it takes, how far the song is, and what was left over of
+    /// the last sample.
+    beat: u64, tempo: u64, now: i64, rest: u64,
+    /// How loud each channel is, and how much of that it is for now.
+    loudness: [i32; 16], share: [i32; 16],
+}
+
+/// Half a second for a beat, until the song says otherwise.
+priv const USUAL_TEMPO: u64 = 500000
+priv const MIDI_PERCUSSION: i32 = 9
+/// No wait is longer. It's a few minutes at the least.
+priv const LONGEST_REST: i64 = 1048576
+
+/// What controllers do.
+priv const SETS_VOLUME: i32 = 7
+priv const SETS_SHARE: i32 = 11
+priv const STOPS_SOUND: i32 = 120
+priv const STOPS_NOTES: i32 = 123
+
+/// A big-endian number of `count` bytes.
+priv fn big(at: u64, count: u64) -> u64 needs { std.Unsafe } {
+    let n: u64 = 0
+    for i in 0u64..count { n = n << 8 | load<u8>(at + i).to_u64() }
+    n
+}
+
+/// Finds the tracks of the song at `at`. False when it isn't a MIDI file, or of a kind that nobody uses.
+pub fn Midi.open(mut m: Midi, at: u64, length: u64) -> bool needs { std.Unsafe } {
+    m.count = 0
+    // "MThd", and then the size of the rest of it, the format, how many tracks and what a step is.
+    if length < 14 || big(at, 4) != 0x4d546864 || big(at + 8, 2) > 1 { return false }
+    let size: u64 = big(at + 4, 4)
+    m.beat = big(at + 12, 2)
+    if m.beat == 0 || m.beat >= 0x8000 || size < 6 || size > length - 8 { return false }
+    let next: u64 = at + 8 + size
+    let end: u64 = at + length
+    while end - next >= 8 && m.count < MOST_TRACKS {
+        let start: u64 = next + 8
+        let size: u64 = std.num.min(big(next + 4, 4), end - start)
+        if big(next, 4) == 0x4d54726b { m.tracks[m.count] = Track { at: start, end: start + size, due: 0, status: 0, gap: 0 }; m.count += 1 }
+        next = start + size
+    }
+    m.tempo = USUAL_TEMPO
+    m.now = 0
+    m.rest = 0
+    for i in 0u64..16 { m.loudness[i] = 100; m.share[i] = 127 }
+    for t in 0u64..m.count { m.wait_for(t) }
+    m.count > 0
+}
+
+/// The next byte of a track. After its end there are only zeros, and it's over.
+priv fn Midi.next(mut m: Midi, t: u64) -> i32 needs { std.Unsafe } {
+    let at: u64 = m.tracks[t].at
+    if at >= m.tracks[t].end { m.tracks[t].due = -1; return 0 }
+    m.tracks[t].at = at + 1
+    load<u8>(at).to_i32()
+}
+
+/// A number of up to four bytes, with seven bits in each.
+priv fn Midi.number(mut m: Midi, t: u64) -> i32 needs { std.Unsafe } {
+    let n: i32 = 0
+    for _ in 0i32..4 {
+        let b: i32 = m.next(t)
+        n = n << 7 | (b & 127)
+        if (b & 128) == 0 { break }
+    }
+    n
+}
+
+/// Reads when a track's next event is due.
+priv fn Midi.wait_for(mut m: Midi, t: u64) needs { std.Unsafe } {
+    let steps: i32 = m.number(t)
+    if m.tracks[t].due >= 0 { m.tracks[t].due += steps.to_i64() }
+}
+
+/// The track whose event is due first, or -1 when all are over. Of those due at once, the first in the file.
+priv fn Midi.first_due(m: Midi) -> i32 {
+    let found: i32 = -1
+    for t in 0u64..m.count {
+        if m.tracks[t].due >= 0 && (found < 0 || m.tracks[t].due < m.tracks[found.to_u64()].due) { found = t.to_i32() }
+    }
+    found
+}
+
+/// Goes on `steps`, and says how many samples that takes.
+priv fn Midi.pass(mut m: Midi, steps: i64) -> i32 {
+    let a_second: u64 = m.beat * 1000000
+    let samples: u64 = m.rest + std.num.min(steps, LONGEST_REST).to_u64() * m.tempo * SOUND_RATE.to_u64()
+    m.now += steps
+    m.rest = samples % a_second
+    std.num.min(samples / a_second, 0x7fffffff).to_i32()
+}
+
+/// Does what a song says to do now, and gives the samples until there's more, or -1 at its end.
+pub fn read_midi(mut p: MusicPlayer) -> i32 needs { std.Unsafe } {
+    while true {
+        let first: i32 = p.midi.first_due()
+        if first < 0 { return -1 }
+        let t: u64 = first.to_u64()
+        let steps: i64 = p.midi.tracks[t].due - p.midi.now
+        if steps > 0 {
+            let samples: i32 = p.midi.pass(steps)
+            if samples > 0 { return samples }
+        }
+        play_event(mut p, t)
+        if p.midi.tracks[t].due >= 0 { p.midi.wait_for(t) }
+    }
+    -1
+}
+
+/// Percussion is the last part here, and has the tenth channel in a MIDI file.
+priv fn part_of_channel(channel: i32) -> i32 { if channel == MIDI_PERCUSSION { 15 } else if channel == 15 { MIDI_PERCUSSION } else { channel } }
+
+priv fn play_event(mut p: MusicPlayer, t: u64) needs { std.Unsafe } {
+    let status: i32 = p.midi.next(t)
+    let data: i32 = 0
+    if status >= 128 { if status < 0xf0 { p.midi.tracks[t].status = status; data = p.midi.next(t) } }
+    else { data = status; status = p.midi.tracks[t].status }
+    let part: i32 = part_of_channel(status & 15)
+    let channel: u64 = (status & 15).to_u64()
+    match status >> 4 {
+        8 => { let _ = p.midi.next(t); notes_off(mut p, part, data) },
+        9 => { let volume: i32 = p.midi.next(t); note_on(mut p, part, data & 127, volume & 127) },
+        10 => { let _ = p.midi.next(t) },
+        11 => {
+            let value: i32 = p.midi.next(t) & 127
+            if data == SETS_VOLUME { p.midi.loudness[channel] = value } else if data == SETS_SHARE { p.midi.share[channel] = value }
+            if data == SETS_VOLUME || data == SETS_SHARE { part_volume(mut p, part, p.midi.loudness[channel] * p.midi.share[channel] / 127, true) }
+            if data == STOPS_SOUND || data == STOPS_NOTES { notes_off(mut p, part, -1) }
+        },
+        12 => p.parts[part.to_u64()].instrument = data & 127,
+        13 => (),
+        // Only the coarse half counts, as in the game's own songs.
+        14 => { let amount: i32 = p.midi.next(t); bend(mut p, part, (amount & 127) - 64) },
+        15 => {
+            let what: i32 = if status == 255 { p.midi.next(t) } else { 0 }
+            let size: u64 = p.midi.number(t).to_u64()
+            let at: u64 = p.midi.tracks[t].at
+            if size > p.midi.tracks[t].end - at { p.midi.tracks[t].due = -1; return }
+            p.midi.tracks[t].at = at + size
+            if what == 0x2f { p.midi.tracks[t].due = -1 }
+            if what == 0x51 && size == 3 { p.midi.tempo = std.num.max(big(at, 3), 1) }
+        },
+        // Before the first event of a kind, there's nothing to make of it.
+        _ => p.midi.tracks[t].due = -1,
+    }
+}
+
+test "songs in MIDI files" {
+    provide { Vars, std.Unsafe } {
+        // Two tracks of 96 steps for a beat: a note on for a beat, and a tempo of a quarter of a second for one.
+        let song: [u8; 57] = [
+            0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, 2, 0, 96,
+            0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 11, 0, 255, 0x51, 3, 3, 0xd0, 0x90, 0, 255, 0x2f, 0,
+            0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 12, 0, 0x90, 60, 100, 0x81, 0x40, 60, 0, 0, 255, 0x2f, 0, 0, 0, 0, 0,
+        ]
+        let _ = make_memory()
+        let at: u64 = sharp_at_address()
+        for i in 0u64..song.len() { store<u8>(at + i, song[i]) }
+        let m: Midi = Midi {
+            count: 0, tracks: [Track { at: 0, end: 0, due: 0, status: 0, gap: 0 }; 64], beat: 0, tempo: 0, now: 0, rest: 0, loudness: [0; 16], share: [0; 16],
+        }
+        assert m.open(at, 57) && m.count == 2 && m.beat == 96 && m.first_due() == 0
+        assert !m.open(at, 13) && !m.open(at + 1, 56)
+        assert m.open(at, 57) && m.pass(96) == 22050 && m.pass(1) == 229 && m.pass(1) == 230
+    }
+}

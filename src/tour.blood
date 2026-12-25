@@ -160,7 +160,9 @@ pub fn tour_hash() -> u64 needs { Vars, std.Unsafe } {
         gameepisode(), gameskill(), bit(respawnmonsters()), paused(), bit(usergame()), bit(viewactive()), bit(netgame()), deathmatch(),
         bit(demoplayback()), consoleplayer(), displayplayer(),
     ])
-    for i in 0i32..OUTCOME_SIZE / 4 { mix(load_at<i32>(outcome().at, i).to_i64()) }
+    // The original has all but the last two, which only add-ons that describe their levels can change.
+    for i in 0i32..OUTCOME_SIZE / 4 - 2 { mix(load_at<i32>(outcome().at, i).to_i64()) }
+    if level_infos() != 0 { mix_all([outcome().next_episode(), bit(outcome().ends())]) }
     if gamestate() != GS_LEVEL || !thinkercap().next().some() { return state_hash() }
     for i in 0i32..MAX_PLAYERS { if playing(i) { mix_player(player_at(i)) } }
     for i in 0i32..numsectors() {

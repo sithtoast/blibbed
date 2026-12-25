@@ -7,8 +7,8 @@ namespace doom
 /// Where the block is that holds the game's variables. `make_memory` puts it there.
 pub const MEMORY_AT: u64 = 0x3000_0000_0000
 /// How much of it is one game's, and how much there is with what stays when that is over.
-pub const MEMORY_SIZE: u64 = 3610912
-pub const WHOLE_MEMORY: u64 = 3644568
+pub const MEMORY_SIZE: u64 = 3857176
+pub const WHOLE_MEMORY: u64 = 3890832
 
 
 /// A picture in the WAD. This is the address of one; 0 is none.
@@ -451,7 +451,7 @@ pub const NO_SIDEREF: SideRef = SideRef { at: 0 }
 
 /// A line: a wall, or an edge you can cross. This is the address of one; 0 is none.
 @derive(Copy, Eq) @repr(C) pub struct LineRef { at: u64 }
-pub const LINEREF_SIZE: i32 = 88
+pub const LINEREF_SIZE: i32 = 96
 pub const NO_LINEREF: LineRef = LineRef { at: 0 }
 @inline(always) pub fn LineRef.some(h: LineRef) -> bool { h.at != 0 }
 @inline(always) pub fn LineRef.v1(h: LineRef) -> VertexRef needs { std.Unsafe } { VertexRef { at: load<u64>(h.at) } }
@@ -468,18 +468,18 @@ pub const NO_LINEREF: LineRef = LineRef { at: 0 }
 @inline(always) pub fn LineRef.set_special(h: LineRef, v: i32) needs { std.Unsafe } { store<i16>(h.at + 26, v.to_i16()) }
 @inline(always) pub fn LineRef.tag(h: LineRef) -> i32 needs { std.Unsafe } { load<i16>(h.at + 28).to_i32() }
 @inline(always) pub fn LineRef.set_tag(h: LineRef, v: i32) needs { std.Unsafe } { store<i16>(h.at + 28, v.to_i16()) }
-@inline(always) pub fn LineRef.sidenum(h: LineRef, i: i32) -> i32 needs { std.Unsafe } { load<i16>(h.at + 30 + i.to_u64() * 2).to_i32() }
-@inline(always) pub fn LineRef.set_sidenum(h: LineRef, i: i32, v: i32) needs { std.Unsafe } { store<i16>(h.at + 30 + i.to_u64() * 2, v.to_i16()) }
-@inline(always) pub fn LineRef.bbox(h: LineRef, i: i32) -> i32 needs { std.Unsafe } { load<i32>(h.at + 36 + i.to_u64() * 4) }
-@inline(always) pub fn LineRef.set_bbox(h: LineRef, i: i32, v: i32) needs { std.Unsafe } { store<i32>(h.at + 36 + i.to_u64() * 4, v) }
-@inline(always) pub fn LineRef.slopetype(h: LineRef) -> i32 needs { std.Unsafe } { load<i32>(h.at + 52) }
-@inline(always) pub fn LineRef.set_slopetype(h: LineRef, v: i32) needs { std.Unsafe } { store<i32>(h.at + 52, v) }
-@inline(always) pub fn LineRef.frontsector(h: LineRef) -> SectorRef needs { std.Unsafe } { SectorRef { at: load<u64>(h.at + 56) } }
-@inline(always) pub fn LineRef.set_frontsector(h: LineRef, v: SectorRef) needs { std.Unsafe } { store<u64>(h.at + 56, v.at) }
-@inline(always) pub fn LineRef.backsector(h: LineRef) -> SectorRef needs { std.Unsafe } { SectorRef { at: load<u64>(h.at + 64) } }
-@inline(always) pub fn LineRef.set_backsector(h: LineRef, v: SectorRef) needs { std.Unsafe } { store<u64>(h.at + 64, v.at) }
-@inline(always) pub fn LineRef.validcount(h: LineRef) -> i32 needs { std.Unsafe } { load<i32>(h.at + 72) }
-@inline(always) pub fn LineRef.set_validcount(h: LineRef, v: i32) needs { std.Unsafe } { store<i32>(h.at + 72, v) }
+@inline(always) pub fn LineRef.sidenum(h: LineRef, i: i32) -> i32 needs { std.Unsafe } { load<i32>(h.at + 32 + i.to_u64() * 4) }
+@inline(always) pub fn LineRef.set_sidenum(h: LineRef, i: i32, v: i32) needs { std.Unsafe } { store<i32>(h.at + 32 + i.to_u64() * 4, v) }
+@inline(always) pub fn LineRef.bbox(h: LineRef, i: i32) -> i32 needs { std.Unsafe } { load<i32>(h.at + 40 + i.to_u64() * 4) }
+@inline(always) pub fn LineRef.set_bbox(h: LineRef, i: i32, v: i32) needs { std.Unsafe } { store<i32>(h.at + 40 + i.to_u64() * 4, v) }
+@inline(always) pub fn LineRef.slopetype(h: LineRef) -> i32 needs { std.Unsafe } { load<i32>(h.at + 56) }
+@inline(always) pub fn LineRef.set_slopetype(h: LineRef, v: i32) needs { std.Unsafe } { store<i32>(h.at + 56, v) }
+@inline(always) pub fn LineRef.frontsector(h: LineRef) -> SectorRef needs { std.Unsafe } { SectorRef { at: load<u64>(h.at + 64) } }
+@inline(always) pub fn LineRef.set_frontsector(h: LineRef, v: SectorRef) needs { std.Unsafe } { store<u64>(h.at + 64, v.at) }
+@inline(always) pub fn LineRef.backsector(h: LineRef) -> SectorRef needs { std.Unsafe } { SectorRef { at: load<u64>(h.at + 72) } }
+@inline(always) pub fn LineRef.set_backsector(h: LineRef, v: SectorRef) needs { std.Unsafe } { store<u64>(h.at + 72, v.at) }
+@inline(always) pub fn LineRef.validcount(h: LineRef) -> i32 needs { std.Unsafe } { load<i32>(h.at + 80) }
+@inline(always) pub fn LineRef.set_validcount(h: LineRef, v: i32) needs { std.Unsafe } { store<i32>(h.at + 80, v) }
 
 /// Part of a sector, with no inward corners. This is the address of one; 0 is none.
 @derive(Copy, Eq) @repr(C) pub struct SubsectorRef { at: u64 }
@@ -488,10 +488,10 @@ pub const NO_SUBSECTORREF: SubsectorRef = SubsectorRef { at: 0 }
 @inline(always) pub fn SubsectorRef.some(h: SubsectorRef) -> bool { h.at != 0 }
 @inline(always) pub fn SubsectorRef.sector(h: SubsectorRef) -> SectorRef needs { std.Unsafe } { SectorRef { at: load<u64>(h.at) } }
 @inline(always) pub fn SubsectorRef.set_sector(h: SubsectorRef, v: SectorRef) needs { std.Unsafe } { store<u64>(h.at, v.at) }
-@inline(always) pub fn SubsectorRef.numlines(h: SubsectorRef) -> i32 needs { std.Unsafe } { load<i16>(h.at + 8).to_i32() }
-@inline(always) pub fn SubsectorRef.set_numlines(h: SubsectorRef, v: i32) needs { std.Unsafe } { store<i16>(h.at + 8, v.to_i16()) }
-@inline(always) pub fn SubsectorRef.firstline(h: SubsectorRef) -> i32 needs { std.Unsafe } { load<i16>(h.at + 10).to_i32() }
-@inline(always) pub fn SubsectorRef.set_firstline(h: SubsectorRef, v: i32) needs { std.Unsafe } { store<i16>(h.at + 10, v.to_i16()) }
+@inline(always) pub fn SubsectorRef.numlines(h: SubsectorRef) -> i32 needs { std.Unsafe } { load<i32>(h.at + 8) }
+@inline(always) pub fn SubsectorRef.set_numlines(h: SubsectorRef, v: i32) needs { std.Unsafe } { store<i32>(h.at + 8, v) }
+@inline(always) pub fn SubsectorRef.firstline(h: SubsectorRef) -> i32 needs { std.Unsafe } { load<i32>(h.at + 12) }
+@inline(always) pub fn SubsectorRef.set_firstline(h: SubsectorRef, v: i32) needs { std.Unsafe } { store<i32>(h.at + 12, v) }
 
 /// Part of a side. This is the address of one; 0 is none.
 @derive(Copy, Eq) @repr(C) pub struct SegRef { at: u64 }
@@ -517,7 +517,7 @@ pub const NO_SEGREF: SegRef = SegRef { at: 0 }
 
 /// A line that splits the level in two. This is the address of one; 0 is none.
 @derive(Copy, Eq) @repr(C) pub struct NodeRef { at: u64 }
-pub const NODEREF_SIZE: i32 = 52
+pub const NODEREF_SIZE: i32 = 56
 pub const NO_NODEREF: NodeRef = NodeRef { at: 0 }
 @inline(always) pub fn NodeRef.some(h: NodeRef) -> bool { h.at != 0 }
 @inline(always) pub fn NodeRef.x(h: NodeRef) -> i32 needs { std.Unsafe } { load<i32>(h.at) }
@@ -530,8 +530,76 @@ pub const NO_NODEREF: NodeRef = NodeRef { at: 0 }
 @inline(always) pub fn NodeRef.set_dy(h: NodeRef, v: i32) needs { std.Unsafe } { store<i32>(h.at + 12, v) }
 @inline(always) pub fn NodeRef.bbox(h: NodeRef, i: i32) -> i32 needs { std.Unsafe } { load<i32>(h.at + 16 + i.to_u64() * 4) }
 @inline(always) pub fn NodeRef.set_bbox(h: NodeRef, i: i32, v: i32) needs { std.Unsafe } { store<i32>(h.at + 16 + i.to_u64() * 4, v) }
-@inline(always) pub fn NodeRef.child(h: NodeRef, i: i32) -> i32 needs { std.Unsafe } { load<u16>(h.at + 48 + i.to_u64() * 2).to_i32() }
-@inline(always) pub fn NodeRef.set_child(h: NodeRef, i: i32, v: i32) needs { std.Unsafe } { store<u16>(h.at + 48 + i.to_u64() * 2, v.to_u16()) }
+@inline(always) pub fn NodeRef.child(h: NodeRef, i: i32) -> i32 needs { std.Unsafe } { load<i32>(h.at + 48 + i.to_u64() * 4) }
+@inline(always) pub fn NodeRef.set_child(h: NodeRef, i: i32, v: i32) needs { std.Unsafe } { store<i32>(h.at + 48 + i.to_u64() * 4, v) }
+
+/// What an add-on says about a level: see src/levels.blood. Names of lumps are keys, and texts addresses. This is the address of one; 0 is none.
+@derive(Copy, Eq) @repr(C) pub struct LevelInfo { at: u64 }
+pub const LEVELINFO_SIZE: i32 = 168
+pub const NO_LEVELINFO: LevelInfo = LevelInfo { at: 0 }
+@inline(always) pub fn LevelInfo.some(h: LevelInfo) -> bool { h.at != 0 }
+@inline(always) pub fn LevelInfo.place(h: LevelInfo) -> i32 needs { std.Unsafe } { load<i32>(h.at) }
+@inline(always) pub fn LevelInfo.set_place(h: LevelInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at, v) }
+@inline(always) pub fn LevelInfo.name(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 8) }
+@inline(always) pub fn LevelInfo.set_name(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 8, v) }
+@inline(always) pub fn LevelInfo.label(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 16) }
+@inline(always) pub fn LevelInfo.set_label(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 16, v) }
+@inline(always) pub fn LevelInfo.labelled(h: LevelInfo) -> bool needs { std.Unsafe } { load<u32>(h.at + 24) != 0 }
+@inline(always) pub fn LevelInfo.set_labelled(h: LevelInfo, v: bool) needs { std.Unsafe } { store<u32>(h.at + 24, if v { 1 } else { 0 }) }
+@inline(always) pub fn LevelInfo.picture(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 32) }
+@inline(always) pub fn LevelInfo.set_picture(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 32, v) }
+@inline(always) pub fn LevelInfo.next(h: LevelInfo) -> i32 needs { std.Unsafe } { load<i32>(h.at + 40) }
+@inline(always) pub fn LevelInfo.set_next(h: LevelInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at + 40, v) }
+@inline(always) pub fn LevelInfo.secret(h: LevelInfo) -> i32 needs { std.Unsafe } { load<i32>(h.at + 44) }
+@inline(always) pub fn LevelInfo.set_secret(h: LevelInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at + 44, v) }
+@inline(always) pub fn LevelInfo.music(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 48) }
+@inline(always) pub fn LevelInfo.set_music(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 48, v) }
+@inline(always) pub fn LevelInfo.sky(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 56) }
+@inline(always) pub fn LevelInfo.set_sky(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 56, v) }
+@inline(always) pub fn LevelInfo.leave(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 64) }
+@inline(always) pub fn LevelInfo.set_leave(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 64, v) }
+@inline(always) pub fn LevelInfo.enter(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 72) }
+@inline(always) pub fn LevelInfo.set_enter(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 72, v) }
+@inline(always) pub fn LevelInfo.par(h: LevelInfo) -> i32 needs { std.Unsafe } { load<i32>(h.at + 80) }
+@inline(always) pub fn LevelInfo.set_par(h: LevelInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at + 80, v) }
+@inline(always) pub fn LevelInfo.after(h: LevelInfo) -> i32 needs { std.Unsafe } { load<i32>(h.at + 84) }
+@inline(always) pub fn LevelInfo.set_after(h: LevelInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at + 84, v) }
+@inline(always) pub fn LevelInfo.end_picture(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 88) }
+@inline(always) pub fn LevelInfo.set_end_picture(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 88, v) }
+@inline(always) pub fn LevelInfo.tale(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 96) }
+@inline(always) pub fn LevelInfo.set_tale(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 96, v) }
+@inline(always) pub fn LevelInfo.told(h: LevelInfo) -> bool needs { std.Unsafe } { load<u32>(h.at + 104) != 0 }
+@inline(always) pub fn LevelInfo.set_told(h: LevelInfo, v: bool) needs { std.Unsafe } { store<u32>(h.at + 104, if v { 1 } else { 0 }) }
+@inline(always) pub fn LevelInfo.secret_tale(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 112) }
+@inline(always) pub fn LevelInfo.set_secret_tale(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 112, v) }
+@inline(always) pub fn LevelInfo.secret_told(h: LevelInfo) -> bool needs { std.Unsafe } { load<u32>(h.at + 120) != 0 }
+@inline(always) pub fn LevelInfo.set_secret_told(h: LevelInfo, v: bool) needs { std.Unsafe } { store<u32>(h.at + 120, if v { 1 } else { 0 }) }
+@inline(always) pub fn LevelInfo.floor(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 128) }
+@inline(always) pub fn LevelInfo.set_floor(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 128, v) }
+@inline(always) pub fn LevelInfo.tale_music(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 136) }
+@inline(always) pub fn LevelInfo.set_tale_music(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 136, v) }
+@inline(always) pub fn LevelInfo.no_scores(h: LevelInfo) -> bool needs { std.Unsafe } { load<u32>(h.at + 144) != 0 }
+@inline(always) pub fn LevelInfo.set_no_scores(h: LevelInfo, v: bool) needs { std.Unsafe } { store<u32>(h.at + 144, if v { 1 } else { 0 }) }
+@inline(always) pub fn LevelInfo.no_usual_deeds(h: LevelInfo) -> bool needs { std.Unsafe } { load<u32>(h.at + 148) != 0 }
+@inline(always) pub fn LevelInfo.set_no_usual_deeds(h: LevelInfo, v: bool) needs { std.Unsafe } { store<u32>(h.at + 148, if v { 1 } else { 0 }) }
+@inline(always) pub fn LevelInfo.deeds(h: LevelInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 152) }
+@inline(always) pub fn LevelInfo.set_deeds(h: LevelInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 152, v) }
+@inline(always) pub fn LevelInfo.deed_count(h: LevelInfo) -> i32 needs { std.Unsafe } { load<i32>(h.at + 160) }
+@inline(always) pub fn LevelInfo.set_deed_count(h: LevelInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at + 160, v) }
+
+/// An episode that an add-on brings to the menu. This is the address of one; 0 is none.
+@derive(Copy, Eq) @repr(C) pub struct ChapterInfo { at: u64 }
+pub const CHAPTERINFO_SIZE: i32 = 24
+pub const NO_CHAPTERINFO: ChapterInfo = ChapterInfo { at: 0 }
+@inline(always) pub fn ChapterInfo.some(h: ChapterInfo) -> bool { h.at != 0 }
+@inline(always) pub fn ChapterInfo.picture(h: ChapterInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at) }
+@inline(always) pub fn ChapterInfo.set_picture(h: ChapterInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at, v) }
+@inline(always) pub fn ChapterInfo.title(h: ChapterInfo) -> u64 needs { std.Unsafe } { load<u64>(h.at + 8) }
+@inline(always) pub fn ChapterInfo.set_title(h: ChapterInfo, v: u64) needs { std.Unsafe } { store<u64>(h.at + 8, v) }
+@inline(always) pub fn ChapterInfo.letter(h: ChapterInfo) -> i32 needs { std.Unsafe } { load<i32>(h.at + 16) }
+@inline(always) pub fn ChapterInfo.set_letter(h: ChapterInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at + 16, v) }
+@inline(always) pub fn ChapterInfo.place(h: ChapterInfo) -> i32 needs { std.Unsafe } { load<i32>(h.at + 20) }
+@inline(always) pub fn ChapterInfo.set_place(h: ChapterInfo, v: i32) needs { std.Unsafe } { store<i32>(h.at + 20, v) }
 
 /// Something a traced line meets. This is the address of one; 0 is none.
 @derive(Copy, Eq) @repr(C) pub struct Intercept { at: u64 }
@@ -732,7 +800,7 @@ pub const NO_STROBE: Strobe = Strobe { at: 0 }
 
 /// What the end of a level shows. This is the address of one; 0 is none.
 @derive(Copy, Eq) @repr(C) pub struct Outcome { at: u64 }
-pub const OUTCOME_SIZE: i32 = 200
+pub const OUTCOME_SIZE: i32 = 208
 pub const NO_OUTCOME: Outcome = Outcome { at: 0 }
 @inline(always) pub fn Outcome.some(h: Outcome) -> bool { h.at != 0 }
 @inline(always) pub fn Outcome.episode(h: Outcome) -> i32 needs { std.Unsafe } { load<i32>(h.at) }
@@ -756,6 +824,10 @@ pub const NO_OUTCOME: Outcome = Outcome { at: 0 }
 @inline(always) pub fn Outcome.me(h: Outcome) -> i32 needs { std.Unsafe } { load<i32>(h.at + 36) }
 @inline(always) pub fn Outcome.set_me(h: Outcome, v: i32) needs { std.Unsafe } { store<i32>(h.at + 36, v) }
 @inline(always) pub fn Outcome.player(h: Outcome, i: i32) -> Score { Score { at: h.at + 40 + i.to_u64() * 40 } }
+@inline(always) pub fn Outcome.next_episode(h: Outcome) -> i32 needs { std.Unsafe } { load<i32>(h.at + 200) }
+@inline(always) pub fn Outcome.set_next_episode(h: Outcome, v: i32) needs { std.Unsafe } { store<i32>(h.at + 200, v) }
+@inline(always) pub fn Outcome.ends(h: Outcome) -> bool needs { std.Unsafe } { load<u32>(h.at + 204) != 0 }
+@inline(always) pub fn Outcome.set_ends(h: Outcome, v: bool) needs { std.Unsafe } { store<u32>(h.at + 204, if v { 1 } else { 0 }) }
 
 /// How a player did in a level. This is the address of one; 0 is none.
 @derive(Copy, Eq) @repr(C) pub struct Score { at: u64 }
@@ -838,773 +910,789 @@ pub const NO_GLOW: Glow = Glow { at: 0 }
 @inline(always) pub fn set_storedemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 608, if v { 1 } else { 0 }) }
 @inline(always) pub fn first_map(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 612 + i.to_u64() * 4) }
 @inline(always) pub fn set_first_map(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 612 + i.to_u64() * 4, v) }
-@inline(always) pub fn can_change() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 632) != 0 }
-@inline(always) pub fn set_can_change(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 632, if v { 1 } else { 0 }) }
-@inline(always) pub fn wants_change() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 636) != 0 }
-@inline(always) pub fn set_wants_change(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 636, if v { 1 } else { 0 }) }
-@inline(always) pub fn change_to() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 640) }
-@inline(always) pub fn set_change_to(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 640, v) }
-@inline(always) pub fn gamestate() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 648) }
-@inline(always) pub fn set_gamestate(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 648, v) }
-@inline(always) pub fn wipegamestate() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 652) }
-@inline(always) pub fn set_wipegamestate(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 652, v) }
-@inline(always) pub fn gameaction() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 656) }
-@inline(always) pub fn set_gameaction(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 656, v) }
-@inline(always) pub fn plans() -> Plans needs { Vars, std.Unsafe } { Plans { at: MEMORY_AT + 664 } }
-@inline(always) pub fn gameskill() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 728) }
-@inline(always) pub fn set_gameskill(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 728, v) }
-@inline(always) pub fn gameepisode() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 732) }
-@inline(always) pub fn set_gameepisode(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 732, v) }
-@inline(always) pub fn gamemap() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 736) }
-@inline(always) pub fn set_gamemap(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 736, v) }
-@inline(always) pub fn usergame() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 740) != 0 }
-@inline(always) pub fn set_usergame(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 740, if v { 1 } else { 0 }) }
-@inline(always) pub fn netgame() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 744) != 0 }
-@inline(always) pub fn set_netgame(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 744, if v { 1 } else { 0 }) }
-@inline(always) pub fn deathmatch() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 748) }
-@inline(always) pub fn set_deathmatch(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 748, v) }
-@inline(always) pub fn paused() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 752) }
-@inline(always) pub fn set_paused(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 752, v) }
-@inline(always) pub fn respawnmonsters() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 756) != 0 }
-@inline(always) pub fn set_respawnmonsters(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 756, if v { 1 } else { 0 }) }
-@inline(always) pub fn gametic() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 760) }
-@inline(always) pub fn set_gametic(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 760, v) }
-@inline(always) pub fn leveltime() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 764) }
-@inline(always) pub fn set_leveltime(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 764, v) }
-@inline(always) pub fn basetime() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 768) }
-@inline(always) pub fn set_basetime(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 768, v) }
-@inline(always) pub fn singletics() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 772) != 0 }
-@inline(always) pub fn set_singletics(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 772, if v { 1 } else { 0 }) }
-@inline(always) pub fn stopping() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 776) != 0 }
-@inline(always) pub fn set_stopping(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 776, if v { 1 } else { 0 }) }
-@inline(always) pub fn rndindex() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 780) }
-@inline(always) pub fn set_rndindex(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 780, v) }
-@inline(always) pub fn prndindex() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 784) }
-@inline(always) pub fn set_prndindex(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 784, v) }
-@inline(always) pub fn demorecording() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 788) != 0 }
-@inline(always) pub fn set_demorecording(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 788, if v { 1 } else { 0 }) }
-@inline(always) pub fn demoplayback() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 792) != 0 }
-@inline(always) pub fn set_demoplayback(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 792, if v { 1 } else { 0 }) }
-@inline(always) pub fn netdemo() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 796) != 0 }
-@inline(always) pub fn set_netdemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 796, if v { 1 } else { 0 }) }
-@inline(always) pub fn singledemo() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 800) != 0 }
-@inline(always) pub fn set_singledemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 800, if v { 1 } else { 0 }) }
-@inline(always) pub fn timingdemo() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 804) != 0 }
-@inline(always) pub fn set_timingdemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 804, if v { 1 } else { 0 }) }
-@inline(always) pub fn lowres_turn() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 808) != 0 }
-@inline(always) pub fn set_lowres_turn(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 808, if v { 1 } else { 0 }) }
-@inline(always) pub fn advancedemo() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 812) != 0 }
-@inline(always) pub fn set_advancedemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 812, if v { 1 } else { 0 }) }
-@inline(always) pub fn menuactive() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 816) != 0 }
-@inline(always) pub fn set_menuactive(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 816, if v { 1 } else { 0 }) }
-@inline(always) pub fn inhelpscreens() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 820) != 0 }
-@inline(always) pub fn set_inhelpscreens(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 820, if v { 1 } else { 0 }) }
-@inline(always) pub fn automapactive() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 824) != 0 }
-@inline(always) pub fn set_automapactive(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 824, if v { 1 } else { 0 }) }
-@inline(always) pub fn chat_on() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 828) != 0 }
-@inline(always) pub fn set_chat_on(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 828, if v { 1 } else { 0 }) }
-@inline(always) pub fn message_dontfuckwithme() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 832) != 0 }
-@inline(always) pub fn set_message_dontfuckwithme(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 832, if v { 1 } else { 0 }) }
-@inline(always) pub fn totalkills() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 836) }
-@inline(always) pub fn set_totalkills(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 836, v) }
-@inline(always) pub fn totalitems() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 840) }
-@inline(always) pub fn set_totalitems(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 840, v) }
-@inline(always) pub fn totalsecret() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 844) }
-@inline(always) pub fn set_totalsecret(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 844, v) }
-@inline(always) pub fn outcome() -> Outcome needs { Vars, std.Unsafe } { Outcome { at: MEMORY_AT + 848 } }
-@inline(always) pub fn event_now() -> Event needs { Vars, std.Unsafe } { Event { at: MEMORY_AT + 1048 } }
-@inline(always) @overflow(wrap) pub fn command_at(i: i32) -> Command needs { Vars, std.Unsafe } { Command { at: MEMORY_AT + 1064 + (i.to_i64() * 16).to_u64() } }
-@inline(always) @overflow(wrap) pub fn Command.index(h: Command) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 1064)).to_i64() / 16).to_i32() }
-@inline(always) pub fn save_stream() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 9256) }
-@inline(always) pub fn set_save_stream(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 9256, v) }
-@inline(always) pub fn savegame_error() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 9264) != 0 }
-@inline(always) pub fn set_savegame_error(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 9264, if v { 1 } else { 0 }) }
+@inline(always) pub fn can_change() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 652) != 0 }
+@inline(always) pub fn set_can_change(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 652, if v { 1 } else { 0 }) }
+@inline(always) pub fn wants_change() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 656) != 0 }
+@inline(always) pub fn set_wants_change(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 656, if v { 1 } else { 0 }) }
+@inline(always) pub fn change_to() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 664) }
+@inline(always) pub fn set_change_to(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 664, v) }
+@inline(always) pub fn gamestate() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 672) }
+@inline(always) pub fn set_gamestate(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 672, v) }
+@inline(always) pub fn wipegamestate() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 676) }
+@inline(always) pub fn set_wipegamestate(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 676, v) }
+@inline(always) pub fn gameaction() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 680) }
+@inline(always) pub fn set_gameaction(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 680, v) }
+@inline(always) pub fn plans() -> Plans needs { Vars, std.Unsafe } { Plans { at: MEMORY_AT + 688 } }
+@inline(always) pub fn gameskill() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 752) }
+@inline(always) pub fn set_gameskill(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 752, v) }
+@inline(always) pub fn gameepisode() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 756) }
+@inline(always) pub fn set_gameepisode(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 756, v) }
+@inline(always) pub fn gamemap() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 760) }
+@inline(always) pub fn set_gamemap(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 760, v) }
+@inline(always) pub fn usergame() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 764) != 0 }
+@inline(always) pub fn set_usergame(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 764, if v { 1 } else { 0 }) }
+@inline(always) pub fn netgame() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 768) != 0 }
+@inline(always) pub fn set_netgame(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 768, if v { 1 } else { 0 }) }
+@inline(always) pub fn deathmatch() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 772) }
+@inline(always) pub fn set_deathmatch(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 772, v) }
+@inline(always) pub fn paused() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 776) }
+@inline(always) pub fn set_paused(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 776, v) }
+@inline(always) pub fn respawnmonsters() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 780) != 0 }
+@inline(always) pub fn set_respawnmonsters(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 780, if v { 1 } else { 0 }) }
+@inline(always) pub fn gametic() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 784) }
+@inline(always) pub fn set_gametic(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 784, v) }
+@inline(always) pub fn leveltime() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 788) }
+@inline(always) pub fn set_leveltime(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 788, v) }
+@inline(always) pub fn basetime() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 792) }
+@inline(always) pub fn set_basetime(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 792, v) }
+@inline(always) pub fn singletics() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 796) != 0 }
+@inline(always) pub fn set_singletics(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 796, if v { 1 } else { 0 }) }
+@inline(always) pub fn stopping() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 800) != 0 }
+@inline(always) pub fn set_stopping(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 800, if v { 1 } else { 0 }) }
+@inline(always) pub fn rndindex() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 804) }
+@inline(always) pub fn set_rndindex(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 804, v) }
+@inline(always) pub fn prndindex() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 808) }
+@inline(always) pub fn set_prndindex(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 808, v) }
+@inline(always) pub fn demorecording() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 812) != 0 }
+@inline(always) pub fn set_demorecording(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 812, if v { 1 } else { 0 }) }
+@inline(always) pub fn demoplayback() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 816) != 0 }
+@inline(always) pub fn set_demoplayback(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 816, if v { 1 } else { 0 }) }
+@inline(always) pub fn netdemo() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 820) != 0 }
+@inline(always) pub fn set_netdemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 820, if v { 1 } else { 0 }) }
+@inline(always) pub fn singledemo() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 824) != 0 }
+@inline(always) pub fn set_singledemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 824, if v { 1 } else { 0 }) }
+@inline(always) pub fn timingdemo() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 828) != 0 }
+@inline(always) pub fn set_timingdemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 828, if v { 1 } else { 0 }) }
+@inline(always) pub fn lowres_turn() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 832) != 0 }
+@inline(always) pub fn set_lowres_turn(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 832, if v { 1 } else { 0 }) }
+@inline(always) pub fn advancedemo() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 836) != 0 }
+@inline(always) pub fn set_advancedemo(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 836, if v { 1 } else { 0 }) }
+@inline(always) pub fn menuactive() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 840) != 0 }
+@inline(always) pub fn set_menuactive(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 840, if v { 1 } else { 0 }) }
+@inline(always) pub fn inhelpscreens() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 844) != 0 }
+@inline(always) pub fn set_inhelpscreens(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 844, if v { 1 } else { 0 }) }
+@inline(always) pub fn automapactive() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 848) != 0 }
+@inline(always) pub fn set_automapactive(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 848, if v { 1 } else { 0 }) }
+@inline(always) pub fn chat_on() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 852) != 0 }
+@inline(always) pub fn set_chat_on(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 852, if v { 1 } else { 0 }) }
+@inline(always) pub fn message_dontfuckwithme() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 856) != 0 }
+@inline(always) pub fn set_message_dontfuckwithme(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 856, if v { 1 } else { 0 }) }
+@inline(always) pub fn totalkills() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 860) }
+@inline(always) pub fn set_totalkills(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 860, v) }
+@inline(always) pub fn totalitems() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 864) }
+@inline(always) pub fn set_totalitems(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 864, v) }
+@inline(always) pub fn totalsecret() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 868) }
+@inline(always) pub fn set_totalsecret(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 868, v) }
+@inline(always) pub fn outcome() -> Outcome needs { Vars, std.Unsafe } { Outcome { at: MEMORY_AT + 872 } }
+@inline(always) pub fn event_now() -> Event needs { Vars, std.Unsafe } { Event { at: MEMORY_AT + 1080 } }
+@inline(always) @overflow(wrap) pub fn command_at(i: i32) -> Command needs { Vars, std.Unsafe } { Command { at: MEMORY_AT + 1096 + (i.to_i64() * 16).to_u64() } }
+@inline(always) @overflow(wrap) pub fn Command.index(h: Command) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 1096)).to_i64() / 16).to_i32() }
+@inline(always) pub fn save_stream() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 9288) }
+@inline(always) pub fn set_save_stream(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 9288, v) }
+@inline(always) pub fn savegame_error() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 9296) != 0 }
+@inline(always) pub fn set_savegame_error(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 9296, if v { 1 } else { 0 }) }
 /// Where the first is.
-@inline(always) pub fn path_text_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 9268 }
-@inline(always) pub fn path_text(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 9268 + i.to_u64() * 1).to_i32() }
-@inline(always) pub fn set_path_text(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 9268 + i.to_u64() * 1, v.to_u8()) }
-@inline(always) @overflow(wrap) pub fn player_at(i: i32) -> Player needs { Vars, std.Unsafe } { Player { at: MEMORY_AT + 9336 + (i.to_i64() * 328).to_u64() } }
-@inline(always) @overflow(wrap) pub fn Player.index(h: Player) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 9336)).to_i64() / 328).to_i32() }
-@inline(always) pub fn playing(i: i32) -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 10648 + i.to_u64() * 4) != 0 }
-@inline(always) pub fn set_playing(i: i32, v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 10648 + i.to_u64() * 4, if v { 1 } else { 0 }) }
-@inline(always) pub fn consoleplayer() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 10664) }
-@inline(always) pub fn set_consoleplayer(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 10664, v) }
-@inline(always) pub fn displayplayer() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 10668) }
-@inline(always) pub fn set_displayplayer(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 10668, v) }
-@inline(always) pub fn body_at(i: i32) -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 10672 + i.to_u64() * 8) } }
-@inline(always) pub fn set_body_at(i: i32, v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 10672 + i.to_u64() * 8, v.at) }
-@inline(always) pub fn bodyqueslot() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 10928) }
-@inline(always) pub fn set_bodyqueslot(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 10928, v) }
+@inline(always) pub fn path_text_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 9300 }
+@inline(always) pub fn path_text(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 9300 + i.to_u64() * 1).to_i32() }
+@inline(always) pub fn set_path_text(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 9300 + i.to_u64() * 1, v.to_u8()) }
+@inline(always) @overflow(wrap) pub fn player_at(i: i32) -> Player needs { Vars, std.Unsafe } { Player { at: MEMORY_AT + 9368 + (i.to_i64() * 328).to_u64() } }
+@inline(always) @overflow(wrap) pub fn Player.index(h: Player) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 9368)).to_i64() / 328).to_i32() }
+@inline(always) pub fn playing(i: i32) -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 10680 + i.to_u64() * 4) != 0 }
+@inline(always) pub fn set_playing(i: i32, v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 10680 + i.to_u64() * 4, if v { 1 } else { 0 }) }
+@inline(always) pub fn consoleplayer() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 10696) }
+@inline(always) pub fn set_consoleplayer(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 10696, v) }
+@inline(always) pub fn displayplayer() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 10700) }
+@inline(always) pub fn set_displayplayer(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 10700, v) }
+@inline(always) pub fn body_at(i: i32) -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 10704 + i.to_u64() * 8) } }
+@inline(always) pub fn set_body_at(i: i32, v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 10704 + i.to_u64() * 8, v.at) }
+@inline(always) pub fn bodyqueslot() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 10960) }
+@inline(always) pub fn set_bodyqueslot(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 10960, v) }
 /// Where the first is.
-@inline(always) pub fn playerstart_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 10936 }
-@inline(always) @overflow(wrap) pub fn playerstart(i: i32) -> MapThing needs { Vars, std.Unsafe } { MapThing { at: MEMORY_AT + 10936 + (i.to_i64() * 10).to_u64() } }
-@inline(always) @overflow(wrap) pub fn deathmatchstart(i: i32) -> MapThing needs { Vars, std.Unsafe } { MapThing { at: MEMORY_AT + 10976 + (i.to_i64() * 10).to_u64() } }
-@inline(always) pub fn deathmatch_p() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 11080) }
-@inline(always) pub fn set_deathmatch_p(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 11080, v) }
-@inline(always) pub fn maxammo(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11088 + i.to_u64() * 4) }
-@inline(always) pub fn set_maxammo(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11088 + i.to_u64() * 4, v) }
-@inline(always) pub fn clipammo(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11104 + i.to_u64() * 4) }
-@inline(always) pub fn set_clipammo(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11104 + i.to_u64() * 4, v) }
-@inline(always) pub fn bulletslope() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11120) }
-@inline(always) pub fn set_bulletslope(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11120, v) }
-@inline(always) pub fn onground() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 11124) != 0 }
-@inline(always) pub fn set_onground(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 11124, if v { 1 } else { 0 }) }
-@inline(always) @overflow(wrap) pub fn weapon_at(i: i32) -> Weapon needs { Vars, std.Unsafe } { Weapon { at: MEMORY_AT + 11128 + (i.to_i64() * 24).to_u64() } }
-@inline(always) @overflow(wrap) pub fn Weapon.index(h: Weapon) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 11128)).to_i64() / 24).to_i32() }
-@inline(always) pub fn first_health() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11344) }
-@inline(always) pub fn set_first_health(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11344, v) }
-@inline(always) pub fn first_bullets() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11348) }
-@inline(always) pub fn set_first_bullets(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11348, v) }
-@inline(always) pub fn most_health() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11352) }
-@inline(always) pub fn set_most_health(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11352, v) }
-@inline(always) pub fn most_armor() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11356) }
-@inline(always) pub fn set_most_armor(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11356, v) }
-@inline(always) pub fn green_armor() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11360) }
-@inline(always) pub fn set_green_armor(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11360, v) }
-@inline(always) pub fn blue_armor() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11364) }
-@inline(always) pub fn set_blue_armor(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11364, v) }
-@inline(always) pub fn most_soulsphere() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11368) }
-@inline(always) pub fn set_most_soulsphere(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11368, v) }
-@inline(always) pub fn soulsphere_health() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11372) }
-@inline(always) pub fn set_soulsphere_health(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11372, v) }
-@inline(always) pub fn megasphere_health() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11376) }
-@inline(always) pub fn set_megasphere_health(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11376, v) }
-@inline(always) pub fn god_health() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11380) }
-@inline(always) pub fn set_god_health(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11380, v) }
-@inline(always) pub fn idfa_armor() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11384) }
-@inline(always) pub fn set_idfa_armor(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11384, v) }
-@inline(always) pub fn idfa_armor_kind() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11388) }
-@inline(always) pub fn set_idfa_armor_kind(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11388, v) }
-@inline(always) pub fn idkfa_armor() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11392) }
-@inline(always) pub fn set_idkfa_armor(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11392, v) }
-@inline(always) pub fn idkfa_armor_kind() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11396) }
-@inline(always) pub fn set_idkfa_armor_kind(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11396, v) }
-@inline(always) pub fn bfg_cells() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11400) }
-@inline(always) pub fn set_bfg_cells(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11400, v) }
-@inline(always) pub fn all_infight() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 11404) != 0 }
-@inline(always) pub fn set_all_infight(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 11404, if v { 1 } else { 0 }) }
-@inline(always) pub fn patched() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 11408) != 0 }
-@inline(always) pub fn set_patched(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 11408, if v { 1 } else { 0 }) }
-@inline(always) pub fn states_deep() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11412) }
-@inline(always) pub fn set_states_deep(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11412, v) }
-@inline(always) pub fn patched_par(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11416 + i.to_u64() * 4) }
-@inline(always) pub fn set_patched_par(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11416 + i.to_u64() * 4, v) }
-@inline(always) pub fn patched_least(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12216 + i.to_u64() * 4) }
-@inline(always) pub fn set_patched_least(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12216 + i.to_u64() * 4, v) }
-@inline(always) pub fn patched_words() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12656) }
-@inline(always) pub fn set_patched_words(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12656, v) }
+@inline(always) pub fn playerstart_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 10968 }
+@inline(always) @overflow(wrap) pub fn playerstart(i: i32) -> MapThing needs { Vars, std.Unsafe } { MapThing { at: MEMORY_AT + 10968 + (i.to_i64() * 10).to_u64() } }
+@inline(always) @overflow(wrap) pub fn deathmatchstart(i: i32) -> MapThing needs { Vars, std.Unsafe } { MapThing { at: MEMORY_AT + 11008 + (i.to_i64() * 10).to_u64() } }
+@inline(always) pub fn deathmatch_p() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 11112) }
+@inline(always) pub fn set_deathmatch_p(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 11112, v) }
+@inline(always) pub fn maxammo(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11120 + i.to_u64() * 4) }
+@inline(always) pub fn set_maxammo(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11120 + i.to_u64() * 4, v) }
+@inline(always) pub fn clipammo(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11136 + i.to_u64() * 4) }
+@inline(always) pub fn set_clipammo(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11136 + i.to_u64() * 4, v) }
+@inline(always) pub fn bulletslope() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11152) }
+@inline(always) pub fn set_bulletslope(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11152, v) }
+@inline(always) pub fn onground() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 11156) != 0 }
+@inline(always) pub fn set_onground(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 11156, if v { 1 } else { 0 }) }
+@inline(always) @overflow(wrap) pub fn weapon_at(i: i32) -> Weapon needs { Vars, std.Unsafe } { Weapon { at: MEMORY_AT + 11160 + (i.to_i64() * 24).to_u64() } }
+@inline(always) @overflow(wrap) pub fn Weapon.index(h: Weapon) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 11160)).to_i64() / 24).to_i32() }
+@inline(always) pub fn first_health() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11376) }
+@inline(always) pub fn set_first_health(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11376, v) }
+@inline(always) pub fn first_bullets() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11380) }
+@inline(always) pub fn set_first_bullets(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11380, v) }
+@inline(always) pub fn most_health() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11384) }
+@inline(always) pub fn set_most_health(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11384, v) }
+@inline(always) pub fn most_armor() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11388) }
+@inline(always) pub fn set_most_armor(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11388, v) }
+@inline(always) pub fn green_armor() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11392) }
+@inline(always) pub fn set_green_armor(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11392, v) }
+@inline(always) pub fn blue_armor() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11396) }
+@inline(always) pub fn set_blue_armor(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11396, v) }
+@inline(always) pub fn most_soulsphere() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11400) }
+@inline(always) pub fn set_most_soulsphere(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11400, v) }
+@inline(always) pub fn soulsphere_health() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11404) }
+@inline(always) pub fn set_soulsphere_health(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11404, v) }
+@inline(always) pub fn megasphere_health() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11408) }
+@inline(always) pub fn set_megasphere_health(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11408, v) }
+@inline(always) pub fn god_health() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11412) }
+@inline(always) pub fn set_god_health(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11412, v) }
+@inline(always) pub fn idfa_armor() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11416) }
+@inline(always) pub fn set_idfa_armor(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11416, v) }
+@inline(always) pub fn idfa_armor_kind() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11420) }
+@inline(always) pub fn set_idfa_armor_kind(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11420, v) }
+@inline(always) pub fn idkfa_armor() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11424) }
+@inline(always) pub fn set_idkfa_armor(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11424, v) }
+@inline(always) pub fn idkfa_armor_kind() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11428) }
+@inline(always) pub fn set_idkfa_armor_kind(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11428, v) }
+@inline(always) pub fn bfg_cells() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11432) }
+@inline(always) pub fn set_bfg_cells(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11432, v) }
+@inline(always) pub fn all_infight() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 11436) != 0 }
+@inline(always) pub fn set_all_infight(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 11436, if v { 1 } else { 0 }) }
+@inline(always) pub fn patched() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 11440) != 0 }
+@inline(always) pub fn set_patched(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 11440, if v { 1 } else { 0 }) }
+@inline(always) pub fn states_deep() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11444) }
+@inline(always) pub fn set_states_deep(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11444, v) }
+@inline(always) pub fn patched_par(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 11448 + i.to_u64() * 4) }
+@inline(always) pub fn set_patched_par(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 11448 + i.to_u64() * 4, v) }
+@inline(always) pub fn patched_least(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12248 + i.to_u64() * 4) }
+@inline(always) pub fn set_patched_least(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12248 + i.to_u64() * 4, v) }
+@inline(always) pub fn patched_words() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12688) }
+@inline(always) pub fn set_patched_words(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12688, v) }
 /// Says where they are.
-pub fn set_vertex_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12664, at) }
-@inline(always) @overflow(wrap) pub fn vertex_at(i: i32) -> VertexRef needs { Vars, std.Unsafe } { VertexRef { at: load<u64>(MEMORY_AT + 12664) + (i.to_i64() * 8).to_u64() } }
-@inline(always) @overflow(wrap) pub fn VertexRef.index(h: VertexRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12664))).to_i64() / 8).to_i32() }
+pub fn set_level_info_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12696, at) }
+@inline(always) @overflow(wrap) pub fn level_info(i: i32) -> LevelInfo needs { Vars, std.Unsafe } { LevelInfo { at: load<u64>(MEMORY_AT + 12696) + (i.to_i64() * 168).to_u64() } }
+@inline(always) @overflow(wrap) pub fn LevelInfo.index(h: LevelInfo) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12696))).to_i64() / 168).to_i32() }
+@inline(always) pub fn level_infos() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12704) }
+@inline(always) pub fn set_level_infos(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12704, v) }
 /// Says where they are.
-pub fn set_seg_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12672, at) }
-/// Where the first is.
-@inline(always) pub fn seg_at_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12672) }
-@inline(always) @overflow(wrap) pub fn seg_at(i: i32) -> SegRef needs { Vars, std.Unsafe } { SegRef { at: load<u64>(MEMORY_AT + 12672) + (i.to_i64() * 56).to_u64() } }
-@inline(always) @overflow(wrap) pub fn SegRef.index(h: SegRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12672))).to_i64() / 56).to_i32() }
+pub fn set_chapter_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12712, at) }
+@inline(always) @overflow(wrap) pub fn chapter_at(i: i32) -> ChapterInfo needs { Vars, std.Unsafe } { ChapterInfo { at: load<u64>(MEMORY_AT + 12712) + (i.to_i64() * 24).to_u64() } }
+@inline(always) @overflow(wrap) pub fn ChapterInfo.index(h: ChapterInfo) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12712))).to_i64() / 24).to_i32() }
+@inline(always) pub fn chapters() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12720) }
+@inline(always) pub fn set_chapters(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12720, v) }
+@inline(always) pub fn own_chapters_gone() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 12724) != 0 }
+@inline(always) pub fn set_own_chapters_gone(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 12724, if v { 1 } else { 0 }) }
+@inline(always) pub fn added_level() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 12728) != 0 }
+@inline(always) pub fn set_added_level(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 12728, if v { 1 } else { 0 }) }
 /// Says where they are.
-pub fn set_sector_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12680, at) }
-/// Where the first is.
-@inline(always) pub fn sector_at_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12680) }
-@inline(always) @overflow(wrap) pub fn sector_at(i: i32) -> SectorRef needs { Vars, std.Unsafe } { SectorRef { at: load<u64>(MEMORY_AT + 12680) + (i.to_i64() * 128).to_u64() } }
-@inline(always) @overflow(wrap) pub fn SectorRef.index(h: SectorRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12680))).to_i64() / 128).to_i32() }
+pub fn set_vertex_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12736, at) }
+@inline(always) @overflow(wrap) pub fn vertex_at(i: i32) -> VertexRef needs { Vars, std.Unsafe } { VertexRef { at: load<u64>(MEMORY_AT + 12736) + (i.to_i64() * 8).to_u64() } }
+@inline(always) @overflow(wrap) pub fn VertexRef.index(h: VertexRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12736))).to_i64() / 8).to_i32() }
 /// Says where they are.
-pub fn set_subsector_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12688, at) }
+pub fn set_seg_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12744, at) }
 /// Where the first is.
-@inline(always) pub fn subsector_at_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12688) }
-@inline(always) @overflow(wrap) pub fn subsector_at(i: i32) -> SubsectorRef needs { Vars, std.Unsafe } { SubsectorRef { at: load<u64>(MEMORY_AT + 12688) + (i.to_i64() * 16).to_u64() } }
-@inline(always) @overflow(wrap) pub fn SubsectorRef.index(h: SubsectorRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12688))).to_i64() / 16).to_i32() }
+@inline(always) pub fn seg_at_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12744) }
+@inline(always) @overflow(wrap) pub fn seg_at(i: i32) -> SegRef needs { Vars, std.Unsafe } { SegRef { at: load<u64>(MEMORY_AT + 12744) + (i.to_i64() * 56).to_u64() } }
+@inline(always) @overflow(wrap) pub fn SegRef.index(h: SegRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12744))).to_i64() / 56).to_i32() }
 /// Says where they are.
-pub fn set_node_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12696, at) }
+pub fn set_sector_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12752, at) }
 /// Where the first is.
-@inline(always) pub fn node_at_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12696) }
-@inline(always) @overflow(wrap) pub fn node_at(i: i32) -> NodeRef needs { Vars, std.Unsafe } { NodeRef { at: load<u64>(MEMORY_AT + 12696) + (i.to_i64() * 52).to_u64() } }
-@inline(always) @overflow(wrap) pub fn NodeRef.index(h: NodeRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12696))).to_i64() / 52).to_i32() }
+@inline(always) pub fn sector_at_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12752) }
+@inline(always) @overflow(wrap) pub fn sector_at(i: i32) -> SectorRef needs { Vars, std.Unsafe } { SectorRef { at: load<u64>(MEMORY_AT + 12752) + (i.to_i64() * 128).to_u64() } }
+@inline(always) @overflow(wrap) pub fn SectorRef.index(h: SectorRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12752))).to_i64() / 128).to_i32() }
 /// Says where they are.
-pub fn set_line_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12704, at) }
-@inline(always) @overflow(wrap) pub fn line_at(i: i32) -> LineRef needs { Vars, std.Unsafe } { LineRef { at: load<u64>(MEMORY_AT + 12704) + (i.to_i64() * 88).to_u64() } }
-@inline(always) @overflow(wrap) pub fn LineRef.index(h: LineRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12704))).to_i64() / 88).to_i32() }
+pub fn set_subsector_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12760, at) }
+/// Where the first is.
+@inline(always) pub fn subsector_at_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12760) }
+@inline(always) @overflow(wrap) pub fn subsector_at(i: i32) -> SubsectorRef needs { Vars, std.Unsafe } { SubsectorRef { at: load<u64>(MEMORY_AT + 12760) + (i.to_i64() * 16).to_u64() } }
+@inline(always) @overflow(wrap) pub fn SubsectorRef.index(h: SubsectorRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12760))).to_i64() / 16).to_i32() }
 /// Says where they are.
-pub fn set_side_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12712, at) }
+pub fn set_node_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12768, at) }
 /// Where the first is.
-@inline(always) pub fn side_at_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12712) }
-@inline(always) @overflow(wrap) pub fn side_at(i: i32) -> SideRef needs { Vars, std.Unsafe } { SideRef { at: load<u64>(MEMORY_AT + 12712) + (i.to_i64() * 24).to_u64() } }
-@inline(always) @overflow(wrap) pub fn SideRef.index(h: SideRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12712))).to_i64() / 24).to_i32() }
-@inline(always) pub fn numvertexes() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12720) }
-@inline(always) pub fn set_numvertexes(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12720, v) }
-@inline(always) pub fn numsegs() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12724) }
-@inline(always) pub fn set_numsegs(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12724, v) }
-@inline(always) pub fn numsectors() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12728) }
-@inline(always) pub fn set_numsectors(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12728, v) }
-@inline(always) pub fn numsubsectors() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12732) }
-@inline(always) pub fn set_numsubsectors(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12732, v) }
-@inline(always) pub fn numnodes() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12736) }
-@inline(always) pub fn set_numnodes(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12736, v) }
-@inline(always) pub fn numlines() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12740) }
-@inline(always) pub fn set_numlines(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12740, v) }
-@inline(always) pub fn numsides() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12744) }
-@inline(always) pub fn set_numsides(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12744, v) }
-@inline(always) pub fn bmapwidth() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12748) }
-@inline(always) pub fn set_bmapwidth(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12748, v) }
-@inline(always) pub fn bmapheight() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12752) }
-@inline(always) pub fn set_bmapheight(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12752, v) }
-@inline(always) pub fn bmaporgx() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12756) }
-@inline(always) pub fn set_bmaporgx(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12756, v) }
-@inline(always) pub fn bmaporgy() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12760) }
-@inline(always) pub fn set_bmaporgy(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12760, v) }
+@inline(always) pub fn node_at_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12768) }
+@inline(always) @overflow(wrap) pub fn node_at(i: i32) -> NodeRef needs { Vars, std.Unsafe } { NodeRef { at: load<u64>(MEMORY_AT + 12768) + (i.to_i64() * 56).to_u64() } }
+@inline(always) @overflow(wrap) pub fn NodeRef.index(h: NodeRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12768))).to_i64() / 56).to_i32() }
 /// Says where they are.
-pub fn set_blockmap_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12768, at) }
-@inline(always) pub fn blockmap(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i16>(load<u64>(MEMORY_AT + 12768) + i.to_u64() * 2).to_i32() }
-@inline(always) pub fn set_blockmap(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i16>(load<u64>(MEMORY_AT + 12768) + i.to_u64() * 2, v.to_i16()) }
+pub fn set_line_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12776, at) }
+@inline(always) @overflow(wrap) pub fn line_at(i: i32) -> LineRef needs { Vars, std.Unsafe } { LineRef { at: load<u64>(MEMORY_AT + 12776) + (i.to_i64() * 96).to_u64() } }
+@inline(always) @overflow(wrap) pub fn LineRef.index(h: LineRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12776))).to_i64() / 96).to_i32() }
 /// Says where they are.
-pub fn set_blockmaplump_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12776, at) }
+pub fn set_side_at_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12784, at) }
 /// Where the first is.
-@inline(always) pub fn blockmaplump_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12776) }
-@inline(always) pub fn blockmaplump(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i16>(load<u64>(MEMORY_AT + 12776) + i.to_u64() * 2).to_i32() }
-@inline(always) pub fn set_blockmaplump(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i16>(load<u64>(MEMORY_AT + 12776) + i.to_u64() * 2, v.to_i16()) }
+@inline(always) pub fn side_at_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12784) }
+@inline(always) @overflow(wrap) pub fn side_at(i: i32) -> SideRef needs { Vars, std.Unsafe } { SideRef { at: load<u64>(MEMORY_AT + 12784) + (i.to_i64() * 24).to_u64() } }
+@inline(always) @overflow(wrap) pub fn SideRef.index(h: SideRef) -> i32 needs { Vars, std.Unsafe } { ((h.at - (load<u64>(MEMORY_AT + 12784))).to_i64() / 24).to_i32() }
+@inline(always) pub fn numvertexes() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12792) }
+@inline(always) pub fn set_numvertexes(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12792, v) }
+@inline(always) pub fn numsegs() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12796) }
+@inline(always) pub fn set_numsegs(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12796, v) }
+@inline(always) pub fn numsectors() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12800) }
+@inline(always) pub fn set_numsectors(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12800, v) }
+@inline(always) pub fn numsubsectors() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12804) }
+@inline(always) pub fn set_numsubsectors(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12804, v) }
+@inline(always) pub fn numnodes() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12808) }
+@inline(always) pub fn set_numnodes(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12808, v) }
+@inline(always) pub fn numlines() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12812) }
+@inline(always) pub fn set_numlines(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12812, v) }
+@inline(always) pub fn numsides() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12816) }
+@inline(always) pub fn set_numsides(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12816, v) }
+@inline(always) pub fn bmapwidth() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12820) }
+@inline(always) pub fn set_bmapwidth(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12820, v) }
+@inline(always) pub fn bmapheight() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12824) }
+@inline(always) pub fn set_bmapheight(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12824, v) }
+@inline(always) pub fn bmaporgx() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12828) }
+@inline(always) pub fn set_bmaporgx(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12828, v) }
+@inline(always) pub fn bmaporgy() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 12832) }
+@inline(always) pub fn set_bmaporgy(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 12832, v) }
 /// Says where they are.
-pub fn set_blocklink_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12784, at) }
-@inline(always) pub fn blocklink(i: i32) -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(load<u64>(MEMORY_AT + 12784) + i.to_u64() * 8) } }
-@inline(always) pub fn set_blocklink(i: i32, v: Mobj) needs { Vars, std.Unsafe } { store<u64>(load<u64>(MEMORY_AT + 12784) + i.to_u64() * 8, v.at) }
+pub fn set_blockmap_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12840, at) }
+@inline(always) pub fn blockmap(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(load<u64>(MEMORY_AT + 12840) + i.to_u64() * 4) }
+@inline(always) pub fn set_blockmap(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(load<u64>(MEMORY_AT + 12840) + i.to_u64() * 4, v) }
 /// Says where they are.
-pub fn set_rejectmatrix_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12792, at) }
-@inline(always) pub fn rejectmatrix(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(load<u64>(MEMORY_AT + 12792) + i.to_u64() * 1).to_i32() }
-@inline(always) pub fn set_rejectmatrix(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(load<u64>(MEMORY_AT + 12792) + i.to_u64() * 1, v.to_u8()) }
-@inline(always) pub fn null_sector() -> SectorRef needs { Vars, std.Unsafe } { SectorRef { at: MEMORY_AT + 12800 } }
-@inline(always) @overflow(wrap) pub fn state_at(i: i32) -> State needs { Vars, std.Unsafe } { State { at: MEMORY_AT + 12928 + (i.to_i64() * 40).to_u64() } }
-@inline(always) @overflow(wrap) pub fn State.index(h: State) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 12928)).to_i64() / 40).to_i32() }
-@inline(always) @overflow(wrap) pub fn info_at(i: i32) -> MobjInfo needs { Vars, std.Unsafe } { MobjInfo { at: MEMORY_AT + 51608 + (i.to_i64() * 92).to_u64() } }
-@inline(always) @overflow(wrap) pub fn MobjInfo.index(h: MobjInfo) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 51608)).to_i64() / 92).to_i32() }
-@inline(always) pub fn thinkercap() -> Thinker needs { Vars, std.Unsafe } { Thinker { at: MEMORY_AT + 64216 } }
-@inline(always) pub fn nobody() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: MEMORY_AT + 64240 } }
-@inline(always) @overflow(wrap) pub fn itemrespawn(i: i32) -> MapThing needs { Vars, std.Unsafe } { MapThing { at: MEMORY_AT + 64464 + (i.to_i64() * 10).to_u64() } }
-@inline(always) pub fn itemrespawntime(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 65744 + i.to_u64() * 4) }
-@inline(always) pub fn set_itemrespawntime(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 65744 + i.to_u64() * 4, v) }
-@inline(always) pub fn iquehead() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 66256) }
-@inline(always) pub fn set_iquehead(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 66256, v) }
-@inline(always) pub fn iquetail() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 66260) }
-@inline(always) pub fn set_iquetail(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 66260, v) }
-@inline(always) pub fn active_plat(i: i32) -> Plat needs { Vars, std.Unsafe } { Plat { at: load<u64>(MEMORY_AT + 66264 + i.to_u64() * 8) } }
-@inline(always) pub fn set_active_plat(i: i32, v: Plat) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 66264 + i.to_u64() * 8, v.at) }
-@inline(always) pub fn active_ceiling(i: i32) -> Ceiling needs { Vars, std.Unsafe } { Ceiling { at: load<u64>(MEMORY_AT + 66504 + i.to_u64() * 8) } }
-@inline(always) pub fn set_active_ceiling(i: i32, v: Ceiling) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 66504 + i.to_u64() * 8, v.at) }
-@inline(always) @overflow(wrap) pub fn button_at(i: i32) -> Button needs { Vars, std.Unsafe } { Button { at: MEMORY_AT + 66744 + (i.to_i64() * 32).to_u64() } }
-@inline(always) @overflow(wrap) pub fn Button.index(h: Button) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 66744)).to_i64() / 32).to_i32() }
-@inline(always) pub fn switchlist(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 67256 + i.to_u64() * 4) }
-@inline(always) pub fn set_switchlist(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 67256 + i.to_u64() * 4, v) }
-@inline(always) pub fn numswitches() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 67656) }
-@inline(always) pub fn set_numswitches(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 67656, v) }
-@inline(always) @overflow(wrap) pub fn anim_at(i: i32) -> Anim needs { Vars, std.Unsafe } { Anim { at: MEMORY_AT + 67664 + (i.to_i64() * 20).to_u64() } }
-@inline(always) @overflow(wrap) pub fn Anim.index(h: Anim) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 67664)).to_i64() / 20).to_i32() }
-@inline(always) pub fn lastanim() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 68304) }
-@inline(always) pub fn set_lastanim(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 68304, v) }
-@inline(always) pub fn numlinespecials() -> i32 needs { Vars, std.Unsafe } { load<i16>(MEMORY_AT + 68312).to_i32() }
-@inline(always) pub fn set_numlinespecials(v: i32) needs { Vars, std.Unsafe } { store<i16>(MEMORY_AT + 68312, v.to_i16()) }
-@inline(always) pub fn linespecial(i: i32) -> LineRef needs { Vars, std.Unsafe } { LineRef { at: load<u64>(MEMORY_AT + 68320 + i.to_u64() * 8) } }
-@inline(always) pub fn set_linespecial(i: i32, v: LineRef) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 68320 + i.to_u64() * 8, v.at) }
-@inline(always) pub fn level_timer() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 68832) != 0 }
-@inline(always) pub fn set_level_timer(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 68832, if v { 1 } else { 0 }) }
-@inline(always) pub fn level_time_count() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 68836) }
-@inline(always) pub fn set_level_time_count(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 68836, v) }
-@inline(always) pub fn donut_told() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 68840) != 0 }
-@inline(always) pub fn set_donut_told(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 68840, if v { 1 } else { 0 }) }
-@inline(always) pub fn soundtarget() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 68848) } }
-@inline(always) pub fn set_soundtarget(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 68848, v.at) }
-@inline(always) pub fn braintarget(i: i32) -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 68856 + i.to_u64() * 8) } }
-@inline(always) pub fn set_braintarget(i: i32, v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 68856 + i.to_u64() * 8, v.at) }
-@inline(always) pub fn numbraintargets() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 69112) }
-@inline(always) pub fn set_numbraintargets(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 69112, v) }
-@inline(always) pub fn braintargeton() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 69116) }
-@inline(always) pub fn set_braintargeton(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 69116, v) }
-@inline(always) pub fn brain_rests() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 69120) }
-@inline(always) pub fn set_brain_rests(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 69120, v) }
-@inline(always) pub fn precaching() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 69124) != 0 }
-@inline(always) pub fn set_precaching(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 69124, if v { 1 } else { 0 }) }
-@inline(always) pub fn validcount() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 69128) }
-@inline(always) pub fn set_validcount(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 69128, v) }
-@inline(always) pub fn opentop() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 69132) }
-@inline(always) pub fn set_opentop(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 69132, v) }
-@inline(always) pub fn openbottom() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 69136) }
-@inline(always) pub fn set_openbottom(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 69136, v) }
-@inline(always) pub fn openrange() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 69140) }
-@inline(always) pub fn set_openrange(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 69140, v) }
-@inline(always) pub fn lowfloor() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 69144) }
-@inline(always) pub fn set_lowfloor(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 69144, v) }
-@inline(always) @overflow(wrap) pub fn intercept_at(i: i32) -> Intercept needs { Vars, std.Unsafe } { Intercept { at: MEMORY_AT + 69152 + (i.to_i64() * 16).to_u64() } }
-@inline(always) @overflow(wrap) pub fn Intercept.index(h: Intercept) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 69152)).to_i64() / 16).to_i32() }
-@inline(always) pub fn intercept_p() -> Intercept needs { Vars, std.Unsafe } { Intercept { at: load<u64>(MEMORY_AT + 72176) } }
-@inline(always) pub fn set_intercept_p(v: Intercept) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72176, v.at) }
-@inline(always) pub fn tmbbox(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72184 + i.to_u64() * 4) }
-@inline(always) pub fn set_tmbbox(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72184 + i.to_u64() * 4, v) }
-@inline(always) pub fn tmthing() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 72200) } }
-@inline(always) pub fn set_tmthing(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72200, v.at) }
-@inline(always) pub fn tmflags() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72208) }
-@inline(always) pub fn set_tmflags(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72208, v) }
-@inline(always) pub fn tmx() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72212) }
-@inline(always) pub fn set_tmx(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72212, v) }
-@inline(always) pub fn tmy() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72216) }
-@inline(always) pub fn set_tmy(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72216, v) }
-@inline(always) pub fn floatok() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 72220) != 0 }
-@inline(always) pub fn set_floatok(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 72220, if v { 1 } else { 0 }) }
-@inline(always) pub fn tmfloorz() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72224) }
-@inline(always) pub fn set_tmfloorz(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72224, v) }
-@inline(always) pub fn tmceilingz() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72228) }
-@inline(always) pub fn set_tmceilingz(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72228, v) }
-@inline(always) pub fn tmdropoffz() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72232) }
-@inline(always) pub fn set_tmdropoffz(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72232, v) }
-@inline(always) pub fn ceilingline() -> LineRef needs { Vars, std.Unsafe } { LineRef { at: load<u64>(MEMORY_AT + 72240) } }
-@inline(always) pub fn set_ceilingline(v: LineRef) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72240, v.at) }
-@inline(always) pub fn spechit(i: i32) -> LineRef needs { Vars, std.Unsafe } { LineRef { at: load<u64>(MEMORY_AT + 72248 + i.to_u64() * 8) } }
-@inline(always) pub fn set_spechit(i: i32, v: LineRef) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72248 + i.to_u64() * 8, v.at) }
-@inline(always) pub fn numspechit() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72408) }
-@inline(always) pub fn set_numspechit(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72408, v) }
-@inline(always) pub fn bestslidefrac() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72412) }
-@inline(always) pub fn set_bestslidefrac(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72412, v) }
-@inline(always) pub fn bestslideline() -> LineRef needs { Vars, std.Unsafe } { LineRef { at: load<u64>(MEMORY_AT + 72416) } }
-@inline(always) pub fn set_bestslideline(v: LineRef) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72416, v.at) }
-@inline(always) pub fn slidemo() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 72424) } }
-@inline(always) pub fn set_slidemo(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72424, v.at) }
-@inline(always) pub fn tmxmove() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72432) }
-@inline(always) pub fn set_tmxmove(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72432, v) }
-@inline(always) pub fn tmymove() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72436) }
-@inline(always) pub fn set_tmymove(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72436, v) }
-@inline(always) pub fn linetarget() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 72440) } }
-@inline(always) pub fn set_linetarget(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72440, v.at) }
-@inline(always) pub fn shootthing() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 72448) } }
-@inline(always) pub fn set_shootthing(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72448, v.at) }
-@inline(always) pub fn shootz() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72456) }
-@inline(always) pub fn set_shootz(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72456, v) }
-@inline(always) pub fn la_damage() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72460) }
-@inline(always) pub fn set_la_damage(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72460, v) }
-@inline(always) pub fn attackrange() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72464) }
-@inline(always) pub fn set_attackrange(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72464, v) }
-@inline(always) pub fn aimslope() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72468) }
-@inline(always) pub fn set_aimslope(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72468, v) }
-@inline(always) pub fn topslope() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72472) }
-@inline(always) pub fn set_topslope(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72472, v) }
-@inline(always) pub fn bottomslope() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72476) }
-@inline(always) pub fn set_bottomslope(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72476, v) }
-@inline(always) pub fn usething() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 72480) } }
-@inline(always) pub fn set_usething(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72480, v.at) }
-@inline(always) pub fn bombsource() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 72488) } }
-@inline(always) pub fn set_bombsource(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72488, v.at) }
-@inline(always) pub fn bombspot() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 72496) } }
-@inline(always) pub fn set_bombspot(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72496, v.at) }
-@inline(always) pub fn bombdamage() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72504) }
-@inline(always) pub fn set_bombdamage(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72504, v) }
-@inline(always) pub fn crushchange() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 72508) }
-@inline(always) pub fn set_crushchange(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 72508, v) }
-@inline(always) pub fn nofit() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 72512) }
-@inline(always) pub fn set_nofit(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 72512, v) }
-@inline(always) pub fn zone_at() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 72520) }
-@inline(always) pub fn set_zone_at(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72520, v) }
-@inline(always) pub fn lump_list() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 72528) }
-@inline(always) pub fn set_lump_list(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72528, v) }
-@inline(always) pub fn lump_count() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 72536) }
-@inline(always) pub fn set_lump_count(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 72536, v) }
-@inline(always) pub fn lump_hash() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 72544) }
-@inline(always) pub fn set_lump_hash(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 72544, v) }
+pub fn set_blockmaplump_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12848, at) }
 /// Where the first is.
-@inline(always) pub fn finesine_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 72552 }
-@inline(always) pub fn finesine(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 72552 + i.to_u64() * 4) }
-@inline(always) pub fn set_finesine(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 72552 + i.to_u64() * 4, v) }
-/// Where the first is.
-@inline(always) pub fn finetangent_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 113512 }
-@inline(always) pub fn finetangent(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 113512 + i.to_u64() * 4) }
-@inline(always) pub fn set_finetangent(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 113512 + i.to_u64() * 4, v) }
-/// Where the first is.
-@inline(always) pub fn tantoangle_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 129896 }
-@inline(always) pub fn tantoangle(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 129896 + i.to_u64() * 4) }
-@inline(always) pub fn set_tantoangle(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 129896 + i.to_u64() * 4, v) }
-@inline(always) pub fn colormaps() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 138096) }
-@inline(always) pub fn set_colormaps(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 138096, v) }
-@inline(always) pub fn translations() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 138104) }
-@inline(always) pub fn set_translations(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 138104, v) }
-@inline(always) pub fn texture_list() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 138112) }
-@inline(always) pub fn set_texture_list(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 138112, v) }
-@inline(always) pub fn texture_count() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138120) }
-@inline(always) pub fn set_texture_count(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138120, v) }
+@inline(always) pub fn blockmaplump_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 12848) }
+@inline(always) pub fn blockmaplump(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(load<u64>(MEMORY_AT + 12848) + i.to_u64() * 4) }
+@inline(always) pub fn set_blockmaplump(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(load<u64>(MEMORY_AT + 12848) + i.to_u64() * 4, v) }
 /// Says where they are.
-pub fn set_textureheight_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 138128, at) }
-/// Where the first is.
-@inline(always) pub fn textureheight_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 138128) }
-@inline(always) pub fn textureheight(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(load<u64>(MEMORY_AT + 138128) + i.to_u64() * 4) }
-@inline(always) pub fn set_textureheight(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(load<u64>(MEMORY_AT + 138128) + i.to_u64() * 4, v) }
+pub fn set_blocklink_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12856, at) }
+@inline(always) pub fn blocklink(i: i32) -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(load<u64>(MEMORY_AT + 12856) + i.to_u64() * 8) } }
+@inline(always) pub fn set_blocklink(i: i32, v: Mobj) needs { Vars, std.Unsafe } { store<u64>(load<u64>(MEMORY_AT + 12856) + i.to_u64() * 8, v.at) }
 /// Says where they are.
-pub fn set_texture_now_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 138136, at) }
+pub fn set_rejectmatrix_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 12864, at) }
+@inline(always) pub fn rejectmatrix(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(load<u64>(MEMORY_AT + 12864) + i.to_u64() * 1).to_i32() }
+@inline(always) pub fn set_rejectmatrix(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(load<u64>(MEMORY_AT + 12864) + i.to_u64() * 1, v.to_u8()) }
+@inline(always) pub fn null_sector() -> SectorRef needs { Vars, std.Unsafe } { SectorRef { at: MEMORY_AT + 12872 } }
+@inline(always) @overflow(wrap) pub fn state_at(i: i32) -> State needs { Vars, std.Unsafe } { State { at: MEMORY_AT + 13000 + (i.to_i64() * 40).to_u64() } }
+@inline(always) @overflow(wrap) pub fn State.index(h: State) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 13000)).to_i64() / 40).to_i32() }
+@inline(always) @overflow(wrap) pub fn info_at(i: i32) -> MobjInfo needs { Vars, std.Unsafe } { MobjInfo { at: MEMORY_AT + 51680 + (i.to_i64() * 92).to_u64() } }
+@inline(always) @overflow(wrap) pub fn MobjInfo.index(h: MobjInfo) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 51680)).to_i64() / 92).to_i32() }
+@inline(always) pub fn thinkercap() -> Thinker needs { Vars, std.Unsafe } { Thinker { at: MEMORY_AT + 64288 } }
+@inline(always) pub fn nobody() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: MEMORY_AT + 64312 } }
+@inline(always) @overflow(wrap) pub fn itemrespawn(i: i32) -> MapThing needs { Vars, std.Unsafe } { MapThing { at: MEMORY_AT + 64536 + (i.to_i64() * 10).to_u64() } }
+@inline(always) pub fn itemrespawntime(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 65816 + i.to_u64() * 4) }
+@inline(always) pub fn set_itemrespawntime(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 65816 + i.to_u64() * 4, v) }
+@inline(always) pub fn iquehead() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 66328) }
+@inline(always) pub fn set_iquehead(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 66328, v) }
+@inline(always) pub fn iquetail() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 66332) }
+@inline(always) pub fn set_iquetail(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 66332, v) }
+@inline(always) pub fn active_plat(i: i32) -> Plat needs { Vars, std.Unsafe } { Plat { at: load<u64>(MEMORY_AT + 66336 + i.to_u64() * 8) } }
+@inline(always) pub fn set_active_plat(i: i32, v: Plat) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 66336 + i.to_u64() * 8, v.at) }
+@inline(always) pub fn active_ceiling(i: i32) -> Ceiling needs { Vars, std.Unsafe } { Ceiling { at: load<u64>(MEMORY_AT + 74528 + i.to_u64() * 8) } }
+@inline(always) pub fn set_active_ceiling(i: i32, v: Ceiling) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 74528 + i.to_u64() * 8, v.at) }
+@inline(always) @overflow(wrap) pub fn button_at(i: i32) -> Button needs { Vars, std.Unsafe } { Button { at: MEMORY_AT + 74768 + (i.to_i64() * 32).to_u64() } }
+@inline(always) @overflow(wrap) pub fn Button.index(h: Button) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 74768)).to_i64() / 32).to_i32() }
+@inline(always) pub fn switchlist(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 82960 + i.to_u64() * 4) }
+@inline(always) pub fn set_switchlist(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 82960 + i.to_u64() * 4, v) }
+@inline(always) pub fn numswitches() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 91160) }
+@inline(always) pub fn set_numswitches(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 91160, v) }
+@inline(always) @overflow(wrap) pub fn anim_at(i: i32) -> Anim needs { Vars, std.Unsafe } { Anim { at: MEMORY_AT + 91168 + (i.to_i64() * 20).to_u64() } }
+@inline(always) @overflow(wrap) pub fn Anim.index(h: Anim) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 91168)).to_i64() / 20).to_i32() }
+@inline(always) pub fn lastanim() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 111672) }
+@inline(always) pub fn set_lastanim(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 111672, v) }
+@inline(always) pub fn numlinespecials() -> i32 needs { Vars, std.Unsafe } { load<i16>(MEMORY_AT + 111680).to_i32() }
+@inline(always) pub fn set_numlinespecials(v: i32) needs { Vars, std.Unsafe } { store<i16>(MEMORY_AT + 111680, v.to_i16()) }
+@inline(always) pub fn linespecial(i: i32) -> LineRef needs { Vars, std.Unsafe } { LineRef { at: load<u64>(MEMORY_AT + 111688 + i.to_u64() * 8) } }
+@inline(always) pub fn set_linespecial(i: i32, v: LineRef) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 111688 + i.to_u64() * 8, v.at) }
+@inline(always) pub fn level_timer() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 177224) != 0 }
+@inline(always) pub fn set_level_timer(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 177224, if v { 1 } else { 0 }) }
+@inline(always) pub fn level_time_count() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 177228) }
+@inline(always) pub fn set_level_time_count(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 177228, v) }
+@inline(always) pub fn donut_told() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 177232) != 0 }
+@inline(always) pub fn set_donut_told(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 177232, if v { 1 } else { 0 }) }
+@inline(always) pub fn soundtarget() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 177240) } }
+@inline(always) pub fn set_soundtarget(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 177240, v.at) }
+@inline(always) pub fn braintarget(i: i32) -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 177248 + i.to_u64() * 8) } }
+@inline(always) pub fn set_braintarget(i: i32, v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 177248 + i.to_u64() * 8, v.at) }
+@inline(always) pub fn numbraintargets() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 185440) }
+@inline(always) pub fn set_numbraintargets(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 185440, v) }
+@inline(always) pub fn braintargeton() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 185444) }
+@inline(always) pub fn set_braintargeton(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 185444, v) }
+@inline(always) pub fn brain_rests() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 185448) }
+@inline(always) pub fn set_brain_rests(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 185448, v) }
+@inline(always) pub fn precaching() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 185452) != 0 }
+@inline(always) pub fn set_precaching(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 185452, if v { 1 } else { 0 }) }
+@inline(always) pub fn validcount() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 185456) }
+@inline(always) pub fn set_validcount(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 185456, v) }
+@inline(always) pub fn opentop() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 185460) }
+@inline(always) pub fn set_opentop(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 185460, v) }
+@inline(always) pub fn openbottom() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 185464) }
+@inline(always) pub fn set_openbottom(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 185464, v) }
+@inline(always) pub fn openrange() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 185468) }
+@inline(always) pub fn set_openrange(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 185468, v) }
+@inline(always) pub fn lowfloor() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 185472) }
+@inline(always) pub fn set_lowfloor(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 185472, v) }
+@inline(always) @overflow(wrap) pub fn intercept_at(i: i32) -> Intercept needs { Vars, std.Unsafe } { Intercept { at: MEMORY_AT + 185480 + (i.to_i64() * 16).to_u64() } }
+@inline(always) @overflow(wrap) pub fn Intercept.index(h: Intercept) -> i32 needs { Vars, std.Unsafe } { ((h.at - (MEMORY_AT + 185480)).to_i64() / 16).to_i32() }
+@inline(always) pub fn intercept_p() -> Intercept needs { Vars, std.Unsafe } { Intercept { at: load<u64>(MEMORY_AT + 316552) } }
+@inline(always) pub fn set_intercept_p(v: Intercept) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 316552, v.at) }
+@inline(always) pub fn tmbbox(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 316560 + i.to_u64() * 4) }
+@inline(always) pub fn set_tmbbox(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 316560 + i.to_u64() * 4, v) }
+@inline(always) pub fn tmthing() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 316576) } }
+@inline(always) pub fn set_tmthing(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 316576, v.at) }
+@inline(always) pub fn tmflags() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 316584) }
+@inline(always) pub fn set_tmflags(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 316584, v) }
+@inline(always) pub fn tmx() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 316588) }
+@inline(always) pub fn set_tmx(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 316588, v) }
+@inline(always) pub fn tmy() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 316592) }
+@inline(always) pub fn set_tmy(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 316592, v) }
+@inline(always) pub fn floatok() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 316596) != 0 }
+@inline(always) pub fn set_floatok(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 316596, if v { 1 } else { 0 }) }
+@inline(always) pub fn tmfloorz() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 316600) }
+@inline(always) pub fn set_tmfloorz(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 316600, v) }
+@inline(always) pub fn tmceilingz() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 316604) }
+@inline(always) pub fn set_tmceilingz(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 316604, v) }
+@inline(always) pub fn tmdropoffz() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 316608) }
+@inline(always) pub fn set_tmdropoffz(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 316608, v) }
+@inline(always) pub fn ceilingline() -> LineRef needs { Vars, std.Unsafe } { LineRef { at: load<u64>(MEMORY_AT + 316616) } }
+@inline(always) pub fn set_ceilingline(v: LineRef) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 316616, v.at) }
+@inline(always) pub fn spechit(i: i32) -> LineRef needs { Vars, std.Unsafe } { LineRef { at: load<u64>(MEMORY_AT + 316624 + i.to_u64() * 8) } }
+@inline(always) pub fn set_spechit(i: i32, v: LineRef) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 316624 + i.to_u64() * 8, v.at) }
+@inline(always) pub fn numspechit() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 318672) }
+@inline(always) pub fn set_numspechit(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 318672, v) }
+@inline(always) pub fn bestslidefrac() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 318676) }
+@inline(always) pub fn set_bestslidefrac(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 318676, v) }
+@inline(always) pub fn bestslideline() -> LineRef needs { Vars, std.Unsafe } { LineRef { at: load<u64>(MEMORY_AT + 318680) } }
+@inline(always) pub fn set_bestslideline(v: LineRef) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 318680, v.at) }
+@inline(always) pub fn slidemo() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 318688) } }
+@inline(always) pub fn set_slidemo(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 318688, v.at) }
+@inline(always) pub fn tmxmove() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 318696) }
+@inline(always) pub fn set_tmxmove(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 318696, v) }
+@inline(always) pub fn tmymove() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 318700) }
+@inline(always) pub fn set_tmymove(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 318700, v) }
+@inline(always) pub fn linetarget() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 318704) } }
+@inline(always) pub fn set_linetarget(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 318704, v.at) }
+@inline(always) pub fn shootthing() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 318712) } }
+@inline(always) pub fn set_shootthing(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 318712, v.at) }
+@inline(always) pub fn shootz() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 318720) }
+@inline(always) pub fn set_shootz(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 318720, v) }
+@inline(always) pub fn la_damage() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 318724) }
+@inline(always) pub fn set_la_damage(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 318724, v) }
+@inline(always) pub fn attackrange() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 318728) }
+@inline(always) pub fn set_attackrange(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 318728, v) }
+@inline(always) pub fn aimslope() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 318732) }
+@inline(always) pub fn set_aimslope(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 318732, v) }
+@inline(always) pub fn topslope() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 318736) }
+@inline(always) pub fn set_topslope(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 318736, v) }
+@inline(always) pub fn bottomslope() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 318740) }
+@inline(always) pub fn set_bottomslope(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 318740, v) }
+@inline(always) pub fn usething() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 318744) } }
+@inline(always) pub fn set_usething(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 318744, v.at) }
+@inline(always) pub fn bombsource() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 318752) } }
+@inline(always) pub fn set_bombsource(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 318752, v.at) }
+@inline(always) pub fn bombspot() -> Mobj needs { Vars, std.Unsafe } { Mobj { at: load<u64>(MEMORY_AT + 318760) } }
+@inline(always) pub fn set_bombspot(v: Mobj) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 318760, v.at) }
+@inline(always) pub fn bombdamage() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 318768) }
+@inline(always) pub fn set_bombdamage(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 318768, v) }
+@inline(always) pub fn crushchange() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 318772) }
+@inline(always) pub fn set_crushchange(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 318772, v) }
+@inline(always) pub fn nofit() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 318776) }
+@inline(always) pub fn set_nofit(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 318776, v) }
+@inline(always) pub fn zone_at() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 318784) }
+@inline(always) pub fn set_zone_at(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 318784, v) }
+@inline(always) pub fn lump_list() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 318792) }
+@inline(always) pub fn set_lump_list(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 318792, v) }
+@inline(always) pub fn lump_count() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 318800) }
+@inline(always) pub fn set_lump_count(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 318800, v) }
+@inline(always) pub fn lump_hash() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 318808) }
+@inline(always) pub fn set_lump_hash(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 318808, v) }
 /// Where the first is.
-@inline(always) pub fn texture_now_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 138136) }
-@inline(always) pub fn texture_now(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(load<u64>(MEMORY_AT + 138136) + i.to_u64() * 4) }
-@inline(always) pub fn set_texture_now(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(load<u64>(MEMORY_AT + 138136) + i.to_u64() * 4, v) }
-@inline(always) pub fn skytexture() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138144) }
-@inline(always) pub fn set_skytexture(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138144, v) }
-@inline(always) pub fn skyflatnum() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138148) }
-@inline(always) pub fn set_skyflatnum(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138148, v) }
-@inline(always) pub fn first_flat() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138152) }
-@inline(always) pub fn set_first_flat(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138152, v) }
-@inline(always) pub fn numflats() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138156) }
-@inline(always) pub fn set_numflats(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138156, v) }
+@inline(always) pub fn finesine_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 318816 }
+@inline(always) pub fn finesine(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 318816 + i.to_u64() * 4) }
+@inline(always) pub fn set_finesine(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 318816 + i.to_u64() * 4, v) }
+/// Where the first is.
+@inline(always) pub fn finetangent_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 359776 }
+@inline(always) pub fn finetangent(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 359776 + i.to_u64() * 4) }
+@inline(always) pub fn set_finetangent(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 359776 + i.to_u64() * 4, v) }
+/// Where the first is.
+@inline(always) pub fn tantoangle_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 376160 }
+@inline(always) pub fn tantoangle(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 376160 + i.to_u64() * 4) }
+@inline(always) pub fn set_tantoangle(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 376160 + i.to_u64() * 4, v) }
+@inline(always) pub fn colormaps() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 384360) }
+@inline(always) pub fn set_colormaps(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 384360, v) }
+@inline(always) pub fn translations() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 384368) }
+@inline(always) pub fn set_translations(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 384368, v) }
+@inline(always) pub fn texture_list() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 384376) }
+@inline(always) pub fn set_texture_list(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 384376, v) }
+@inline(always) pub fn texture_count() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384384) }
+@inline(always) pub fn set_texture_count(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384384, v) }
 /// Says where they are.
-pub fn set_flat_now_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 138160, at) }
+pub fn set_textureheight_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 384392, at) }
 /// Where the first is.
-@inline(always) pub fn flat_now_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 138160) }
-@inline(always) pub fn flat_now(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(load<u64>(MEMORY_AT + 138160) + i.to_u64() * 4) }
-@inline(always) pub fn set_flat_now(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(load<u64>(MEMORY_AT + 138160) + i.to_u64() * 4, v) }
-@inline(always) pub fn firstspritelump() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138168) }
-@inline(always) pub fn set_firstspritelump(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138168, v) }
-@inline(always) pub fn sprite_lumps() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138172) }
-@inline(always) pub fn set_sprite_lumps(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138172, v) }
-@inline(always) pub fn sprite_sizes() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 138176) }
-@inline(always) pub fn set_sprite_sizes(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 138176, v) }
-@inline(always) pub fn sprites() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 138184) }
-@inline(always) pub fn set_sprites(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 138184, v) }
-@inline(always) pub fn sprite_count() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138192) }
-@inline(always) pub fn set_sprite_count(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138192, v) }
-@inline(always) pub fn viewactive() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 138196) != 0 }
-@inline(always) pub fn set_viewactive(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 138196, if v { 1 } else { 0 }) }
-@inline(always) pub fn setsizeneeded() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 138200) != 0 }
-@inline(always) pub fn set_setsizeneeded(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 138200, if v { 1 } else { 0 }) }
-@inline(always) pub fn view_blocks() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138204) }
-@inline(always) pub fn set_view_blocks(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138204, v) }
-@inline(always) pub fn view_detail() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138208) }
-@inline(always) pub fn set_view_detail(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138208, v) }
-@inline(always) pub fn viewwindowx() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138212) }
-@inline(always) pub fn set_viewwindowx(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138212, v) }
-@inline(always) pub fn viewwindowy() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138216) }
-@inline(always) pub fn set_viewwindowy(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138216, v) }
-@inline(always) pub fn viewwidth() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138220) }
-@inline(always) pub fn set_viewwidth(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138220, v) }
-@inline(always) pub fn viewheight() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138224) }
-@inline(always) pub fn set_viewheight(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138224, v) }
-@inline(always) pub fn scaledviewwidth() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138228) }
-@inline(always) pub fn set_scaledviewwidth(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138228, v) }
-@inline(always) pub fn hu_font(i: i32) -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 138232 + i.to_u64() * 8) }
-@inline(always) pub fn set_hu_font(i: i32, v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 138232 + i.to_u64() * 8, v) }
-@inline(always) pub fn screen_at() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 138736) }
-@inline(always) pub fn set_screen_at(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 138736, v) }
-@inline(always) pub fn canvas_at() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 138744) }
-@inline(always) pub fn set_canvas_at(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 138744, v) }
-@inline(always) pub fn pixel_scale() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 138752) }
-@inline(always) pub fn set_pixel_scale(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 138752, v) }
+@inline(always) pub fn textureheight_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 384392) }
+@inline(always) pub fn textureheight(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(load<u64>(MEMORY_AT + 384392) + i.to_u64() * 4) }
+@inline(always) pub fn set_textureheight(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(load<u64>(MEMORY_AT + 384392) + i.to_u64() * 4, v) }
+/// Says where they are.
+pub fn set_texture_now_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 384400, at) }
 /// Where the first is.
-@inline(always) pub fn colour_at_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 138756 }
-@inline(always) pub fn colour_at(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 138756 + i.to_u64() * 4) }
-@inline(always) pub fn set_colour_at(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 138756 + i.to_u64() * 4, v) }
+@inline(always) pub fn texture_now_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 384400) }
+@inline(always) pub fn texture_now(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(load<u64>(MEMORY_AT + 384400) + i.to_u64() * 4) }
+@inline(always) pub fn set_texture_now(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(load<u64>(MEMORY_AT + 384400) + i.to_u64() * 4, v) }
+@inline(always) pub fn skytexture() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384408) }
+@inline(always) pub fn set_skytexture(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384408, v) }
+@inline(always) pub fn skyflatnum() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384412) }
+@inline(always) pub fn set_skyflatnum(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384412, v) }
+@inline(always) pub fn first_flat() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384416) }
+@inline(always) pub fn set_first_flat(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384416, v) }
+@inline(always) pub fn numflats() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384420) }
+@inline(always) pub fn set_numflats(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384420, v) }
+/// Says where they are.
+pub fn set_flat_now_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 384424, at) }
 /// Where the first is.
-@inline(always) pub fn pixel_at_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 139780 }
-@inline(always) pub fn pixel_at(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 139780 + i.to_u64() * 4) }
-@inline(always) pub fn set_pixel_at(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 139780 + i.to_u64() * 4, v) }
-@inline(always) pub fn crispy() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 1163780) != 0 }
-@inline(always) pub fn set_crispy(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 1163780, if v { 1 } else { 0 }) }
-@inline(always) pub fn crispy_sharp() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 1163784) != 0 }
-@inline(always) pub fn set_crispy_sharp(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 1163784, if v { 1 } else { 0 }) }
-@inline(always) pub fn crispy_smooth() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 1163788) != 0 }
-@inline(always) pub fn set_crispy_smooth(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 1163788, if v { 1 } else { 0 }) }
-@inline(always) pub fn sharp() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 1163792) != 0 }
-@inline(always) pub fn set_sharp(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 1163792, if v { 1 } else { 0 }) }
+@inline(always) pub fn flat_now_address() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 384424) }
+@inline(always) pub fn flat_now(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(load<u64>(MEMORY_AT + 384424) + i.to_u64() * 4) }
+@inline(always) pub fn set_flat_now(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(load<u64>(MEMORY_AT + 384424) + i.to_u64() * 4, v) }
+@inline(always) pub fn firstspritelump() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384432) }
+@inline(always) pub fn set_firstspritelump(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384432, v) }
+@inline(always) pub fn sprite_lumps() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384436) }
+@inline(always) pub fn set_sprite_lumps(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384436, v) }
+@inline(always) pub fn sprite_sizes() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 384440) }
+@inline(always) pub fn set_sprite_sizes(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 384440, v) }
+@inline(always) pub fn sprites() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 384448) }
+@inline(always) pub fn set_sprites(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 384448, v) }
+@inline(always) pub fn sprite_count() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384456) }
+@inline(always) pub fn set_sprite_count(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384456, v) }
+@inline(always) pub fn viewactive() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 384460) != 0 }
+@inline(always) pub fn set_viewactive(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 384460, if v { 1 } else { 0 }) }
+@inline(always) pub fn setsizeneeded() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 384464) != 0 }
+@inline(always) pub fn set_setsizeneeded(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 384464, if v { 1 } else { 0 }) }
+@inline(always) pub fn view_blocks() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384468) }
+@inline(always) pub fn set_view_blocks(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384468, v) }
+@inline(always) pub fn view_detail() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384472) }
+@inline(always) pub fn set_view_detail(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384472, v) }
+@inline(always) pub fn viewwindowx() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384476) }
+@inline(always) pub fn set_viewwindowx(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384476, v) }
+@inline(always) pub fn viewwindowy() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384480) }
+@inline(always) pub fn set_viewwindowy(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384480, v) }
+@inline(always) pub fn viewwidth() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384484) }
+@inline(always) pub fn set_viewwidth(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384484, v) }
+@inline(always) pub fn viewheight() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384488) }
+@inline(always) pub fn set_viewheight(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384488, v) }
+@inline(always) pub fn scaledviewwidth() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 384492) }
+@inline(always) pub fn set_scaledviewwidth(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 384492, v) }
+@inline(always) pub fn hu_font(i: i32) -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 384496 + i.to_u64() * 8) }
+@inline(always) pub fn set_hu_font(i: i32, v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 384496 + i.to_u64() * 8, v) }
+@inline(always) pub fn screen_at() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 385000) }
+@inline(always) pub fn set_screen_at(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 385000, v) }
+@inline(always) pub fn canvas_at() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 385008) }
+@inline(always) pub fn set_canvas_at(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 385008, v) }
+@inline(always) pub fn pixel_scale() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 385016) }
+@inline(always) pub fn set_pixel_scale(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 385016, v) }
 /// Where the first is.
-@inline(always) pub fn sharp_at_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 1163796 }
-@inline(always) pub fn sharp_at(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 1163796 + i.to_u64() * 1).to_i32() }
-@inline(always) pub fn set_sharp_at(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 1163796 + i.to_u64() * 1, v.to_u8()) }
+@inline(always) pub fn colour_at_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 385020 }
+@inline(always) pub fn colour_at(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 385020 + i.to_u64() * 4) }
+@inline(always) pub fn set_colour_at(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 385020 + i.to_u64() * 4, v) }
 /// Where the first is.
-@inline(always) pub fn cover_at_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 1419800 }
-@inline(always) pub fn cover_at(i: i32) -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 1419800 + i.to_u64() * 8) }
-@inline(always) pub fn set_cover_at(i: i32, v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 1419800 + i.to_u64() * 8, v) }
+@inline(always) pub fn pixel_at_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 386044 }
+@inline(always) pub fn pixel_at(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 386044 + i.to_u64() * 4) }
+@inline(always) pub fn set_pixel_at(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 386044 + i.to_u64() * 4, v) }
+@inline(always) pub fn crispy() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 1410044) != 0 }
+@inline(always) pub fn set_crispy(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 1410044, if v { 1 } else { 0 }) }
+@inline(always) pub fn crispy_sharp() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 1410048) != 0 }
+@inline(always) pub fn set_crispy_sharp(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 1410048, if v { 1 } else { 0 }) }
+@inline(always) pub fn crispy_smooth() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 1410052) != 0 }
+@inline(always) pub fn set_crispy_smooth(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 1410052, if v { 1 } else { 0 }) }
+@inline(always) pub fn sharp() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 1410056) != 0 }
+@inline(always) pub fn set_sharp(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 1410056, if v { 1 } else { 0 }) }
 /// Where the first is.
-@inline(always) pub fn sharp_old_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 1483800 }
-@inline(always) pub fn sharp_old(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 1483800 + i.to_u64() * 1).to_i32() }
-@inline(always) pub fn set_sharp_old(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 1483800 + i.to_u64() * 1, v.to_u8()) }
+@inline(always) pub fn sharp_at_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 1410060 }
+@inline(always) pub fn sharp_at(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 1410060 + i.to_u64() * 1).to_i32() }
+@inline(always) pub fn set_sharp_at(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 1410060 + i.to_u64() * 1, v.to_u8()) }
 /// Where the first is.
-@inline(always) pub fn sharp_new_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 1739800 }
-@inline(always) pub fn sharp_new(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 1739800 + i.to_u64() * 1).to_i32() }
-@inline(always) pub fn set_sharp_new(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 1739800 + i.to_u64() * 1, v.to_u8()) }
-@inline(always) pub fn has_places() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 1995800) != 0 }
-@inline(always) pub fn set_has_places(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 1995800, if v { 1 } else { 0 }) }
-@inline(always) pub fn spot_stamp() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 1995804) }
-@inline(always) pub fn set_spot_stamp(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 1995804, v) }
+@inline(always) pub fn cover_at_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 1666064 }
+@inline(always) pub fn cover_at(i: i32) -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 1666064 + i.to_u64() * 8) }
+@inline(always) pub fn set_cover_at(i: i32, v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 1666064 + i.to_u64() * 8, v) }
 /// Where the first is.
-@inline(always) pub fn spots_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 1995808 }
-@inline(always) pub fn spots(i: i32) -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 1995808 + i.to_u64() * 8) }
-@inline(always) pub fn set_spots(i: i32, v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 1995808 + i.to_u64() * 8, v) }
+@inline(always) pub fn sharp_old_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 1730064 }
+@inline(always) pub fn sharp_old(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 1730064 + i.to_u64() * 1).to_i32() }
+@inline(always) pub fn set_sharp_old(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 1730064 + i.to_u64() * 1, v.to_u8()) }
 /// Where the first is.
-@inline(always) pub fn was_floor_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 3044384 }
-@inline(always) pub fn was_floor(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3044384 + i.to_u64() * 4) }
-@inline(always) pub fn set_was_floor(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3044384 + i.to_u64() * 4, v) }
+@inline(always) pub fn sharp_new_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 1986064 }
+@inline(always) pub fn sharp_new(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 1986064 + i.to_u64() * 1).to_i32() }
+@inline(always) pub fn set_sharp_new(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 1986064 + i.to_u64() * 1, v.to_u8()) }
+@inline(always) pub fn has_places() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 2242064) != 0 }
+@inline(always) pub fn set_has_places(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 2242064, if v { 1 } else { 0 }) }
+@inline(always) pub fn spot_stamp() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 2242068) }
+@inline(always) pub fn set_spot_stamp(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 2242068, v) }
 /// Where the first is.
-@inline(always) pub fn was_ceiling_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 3306528 }
-@inline(always) pub fn was_ceiling(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3306528 + i.to_u64() * 4) }
-@inline(always) pub fn set_was_ceiling(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3306528 + i.to_u64() * 4, v) }
-@inline(always) pub fn was_viewer() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3568672) }
-@inline(always) pub fn set_was_viewer(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3568672, v) }
-@inline(always) pub fn was_viewz() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3568680) }
-@inline(always) pub fn set_was_viewz(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3568680, v) }
-@inline(always) pub fn was_angle() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3568684) }
-@inline(always) pub fn set_was_angle(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3568684, v) }
-@inline(always) pub fn was_hand_x() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3568688) }
-@inline(always) pub fn set_was_hand_x(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3568688, v) }
-@inline(always) pub fn was_hand_y() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3568692) }
-@inline(always) pub fn set_was_hand_y(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3568692, v) }
-@inline(always) pub fn ran_at() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3568696) }
-@inline(always) pub fn set_ran_at(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3568696, v) }
-@inline(always) pub fn frame_shown() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3568700) }
-@inline(always) pub fn set_frame_shown(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3568700, v) }
-@inline(always) pub fn waiting_key(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3568704 + i.to_u64() * 4) }
-@inline(always) pub fn set_waiting_key(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3568704 + i.to_u64() * 4, v) }
-@inline(always) pub fn keys_in() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3569728) }
-@inline(always) pub fn set_keys_in(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3569728, v) }
-@inline(always) pub fn keys_out() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3569732) }
-@inline(always) pub fn set_keys_out(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3569732, v) }
-@inline(always) pub fn mouse_x() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3569736) }
-@inline(always) pub fn set_mouse_x(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3569736, v) }
-@inline(always) pub fn mouse_y() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3569740) }
-@inline(always) pub fn set_mouse_y(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3569740, v) }
-@inline(always) pub fn mouse_down() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3569744) }
-@inline(always) pub fn set_mouse_down(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3569744, v) }
-@inline(always) pub fn mouse_clicked() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3569748) }
-@inline(always) pub fn set_mouse_clicked(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3569748, v) }
-@inline(always) pub fn mouse_wheel() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3569752) }
-@inline(always) pub fn set_mouse_wheel(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3569752, v) }
-@inline(always) pub fn mouse_edge() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3569756) }
-@inline(always) pub fn set_mouse_edge(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3569756, v) }
-@inline(always) pub fn grabbed() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3569760) != 0 }
-@inline(always) pub fn set_grabbed(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3569760, if v { 1 } else { 0 }) }
-@inline(always) pub fn following() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3569764) != 0 }
-@inline(always) pub fn set_following(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3569764, if v { 1 } else { 0 }) }
-@inline(always) pub fn pointer_x() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3569768) }
-@inline(always) pub fn set_pointer_x(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3569768, v) }
-@inline(always) pub fn pointer_y() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3569772) }
-@inline(always) pub fn set_pointer_y(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3569772, v) }
+@inline(always) pub fn spots_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 2242072 }
+@inline(always) pub fn spots(i: i32) -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 2242072 + i.to_u64() * 8) }
+@inline(always) pub fn set_spots(i: i32, v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 2242072 + i.to_u64() * 8, v) }
 /// Where the first is.
-@inline(always) pub fn sound_room_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 3569776 }
-@inline(always) pub fn sound_room(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i16>(MEMORY_AT + 3569776 + i.to_u64() * 2).to_i32() }
-@inline(always) pub fn set_sound_room(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i16>(MEMORY_AT + 3569776 + i.to_u64() * 2, v.to_i16()) }
-@inline(always) pub fn replay_ms() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3577968) }
-@inline(always) pub fn set_replay_ms(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3577968, v) }
-@inline(always) pub fn replay_late() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3577972) }
-@inline(always) pub fn set_replay_late(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3577972, v) }
-@inline(always) pub fn replay_late_reads() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3577976) }
-@inline(always) pub fn set_replay_late_reads(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3577976, v) }
-@inline(always) pub fn wav_played() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3577984) }
-@inline(always) pub fn set_wav_played(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3577984, v) }
-@inline(always) pub fn tour_modes() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3577992) }
-@inline(always) pub fn set_tour_modes(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3577992, v) }
-@inline(always) pub fn tour_started() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3577996) }
-@inline(always) pub fn set_tour_started(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3577996, v) }
-@inline(always) pub fn tour_seed() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3578000) }
-@inline(always) pub fn set_tour_seed(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3578000, v) }
-@inline(always) pub fn tour_last() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3578004) }
-@inline(always) pub fn set_tour_last(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3578004, v) }
-@inline(always) pub fn said(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3578008 + i.to_u64() * 4) }
-@inline(always) pub fn set_said(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3578008 + i.to_u64() * 4, v) }
-@inline(always) pub fn said_in() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3610776) }
-@inline(always) pub fn set_said_in(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3610776, v) }
-@inline(always) pub fn said_out() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3610780) }
-@inline(always) pub fn set_said_out(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3610780, v) }
-@inline(always) pub fn said_last() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3610784) }
-@inline(always) pub fn set_said_last(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3610784, v) }
-@inline(always) pub fn state_hash() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610792) }
-@inline(always) pub fn set_state_hash(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610792, v) }
-@inline(always) pub fn hashed_tic() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3610800) }
-@inline(always) pub fn set_hashed_tic(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3610800, v) }
-@inline(always) pub fn bar_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610808) }
-@inline(always) pub fn set_bar_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610808, v) }
-@inline(always) pub fn menu_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610816) }
-@inline(always) pub fn set_menu_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610816, v) }
-@inline(always) pub fn map_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610824) }
-@inline(always) pub fn set_map_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610824, v) }
-@inline(always) pub fn messages_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610832) }
-@inline(always) pub fn set_messages_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610832, v) }
-@inline(always) pub fn scores_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610840) }
-@inline(always) pub fn set_scores_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610840, v) }
-@inline(always) pub fn ending_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610848) }
-@inline(always) pub fn set_ending_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610848, v) }
-@inline(always) pub fn demo_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610856) }
-@inline(always) pub fn set_demo_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610856, v) }
-@inline(always) pub fn title_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610864) }
-@inline(always) pub fn set_title_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610864, v) }
-@inline(always) pub fn loop_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610872) }
-@inline(always) pub fn set_loop_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610872, v) }
-@inline(always) pub fn display_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610880) }
-@inline(always) pub fn set_display_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610880, v) }
-@inline(always) pub fn melt_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610888) }
-@inline(always) pub fn set_melt_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610888, v) }
-@inline(always) pub fn render_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610896) }
-@inline(always) pub fn set_render_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610896, v) }
-@inline(always) pub fn sound_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610904) }
-@inline(always) pub fn set_sound_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610904, v) }
-@inline(always) pub fn bound_key(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 3610912 + i.to_u64() * 1).to_i32() }
-@inline(always) pub fn set_bound_key(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 3610912 + i.to_u64() * 1, v.to_u8()) }
-@inline(always) pub fn replay_next() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610936) }
-@inline(always) pub fn set_replay_next(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610936, v) }
-@inline(always) pub fn replay_frame() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3610944) }
-@inline(always) pub fn set_replay_frame(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3610944, v) }
-@inline(always) pub fn in_replay() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3610948) != 0 }
-@inline(always) pub fn set_in_replay(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3610948, if v { 1 } else { 0 }) }
-@inline(always) pub fn hash_file() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610952) }
-@inline(always) pub fn set_hash_file(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610952, v) }
-@inline(always) pub fn note_file() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610960) }
-@inline(always) pub fn set_note_file(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610960, v) }
-@inline(always) pub fn wav_file() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3610968) }
-@inline(always) pub fn set_wav_file(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3610968, v) }
-@inline(always) pub fn follows() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3610976) != 0 }
-@inline(always) pub fn set_follows(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3610976, if v { 1 } else { 0 }) }
-@inline(always) pub fn hash_unmapped() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3610980) != 0 }
-@inline(always) pub fn set_hash_unmapped(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3610980, if v { 1 } else { 0 }) }
-@inline(always) pub fn clock_started() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3610984) != 0 }
-@inline(always) pub fn set_clock_started(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3610984, if v { 1 } else { 0 }) }
-@inline(always) pub fn clock_start() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3610988) }
-@inline(always) pub fn set_clock_start(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3610988, v) }
-@inline(always) pub fn no_console() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3610992) != 0 }
-@inline(always) pub fn set_no_console(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3610992, if v { 1 } else { 0 }) }
-@inline(always) pub fn window_id() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3611000) }
-@inline(always) pub fn set_window_id(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3611000, v) }
-@inline(always) pub fn window_wide() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3611008) }
-@inline(always) pub fn set_window_wide(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3611008, v) }
-@inline(always) pub fn window_high() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3611012) }
-@inline(always) pub fn set_window_high(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3611012, v) }
-@inline(always) pub fn window_focused() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3611016) != 0 }
-@inline(always) pub fn set_window_focused(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3611016, if v { 1 } else { 0 }) }
-@inline(always) pub fn window_full() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3611020) != 0 }
-@inline(always) pub fn set_window_full(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3611020, if v { 1 } else { 0 }) }
-@inline(always) pub fn happened(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3611024 + i.to_u64() * 4) }
-@inline(always) pub fn set_happened(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3611024 + i.to_u64() * 4, v) }
-@inline(always) pub fn happened_in() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3623312) }
-@inline(always) pub fn set_happened_in(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3623312, v) }
-@inline(always) pub fn happened_out() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3623316) }
-@inline(always) pub fn set_happened_out(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3623316, v) }
-@inline(always) pub fn held_key(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3623320 + i.to_u64() * 4) }
-@inline(always) pub fn set_held_key(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3623320 + i.to_u64() * 4, v) }
-@inline(always) pub fn wants_pointer() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623448) != 0 }
-@inline(always) pub fn set_wants_pointer(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623448, if v { 1 } else { 0 }) }
-@inline(always) pub fn keeps_pointer() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623452) != 0 }
-@inline(always) pub fn set_keeps_pointer(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623452, if v { 1 } else { 0 }) }
-@inline(always) pub fn last_x() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3623456) }
-@inline(always) pub fn set_last_x(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3623456, v) }
-@inline(always) pub fn last_y() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3623460) }
-@inline(always) pub fn set_last_y(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3623460, v) }
-@inline(always) pub fn refresh() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3623464) }
-@inline(always) pub fn set_refresh(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3623464, v) }
-@inline(always) pub fn x_file() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3623468) }
-@inline(always) pub fn set_x_file(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3623468, v) }
-@inline(always) pub fn x_inbox() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3623472) }
-@inline(always) pub fn set_x_inbox(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3623472, v) }
-@inline(always) pub fn x_have() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3623480) }
-@inline(always) pub fn set_x_have(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3623480, v) }
-@inline(always) pub fn x_read() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3623488) }
-@inline(always) pub fn set_x_read(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3623488, v) }
-@inline(always) pub fn x_requests() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3623496) }
-@inline(always) pub fn set_x_requests(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3623496, v) }
-@inline(always) pub fn x_ids() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623504) }
-@inline(always) pub fn set_x_ids(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623504, v) }
-@inline(always) pub fn x_root() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623508) }
-@inline(always) pub fn set_x_root(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623508, v) }
-@inline(always) pub fn x_visual() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623512) }
-@inline(always) pub fn set_x_visual(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623512, v) }
-@inline(always) pub fn x_black_pixel() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623516) }
-@inline(always) pub fn set_x_black_pixel(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623516, v) }
-@inline(always) pub fn x_render() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3623520) }
-@inline(always) pub fn set_x_render(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3623520, v) }
-@inline(always) pub fn x_input() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3623524) }
-@inline(always) pub fn set_x_input(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3623524, v) }
-@inline(always) pub fn x_gc() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623528) }
-@inline(always) pub fn set_x_gc(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623528, v) }
-@inline(always) pub fn x_black() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623532) }
-@inline(always) pub fn set_x_black(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623532, v) }
-@inline(always) pub fn x_pixmap() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623536) }
-@inline(always) pub fn set_x_pixmap(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623536, v) }
-@inline(always) pub fn x_from() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623540) }
-@inline(always) pub fn set_x_from(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623540, v) }
-@inline(always) pub fn x_to() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623544) }
-@inline(always) pub fn set_x_to(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623544, v) }
-@inline(always) pub fn x_blank() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623548) }
-@inline(always) pub fn set_x_blank(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623548, v) }
-@inline(always) pub fn x_protocols() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623552) }
-@inline(always) pub fn set_x_protocols(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623552, v) }
-@inline(always) pub fn x_delete() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623556) }
-@inline(always) pub fn set_x_delete(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623556, v) }
-@inline(always) pub fn x_name() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623560) }
-@inline(always) pub fn set_x_name(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623560, v) }
-@inline(always) pub fn x_utf8() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623564) }
-@inline(always) pub fn set_x_utf8(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623564, v) }
-@inline(always) pub fn x_state() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623568) }
-@inline(always) pub fn set_x_state(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623568, v) }
-@inline(always) pub fn x_full() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623572) }
-@inline(always) pub fn set_x_full(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623572, v) }
-@inline(always) pub fn x_stale() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623576) != 0 }
-@inline(always) pub fn set_x_stale(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623576, if v { 1 } else { 0 }) }
-@inline(always) pub fn x_first_key() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3623580) }
-@inline(always) pub fn set_x_first_key(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3623580, v) }
-@inline(always) pub fn x_last_key() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3623584) }
-@inline(always) pub fn set_x_last_key(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3623584, v) }
-@inline(always) pub fn x_sym(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3623588 + i.to_u64() * 4) }
-@inline(always) pub fn set_x_sym(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3623588 + i.to_u64() * 4, v) }
-@inline(always) pub fn x_new_keys() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3627684) != 0 }
-@inline(always) pub fn set_x_new_keys(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3627684, if v { 1 } else { 0 }) }
-@inline(always) pub fn x_places(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 3627688 + i.to_u64() * 1).to_i32() }
-@inline(always) pub fn set_x_places(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 3627688 + i.to_u64() * 1, v.to_u8()) }
-@inline(always) pub fn x_places_used() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3627944) != 0 }
-@inline(always) pub fn set_x_places_used(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3627944, if v { 1 } else { 0 }) }
-@inline(always) pub fn x_rest(i: i32) -> i64 needs { Vars, std.Unsafe } { load<i64>(MEMORY_AT + 3627952 + i.to_u64() * 8) }
-@inline(always) pub fn set_x_rest(i: i32, v: i64) needs { Vars, std.Unsafe } { store<i64>(MEMORY_AT + 3627952 + i.to_u64() * 8, v) }
-@inline(always) pub fn wheel_rest() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3627968) }
-@inline(always) pub fn set_wheel_rest(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3627968, v) }
-@inline(always) pub fn raw_known() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3627972) != 0 }
-@inline(always) pub fn set_raw_known(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3627972, if v { 1 } else { 0 }) }
-@inline(always) pub fn raw_x() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3627976) }
-@inline(always) pub fn set_raw_x(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3627976, v) }
-@inline(always) pub fn raw_y() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3627980) }
-@inline(always) pub fn set_raw_y(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3627980, v) }
+@inline(always) pub fn was_floor_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 3290648 }
+@inline(always) pub fn was_floor(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3290648 + i.to_u64() * 4) }
+@inline(always) pub fn set_was_floor(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3290648 + i.to_u64() * 4, v) }
 /// Where the first is.
-@inline(always) pub fn before_full_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 3627984 }
-@inline(always) pub fn before_full(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3627984 + i.to_u64() * 4) }
-@inline(always) pub fn set_before_full(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3627984 + i.to_u64() * 4, v) }
-@inline(always) pub fn pulse_file() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3628032) }
-@inline(always) pub fn set_pulse_file(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3628032, v) }
-@inline(always) pub fn pulse_inbox() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3628040) }
-@inline(always) pub fn set_pulse_inbox(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3628040, v) }
-@inline(always) pub fn pulse_have() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3628048) }
-@inline(always) pub fn set_pulse_have(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3628048, v) }
-@inline(always) pub fn pulse_channel() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3628056) }
-@inline(always) pub fn set_pulse_channel(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3628056, v) }
-@inline(always) pub fn pulse_wanted() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3628060) }
-@inline(always) pub fn set_pulse_wanted(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3628060, v) }
-@inline(always) pub fn wave_id() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3628064) }
-@inline(always) pub fn set_wave_id(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3628064, v) }
-@inline(always) pub fn wave_room() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3628072) }
-@inline(always) pub fn set_wave_room(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3628072, v) }
-@inline(always) pub fn wave_next() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3628080) }
-@inline(always) pub fn set_wave_next(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3628080, v) }
-@inline(always) pub fn wave_given() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3628084) }
-@inline(always) pub fn set_wave_given(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3628084, v) }
-@inline(always) pub fn mac_app() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3628088) }
-@inline(always) pub fn set_mac_app(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3628088, v) }
-@inline(always) pub fn mac_view() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3628096) }
-@inline(always) pub fn set_mac_view(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3628096, v) }
-@inline(always) pub fn mac_picture() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3628104) }
-@inline(always) pub fn set_mac_picture(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3628104, v) }
-@inline(always) pub fn mac_colours() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3628112) }
-@inline(always) pub fn set_mac_colours(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3628112, v) }
-@inline(always) pub fn mac_turning() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3628120) != 0 }
-@inline(always) pub fn set_mac_turning(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3628120, if v { 1 } else { 0 }) }
-@inline(always) pub fn mac_quiet() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3628124) != 0 }
-@inline(always) pub fn set_mac_quiet(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3628124, if v { 1 } else { 0 }) }
-@inline(always) pub fn mac_rest(i: i32) -> i64 needs { Vars, std.Unsafe } { load<i64>(MEMORY_AT + 3628128 + i.to_u64() * 8) }
-@inline(always) pub fn set_mac_rest(i: i32, v: i64) needs { Vars, std.Unsafe } { store<i64>(MEMORY_AT + 3628128 + i.to_u64() * 8, v) }
-@inline(always) pub fn mac_sounds() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3628152) != 0 }
-@inline(always) pub fn set_mac_sounds(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3628152, if v { 1 } else { 0 }) }
-@inline(always) pub fn mac_sound() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3628160) }
-@inline(always) pub fn set_mac_sound(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3628160, v) }
-@inline(always) pub fn mac_ring(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3628168 + i.to_u64() * 4) }
-@inline(always) pub fn set_mac_ring(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3628168 + i.to_u64() * 4, v) }
-@inline(always) pub fn mac_given() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3644552) }
-@inline(always) pub fn set_mac_given(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3644552, v) }
-@inline(always) pub fn mac_taken() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3644556) }
-@inline(always) pub fn set_mac_taken(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3644556, v) }
-@inline(always) pub fn mac_seen() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3644560) }
-@inline(always) pub fn set_mac_seen(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3644560, v) }
-@inline(always) pub fn mac_seen_at() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3644564) }
-@inline(always) pub fn set_mac_seen_at(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3644564, v) }
+@inline(always) pub fn was_ceiling_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 3552792 }
+@inline(always) pub fn was_ceiling(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3552792 + i.to_u64() * 4) }
+@inline(always) pub fn set_was_ceiling(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3552792 + i.to_u64() * 4, v) }
+@inline(always) pub fn was_viewer() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3814936) }
+@inline(always) pub fn set_was_viewer(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3814936, v) }
+@inline(always) pub fn was_viewz() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3814944) }
+@inline(always) pub fn set_was_viewz(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3814944, v) }
+@inline(always) pub fn was_angle() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3814948) }
+@inline(always) pub fn set_was_angle(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3814948, v) }
+@inline(always) pub fn was_hand_x() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3814952) }
+@inline(always) pub fn set_was_hand_x(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3814952, v) }
+@inline(always) pub fn was_hand_y() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3814956) }
+@inline(always) pub fn set_was_hand_y(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3814956, v) }
+@inline(always) pub fn ran_at() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3814960) }
+@inline(always) pub fn set_ran_at(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3814960, v) }
+@inline(always) pub fn frame_shown() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3814964) }
+@inline(always) pub fn set_frame_shown(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3814964, v) }
+@inline(always) pub fn waiting_key(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3814968 + i.to_u64() * 4) }
+@inline(always) pub fn set_waiting_key(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3814968 + i.to_u64() * 4, v) }
+@inline(always) pub fn keys_in() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3815992) }
+@inline(always) pub fn set_keys_in(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3815992, v) }
+@inline(always) pub fn keys_out() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3815996) }
+@inline(always) pub fn set_keys_out(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3815996, v) }
+@inline(always) pub fn mouse_x() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3816000) }
+@inline(always) pub fn set_mouse_x(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3816000, v) }
+@inline(always) pub fn mouse_y() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3816004) }
+@inline(always) pub fn set_mouse_y(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3816004, v) }
+@inline(always) pub fn mouse_down() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3816008) }
+@inline(always) pub fn set_mouse_down(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3816008, v) }
+@inline(always) pub fn mouse_clicked() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3816012) }
+@inline(always) pub fn set_mouse_clicked(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3816012, v) }
+@inline(always) pub fn mouse_wheel() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3816016) }
+@inline(always) pub fn set_mouse_wheel(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3816016, v) }
+@inline(always) pub fn mouse_edge() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3816020) }
+@inline(always) pub fn set_mouse_edge(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3816020, v) }
+@inline(always) pub fn grabbed() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3816024) != 0 }
+@inline(always) pub fn set_grabbed(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3816024, if v { 1 } else { 0 }) }
+@inline(always) pub fn following() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3816028) != 0 }
+@inline(always) pub fn set_following(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3816028, if v { 1 } else { 0 }) }
+@inline(always) pub fn pointer_x() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3816032) }
+@inline(always) pub fn set_pointer_x(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3816032, v) }
+@inline(always) pub fn pointer_y() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3816036) }
+@inline(always) pub fn set_pointer_y(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3816036, v) }
+/// Where the first is.
+@inline(always) pub fn sound_room_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 3816040 }
+@inline(always) pub fn sound_room(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i16>(MEMORY_AT + 3816040 + i.to_u64() * 2).to_i32() }
+@inline(always) pub fn set_sound_room(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i16>(MEMORY_AT + 3816040 + i.to_u64() * 2, v.to_i16()) }
+@inline(always) pub fn replay_ms() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3824232) }
+@inline(always) pub fn set_replay_ms(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3824232, v) }
+@inline(always) pub fn replay_late() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3824236) }
+@inline(always) pub fn set_replay_late(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3824236, v) }
+@inline(always) pub fn replay_late_reads() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3824240) }
+@inline(always) pub fn set_replay_late_reads(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3824240, v) }
+@inline(always) pub fn wav_played() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3824248) }
+@inline(always) pub fn set_wav_played(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3824248, v) }
+@inline(always) pub fn tour_modes() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3824256) }
+@inline(always) pub fn set_tour_modes(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3824256, v) }
+@inline(always) pub fn tour_started() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3824260) }
+@inline(always) pub fn set_tour_started(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3824260, v) }
+@inline(always) pub fn tour_seed() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3824264) }
+@inline(always) pub fn set_tour_seed(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3824264, v) }
+@inline(always) pub fn tour_last() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3824268) }
+@inline(always) pub fn set_tour_last(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3824268, v) }
+@inline(always) pub fn said(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3824272 + i.to_u64() * 4) }
+@inline(always) pub fn set_said(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3824272 + i.to_u64() * 4, v) }
+@inline(always) pub fn said_in() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3857040) }
+@inline(always) pub fn set_said_in(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3857040, v) }
+@inline(always) pub fn said_out() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3857044) }
+@inline(always) pub fn set_said_out(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3857044, v) }
+@inline(always) pub fn said_last() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3857048) }
+@inline(always) pub fn set_said_last(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3857048, v) }
+@inline(always) pub fn state_hash() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857056) }
+@inline(always) pub fn set_state_hash(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857056, v) }
+@inline(always) pub fn hashed_tic() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3857064) }
+@inline(always) pub fn set_hashed_tic(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3857064, v) }
+@inline(always) pub fn bar_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857072) }
+@inline(always) pub fn set_bar_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857072, v) }
+@inline(always) pub fn menu_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857080) }
+@inline(always) pub fn set_menu_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857080, v) }
+@inline(always) pub fn map_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857088) }
+@inline(always) pub fn set_map_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857088, v) }
+@inline(always) pub fn messages_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857096) }
+@inline(always) pub fn set_messages_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857096, v) }
+@inline(always) pub fn scores_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857104) }
+@inline(always) pub fn set_scores_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857104, v) }
+@inline(always) pub fn ending_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857112) }
+@inline(always) pub fn set_ending_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857112, v) }
+@inline(always) pub fn demo_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857120) }
+@inline(always) pub fn set_demo_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857120, v) }
+@inline(always) pub fn title_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857128) }
+@inline(always) pub fn set_title_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857128, v) }
+@inline(always) pub fn loop_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857136) }
+@inline(always) pub fn set_loop_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857136, v) }
+@inline(always) pub fn display_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857144) }
+@inline(always) pub fn set_display_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857144, v) }
+@inline(always) pub fn melt_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857152) }
+@inline(always) pub fn set_melt_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857152, v) }
+@inline(always) pub fn render_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857160) }
+@inline(always) pub fn set_render_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857160, v) }
+@inline(always) pub fn sound_part() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857168) }
+@inline(always) pub fn set_sound_part(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857168, v) }
+@inline(always) pub fn bound_key(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 3857176 + i.to_u64() * 1).to_i32() }
+@inline(always) pub fn set_bound_key(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 3857176 + i.to_u64() * 1, v.to_u8()) }
+@inline(always) pub fn replay_next() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857200) }
+@inline(always) pub fn set_replay_next(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857200, v) }
+@inline(always) pub fn replay_frame() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3857208) }
+@inline(always) pub fn set_replay_frame(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3857208, v) }
+@inline(always) pub fn in_replay() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3857212) != 0 }
+@inline(always) pub fn set_in_replay(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3857212, if v { 1 } else { 0 }) }
+@inline(always) pub fn hash_file() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857216) }
+@inline(always) pub fn set_hash_file(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857216, v) }
+@inline(always) pub fn note_file() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857224) }
+@inline(always) pub fn set_note_file(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857224, v) }
+@inline(always) pub fn wav_file() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857232) }
+@inline(always) pub fn set_wav_file(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857232, v) }
+@inline(always) pub fn follows() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3857240) != 0 }
+@inline(always) pub fn set_follows(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3857240, if v { 1 } else { 0 }) }
+@inline(always) pub fn hash_unmapped() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3857244) != 0 }
+@inline(always) pub fn set_hash_unmapped(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3857244, if v { 1 } else { 0 }) }
+@inline(always) pub fn clock_started() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3857248) != 0 }
+@inline(always) pub fn set_clock_started(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3857248, if v { 1 } else { 0 }) }
+@inline(always) pub fn clock_start() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3857252) }
+@inline(always) pub fn set_clock_start(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3857252, v) }
+@inline(always) pub fn no_console() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3857256) != 0 }
+@inline(always) pub fn set_no_console(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3857256, if v { 1 } else { 0 }) }
+@inline(always) pub fn window_id() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3857264) }
+@inline(always) pub fn set_window_id(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3857264, v) }
+@inline(always) pub fn window_wide() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3857272) }
+@inline(always) pub fn set_window_wide(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3857272, v) }
+@inline(always) pub fn window_high() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3857276) }
+@inline(always) pub fn set_window_high(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3857276, v) }
+@inline(always) pub fn window_focused() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3857280) != 0 }
+@inline(always) pub fn set_window_focused(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3857280, if v { 1 } else { 0 }) }
+@inline(always) pub fn window_full() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3857284) != 0 }
+@inline(always) pub fn set_window_full(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3857284, if v { 1 } else { 0 }) }
+@inline(always) pub fn happened(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3857288 + i.to_u64() * 4) }
+@inline(always) pub fn set_happened(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3857288 + i.to_u64() * 4, v) }
+@inline(always) pub fn happened_in() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3869576) }
+@inline(always) pub fn set_happened_in(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3869576, v) }
+@inline(always) pub fn happened_out() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3869580) }
+@inline(always) pub fn set_happened_out(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3869580, v) }
+@inline(always) pub fn held_key(i: i32) -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3869584 + i.to_u64() * 4) }
+@inline(always) pub fn set_held_key(i: i32, v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3869584 + i.to_u64() * 4, v) }
+@inline(always) pub fn wants_pointer() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869712) != 0 }
+@inline(always) pub fn set_wants_pointer(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869712, if v { 1 } else { 0 }) }
+@inline(always) pub fn keeps_pointer() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869716) != 0 }
+@inline(always) pub fn set_keeps_pointer(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869716, if v { 1 } else { 0 }) }
+@inline(always) pub fn last_x() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3869720) }
+@inline(always) pub fn set_last_x(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3869720, v) }
+@inline(always) pub fn last_y() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3869724) }
+@inline(always) pub fn set_last_y(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3869724, v) }
+@inline(always) pub fn refresh() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3869728) }
+@inline(always) pub fn set_refresh(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3869728, v) }
+@inline(always) pub fn x_file() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3869732) }
+@inline(always) pub fn set_x_file(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3869732, v) }
+@inline(always) pub fn x_inbox() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3869736) }
+@inline(always) pub fn set_x_inbox(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3869736, v) }
+@inline(always) pub fn x_have() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3869744) }
+@inline(always) pub fn set_x_have(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3869744, v) }
+@inline(always) pub fn x_read() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3869752) }
+@inline(always) pub fn set_x_read(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3869752, v) }
+@inline(always) pub fn x_requests() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3869760) }
+@inline(always) pub fn set_x_requests(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3869760, v) }
+@inline(always) pub fn x_ids() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869768) }
+@inline(always) pub fn set_x_ids(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869768, v) }
+@inline(always) pub fn x_root() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869772) }
+@inline(always) pub fn set_x_root(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869772, v) }
+@inline(always) pub fn x_visual() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869776) }
+@inline(always) pub fn set_x_visual(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869776, v) }
+@inline(always) pub fn x_black_pixel() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869780) }
+@inline(always) pub fn set_x_black_pixel(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869780, v) }
+@inline(always) pub fn x_render() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3869784) }
+@inline(always) pub fn set_x_render(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3869784, v) }
+@inline(always) pub fn x_input() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3869788) }
+@inline(always) pub fn set_x_input(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3869788, v) }
+@inline(always) pub fn x_gc() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869792) }
+@inline(always) pub fn set_x_gc(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869792, v) }
+@inline(always) pub fn x_black() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869796) }
+@inline(always) pub fn set_x_black(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869796, v) }
+@inline(always) pub fn x_pixmap() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869800) }
+@inline(always) pub fn set_x_pixmap(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869800, v) }
+@inline(always) pub fn x_from() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869804) }
+@inline(always) pub fn set_x_from(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869804, v) }
+@inline(always) pub fn x_to() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869808) }
+@inline(always) pub fn set_x_to(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869808, v) }
+@inline(always) pub fn x_blank() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869812) }
+@inline(always) pub fn set_x_blank(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869812, v) }
+@inline(always) pub fn x_protocols() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869816) }
+@inline(always) pub fn set_x_protocols(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869816, v) }
+@inline(always) pub fn x_delete() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869820) }
+@inline(always) pub fn set_x_delete(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869820, v) }
+@inline(always) pub fn x_name() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869824) }
+@inline(always) pub fn set_x_name(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869824, v) }
+@inline(always) pub fn x_utf8() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869828) }
+@inline(always) pub fn set_x_utf8(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869828, v) }
+@inline(always) pub fn x_state() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869832) }
+@inline(always) pub fn set_x_state(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869832, v) }
+@inline(always) pub fn x_full() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869836) }
+@inline(always) pub fn set_x_full(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869836, v) }
+@inline(always) pub fn x_stale() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869840) != 0 }
+@inline(always) pub fn set_x_stale(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869840, if v { 1 } else { 0 }) }
+@inline(always) pub fn x_first_key() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3869844) }
+@inline(always) pub fn set_x_first_key(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3869844, v) }
+@inline(always) pub fn x_last_key() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3869848) }
+@inline(always) pub fn set_x_last_key(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3869848, v) }
+@inline(always) pub fn x_sym(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3869852 + i.to_u64() * 4) }
+@inline(always) pub fn set_x_sym(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3869852 + i.to_u64() * 4, v) }
+@inline(always) pub fn x_new_keys() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3873948) != 0 }
+@inline(always) pub fn set_x_new_keys(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3873948, if v { 1 } else { 0 }) }
+@inline(always) pub fn x_places(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 3873952 + i.to_u64() * 1).to_i32() }
+@inline(always) pub fn set_x_places(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 3873952 + i.to_u64() * 1, v.to_u8()) }
+@inline(always) pub fn x_places_used() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3874208) != 0 }
+@inline(always) pub fn set_x_places_used(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3874208, if v { 1 } else { 0 }) }
+@inline(always) pub fn x_rest(i: i32) -> i64 needs { Vars, std.Unsafe } { load<i64>(MEMORY_AT + 3874216 + i.to_u64() * 8) }
+@inline(always) pub fn set_x_rest(i: i32, v: i64) needs { Vars, std.Unsafe } { store<i64>(MEMORY_AT + 3874216 + i.to_u64() * 8, v) }
+@inline(always) pub fn wheel_rest() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3874232) }
+@inline(always) pub fn set_wheel_rest(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3874232, v) }
+@inline(always) pub fn raw_known() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3874236) != 0 }
+@inline(always) pub fn set_raw_known(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3874236, if v { 1 } else { 0 }) }
+@inline(always) pub fn raw_x() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3874240) }
+@inline(always) pub fn set_raw_x(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3874240, v) }
+@inline(always) pub fn raw_y() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3874244) }
+@inline(always) pub fn set_raw_y(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3874244, v) }
+/// Where the first is.
+@inline(always) pub fn before_full_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 3874248 }
+@inline(always) pub fn before_full(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3874248 + i.to_u64() * 4) }
+@inline(always) pub fn set_before_full(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3874248 + i.to_u64() * 4, v) }
+@inline(always) pub fn pulse_file() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3874296) }
+@inline(always) pub fn set_pulse_file(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3874296, v) }
+@inline(always) pub fn pulse_inbox() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3874304) }
+@inline(always) pub fn set_pulse_inbox(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3874304, v) }
+@inline(always) pub fn pulse_have() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3874312) }
+@inline(always) pub fn set_pulse_have(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3874312, v) }
+@inline(always) pub fn pulse_channel() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3874320) }
+@inline(always) pub fn set_pulse_channel(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3874320, v) }
+@inline(always) pub fn pulse_wanted() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3874324) }
+@inline(always) pub fn set_pulse_wanted(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3874324, v) }
+@inline(always) pub fn wave_id() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3874328) }
+@inline(always) pub fn set_wave_id(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3874328, v) }
+@inline(always) pub fn wave_room() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3874336) }
+@inline(always) pub fn set_wave_room(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3874336, v) }
+@inline(always) pub fn wave_next() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 3874344) }
+@inline(always) pub fn set_wave_next(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 3874344, v) }
+@inline(always) pub fn wave_given() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3874348) }
+@inline(always) pub fn set_wave_given(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3874348, v) }
+@inline(always) pub fn mac_app() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3874352) }
+@inline(always) pub fn set_mac_app(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3874352, v) }
+@inline(always) pub fn mac_view() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3874360) }
+@inline(always) pub fn set_mac_view(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3874360, v) }
+@inline(always) pub fn mac_picture() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3874368) }
+@inline(always) pub fn set_mac_picture(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3874368, v) }
+@inline(always) pub fn mac_colours() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3874376) }
+@inline(always) pub fn set_mac_colours(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3874376, v) }
+@inline(always) pub fn mac_turning() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3874384) != 0 }
+@inline(always) pub fn set_mac_turning(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3874384, if v { 1 } else { 0 }) }
+@inline(always) pub fn mac_quiet() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3874388) != 0 }
+@inline(always) pub fn set_mac_quiet(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3874388, if v { 1 } else { 0 }) }
+@inline(always) pub fn mac_rest(i: i32) -> i64 needs { Vars, std.Unsafe } { load<i64>(MEMORY_AT + 3874392 + i.to_u64() * 8) }
+@inline(always) pub fn set_mac_rest(i: i32, v: i64) needs { Vars, std.Unsafe } { store<i64>(MEMORY_AT + 3874392 + i.to_u64() * 8, v) }
+@inline(always) pub fn mac_sounds() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3874416) != 0 }
+@inline(always) pub fn set_mac_sounds(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3874416, if v { 1 } else { 0 }) }
+@inline(always) pub fn mac_sound() -> u64 needs { Vars, std.Unsafe } { load<u64>(MEMORY_AT + 3874424) }
+@inline(always) pub fn set_mac_sound(v: u64) needs { Vars, std.Unsafe } { store<u64>(MEMORY_AT + 3874424, v) }
+@inline(always) pub fn mac_ring(i: i32) -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3874432 + i.to_u64() * 4) }
+@inline(always) pub fn set_mac_ring(i: i32, v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3874432 + i.to_u64() * 4, v) }
+@inline(always) pub fn mac_given() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3890816) }
+@inline(always) pub fn set_mac_given(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3890816, v) }
+@inline(always) pub fn mac_taken() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3890820) }
+@inline(always) pub fn set_mac_taken(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3890820, v) }
+@inline(always) pub fn mac_seen() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3890824) }
+@inline(always) pub fn set_mac_seen(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3890824, v) }
+@inline(always) pub fn mac_seen_at() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 3890828) }
+@inline(always) pub fn set_mac_seen_at(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 3890828, v) }
 
 pub const MOBJ_AT_FLAGS: u64 = 160
 pub const PLAYER_AT_VIEWZ: u64 = 28

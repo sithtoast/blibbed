@@ -144,8 +144,8 @@ priv fn plan_columns(w: World, n: i32) needs { Raw } {
         let patch: u64 = cache_lump(part.lump, PU_CACHE).raw()
         for x in std.num.max(part.x, 0)..std.num.min(part.x + lump_i16(patch), t.width) {
             covers[x.to_u64()] = covers[x.to_u64()].wrapping_add(1)
-            // Past the column's two-byte header and its first unused pixel. C keeps 16 bits of it.
-            let offset: i32 = (lump_i32(patch + 8 + (x - part.x).to_u64() * 4) + 3) & 0xffff
+            // Past the column's two-byte header and its first unused pixel.
+            let offset: i32 = lump_i32(patch + 8 + (x - part.x).to_u64() * 4) + 3
             store_at<TexColumn>(t.columns, x, TexColumn { lump: part.lump, offset })
         }
     }
@@ -155,8 +155,9 @@ priv fn plan_columns(w: World, n: i32) needs { Raw } {
             print_text("R_GenerateLookup: column without a patch (${lump_name(std.ffi.Ptr.from_raw<u8>(w.textures).raw() + n.to_u64() * std.mem.size_of<Texture>())})\n")
             break
         }
-        if covers[x.to_u64()] > 1 {
-            if size > 0x10000 - t.height { stop_with("R_GenerateLookup: texture $n is >64k") }
+        // The original has no texture taller than 128, and only those can have columns in more than one piece.
+        if covers[x.to_u64()] > 1 || t.height > 128 {
+            if size > 0x1000000 { stop_with("R_GenerateLookup: texture $n is too big") }
             store_at<TexColumn>(t.columns, x, TexColumn { lump: -1, offset: size })
             size += t.height
         }
@@ -201,10 +202,24 @@ priv fn copy_posts(post: u64, into: u64, y: i32, height: i32) needs { std.Unsafe
     }
 }
 
+/// The column of the sky for `u`, which goes from 0 to 1023 all the way round, and whether it's too tall for 128 rows.
+/// One whose width doesn't fit into that a whole number of times is stretched until it does.
+pub fn sky_column(w: World, u: i32) -> (u64, bool) needs { Raw } {
+    let t: Texture = load_at<Texture>(w.textures, w.sky_texture)
+    if t.width == t.mask + 1 { return (texture_column(w, w.sky_texture, u), t.height > 128) }
+    let times: i32 = std.num.max((1024 + t.width / 2) / t.width, 1)
+    (column_at(w, w.sky_texture, (u & 1023) * times * t.width / 1024 % t.width), t.height > 128)
+}
+
 /// The address of column `x` of texture `n`.
 pub fn texture_column(w: World, n: i32, x: i32) -> u64 needs { Raw } {
+    column_at(w, n, x & load_at<Texture>(w.textures, n).mask)
+}
+
+/// The same for a column that the texture has.
+priv fn column_at(w: World, n: i32, x: i32) -> u64 needs { Raw } {
     let t: Texture = load_at<Texture>(w.textures, n)
-    let c: TexColumn = load_at<TexColumn>(t.columns, x & t.mask)
+    let c: TexColumn = load_at<TexColumn>(t.columns, x)
     let base: u64 = if c.lump > 0 { cache_lump(c.lump, PU_CACHE).raw() }
         else if t.made != 0 { t.made }
         else { make_texture(w, n) }

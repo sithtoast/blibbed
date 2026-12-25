@@ -50,6 +50,9 @@ pub const DOOM2_LEVELS: [str; 96] = [
 /// The name of the level you are on.
 pub fn level_name() -> str needs { Vars, std.Unsafe } {
     let map: i32 = gamemap() - 1
+    let said: str = said_name(info_here())
+    if !said.is_empty() { return said }
+    if gamemission() == DOOM && gameepisode() > 4 { return level_lump_name(gameepisode(), gamemap()) }
     match gamemission() {
         DOOM => name_in(DOOM_LEVELS, (gameepisode() - 1) * 9 + map),
         // Chex Quest has one episode, whatever it is asked for.

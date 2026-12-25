@@ -1,4 +1,4 @@
-/// Doom's music: reads its MUS songs and plays them on the FM chip with the instruments in the WAD's
+/// Doom's music: reads its MUS songs (for MIDI files see `midi.blood`) and plays them on the FM chip with the instruments in the WAD's
 /// GENMIDI lump. It follows Chocolate Doom's `i_oplmusic.c` by Simon Howard and others, which does
 /// what Doom's own sound library did, down to which note it drops when there are too many.
 namespace doom
@@ -68,6 +68,8 @@ pub struct MusicPlayer {
     /// The part each of the song's channels plays, or -1 until it's used, and its last volume.
     part_of: [i32; 16], part_count: i32,
     loudness: [i32; 16],
+    /// For songs in the format of MIDI files.
+    midi: Midi,
 }
 
 /// The chip's number for each 32nd of a semitone: a little below the lowest note, then an octave.
@@ -215,7 +217,7 @@ priv fn release(mut p: MusicPlayer, i: u64) {
 }
 
 /// Stops a part's notes: one key, or all when `key` is -1.
-priv fn notes_off(mut p: MusicPlayer, part: i32, key: i32) {
+pub fn notes_off(mut p: MusicPlayer, part: i32, key: i32) {
     let i: u64 = 0
     while i < p.used_count {
         let v: FmVoice = p.voices[p.used[i].to_u64()]
@@ -320,7 +322,7 @@ priv fn voice_on(mut p: MusicPlayer, part: i32, instrument: i32, second: i32, no
     set_pitch(mut p, v)
 }
 
-priv fn note_on(mut p: MusicPlayer, part: i32, key: i32, volume: i32) needs { std.Unsafe } {
+pub fn note_on(mut p: MusicPlayer, part: i32, key: i32, volume: i32) needs { std.Unsafe } {
     if volume == 0 { notes_off(mut p, part, key); return }
     let drum: bool = part == PERCUSSION
     if drum && (key < 35 || key > 81) { return }
@@ -332,7 +334,7 @@ priv fn note_on(mut p: MusicPlayer, part: i32, key: i32, volume: i32) needs { st
 }
 
 /// Sets a part's volume, no louder than the volume in the menu.
-priv fn part_volume(mut p: MusicPlayer, part: i32, volume: i32, from_song: bool) needs { std.Unsafe } {
+pub fn part_volume(mut p: MusicPlayer, part: i32, volume: i32, from_song: bool) needs { std.Unsafe } {
     let n: u64 = part.to_u64()
     p.parts[n].asked = volume
     let most: i32 = if from_song { std.num.min(p.volume, p.start_volume) } else { p.volume }
@@ -348,7 +350,7 @@ pub fn MusicPlayer.set_master(mut p: MusicPlayer, volume: i32) needs { std.Unsaf
 }
 
 /// Bends a part's notes. They move to the end of the list, so they're the last to be dropped.
-priv fn bend(mut p: MusicPlayer, part: i32, amount: i32) needs { std.Unsafe } {
+pub fn bend(mut p: MusicPlayer, part: i32, amount: i32) needs { std.Unsafe } {
     p.parts[part.to_u64()].bend = amount
     let was: [i32; 9] = p.used
     let n: u64 = 0
@@ -393,11 +395,13 @@ pub fn MusicPlayer.stop(mut p: MusicPlayer) {
     p.song = 0
 }
 
-/// Plays the MUS song at an address, which must stay there until `stop`. False if it isn't one.
+/// Plays the song at an address, which must stay there until `stop`. It's a MUS song like the game's own, or a MIDI file.
+/// False if it isn't either.
 pub fn MusicPlayer.play(mut p: MusicPlayer, song: u64, length: u64, looping: bool) -> bool needs { std.Unsafe } {
     p.stop()
     p.paused = 0
-    if p.instruments == 0 || length < 16 || load<u32>(song) != 0x1a53554d { return false }
+    if p.instruments == 0 || length < 16 { return false }
+    if !p.midi.open(song, length) && load<u32>(song) != 0x1a53554d { return false }
     p.song = song
     p.length = length
     p.start = load<u16>(song + 6).to_u64()
@@ -429,6 +433,13 @@ priv fn next_byte(mut p: MusicPlayer) -> i32 needs { std.Unsafe } {
 priv fn read_events(mut p: MusicPlayer) needs { std.Unsafe } {
     if p.ended != 0 {
         if p.looping != 0 { rewind(mut p) } else { p.song = 0; return }
+        if p.midi.count > 0 { let _ = p.midi.open(p.song, p.length) }
+    }
+    if p.midi.count > 0 {
+        let samples: i32 = read_midi(mut p)
+        if samples < 0 { p.ended = 1 }
+        p.wait = if samples < 0 { LOOP_GAP } else { samples }
+        return
     }
     while true {
         let event: i32 = next_byte(mut p)

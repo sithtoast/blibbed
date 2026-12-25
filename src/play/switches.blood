@@ -74,21 +74,78 @@ priv const ANIMATIONS: [(bool, str, str); 22] = [
 
 /// The tics each picture of an animation shows.
 priv const ANIMATION_SPEED: i32 = 8
-priv const MAX_BUTTONS: i32 = 16
+priv const MAX_BUTTONS: i32 = 256
 /// The tics a switch stays pressed.
 priv const BUTTON_TIME: i32 = 35
-priv const MAX_SCROLLERS: i32 = 64
+priv const MAX_SCROLLERS: i32 = 8192
 
 /// `Button.part`.
 priv const TOP: i32 = 0
 priv const MIDDLE: i32 = 1
 priv const BOTTOM: i32 = 2
 
+/// How big an entry is in the lists of them that add-ons can bring, and how many fit here.
+priv const ANIMATED_SIZE: u64 = 23
+priv const SWITCH_SIZE: u64 = 20
+priv const MOST_ANIMATIONS: i32 = 1024
+priv const MOST_SWITCHES: i32 = 1024
+
+/// The key of a name in a list: nine bytes, with a zero after it.
+priv fn listed(at: u64) -> u64 needs { std.Unsafe } { name_key(std.ffi.Ptr.from_raw<u8>(at)) }
+
+/// Reads the switches from an add-on's list, instead of the game's own.
+priv fn read_switches(lump: i32, newest: i32) needs { Play } {
+    let at: u64 = cache_lump(lump, PU_STATIC).raw()
+    let end: u64 = at + lump_size(lump).to_u64()
+    let n: i32 = 0
+    while at + SWITCH_SIZE <= end && load<i16>(at + 18) != 0 && n < MOST_SWITCHES * 2 {
+        let (off, on) = (find_texture(listed(at)), find_texture(listed(at + 9)))
+        if load<i16>(at + 18).to_i32() <= newest && off > 0 && on > 0 {
+            set_switchlist(n, off)
+            set_switchlist(n + 1, on)
+            n += 2
+        }
+        at += SWITCH_SIZE
+    }
+    release_lump(lump)
+    set_numswitches(n / 2)
+    set_switchlist(n, -1)
+}
+
+/// And the animations.
+priv fn read_animations(lump: i32) needs { Play } {
+    let at: u64 = cache_lump(lump, PU_STATIC).raw()
+    let end: u64 = at + lump_size(lump).to_u64()
+    let n: i32 = 0
+    while at + ANIMATED_SIZE <= end && load<u8>(at) != 255 && n < MOST_ANIMATIONS {
+        let on_walls: bool = (load<u8>(at) & 1) != 0
+        let first: i32 = if on_walls { find_texture(listed(at + 10)) } else { find_lump(listed(at + 10)) - first_flat() }
+        let last: i32 = if on_walls { find_texture(listed(at + 1)) } else { find_lump(listed(at + 1)) - first_flat() }
+        let most: i32 = if on_walls { texture_count() } else { numflats() }
+        let speed: i32 = lump_i32(at + 19)
+        if first >= 0 && last > first && last < most {
+            let a: Anim = anim_at(n)
+            a.set_picnum(last)
+            a.set_basepic(first)
+            a.set_istexture(on_walls)
+            a.set_numpics(last - first + 1)
+            // Some newer versions make the picture swirl with numbers that would hardly move it.
+            a.set_speed(if speed < 1 || speed > 65535 { ANIMATION_SPEED } else { speed })
+            n += 1
+        }
+        at += ANIMATED_SIZE
+    }
+    release_lump(lump)
+    set_lastanim(anim_at(n).at)
+}
+
 /// Finds the pictures of the switches this game has.
 @overflow(wrap)
 pub fn init_switches() needs { Play } {
     let mode: i32 = gamemode()
     let newest: i32 = match mode { 2 => 3, 1 | 3 => 2, _ => 1 }
+    let brought: i32 = find_lump(key_of("SWITCHES"))
+    if brought >= 0 { read_switches(brought, newest); return }
     let n: i32 = 0
     for (off, on, since) in SWITCHES {
         if since > newest { continue }
@@ -103,6 +160,8 @@ pub fn init_switches() needs { Play } {
 /// Finds the pictures of the animations this game has.
 @overflow(wrap)
 pub fn init_animations() needs { Play } {
+    let brought: i32 = find_lump(key_of("ANIMATED"))
+    if brought >= 0 { read_animations(brought); return }
     let n: i32 = 0
     for (on_walls, usual_first, usual_last) in ANIMATIONS {
         let first: str = worded(usual_first)
@@ -232,7 +291,7 @@ pub fn spawn_specials() needs { Play } {
     for i in 0i32..numlines() {
         if line_at(i).special() != 48 { continue }
         let n: i32 = numlinespecials()
-        if n >= MAX_SCROLLERS { stop_with("Too many scrolling wall linedefs! (Vanilla limit is 64)") }
+        if n >= MAX_SCROLLERS { stop_with("Too many scrolling wall linedefs! (more than $MAX_SCROLLERS)") }
         set_linespecial(n, line_at(i))
         set_numlinespecials(n + 1)
     }

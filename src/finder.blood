@@ -57,7 +57,11 @@ priv const TITLES: [(str, str); 9] = [
 ]
 
 /// Lumps that only add-ons for newer engines have.
-priv const NEWER: [str; 6] = ["TEXTMAP", "BEHAVIOR", "COMPLVL", "SBARDEF", "ANIMATED", "SWITCHES"]
+priv const NEWER: [str; 4] = ["TEXTMAP", "BEHAVIOR", "COMPLVL", "SBARDEF"]
+/// Lists that work here, but that are mostly in WADs with more kinds of lines than Doom has, up to `LAST_SPECIAL`.
+priv const OFTEN_NEWER: [str; 2] = ["ANIMATED", "SWITCHES"]
+priv const LAST_SPECIAL: u32 = 141
+priv const LINE_BYTES: u64 = 14
 
 /// The longest patch to read. The longest there are have a fifth of this.
 priv const LONGEST_PATCH: u64 = 1048576
@@ -235,9 +239,29 @@ pub fn look_into(path: str) -> Option<Found> needs { std.sys.Fs } {
     if !wad.whole && wad.trouble.is_empty() {
         if find_entry(list.view_of(), "DEHACKED") is .Some(e) { if read_patch(piece_of(path, e.0, std.num.min(e.1, LONGEST_PATCH)).view_of()).newer() { wad.trouble = NEEDS_NEWER } }
     }
+    if !wad.whole && wad.trouble.is_empty() && OFTEN_NEWER.any({ n => find_entry(list.view_of(), n) is .Some(_) }) && has_newer_lines(path, list.view_of()) { wad.trouble = NEEDS_NEWER }
     // Newer ones say what they're called.
     if !wad.whole { if find_entry(list.view_of(), "GAMECONF") is .Some(e) { if title_in(piece_of(path, e.0, std.num.min(e.1, 65536)).view_of()) is .Some(t) { wad.title = t } } }
     .Some(wad)
+}
+
+/// Whether a level in the WAD has a line that does something Doom can't.
+priv fn has_newer_lines(path: str, list: [u8]) -> bool needs { std.sys.Fs } {
+    for i in 0u64..list.len() / 16 {
+        if entry_key(list, i) != key_of("LINEDEFS") { continue }
+        let size: u64 = std.num.min(std.bytes.load_u32_le(list, i * 16 + 4).to_u64(), 65536 * LINE_BYTES)
+        if newer_lines(piece_of(path, std.bytes.load_u32_le(list, i * 16).to_u64(), size).view_of()) { return true }
+    }
+    false
+}
+
+priv fn newer_lines(lines: [u8]) -> bool {
+    for n in 0u64..lines.len() / LINE_BYTES {
+        let special: u32 = std.bytes.load_u16_le(lines, n * LINE_BYTES + 6).to_u32()
+        // One of Doom's own levels has 65535, which does nothing.
+        if special > LAST_SPECIAL && special != 65535 { return true }
+    }
+    false
 }
 
 /// A path as this system writes it, to show.
@@ -310,8 +334,7 @@ priv fn describe(path: str, whole: bool, list: [u8]) -> Found {
     if second.len() > 0 { w.goes_with = SECOND_GAME } else if first.len() > 0 { w.goes_with = FIRST_GAME }
     second.sort()
     first.sort()
-    let playable: u64 = first.count { p => p < 50 }
-    w.levels = if second.len() > 0 { span("MAP", second) } else if playable > 0 { span("E", first) } else { "" }
+    w.levels = if second.len() > 0 { span("MAP", second) } else if first.len() > 0 { span("E", first) } else { "" }
     if w.whole {
         w.shareware = second.is_empty() && !first.any { p => p > 20 }
         for (name, title) in TITLES { if file == name { w.title = title.clone() } }
@@ -319,7 +342,6 @@ priv fn describe(path: str, whole: bool, list: [u8]) -> Found {
         return w
     }
     if newer { w.trouble = NEEDS_NEWER }
-    else if w.goes_with == FIRST_GAME && playable == 0 { w.trouble = "needs a fifth episode" }
     w
 }
 
@@ -396,8 +418,12 @@ test "what a WAD is" {
     assert !add.whole && add.goes_with == SECOND_GAME && add.levels == "MAP07" && add.trouble == "" && add.title == "Some.WAD"
     let .Some(episodes) = look_at_made("PWAD", ["E2M1", "E3M4"]) else { assert false; return }
     assert episodes.levels == "E2M1-E3M4" && episodes.goes_with == FIRST_GAME
-    let .Some(fifth) = look_at_made("PWAD", ["E5M1"]) else { assert false; return }
-    assert fifth.trouble == "needs a fifth episode" && fifth.levels == ""
+    let .Some(fifth) = look_at_made("PWAD", ["E5M1", "ANIMATED"]) else { assert false; return }
+    assert fifth.trouble == "" && fifth.levels == "E5M1"
+    let line: [u8; 14] = [0; 14]
+    assert !newer_lines(line)
+    line[6] = 142
+    assert newer_lines(line)
     let .Some(newer) = look_at_made("PWAD", ["MAP01", "TEXTMAP"]) else { assert false; return }
     assert newer.trouble == "needs a newer engine"
     let .Some(music) = look_at_made("PWAD", ["D_RUNNIN"]) else { assert false; return }

@@ -119,6 +119,8 @@ pub struct Scores {
     scene_shows: [i32; 10], scene_due: [i32; 10],
 
     scene_lumps: [i32; 30], backdrop: i32, names: [i32; 32], digits: [i32; 10], players: [i32; 4],
+    /// The pictures of the names of the level that ended and the next, or -1, and what's behind the second one's.
+    last_name: i32, next_name: i32, next_backdrop: i32,
     arrows: [i32; 2], splat: i32,
     percent: i32, colon: i32, minus: i32, finished: i32, entering: i32,
     kills_word: i32, items_word: i32, secret_word: i32, scrt_word: i32, frags_word: i32,
@@ -139,7 +141,23 @@ priv fn draw_centred(lump: i32, y: i32) needs { Raw } {
 priv fn doom2() -> bool needs { Vars, std.Unsafe } { gamemode() == COMMERCIAL }
 
 /// Whether the episode has a map.
-priv fn mapped() -> bool needs { Vars, std.Unsafe } { !doom2() && outcome().episode() < MAPPED_EPISODES }
+priv fn mapped() -> bool needs { Vars, std.Unsafe } {
+    // An add-on can have another picture.
+    let i: LevelInfo = info_here()
+    !doom2() && outcome().episode() < MAPPED_EPISODES && !(i.some() && i.leave() != 0)
+}
+
+/// What an add-on says about the next level.
+priv fn info_next() -> LevelInfo needs { Vars, std.Unsafe } { info_for(outcome().next_episode(), outcome().next_level() + 1) }
+
+/// The picture of a level's name: the usual one, unless an add-on says otherwise.
+priv fn name_picture(s: Scores, i: LevelInfo, episode: i32, level: i32) -> i32 needs { Engine, Vars, std.Unsafe } {
+    if i.some() && lump_if(i.picture()) >= 0 { return lump_if(i.picture()) }
+    // With a name but no picture, the usual one would be wrong.
+    if i.some() && i.name() != 0 { return -1 }
+    if doom2() { return if level < DOOM2_COUNT { s.names[level.to_u64()] } else { -1 } }
+    find_lump(key_of("WILV$episode$level"))
+}
 
 priv fn scene_count(episode: i32) -> i32 {
     match episode { 0 => 10, 1 => 9, _ => 6 }
@@ -171,7 +189,7 @@ priv fn find_pictures(mut s: Scores) needs { Raw } {
     if doom2() {
         for i in 0i32..DOOM2_COUNT { s.names[i.to_u64()] = must_find_named(if i < 10 { "CWILV0$i" } else { "CWILV$i" }) }
     } else {
-        for i in 0i32..EPISODE_COUNT { s.names[i.to_u64()] = must_find_named("WILV$episode$i") }
+        for i in 0i32..EPISODE_COUNT { s.names[i.to_u64()] = if episode < 4 { must_find_named("WILV$episode$i") } else { find_lump(key_of("WILV$episode$i")) } }
         s.arrows = [must_find_named("WIURH0"), must_find_named("WIURH1")]
         s.splat = must_find_named("WISPLAT")
     }
@@ -203,7 +221,18 @@ priv fn find_pictures(mut s: Scores) needs { Raw } {
     s.killers = must_find_named("WIKILRS")
     s.victims = must_find_named("WIVCTMS")
     s.total_word = must_find_named("WIMSTT")
-    s.backdrop = must_find_named(if doom2() || (gamemode() == RETAIL && episode == 3) { "INTERPIC" } else { "WIMAP$episode" })
+    s.backdrop = must_find_named(if doom2() || (gamemode() == RETAIL && episode >= 3) { "INTERPIC" } else { "WIMAP$episode" })
+    let here: LevelInfo = info_here()
+    let next: LevelInfo = info_next()
+    s.last_name = name_picture(s, here, episode, outcome().last_level())
+    s.next_name = name_picture(s, next, outcome().next_episode() - 1, outcome().next_level())
+    if here.some() && lump_if(here.leave()) >= 0 { s.backdrop = lump_if(here.leave()) }
+    else if episode > 3 && !doom2() {
+        // Sigil's, for versions of it that don't say so.
+        let own: i32 = find_lump(key_of(if episode == 4 { "SIGILINT" } else { "SIGILIN2" }))
+        if own >= 0 { s.backdrop = own }
+    }
+    s.next_backdrop = if next.some() && lump_if(next.enter()) >= 0 { lump_if(next.enter()) } else { s.backdrop }
     s.face = keep_picture("STFST01")
     s.dead_face = keep_picture("STFDEAD0")
 }
@@ -324,7 +353,7 @@ priv fn leave(mut s: Scores) {
 
 /// Goes on from the numbers. Doom II has no map to show.
 priv fn go_on(mut s: Scores) needs { Vars, std.Unsafe } {
-    if doom2() { leave(mut s); return }
+    if doom2() || outcome().ends() { leave(mut s); return }
     s.screen = .Way
     s.hurry = false
     s.left = WAY_TICS
@@ -456,7 +485,7 @@ priv fn count_frags(mut s: Scores) needs { Parts, Vars, std.Unsafe } {
 priv fn two_digits(n: i32) -> i32 { std.num.max(-99, std.num.min(n, 99)) }
 
 pub fn Scores.draw(s: Scores) needs { Raw } {
-    loaded(s.backdrop).draw(0, 0)
+    loaded(if s.screen == .Tallies || outcome().ends() { s.backdrop } else { s.next_backdrop }).draw(0, 0)
     draw_scenes(s)
     match s.screen {
         .Tallies => {
@@ -480,26 +509,46 @@ priv fn draw_scenes(s: Scores) needs { Raw } {
     }
 }
 
+/// Writes a name that has no picture.
+priv fn write_centred(text: str, y: i32) needs { Raw } {
+    let wide: i32 = 0
+    for i in 0u64..text.len() { let p: Picture = letter(text.byte(i)); wide += if p.some() { p.width() } else { SPACE_W } }
+    let x: i32 = std.num.max((SCREEN_W - wide) / 2, 0)
+    for i in 0u64..text.len() {
+        let p: Picture = letter(text.byte(i))
+        if !p.some() { x += SPACE_W; continue }
+        if x + p.width() > SCREEN_W { return }
+        p.draw(x, y)
+        x += p.width()
+    }
+}
+
 /// "<Level> finished!"
 priv fn draw_finished(s: Scores) needs { Raw } {
     let level: i32 = outcome().last_level()
-    if doom2() && level >= DOOM2_COUNT {
+    if s.last_name < 0 && info_here().some() {
+        write_centred(said_name(info_here()), TITLE_Y)
+        draw_centred(s.finished, TITLE_Y + 15)
+        return
+    }
+    if doom2() && level >= DOOM2_COUNT && s.last_name < 0 {
         // The original shows nothing after level 33, and stops after any later one.
         if level > DOOM2_COUNT { stop_with("Bad V_DrawPatch") }
         return
     }
-    let name: i32 = s.names[level.to_u64()]
+    let name: i32 = s.last_name
+    if name < 0 { draw_centred(s.finished, TITLE_Y); return }
     draw_centred(name, TITLE_Y)
     draw_centred(s.finished, TITLE_Y + 5 * loaded(name).height() / 4)
 }
 
 /// "Entering <level>"
 priv fn draw_entering(s: Scores) needs { Raw } {
+    if outcome().ends() { return }
     draw_centred(s.entering, TITLE_Y)
-    let level: i32 = outcome().next_level()
-    // The original reads past its list of names here.
-    if doom2() && level >= DOOM2_COUNT { return }
-    let name: i32 = s.names[level.to_u64()]
+    let name: i32 = s.next_name
+    // The original reads past its list of names after level 32.
+    if name < 0 { write_centred(said_name(info_next()), TITLE_Y + 15); return }
     draw_centred(name, TITLE_Y + 5 * loaded(name).height() / 4)
 }
 
@@ -593,8 +642,9 @@ priv fn draw_alone(s: Scores) needs { Raw } {
     draw_percent(s, right, ALONE_Y + 2 * row, s.secrets[0])
     loaded(s.time_word).draw(TIME_X, TIME_Y)
     draw_time(s, SCREEN_W / 2 - TIME_X, TIME_Y, s.time)
-    // The fourth episode has no times to beat.
-    if outcome().episode() < MAPPED_EPISODES {
+    // The fourth episode has no times to beat, unless an add-on or a patch gives it some.
+    let i: LevelInfo = info_here()
+    if outcome().episode() < MAPPED_EPISODES || (i.some() && i.par() != 0) || (outcome().episode() > 3 && patched_par(par_place(false, gameepisode(), gamemap())) != 0) {
         loaded(s.par_word).draw(SCREEN_W / 2 + TIME_X, TIME_Y)
         draw_time(s, SCREEN_W - TIME_X, TIME_Y, s.par_time)
     }

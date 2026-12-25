@@ -130,7 +130,9 @@ priv fn warp(p: Player, t: Typing) needs { Play } {
     let map: i32 = if mode == COMMERCIAL { t.number() } else { t.second - 48 }
     let episodes: i32 = if mode == RETAIL { 4 } else if mode == REGISTERED { 3 } else { 1 }
     // The original lets you ask for maps 33 to 40, and then stops as they aren't there.
-    if episode < 1 || map < 1 || episode > episodes || map > (if mode == COMMERCIAL { 40 } else { 9 }) { return }
+    // An add-on can have more episodes.
+    if episode < 1 || map < 1 || map > (if mode == COMMERCIAL { 40 } else { 9 }) { return }
+    if episode > episodes && (episode < 5 || !has_lump(level_lump_name(episode, map))) { return }
     p.say(c"Changing Level...")
     plan_game(gameskill(), episode, map)
 }

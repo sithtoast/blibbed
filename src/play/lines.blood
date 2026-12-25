@@ -3,11 +3,25 @@
 namespace doom
 
 /// Does what a line does when `m` crosses it, from the front (`side` 0) or the back (1).
-pub fn cross_line(n: i32, side: i32, m: Mobj) needs { Play } {
-    let line: LineRef = line_at(n)
+pub fn cross_line(n: i32, side: i32, m: Mobj) needs { Play } { cross(line_at(n), side, m, m.player().some()) }
+
+/// Does what a line with this special and tag would, for the last boss of its kind.
+pub fn do_deed(m: Mobj, special: i32, tag: i32) needs { Play } {
+    // A line that isn't in the level, and has nothing on it that a player could see.
+    let line: LineRef = LineRef { at: level_memory(1, LINEREF_SIZE) }
+    line.set_special(special)
+    line.set_tag(tag)
+    line.set_v1(vertex_at(0))
+    line.set_v2(vertex_at(0))
+    line.set_sidenum(1, -1)
+    line.set_frontsector(m.subsector().sector())
+    if !use_as(m, line, 0, true) { cross(line, 0, m, true) }
+}
+
+/// The same as `cross_line`. `player` is whether `m` may do all that players may.
+priv fn cross(line: LineRef, side: i32, m: Mobj, player: bool) needs { Play } {
     let special: i32 = line.special()
     let tag: i32 = line.tag()
-    let player: bool = m.player().some()
     if !player {
         let kind: i32 = m.kind()
         if kind == MT_ROCKET || kind == MT_PLASMA || kind == MT_BFG || kind == MT_TROOPSHOT || kind == MT_HEADSHOT || kind == MT_BRUISERSHOT { return }
@@ -79,11 +93,14 @@ pub fn shoot_line(m: Mobj, line: LineRef) needs { Play } {
 }
 
 /// Uses a door or a switch from the given side. False when there's nothing `m` can use.
-pub fn use_line(m: Mobj, line: LineRef, side: i32) -> bool needs { Play } {
+pub fn use_line(m: Mobj, line: LineRef, side: i32) -> bool needs { Play } { use_as(m, line, side, m.player().some()) }
+
+/// The same, where `player` is whether `m` may use all that players may. Then false is also for what isn't for using.
+priv fn use_as(m: Mobj, line: LineRef, side: i32, player: bool) -> bool needs { Play } {
     let special: i32 = line.special()
     let tag: i32 = line.tag()
     if side != 0 && special != 124 { return false }
-    if !m.player().some() {
+    if !player {
         if (line.flags() & ML_SECRET) != 0 { return false }
         if special != 1 && special != 32 && special != 33 && special != 34 { return false }
     }
@@ -124,11 +141,12 @@ pub fn use_line(m: Mobj, line: LineRef, side: i32) -> bool needs { Play } {
             42 | 43 | 45 | 60 | 61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 | 99 | 114 | 115 | 116 | 123 | 132 | 134 | 136 | 138 | 139 => true,
             _ => false,
         }
-        flip_switch(line, again)
+        // What a boss sets off has no switch.
+        if m.player().some() || !player { flip_switch(line, again) }
         if special == 11 { exit_level() }
         if special == 51 { exit_secret() }
     }
-    true
+    worked || m.player().some() || !player
 }
 
 /// Sends `m` to the marker in the first sector with a tag that has one. Only works from the front.

@@ -107,6 +107,8 @@ priv fn too_many_lines(line: LineRef) needs { Play } {
 
 /// The most special lines that fit in the list of those touched.
 priv const MOST_TOUCHED: i32 = 20
+/// And in a level from an add-on.
+priv const MANY_TOUCHED: i32 = 256
 
 /// Whether the moving thing can cross `line`, if it touches it. Narrows the gap it's in.
 @overflow(wrap)
@@ -129,7 +131,7 @@ priv fn check_line(line: LineRef) -> bool needs { Play } {
     if lowfloor() < tmdropoffz() { set_tmdropoffz(lowfloor()) }
     if line.special() != 0 {
         let n: i32 = numspechit()
-        if n < MOST_TOUCHED {
+        if n < (if as_cramped() { MOST_TOUCHED } else { MANY_TOUCHED }) {
             set_spechit(n, line)
             set_numspechit(n + 1)
             if n + 1 > 8 { too_many_lines(line) }

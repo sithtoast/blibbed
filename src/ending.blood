@@ -56,6 +56,8 @@ pub struct Ending {
     age: i32,
     /// Which of `STORIES` it is.
     story: i32,
+    /// What an add-on says about the level, its story, or 0, and what comes after that.
+    info: LevelInfo, tale: u64, then: i32,
     /// How often "The End" was shot.
     shots: i32,
 
@@ -83,7 +85,7 @@ priv fn find_story(game: i32, episode: i32, map: i32, chex: bool) -> i32 {
 }
 
 /// Starts the story for the level that ended.
-pub fn Ending.start(mut e: Ending) needs { Parts, Vars, std.Unsafe } {
+pub fn Ending.start(mut e: Ending) needs { Engine, Parts, Vars, std.Unsafe } {
     set_gameaction(GA_NOTHING)
     set_gamestate(GS_FINALE)
     set_viewactive(false)
@@ -94,6 +96,28 @@ pub fn Ending.start(mut e: Ending) needs { Parts, Vars, std.Unsafe } {
     if story >= 0 { e.story = story }
     e.act = .Tale
     e.age = 0
+    let i: LevelInfo = info_here()
+    let secret: bool = plans().secret()
+    e.info = i
+    e.tale = if !i.some() { 0 } else if secret { i.secret_tale() } else { i.tale() }
+    e.then = if !i.some() || i.after() == AFTER_USUAL { AFTER_USUAL } else if secret && i.secret() != 0 { AFTER_GOES } else { i.after() }
+    if e.tale != 0 && lump_if(i.tale_music()) >= 0 { change_music(SONG_COUNT + lump_if(i.tale_music()), true) }
+    // Episodes that the game doesn't know have no story unless they say so.
+    if e.tale == 0 && (e.then > AFTER_GOES || (story < 0 && game == DOOM && gameepisode() > 4)) { end_tale(mut e) }
+}
+
+/// Whether an add-on says how this goes on.
+priv fn Ending.said(e: Ending) -> bool { e.tale != 0 || e.then != AFTER_USUAL }
+
+/// What comes after the story.
+priv fn end_tale(mut e: Ending) needs { Parts, Vars, std.Unsafe } {
+    let doom2: bool = gamemode() == COMMERCIAL
+    if e.then == AFTER_GOES || (doom2 && e.then == AFTER_USUAL && gamemap() != LAST_DOOM2_LEVEL) { set_gameaction(GA_WORLDDONE); return }
+    if e.then == AFTER_CAST || (doom2 && e.then == AFTER_USUAL) { start_cast(mut e); return }
+    e.age = 0
+    e.act = .Curtain
+    set_wipegamestate(MELT)
+    if e.then == AFTER_RABBIT || (e.then == AFTER_USUAL && gameepisode() == 3) { change_music(MUS_BUNNY, false) }
 }
 
 /// Whether any player holds a button.
@@ -104,7 +128,14 @@ priv fn anyone_holds() -> bool needs { Vars, std.Unsafe } {
 
 pub fn Ending.tic(mut e: Ending) needs { Parts, Vars, std.Unsafe } {
     let doom2: bool = gamemode() == COMMERCIAL
-    if doom2 && e.age > TALE_SKIP && anyone_holds() {
+    if e.said() && e.act != .Cast {
+        e.age += 1
+        if e.act != .Tale { return }
+        let over: bool = e.age > tale_of(e).len().to_i32() * LETTER_TICS + TALE_WAIT && !doom2
+        if over || (e.age > TALE_SKIP && anyone_holds()) { end_tale(mut e) }
+        return
+    }
+    if !e.said() && doom2 && e.age > TALE_SKIP && anyone_holds() {
         // This starts the cast over when they are already on.
         if gamemap() == LAST_DOOM2_LEVEL { start_cast(mut e) } else { set_gameaction(GA_WORLDDONE) }
     }
@@ -112,11 +143,13 @@ pub fn Ending.tic(mut e: Ending) needs { Parts, Vars, std.Unsafe } {
     if e.act == .Cast { move_cast(mut e); return }
     if doom2 || e.act != .Tale { return }
     if e.age > worded(STORIES[e.story.to_u64()].text).len().to_i32() * LETTER_TICS + TALE_WAIT {
-        e.age = 0
-        e.act = .Curtain
-        set_wipegamestate(MELT)
-        if gameepisode() == 3 { change_music(MUS_BUNNY, false) }
+        end_tale(mut e)
     }
+}
+
+/// The story.
+priv fn tale_of(e: Ending) -> str needs { Vars, std.Unsafe } {
+    if e.tale != 0 { text_at(std.ffi.Ptr.from_raw<u8>(e.tale)) } else { worded(STORIES[e.story.to_u64()].text) }
 }
 
 /// Takes a key: any one kills who's on.
@@ -137,12 +170,15 @@ pub fn Ending.draw(mut e: Ending, mut screen: [u8]) needs { Raw, Parts } {
     match e.act {
         .Tale => { draw_tale(e, mut screen) }
         .Curtain => {
+            if e.then == AFTER_RABBIT { draw_rabbit(mut e, mut screen); return }
+            if e.then == AFTER_PICTURE && lump_if(e.info.end_picture()) >= 0 { draw_picture(0, 0, key_text(e.info.end_picture())); return }
+            if e.then != AFTER_USUAL { draw_picture(0, 0, "CREDIT"); return }
             match gameepisode() {
                 1 => { draw_picture(0, 0, if gamemode() == RETAIL { "CREDIT" } else { "HELP2" }) }
                 2 => { draw_picture(0, 0, "VICTORY2") }
                 3 => { draw_rabbit(mut e, mut screen) }
                 4 => { draw_picture(0, 0, "ENDPIC") }
-                _ => {}
+                _ => { draw_picture(0, 0, "CREDIT") }
             }
         }
         .Cast => { draw_cast(e) }
@@ -152,10 +188,15 @@ pub fn Ending.draw(mut e: Ending, mut screen: [u8]) needs { Raw, Parts } {
 /// Draws as much of the story as there's been time for, over tiles of its floor.
 priv fn draw_tale(e: Ending, mut screen: [u8]) needs { Raw } {
     let story: Story = STORIES[e.story.to_u64()]
-    let text: str = worded(story.text)
-    let floor: u64 = cache_lump(must_find_named(story.floor), PU_CACHE).raw()
+    let text: str = tale_of(e)
+    let said: i32 = if e.info.some() { lump_if(e.info.floor()) } else { -1 }
+    let behind: i32 = if said >= 0 { said } else { must_find_named(story.floor) }
+    let floor: u64 = cache_lump(behind, PU_CACHE).raw()
+    // It can also be a picture.
+    if lump_size(behind) != 4096 { Picture { at: floor }.draw(0, 0) } else {
     for y in 0u64..SCREEN_H.to_u64() {
         for x in 0u64..SCREEN_W.to_u64() { screen[y * SCREEN_W.to_u64() + x] = load<u8>(floor + (y & 63) * 64 + (x & 63)) }
+    }
     }
     let count: i32 = std.num.min(std.num.max((e.age - FIRST_LETTER_TIC) / LETTER_TICS, 0), text.len().to_i32())
     let x: i32 = TALE_X

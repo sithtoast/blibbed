@@ -50,6 +50,8 @@ priv const SMALLEST: i32 = 64
 priv const PADDING: i32 = 128
 /// How much there is, in megabytes, unless the option `-mb` says.
 priv const USUAL_MB: i32 = 6
+/// And with add-ons, whose levels can be many times as big.
+priv const ADDED_MB: i32 = 128
 priv const MOST_MB: i32 = 2047
 
 /// A block, by the address of its `Block`.
@@ -79,7 +81,7 @@ priv fn ring() -> Piece needs { Engine, Vars, std.Unsafe } { Piece { at: zone_at
 /// Gets the memory from the system.
 pub fn open_zone() needs { Engine, Libc, Vars, std.Unsafe } {
     let p: i32 = option("-mb", 1)
-    let mb: i32 = if p > 0 { to_number(argument(p + 1)) } else { USUAL_MB }
+    let mb: i32 = if p > 0 { to_number(argument(p + 1)) } else if option("-file", 1) > 0 || option("-merge", 1) > 0 { ADDED_MB } else { USUAL_MB }
     let at: u64 = if mb < 1 || mb > MOST_MB { 0 } else { Libc.calloc(std.ffi.CSize.from_u64(mb.to_u64()), std.ffi.CSize.from_u64(1 << 20)) }
     if at == 0 { stop_with("Unable to allocate $mb MiB of RAM for zone") }
     print_text("zone memory: $mb MiB allocated for zone\n")

@@ -169,7 +169,7 @@ priv fn add_files(name: str, merge: bool) -> bool needs { Play } {
 /// Has New Game start at the first level that the add-ons bring, in each episode where that isn't the first there is.
 priv fn find_first_maps() needs { Engine, Vars, std.Unsafe } {
     let game: u64 = lump_at(0).read().file
-    let lowest: [i32; 5] = [99; 5]
+    let lowest: [i32; 10] = [99; 10]
     for i in 0u64..lump_count().to_u64() {
         let p = lump_at(i)
         if p.read().file == game { continue }
@@ -178,9 +178,9 @@ priv fn find_first_maps() needs { Engine, Vars, std.Unsafe } {
         let place: i32 = episode_and_map(key)
         // Doom II has one episode, and the menu calls it the first.
         if gamemode() == COMMERCIAL && map >= 1 && map <= 32 { lowest[1] = std.num.min(lowest[1], map) }
-        if gamemode() != COMMERCIAL && place > 0 && place < 50 { lowest[(place / 10).to_u64()] = std.num.min(lowest[(place / 10).to_u64()], place % 10) }
+        if gamemode() != COMMERCIAL && place > 0 { lowest[(place / 10).to_u64()] = std.num.min(lowest[(place / 10).to_u64()], place % 10) }
     }
-    for e in 1i32..5 { if lowest[e.to_u64()] != 99 { set_first_map(e, lowest[e.to_u64()]) } }
+    for e in 1i32..10 { if lowest[e.to_u64()] != 99 { set_first_map(e, lowest[e.to_u64()]) } }
 }
 
 /// Opens the demo to play, if there is one, and returns its lump's name. A name with no file is that of
@@ -312,6 +312,7 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     let demo: Option<[u8; 8]> = add_demo()
     make_hash()
     apply_patches()
+    read_level_notes()
     if modifiedgame() { check_added() }
     if has_lump("SS_START") || has_lump("FF_END") {
         print_text("$LINE WARNING: The loaded WAD file contains modified sprites or\n floor textures.  You may want to use the '-merge' command\n line option instead of '-file'.\n")

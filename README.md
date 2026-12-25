@@ -42,7 +42,9 @@ Put WADs of your own, in folders or not, in `~/.local/share/blibbed/wads`, `%APP
 
 To go past the picker, give the WADs: `--wad FILE` (or the variable `DOOM2_WAD`) for the game and `--add FILE` for each add-on, also for DeHackEd patches.
 
-Add-ons for the original Doom and Doom II work: levels, pictures, sprites, floors, sounds and music. If one has no first level, New Game starts at the first it has. Those that need a newer engine, such as Legacy of Rust and Sigil, are shown dimmed. Not every such add-on says so. One that the game can't play stops it with a message.
+Add-ons for the original Doom and Doom II work: levels, pictures, sprites, floors, sounds and music. If one has no first level, New Game starts at the first it has. Those that need a newer engine, such as Legacy of Rust, are shown dimmed. Not every such add-on says so. One that the game can't play stops it with a message.
+
+Sigil and Sigil II work, with the Ultimate Doom, and so do other add-ons with more or bigger levels than the original could take. Their episodes are in the menu, in place of the game's own, as they ask for. An add-on can say what its levels are called, which music and sky they have, which comes next and how the story goes, in a lump called `UMAPINFO`, and its music can be MIDI, which plays on the same FM chip. Those with the kinds of lines and floors that Boom added don't work, nor do levels in the formats of Hexen and UDMF. A few levels of other add-ons have walls taller than 128, which repeat after that, as in the original.
 
 DeHackEd patches work too. They change the rules: monsters, items, weapons, ammunition, sounds, cheats, par times and the game's texts. They come inside an add-on, or as a file whose name ends in `.deh` or `.bex`, which you put with the WADs and choose in the picker like any other add-on. With several, the later one wins. What Boom added to them works: texts, par times and actions by name. Where a patch says something the game doesn't understand or can't do, it prints which line, and does the rest. It can't do things and frames beyond the 137 and 967 of the original, as in patches for MBF21 or DSDHacked, or `INCLUDE`, which reads another file. A demo or a saved game needs the patches it was made with.
 
@@ -146,6 +148,8 @@ tools/compare
 
 `tools/compare-crispy` plays every level and demo with Crispy mode and without, and compares the state of the game and its sounds. `tools/compare-change` checks that a game is the same after another one, in the same run, as it is on its own. Both work on a Mac too, with `DOOM_WADS` set to the folder that has `DOOM.WAD`.
 
+`tools/compare-levels` writes the games' levels again as add-ons in the forms that bigger ones need, and checks that they play the same as before. If Sigil and other add-ons from Steam's newer versions of the games are there, it plays those with Crispy mode and without, and with the Windows program also with this tree's Linux one.
+
 `tools/compare-dehacked` makes DeHackEd patches at random and plays them through this tree and through the last version with the rules in C, with the same changes made to its tables directly, and compares every frame. `-n` says how many patches, and `-s` with which to start. Give it the Windows program to test that instead.
 
 `tools/hashes save FILE` plays the same scripts, some of them in Crispy mode too, and writes the hashes of every frame, and what else came out, to a file. `tools/hashes check FILE` plays them on another computer and compares. That is how the Mac, where `tools/compare` can't build the older versions, is checked against Linux. Both computers need the same WADs. Give it a tag to play that version instead of this tree, as in `tools/hashes save FILE v0.20.0`. The file has nothing of the games in it.
@@ -163,6 +167,7 @@ The FM chip and the music player were also checked against their C originals, ou
 - `src/`: the Blood program, with the game's rules in `src/play/` and its sound in `src/sound/`. For tests, `src/replay.blood` runs scripted keys and saves or hashes frames and records sound, and `src/tour.blood` sets things off.
 - `src/finder.blood` finds the WADs, and `src/picker.blood` shows the picker, with the letters in `src/letters.blood`. `src/change.blood` goes from one game to another.
 - `src/dehacked.blood` reads DeHackEd patches and makes their changes.
+- `src/levels.blood` reads what add-ons say about their levels. `src/play/nodes.blood` has what bigger levels need.
 - `src/bindings.blood`: which keys do what, and `src/controls.blood`, the picker's page to choose them.
 - `src/crispy.blood`: Crispy mode, which draws the level on a finer picture of its own, and works out where things are between the steps.
 - `src/host/`: what it asks of the system. `window.blood` is the window, with `x11.blood` for Linux, `windows.blood` for Windows and `mac.blood` for macOS; `speakers.blood` is the sound for all three; `system.blood` has the clock, printing, and the one block of memory that holds the game's variables, as Blood has none outside functions; `calls.blood` lists the system's functions.
@@ -188,9 +193,15 @@ The engine is [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`. 
 - `z_zone.c`, before it became `src/zone.blood`: a gap of zeros after each block, so textures that read past their end don't flicker.
 - `r_data.c`, before it became `src/textures.blood`: holes in a texture are cleared, for the same reason.
 - `p_saveg.c`, before it became `src/play/saves.blood`: saved games hold no memory addresses.
-- `z_zone.c`, too: memory for a level's moving parts starts as zeros, so runs can be compared. `-mb` takes 1 to 2047.
+- `z_zone.c`, too: memory for a level's moving parts starts as zeros, so runs can be compared. `-mb` takes 1 to 2047. With add-ons, there are 128 MB unless it says otherwise.
+- `p_setup.c`, before it became `src/play/level.blood`: a level can have up to 65535 lines, sides, corners and parts of sides, twice what the original took. Its nodes can also have 32-bit numbers, as DeePBSP and ZDBSP write them, packed or not. For a level without a block map, or with one too big for its numbers, the game makes one. Nodes that lead nowhere, or round in circles, stop it with a message instead of crashing it.
+- `p_plats.c`, `p_switch.c`, `p_spec.c`, `p_enemy.c` and `g_game.c`, too: where the original stopped, there can be 1024 moving lifts, 256 pressed switches, 8192 scrolling walls and 1024 places for the last boss to send monsters, and a saved game can be of any size.
+- In levels from add-ons, more walls, floors and sprites can show at once, also outside Crispy mode, and a shot can meet 8192 things and lines and a step can touch 256 special lines without writing over anything. While a demo plays or is recorded, the last two are as in the original.
+- `UMAPINFO` is read, from add-ons only, as are the lists of animations and switches that Boom added, `ANIMATED` and `SWITCHES`. Without `UMAPINFO`, episodes from the fifth on use the sky, music and pictures that are named after them.
+- `r_sky.c` and `r_data.c`, too: a sky can be taller than 128 and of any width.
+- `i_oplmusic.c`, before it became `src/sound/music.blood`: it also plays MIDI files, through `src/sound/midi.blood`, and follows how loud they say a note is for now, which Chocolate Doom leaves out.
 - `info.c`, before it became `src/play/states.blood` and `src/play/kinds.blood`: what each state does is a number that `src/play/actions.blood` knows, not a function.
-- `p_maputl.c` and `p_map.c`, before they became `src/play/geometry.blood` and `src/play/move.blood`: a shot meets at most 189 things and lines, and a step touches at most 20 special lines. More than that wrote over other variables, and could crash the game. What the original did past its own limits of 128 and 8, which some demos need, is as it was. That could leave it going round in circles for ever, and now it stops with a message.
+- `p_maputl.c` and `p_map.c`, before they became `src/play/geometry.blood` and `src/play/move.blood`: in the game's own levels, a shot meets at most 189 things and lines, and a step touches at most 20 special lines. More than that wrote over other variables, and could crash the game. What the original did past its own limits of 128 and 8, which some demos need, is as it was. That could leave it going round in circles for ever, and now it stops with a message.
 - `p_enemy.c`, before it became `src/play/monsters.blood`: the last boss of Doom II no longer crashes on a map with nowhere to send its monsters.
 - `i_timer.c`, before it became `src/clock.blood`: quitting waits for the last sound, as in the original. The clock no longer starts again from 0 after 34 hours.
 - `s_sound.c`, before it became `src/sound/sounds.blood`: the number of sounds at once isn't a setting. It is always eight, as in the original.

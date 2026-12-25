@@ -17,7 +17,7 @@ pub const FAT_SPREAD: u32 = 0x40000000u32 / 8
 /// How far a revenant's missile turns at a time.
 priv const TURN: u32 = 0xc000000
 priv const SKULL_SPEED: i32 = 20 * FRACUNIT
-priv const MAX_TARGETS: i32 = 32
+priv const MAX_TARGETS: i32 = 1024
 
 /// Spreads a noise through openings. It gets through one line that blocks sound, but not two.
 @overflow(wrap)
@@ -576,15 +576,25 @@ priv fn ends_level(kind: i32) -> bool needs { Vars, std.Unsafe } {
     }
 }
 
+priv fn anyone_lives() -> bool needs { Vars, std.Unsafe } {
+    for i in 0i32..MAX_PLAYERS { if playing(i) && player_at(i).health() > 0 { return true } }
+    false
+}
+
 /// When the last boss dies, opens the way out or ends the level.
 pub fn boss_death(m: Mobj) needs { Play } {
     let kind: i32 = m.kind()
+    let i: LevelInfo = info_here()
+    if i.some() && (i.no_usual_deeds() || i.deed_count() > 0) {
+        for n in 0i32..i.deed_count() {
+            if load_at<i32>(i.deeds(), n * 3) == kind && anyone_lives() && last_of_kind(m) { do_deed(m, load_at<i32>(i.deeds(), n * 3 + 1), load_at<i32>(i.deeds(), n * 3 + 2)) }
+        }
+        return
+    }
     let two: bool = gamemode() == 2
     if two { if gamemap() != 7 || (kind != MT_FATSO && kind != MT_BABY) { return } }
     else if !ends_level(kind) { return }
-    let alive: bool = false
-    for i in 0i32..MAX_PLAYERS { if playing(i) && player_at(i).health() > 0 { alive = true } }
-    if !alive || !last_of_kind(m) { return }
+    if !anyone_lives() || !last_of_kind(m) { return }
     if two {
         let _ = if kind == MT_FATSO { move_tagged_floors(666, FLOOR_TO_LOWEST, NO_SECTORREF) }
             else { move_tagged_floors(667, FLOOR_TO_TEXTURE, NO_SECTORREF) }
@@ -606,7 +616,7 @@ pub fn wake_brain() needs { Play } {
         if m.kind() == MT_BOSSTARGET {
             let n: i32 = numbraintargets()
             // The original wrote past the end.
-            if n == MAX_TARGETS { stop_with("A_BrainAwake: more than 32 places for monsters") }
+            if n == MAX_TARGETS { stop_with("A_BrainAwake: more than $MAX_TARGETS places for monsters") }
             set_braintarget(n, m)
             set_numbraintargets(n + 1)
         }

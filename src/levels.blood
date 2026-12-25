@@ -1,0 +1,438 @@
+/// What add-ons say about their levels: names, music, skies, what comes next and how the game ends. They say it in a lump
+/// called UMAPINFO, in a form that many newer versions of Doom agreed on.
+namespace doom
+
+/// What comes after a level, instead of the usual.
+@derive(Copy, Eq)
+pub enum After { Usual, Goes, Picture, Rabbit, Cast, Credits }
+
+/// What starts when the last monster of a kind dies: `special` on what has the tag `tag`.
+@derive(Copy, Eq)
+pub struct BossDeed { kind: i32, special: i32, tag: i32 }
+
+/// A line of the menu of episodes.
+@derive(Eq)
+pub struct Chapter { picture: str, title: str, letter: i32 }
+
+/// What is said about one level. What's left empty or 0 is as usual.
+pub struct LevelNote {
+    /// The lump the level starts with, such as E5M1.
+    level: str,
+    name: str = "",
+    /// What goes before the name on the map, such as "E5M1", if `labelled`. "" leaves it out.
+    label: str = "",
+    labelled: bool = false,
+    /// The picture of its name.
+    picture: str = "",
+    next: str = "", secret: str = "",
+    music: str = "", sky: str = "",
+    /// The backdrops for "finished" and "entering".
+    leave: str = "", enter: str = "",
+    par: i32 = 0,
+    after: After = .Usual,
+    end_picture: str = "",
+    /// The story after it, and after its secret exit. `told` and `secret_told` say that it's given, even if it's empty.
+    tale: str = "", secret_tale: str = "",
+    told: bool = false, secret_told: bool = false,
+    floor: str = "", tale_music: str = "",
+    /// Whether no scores show.
+    no_scores: bool = false,
+    deeds: Vec<BossDeed> = [],
+    no_usual_deeds: bool = false,
+}
+
+/// What a UMAPINFO lump says.
+pub struct Notes {
+    levels: Vec<LevelNote> = [],
+    chapters: Vec<Chapter> = [],
+    /// The level that each of them starts with.
+    starts: Vec<str> = [],
+    /// Whether the game's own episodes go from the menu.
+    clears: bool = false,
+    problems: Vec<str> = [],
+}
+
+@derive(Eq)
+priv enum Token { End, Word(str), Text(str), Sign(u8) }
+
+priv struct Pieces { text: str, at: u64 = 0, line: i32 = 1 }
+
+priv fn is_blank(c: u8) -> bool { c <= 32 }
+priv fn ends_word(c: u8) -> bool { is_blank(c) || c == '=' || c == ',' || c == '{' || c == '}' || c == '"' }
+
+priv fn Pieces.step(mut p: Pieces) {
+    if p.text.byte(p.at) == '\n' { p.line += 1 }
+    p.at += 1
+}
+
+/// Whether what comes next is `a` and then `b`.
+priv fn Pieces.has(p: Pieces, a: u8, b: u8) -> bool { p.at + 1 < p.text.len() && p.text.byte(p.at) == a && p.text.byte(p.at + 1) == b }
+
+priv fn Pieces.next(mut p: Pieces) -> Token {
+    let end: u64 = p.text.len()
+    while p.at < end {
+        if is_blank(p.text.byte(p.at)) { p.step() }
+        else if p.has('/', '/') { while p.at < end && p.text.byte(p.at) != '\n' { p.step() } }
+        else if p.has('/', '*') {
+            while p.at < end && !p.has('*', '/') { p.step() }
+            p.at = std.num.min(p.at + 2, end)
+        } else { break }
+    }
+    if p.at >= end { return .End }
+    let c: u8 = p.text.byte(p.at)
+    if c == '"' {
+        p.step()
+        let out = std.bytes.Bytes.new()
+        while p.at < end && p.text.byte(p.at) != '"' {
+            if p.text.byte(p.at) == '\\' && p.at + 1 < end {
+                p.step()
+                let e: u8 = p.text.byte(p.at)
+                out.push_byte(if e == 'n' { '\n' } else { e })
+            } else { out.push_byte(p.text.byte(p.at)) }
+            p.step()
+        }
+        if p.at < end { p.step() }
+        return .Text(std.text.from_utf8_lossy(out.view_of()))
+    }
+    if ends_word(c) { p.step(); return .Sign(c) }
+    let start: u64 = p.at
+    while p.at < end && !ends_word(p.text.byte(p.at)) { p.step() }
+    .Word(p.text[start..p.at].clone())
+}
+
+/// What comes next, without going past it.
+priv fn Pieces.peek(p: Pieces) -> Token {
+    let ahead: Pieces = Pieces { text: p.text.clone(), at: p.at, line: p.line }
+    ahead.next()
+}
+
+/// Whether the game can go to a level of this name: E1M1 to E9M9, or MAP01 to MAP99.
+pub fn is_level(name: str) -> bool { name.len() <= 5 && (episode_and_map(key_of(name)) != 0 || map_number(key_of(name)) != 0) }
+
+/// The number of a thing by its name in UMAPINFO, or -1.
+priv fn thing_named(name: str) -> i32 {
+    for (known, kind) in DEED_THINGS { if alike(known, name) { return kind } }
+    -1
+}
+
+/// The things whose death can do something, by the names that UMAPINFO has for them.
+priv const DEED_THINGS: [(str, i32); 24] = [
+    ("DoomPlayer", MT_PLAYER), ("ZombieMan", MT_POSSESSED), ("ShotgunGuy", MT_SHOTGUY), ("Archvile", MT_VILE),
+    ("Revenant", MT_UNDEAD), ("Fatso", MT_FATSO), ("ChaingunGuy", MT_CHAINGUY), ("DoomImp", MT_TROOP), ("Demon", MT_SERGEANT),
+    ("Spectre", MT_SHADOWS), ("Cacodemon", MT_HEAD), ("BaronOfHell", MT_BRUISER), ("HellKnight", MT_KNIGHT),
+    ("LostSoul", MT_SKULL), ("SpiderMastermind", MT_SPIDER), ("Arachnotron", MT_BABY), ("Cyberdemon", MT_CYBORG),
+    ("PainElemental", MT_PAIN), ("WolfensteinSS", MT_WOLFSS), ("CommanderKeen", MT_KEEN), ("BossBrain", MT_BOSSBRAIN),
+    ("ExplosiveBarrel", MT_BARREL), ("BossEye", MT_BOSSSPIT), ("BossTarget", MT_BOSSTARGET),
+]
+
+/// The values after an equals sign, with commas between them.
+priv fn Pieces.values(mut p: Pieces) -> Vec<str> {
+    let out: Vec<str> = []
+    loop {
+        match p.next() {
+            .Word(w) => out.push(w),
+            .Text(t) => out.push(t),
+            _ => return out,
+        }
+        if p.peek() != .Sign(',') { return out }
+        let _ = p.next()
+    }
+    out
+}
+
+priv fn in_lines(v: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0u64..v.len() { out = if i == 0 { v[i].clone() } else { "$out\n${v[i]}" } }
+    out
+}
+
+priv fn yes(v: str) -> bool { alike(v, "true") }
+
+priv fn Notes.problem(mut n: Notes, line: i32, text: str) { n.problems.push("line $line: $text") }
+
+/// The name of a lump, or "" with a note if it can't be one.
+priv fn Notes.lump(mut n: Notes, line: i32, v: str) -> str {
+    if v.len() > 8 { n.problem(line, "$v is too long for a name"); return "" }
+    v.clone()
+}
+
+/// The level to go to, or "" with a note.
+priv fn Notes.level(mut n: Notes, line: i32, v: str) -> str {
+    if !is_level(v) { n.problem(line, "it can't go to a level called $v"); return "" }
+    v.clone()
+}
+
+/// Takes one line about a level.
+priv fn Notes.takes(mut n: Notes, mut l: LevelNote, line: i32, key: str, v: Vec<str>) {
+    if v.is_empty() { n.problem(line, "$key says nothing"); return }
+    let first: str = v[0].clone()
+    match small(key) {
+        "levelname" => l.name = first,
+        "label" => { l.labelled = true; l.label = if alike(first, "clear") { "" } else { first } },
+        "levelpic" => l.picture = n.lump(line, first),
+        "next" => { l.next = n.level(line, first); if !l.next.is_empty() && l.after == .Usual { l.after = .Goes } },
+        "nextsecret" => l.secret = n.level(line, first),
+        "music" => l.music = n.lump(line, first),
+        "skytexture" => l.sky = n.lump(line, first),
+        "exitpic" => l.leave = n.lump(line, first),
+        "enterpic" => l.enter = n.lump(line, first),
+        "partime" => l.par = std.num.clamp(number_at(first) ?? 0, 0, 100000),
+        "nointermission" => l.no_scores = yes(first),
+        "endgame" => { if yes(first) { l.after = .Credits } else if l.after != .Usual { l.after = .Goes } },
+        "endpic" => { l.end_picture = n.lump(line, first); if !l.end_picture.is_empty() { l.after = .Picture } },
+        "endbunny" => { if yes(first) { l.after = .Rabbit } },
+        "endcast" => { if yes(first) { l.after = .Cast } },
+        "intertext" => { l.told = true; l.tale = if alike(first, "clear") { "" } else { in_lines(v) } },
+        "intertextsecret" => { l.secret_told = true; l.secret_tale = if alike(first, "clear") { "" } else { in_lines(v) } },
+        "interbackdrop" => l.floor = n.lump(line, first),
+        "intermusic" => l.tale_music = n.lump(line, first),
+        "episode" => {
+            if alike(first, "clear") { n.clears = true; n.chapters.clear(); n.starts.clear(); return }
+            let title: str = if v.len() > 1 { v[1].clone() } else { "" }
+            let letter: i32 = if v.len() > 2 && v[2].len() == 1 { lower(v[2].byte(0)).to_i32() } else { 0 }
+            n.chapters.push(Chapter { picture: n.lump(line, first), title, letter })
+            n.starts.push(l.level.clone())
+        },
+        "bossaction" => {
+            if alike(first, "clear") { l.no_usual_deeds = true; l.deeds.clear(); return }
+            if v.len() != 3 { n.problem(line, "a bossaction needs a thing, a special and a tag"); return }
+            let kind: i32 = thing_named(first)
+            let special: i32 = number_at(v[1]) ?? 0
+            let tag: i32 = number_at(v[2]) ?? 0
+            if kind < 0 { n.problem(line, "it doesn't know a thing called $first"); return }
+            // Doors that open where you touch them need a place to be. Without a tag, only leaving the level means something.
+            let by_hand: bool = match special { 1 | 26 | 27 | 28 | 31 | 32 | 33 | 34 | 99 | 117 | 118 | 133 | 134 | 135 | 136 | 137 => true, _ => false }
+            if by_hand || special <= 0 || (tag == 0 && special != 11 && special != 51 && special != 52 && special != 124) { n.problem(line, "that bossaction can't do anything"); return }
+            l.deeds.push(BossDeed { kind, special, tag })
+        },
+        // Ports have settings of their own in here, and may.
+        _ => (),
+    }
+}
+
+/// Reads what a UMAPINFO lump says. A level that comes twice has only what's said last.
+pub fn read_notes(text: [u8]) -> Notes {
+    let clean = std.bytes.Bytes.new()
+    for i in 0u64..text.len() { if text[i] != 13 && text[i] != 0 { clean.push_byte(if text[i] < 128 { text[i] } else { ' ' }) } }
+    let p: Pieces = Pieces { text: std.text.from_utf8_lossy(clean.view_of()) }
+    let n: Notes = Notes {}
+    loop {
+        let .Word(word) = p.next() else { if p.at < p.text.len() { continue } else { break } }
+        if !alike(word, "map") { n.problem(p.line, "$word isn't a level"); continue }
+        let name: str = match p.next() { .Word(w) => w, .Text(t) => t, _ => "" }
+        if p.next() != .Sign('{') { n.problem(p.line, "$name needs a {"); continue }
+        let l: LevelNote = LevelNote { level: name.clone() }
+        let known: bool = is_level(name)
+        if !known { n.problem(p.line, "it can't have a level called $name") }
+        loop {
+            match p.next() {
+                .Word(key) => {
+                    let line: i32 = p.line
+                    if p.peek() != .Sign('=') { n.problem(line, "$key needs a ="); continue }
+                    let _ = p.next()
+                    let v: Vec<str> = p.values()
+                    if known { n.takes(mut l, line, key, v) }
+                },
+                .Sign(c) => { if c == '}' { break } },
+                .End => { n.problem(p.line, "$name has no }"); break },
+                _ => (),
+            }
+        }
+        if !known { continue }
+        let at: u64 = n.levels.len()
+        for i in 0u64..n.levels.len() { if alike(n.levels[i].level, name) { at = i } }
+        if at < n.levels.len() { n.levels[at] = l } else { n.levels.push(l) }
+    }
+    n
+}
+
+/// The number of a level by its name, as `place_of_level` has it, or 0 when this game can't go there.
+priv fn place_named(name: str, doom_2: bool) -> i32 {
+    if doom_2 { let map: i32 = map_number(key_of(name)); par_place(true, 1, map) } else { episode_and_map(key_of(name)) }
+}
+
+/// A number for each level: 100 more than Doom II's own, and 51 for E5M1.
+priv fn place_of_level(episode: i32, map: i32) -> i32 needs { Vars, std.Unsafe } { par_place(gamemode() == COMMERCIAL, episode, map) }
+
+/// The episode and map with such a number.
+pub fn level_at_place(place: i32) -> (i32, i32) { if place >= 100 { (1, place - 100) } else { (place / 10, place % 10) } }
+
+/// The name of the lump that a level starts with.
+pub fn level_lump_name(episode: i32, map: i32) -> str needs { Vars, std.Unsafe } {
+    if gamemode() != COMMERCIAL { "E${episode}M$map" } else if map < 10 { "map0$map" } else { "map$map" }
+}
+
+/// What an add-on says about a level, or `NO_LEVELINFO`.
+pub fn info_for(episode: i32, map: i32) -> LevelInfo needs { Vars, std.Unsafe } {
+    if level_infos() == 0 { return NO_LEVELINFO }
+    let place: i32 = place_of_level(episode, map)
+    for i in 0i32..level_infos() { if level_info(i).place() == place { return level_info(i) } }
+    NO_LEVELINFO
+}
+
+pub fn info_here() -> LevelInfo needs { Vars, std.Unsafe } { info_for(gameepisode(), gamemap()) }
+
+/// Whether what's said comes to an end after this level.
+pub fn LevelInfo.ends(l: LevelInfo) -> bool needs { std.Unsafe } { l.after() > AFTER_GOES }
+
+pub const AFTER_USUAL: i32 = 0
+pub const AFTER_GOES: i32 = 1
+pub const AFTER_PICTURE: i32 = 2
+pub const AFTER_RABBIT: i32 = 3
+pub const AFTER_CAST: i32 = 4
+pub const AFTER_CREDITS: i32 = 5
+
+priv fn after_number(a: After) -> i32 {
+    match a { .Usual => AFTER_USUAL, .Goes => AFTER_GOES, .Picture => AFTER_PICTURE, .Rabbit => AFTER_RABBIT, .Cast => AFTER_CAST, .Credits => AFTER_CREDITS }
+}
+
+/// A text that stays, or 0 for none.
+priv fn kept_text(text: str) -> u64 needs { Engine, Vars, std.Unsafe } { if text.is_empty() { 0 } else { c_text(text).raw() } }
+
+/// The name of a lump from its key.
+pub fn key_text(key: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0u32..8 {
+        let c: u8 = ((key >> (i * 8)) & 255).to_u8()
+        if c != 0 { out.push_byte(c) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The lump with this key, or -1, also for no key.
+pub fn lump_if(key: u64) -> i32 needs { Engine, Vars, std.Unsafe } { if key == 0 { -1 } else { find_lump(key) } }
+
+/// The most episodes that fit in the menu.
+pub const MOST_CHAPTERS: i32 = 8
+
+/// Reads what the add-ons say about their levels. What the game's own WAD says is left out: newer versions of it say what
+/// the original did by itself.
+pub fn read_level_notes() needs { Play } {
+    let doom_2: bool = gamemode() == COMMERCIAL
+    let game: u64 = lump_at(0).read().file
+    let levels: Vec<LevelNote> = []
+    let menu: Vec<Chapter> = []
+    let starts: Vec<str> = []
+    for i in 0i32..lump_count().to_i32() {
+        let lump: Lump = lump_at(i.to_u64()).read()
+        if lump.file == game || name_key(name_of(lump_at(i.to_u64()))) != key_of("umapinfo") || lump.size <= 0 { continue }
+        let at: u64 = cache_lump(i, PU_STATIC).raw()
+        let text = std.bytes.Bytes.new()
+        for n in 0u64..lump.size.to_u64() { text.push_byte(load<u8>(at + n)) }
+        release_lump(i)
+        let notes: Notes = read_notes(text.view_of())
+        for p in notes.problems { print_text("UMAPINFO: $p\n") }
+        // An add-on can hide the game's own episodes, but not those of others.
+        if notes.clears { set_own_chapters_gone(true) }
+        for c in notes.chapters { menu.push(c.clone()) }
+        for s in notes.starts { starts.push(s.clone()) }
+        for l in notes.levels {
+            let same: Option<u64> = .None
+            for k in 0u64..levels.len() { if alike(levels[k].level, l.level) { same = .Some(k) } }
+            if same is .Some(k) { levels[k] = l.clone() } else { levels.push(l.clone()) }
+        }
+    }
+    // Some only have the levels and a picture for the menu.
+    if !doom_2 {
+        for e in 5i32..10 {
+            if !starts.any({ s => place_named(s, false) / 10 == e }) && has_lump("E${e}M1") && has_lump("M_EPI$e") {
+                menu.push(Chapter { picture: "M_EPI$e", title: "", letter: 0 })
+                starts.push("E${e}M1")
+            }
+        }
+    }
+    set_level_info_array(alloc(levels.len().to_i32() * LEVELINFO_SIZE + 8, PU_STATIC, 0))
+    for l in levels {
+        let place: i32 = place_named(l.level, doom_2)
+        if place == 0 { continue }
+        let n: i32 = level_infos()
+        keep_level_note(level_info(n), l, place, doom_2)
+        set_level_infos(n + 1)
+    }
+    set_chapter_at_array(alloc(menu.len().to_i32() * CHAPTERINFO_SIZE + 8, PU_STATIC, 0))
+    for i in 0u64..menu.len() {
+        let place: i32 = place_named(starts[i], doom_2)
+        if place == 0 || chapters() == MOST_CHAPTERS { continue }
+        let c: ChapterInfo = chapter_at(chapters())
+        c.set_picture(key_of(menu[i].picture))
+        c.set_title(kept_text(menu[i].title))
+        c.set_letter(menu[i].letter)
+        c.set_place(place)
+        set_chapters(chapters() + 1)
+    }
+    if chapters() == 0 { set_own_chapters_gone(false) }
+}
+
+priv fn keep_level_note(i: LevelInfo, l: LevelNote, place: i32, doom_2: bool) needs { Play } {
+    clear(i.at, LEVELINFO_SIZE)
+    i.set_place(place)
+    i.set_name(kept_text(l.name))
+    i.set_label(kept_text(l.label))
+    i.set_labelled(l.labelled)
+    i.set_picture(key_of(l.picture))
+    i.set_next(place_named(l.next, doom_2))
+    i.set_secret(place_named(l.secret, doom_2))
+    i.set_music(key_of(l.music))
+    i.set_sky(key_of(l.sky))
+    i.set_leave(key_of(l.leave))
+    i.set_enter(key_of(l.enter))
+    i.set_par(l.par)
+    i.set_after(after_number(l.after))
+    i.set_end_picture(key_of(l.end_picture))
+    i.set_tale(kept_text(l.tale))
+    i.set_told(l.told)
+    i.set_secret_tale(kept_text(l.secret_tale))
+    i.set_secret_told(l.secret_told)
+    i.set_floor(key_of(l.floor))
+    i.set_tale_music(key_of(l.tale_music))
+    i.set_no_scores(l.no_scores)
+    i.set_no_usual_deeds(l.no_usual_deeds)
+    let count: i32 = l.deeds.len().to_i32()
+    i.set_deed_count(count)
+    if count == 0 { return }
+    // Three numbers for each.
+    i.set_deeds(alloc(count * 12, PU_STATIC, 0))
+    for n in 0i32..count {
+        let d: BossDeed = l.deeds[n.to_u64()]
+        store_at<i32>(i.deeds(), n * 3, d.kind)
+        store_at<i32>(i.deeds(), n * 3 + 1, d.special)
+        store_at<i32>(i.deeds(), n * 3 + 2, d.tag)
+    }
+}
+
+/// What the map calls a level that an add-on describes, or "".
+pub fn said_name(i: LevelInfo) -> str needs { Vars, std.Unsafe } {
+    if !i.some() || i.name() == 0 { return "" }
+    let name: str = text_at(std.ffi.Ptr.from_raw<u8>(i.name()))
+    if i.labelled() && i.label() == 0 { return name }
+    let (episode, map) = level_at_place(i.place())
+    let label: str = if i.labelled() { text_at(std.ffi.Ptr.from_raw<u8>(i.label())) } else { level_lump_name(episode, map) }
+    "$label: $name"
+}
+
+test "what add-ons say about levels" {
+    let n: Notes = read_notes(b"// A remark\r\nmap E5M1\r\n{\r\n\tLevelName = \"Baphomet's Demesne\"\r\n\tLevelPic = \"WILV40\"\r\n\tNext = \"E5M2\" /* and\r\n so on */ Music = \"D_E5M1\"\r\n\tepisode = clear\r\n\tEpisode = \"M_EPI5\", \"SIGIL\", \"S\"\r\n\tkex_task = \"x\"\r\n\tpartime = 480\r\n}\r\nMAP e5m8 { InterText = \"One\",\r\n \"two\", \"\", \"thr\\\"ee\" EndPic = \"CREDIT\" BossAction = clear bossaction = Fatso, 23, 666 }\n")
+    assert n.problems.is_empty() && n.levels.len() == 2 && n.clears
+    assert n.chapters == [Chapter { picture: "M_EPI5", title: "SIGIL", letter: 's' }] && n.starts == ["E5M1"]
+    let one: LevelNote = n.levels[0].clone()
+    assert one.name == "Baphomet's Demesne" && one.picture == "WILV40" && one.next == "E5M2" && one.music == "D_E5M1" && one.par == 480 && one.after == .Goes
+    let last: LevelNote = n.levels[1].clone()
+    assert last.tale == "One\ntwo\n\nthr\"ee" && last.told && last.after == .Picture && last.end_picture == "CREDIT"
+    assert last.no_usual_deeds && last.deeds == [BossDeed { kind: MT_FATSO, special: 23, tag: 666 }]
+    // The last word on a level is the one that counts.
+    let twice: Notes = read_notes(b"map MAP01 { levelname = \"a\" partime = 5 } map MAP01 { levelname = \"b\" }")
+    assert twice.levels.len() == 1 && twice.levels[0].name == "b" && twice.levels[0].par == 0
+}
+
+test "places of levels" {
+    assert place_named("E5M8", false) == 58 && place_named("e1m1", false) == 11 && place_named("MAP07", true) == 107
+    assert place_named("MAP07", false) == 0 && place_named("E1M1", true) == 0 && place_named("", true) == 0
+    assert level_at_place(58) == (5, 8) && level_at_place(133) == (1, 33)
+    assert key_text(key_of("SIGILINT")) == "sigilint" && key_text(key_of("SKY5")) == "sky5"
+}
+
+test "broken notes about levels" {
+    let n: Notes = read_notes(b"map E1M10 { next = \"E1M2\" } map MAP01 { next = \"HUB\" music = \"MUCHTOOLONG\" bossaction = Cow, 1, 2 } junk map MAP02 { par")
+    assert n.levels.len() == 2 && n.levels[0].next == "" && n.levels[0].music == "" && n.problems.len() >= 6
+    for bad in ["", "map", "map {", "map MAP01", "map MAP01 {", "map MAP01 { a", "map MAP01 { a =", "map MAP01 { a = ,", "map MAP01 { a = \"", "/*", "/", "\"", "}", "= = =", "map MAP01 { episode = }"] { assert read_notes(bad).levels.len() <= 1 }
+}

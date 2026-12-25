@@ -200,17 +200,17 @@ priv fn draw_subsector(mut r: Render, mut screen: [u8], w: World, n: i32) needs 
     } else { -1 }
     r.ceiling_plane = ceiling
     add_sprites(mut r, w, sub.sector)
-    for i in 0i32..sub.count.to_i32() {
-        add_wall(mut r, mut screen, w, w.segs + (sub.first.to_i32() + i).to_u64() * std.mem.size_of<Seg>())
+    for i in 0i32..sub.count {
+        add_wall(mut r, mut screen, w, w.segs + (sub.first + i).to_u64() * std.mem.size_of<Seg>())
     }
 }
 
 /// Draws everything in front of node `n`'s line, then what's behind it if that could show.
 pub fn draw_node(mut r: Render, mut screen: [u8], w: World, n: i32) needs { Raw } {
     if n == -1 { draw_subsector(mut r, mut screen, w, 0); return }
-    if (n & IS_SUBSECTOR) != 0 { draw_subsector(mut r, mut screen, w, n & 0x7fff); return }
+    if (n & IS_SUBSECTOR) != 0 { draw_subsector(mut r, mut screen, w, n & 0x7fffffff); return }
     let node: Node = load_at<Node>(w.nodes, n)
     let side: u64 = side_of(r.x, r.y, node.x, node.y, node.dx, node.dy)
-    draw_node(mut r, mut screen, w, node.children[side].to_i32())
-    if r.box_shows(w, node.boxes[side ^ 1]) { draw_node(mut r, mut screen, w, node.children[side ^ 1].to_i32()) }
+    draw_node(mut r, mut screen, w, node.children[side])
+    if r.box_shows(w, node.boxes[side ^ 1]) { draw_node(mut r, mut screen, w, node.children[side ^ 1]) }
 }

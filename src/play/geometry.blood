@@ -149,7 +149,7 @@ pub fn first_in_block(x: i32, y: i32) -> Mobj needs { Vars, std.Unsafe } {
 pub fn lines_in_block(x: i32, y: i32) -> u64 needs { Vars, std.Unsafe } {
     if !in_blocks(x, y) { return 0 }
     let start: i32 = blockmap(y * bmapwidth() + x)
-    blockmaplump_address() + (start.to_i64() * 2).to_u64()
+    blockmaplump_address() + (start.to_i64() * 4).to_u64()
 }
 
 /// The next line in the list, passing by those already seen since `validcount` last changed: a line
@@ -158,9 +158,9 @@ pub fn lines_in_block(x: i32, y: i32) -> u64 needs { Vars, std.Unsafe } {
 pub fn next_line(mut list: u64) -> LineRef needs { Vars, std.Unsafe } {
     if list == 0 { return NO_LINEREF }
     while true {
-        let n: i32 = load<i16>(list).to_i32()
+        let n: i32 = load<i32>(list)
         if n == -1 { return NO_LINEREF }
-        list += 2
+        list += 4
         let line: LineRef = line_at(n)
         if line.validcount() != validcount() {
             line.set_validcount(validcount())
@@ -175,6 +175,8 @@ pub fn next_line(mut list: u64) -> LineRef needs { Vars, std.Unsafe } {
 priv const ROOM: i32 = 128
 /// The most that fit in the list here. What `overrun` does ends well before that.
 priv const MOST_MET: i32 = 189
+/// And in a level from an add-on, where nothing is written over.
+priv const MANY_MET: i32 = 8192
 /// The most things in a block. A level has room for far fewer.
 priv const MOST_SEEN: i32 = 1000000
 
@@ -199,13 +201,14 @@ priv fn overrun(at: i32, value: i32) needs { Vars, std.Unsafe } {
 @overflow(wrap)
 priv fn add_intercept(frac: i32, line: LineRef, thing: Mobj) needs { Vars, std.Unsafe } {
     let in_: Intercept = intercept_p()
-    if in_.index() >= MOST_MET { return }
+    let cramped: bool = as_cramped()
+    if in_.index() >= (if cramped { MOST_MET } else { MANY_MET }) { return }
     let isaline: bool = line.some()
     in_.set_frac(frac)
     in_.set_isaline(isaline)
     if isaline { in_.set_line(line) } else { in_.set_thing(thing) }
     let past: i32 = in_.index() - ROOM
-    if past > 0 {
+    if past > 0 && cramped {
         overrun((past - 1) * 12, frac)
         overrun((past - 1) * 12 + 4, number(isaline))
         overrun((past - 1) * 12 + 8, in_.thing().at.to_i32())

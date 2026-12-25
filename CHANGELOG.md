@@ -4,7 +4,7 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
-Choose your own keys, record demos, and play add-ons with DeHackEd patches. Until you change something, the game plays as before.
+Choose your own keys, record demos, and play Sigil and other add-ons with bigger levels or DeHackEd patches. Until you change something, the game plays as before.
 
 - K in the picker opens a page of keys and options. Each thing you do can have two keys, and the next and last weapon can have some too. While you play, press F10, then C and K. The keys are kept in `keys.json`, beside `settings.json`.
 - 2 on that page chooses W, A, S and D with the mouse, and 1 goes back to the keys of 1994.
@@ -12,6 +12,12 @@ Choose your own keys, record demos, and play add-ons with DeHackEd patches. Unti
 - `--record FILE` records a demo until you press Q or quit, and `--demo` plays files too. They're in the format of Doom 1.9.
 - `--fast`, `--respawn` and `--no-monsters` change the rules, also in the games that you start from the menu or load. The original forgot them in the first, and its `-fast` could hang in the second.
 - DeHackEd patches work, which change monsters, weapons, items, sounds and texts. They're read from the add-ons that have them. Files ending in `.deh` or `.bex` can be add-ons too, in the picker and with `--add`. The parts that Boom added work as well. Patches for newer engines, with more things and frames than the original, don't.
+- Sigil and Sigil II work, with their episodes in the menu, their skies, stories and music. The Ultimate Doom needs to be there too.
+- Add-ons can say what their levels are called, which music, sky and pictures they have, what comes next and how they end, in `UMAPINFO`. No Rest for the Living and the Master Levels from Steam's newer versions do, so their own names show now. Doom II asks for the episode with those, as each brings one.
+- Levels can be much bigger: twice as many lines, sides and corners, nodes in the newer formats of DeePBSP and ZDBSP, and no block map or one that's too big. In add-ons' levels, more walls, floors and sprites show at once, and more can move. Saved games can be of any size, where the original stopped.
+- A level whose nodes are damaged stops the game with a message instead of crashing it.
+- MIDI music in add-ons plays, on the same FM chip as the game's own.
+- `tools/compare-levels` checks that levels in those formats play the same.
 - The game no longer crashes or hangs where a great many monsters or missiles stand in the way of one shot. It goes on, or stops with a message.
 - `tools/compare-dehacked` checks that patches made at random play the same as in the C engine.
 

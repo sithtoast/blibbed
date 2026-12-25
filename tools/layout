@@ -62,15 +62,21 @@ STRUCTS = [
     ("SideRef", "One side of a line.",
      "textureoffset:i32 rowoffset:i32 toptexture:i16 bottomtexture:i16 midtexture:i16 sector:SectorRef"),
     ("LineRef", "A line: a wall, or an edge you can cross.",
-     "v1:VertexRef v2:VertexRef dx:i32 dy:i32 flags:i16 special:i16 tag:i16 sidenum:i16*2 bbox:i32*4 slopetype:i32 "
+     "v1:VertexRef v2:VertexRef dx:i32 dy:i32 flags:i16 special:i16 tag:i16 sidenum:i32*2 bbox:i32*4 slopetype:i32 "
      "frontsector:SectorRef backsector:SectorRef validcount:i32 +8"),
     ("SubsectorRef", "Part of a sector, with no inward corners.",
-     "sector:SectorRef numlines:i16 firstline:i16"),
+     "sector:SectorRef numlines:i32 firstline:i32"),
     ("SegRef", "Part of a side.",
      "v1:VertexRef v2:VertexRef offset:i32 angle:u32 sidedef:SideRef linedef:LineRef frontsector:SectorRef "
      "backsector:SectorRef"),
     ("NodeRef", "A line that splits the level in two.",
-     "x:i32 y:i32 dx:i32 dy:i32 bbox:i32*8 child:u16*2"),
+     "x:i32 y:i32 dx:i32 dy:i32 bbox:i32*8 child:i32*2"),
+    ("LevelInfo", "What an add-on says about a level: see src/levels.blood. Names of lumps are keys, and texts addresses.",
+     "place:i32 name:u64 label:u64 labelled:bool picture:u64 next:i32 secret:i32 music:u64 sky:u64 leave:u64 enter:u64 "
+     "par:i32 after:i32 end_picture:u64 tale:u64 told:bool secret_tale:u64 secret_told:bool floor:u64 tale_music:u64 "
+     "no_scores:bool no_usual_deeds:bool deeds:u64 deed_count:i32"),
+    ("ChapterInfo", "An episode that an add-on brings to the menu.",
+     "picture:u64 title:u64 letter:i32 place:i32"),
     ("Intercept", "Something a traced line meets.",
      "frac:i32 isaline:bool line:LineRef thing=line:Mobj"),
     ("Button", "A pressed switch that will pop back.",
@@ -96,7 +102,7 @@ STRUCTS = [
      "thinker:@Thinker sector:SectorRef count:i32 minlight:i32 maxlight:i32 darktime:i32 brighttime:i32"),
     ("Outcome", "What the end of a level shows.",
      "episode:i32 didsecret:bool last_level:i32 next_level:i32 maxkills:i32 maxitems:i32 maxsecret:i32 maxfrags:i32 "
-     "partime:i32 me:i32 player:@Score*4"),
+     "partime:i32 me:i32 player:@Score*4 next_episode:i32 ends:bool"),
     ("Score", "How a player did in a level.",
      "here:bool kills:i32 items:i32 secrets:i32 tics:i32 frags:i32*4 +4"),
     ("Glow", "A light that fades up and down.",
@@ -113,7 +119,7 @@ nomonsters:bool respawnparm:bool fastparm:bool timelimit:i32 viewangleoffset:i32
 word_count:i32 word_at:u64[64]
 
 # Which game it is, and how far it has got.
-gamemode:i32 gamemission:i32 gameversion:i32 modifiedgame:bool storedemo:bool first_map:i32[5]
+gamemode:i32 gamemission:i32 gameversion:i32 modifiedgame:bool storedemo:bool first_map:i32[10]
 # Whether the menu can change the game, whether it is to, and what to if a replay says.
 can_change:bool wants_change:bool change_to:u64
 gamestate:i32 wipegamestate:i32 gameaction:i32 plans:@Plans gameskill:i32 gameepisode:i32 gamemap:i32
@@ -137,24 +143,26 @@ most_soulsphere:i32 soulsphere_health:i32 megasphere_health:i32 god_health:i32 i
 idkfa_armor:i32 idkfa_armor_kind:i32 bfg_cells:i32 all_infight:bool
 patched:bool states_deep:i32 patched_par:i32[200] patched_least:i32[109] patched_words:u64
 
-# The level.
-vertex_at:VertexRef^ seg_at:SegRef^ sector_at:SectorRef^ subsector_at:SubsectorRef^
+# What add-ons say about their levels, and the episodes they bring to the menu, instead of the game's own or after them.
+level_info:LevelInfo^ level_infos:i32 chapter_at:ChapterInfo^ chapters:i32 own_chapters_gone:bool
+# The level, and whether an add-on brought it.
+added_level:bool vertex_at:VertexRef^ seg_at:SegRef^ sector_at:SectorRef^ subsector_at:SubsectorRef^
 node_at:NodeRef^ line_at:LineRef^ side_at:SideRef^
 numvertexes:i32 numsegs:i32 numsectors:i32 numsubsectors:i32 numnodes:i32 numlines:i32 numsides:i32
-bmapwidth:i32 bmapheight:i32 bmaporgx:i32 bmaporgy:i32 blockmap:i16^ blockmaplump:i16^ blocklink:Mobj^@ rejectmatrix:u8^
+bmapwidth:i32 bmapheight:i32 bmaporgx:i32 bmaporgy:i32 blockmap:i32^ blockmaplump:i32^ blocklink:Mobj^@ rejectmatrix:u8^
 null_sector:@SectorRef
 
 # The things in it, and what moves.
 state_at:State[967] info_at:MobjInfo[137] thinkercap:@Thinker nobody:@Mobj
 itemrespawn:MapThing[128] itemrespawntime:i32[128] iquehead:i32 iquetail:i32
-active_plat:Plat[30]@ active_ceiling:Ceiling[30]@ button_at:Button[16] switchlist:i32[100] numswitches:i32
-anim_at:Anim[32] lastanim:u64 numlinespecials:i16 linespecial:LineRef[64]@ level_timer:bool level_time_count:i32 donut_told:bool
-soundtarget:Mobj braintarget:Mobj[32]@ numbraintargets:i32 braintargeton:i32 brain_rests:i32
+active_plat:Plat[1024]@ active_ceiling:Ceiling[30]@ button_at:Button[256] switchlist:i32[2050] numswitches:i32
+anim_at:Anim[1025] lastanim:u64 numlinespecials:i16 linespecial:LineRef[8192]@ level_timer:bool level_time_count:i32 donut_told:bool
+soundtarget:Mobj braintarget:Mobj[1024]@ numbraintargets:i32 braintargeton:i32 brain_rests:i32
 
 # What the search for walls, floors and targets has found so far.
-precaching:bool validcount:i32 opentop:i32 openbottom:i32 openrange:i32 lowfloor:i32 intercept_at:Intercept[189] intercept_p:Intercept
+precaching:bool validcount:i32 opentop:i32 openbottom:i32 openrange:i32 lowfloor:i32 intercept_at:Intercept[8192] intercept_p:Intercept
 tmbbox:i32[4] tmthing:Mobj tmflags:i32 tmx:i32 tmy:i32 floatok:bool tmfloorz:i32 tmceilingz:i32
-tmdropoffz:i32 ceilingline:LineRef spechit:LineRef[20]@ numspechit:i32 bestslidefrac:i32 bestslideline:LineRef slidemo:Mobj
+tmdropoffz:i32 ceilingline:LineRef spechit:LineRef[256]@ numspechit:i32 bestslidefrac:i32 bestslideline:LineRef slidemo:Mobj
 tmxmove:i32 tmymove:i32 linetarget:Mobj shootthing:Mobj shootz:i32 la_damage:i32 attackrange:i32 aimslope:i32
 topslope:i32 bottomslope:i32 usething:Mobj bombsource:Mobj bombspot:Mobj bombdamage:i32 crushchange:u32 nofit:u32
 

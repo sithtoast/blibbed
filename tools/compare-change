@@ -11,7 +11,7 @@ program = os.path.realpath(sys.argv[1] if len(sys.argv) > 1 else "blibbed")
 windows = program.endswith(".exe")
 base = os.environ.get("DOOM_WADS", "/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base")
 wads = {n: f"{base}/{p}" for n, p in dict(doom2="doom2/DOOM2.WAD", doom="DOOM.WAD", tnt="tnt/TNT.WAD", plutonia="plutonia/PLUTONIA.WAD",
-        teeth="master/wads/TEETH.WAD", attack="master/wads/ATTACK.WAD").items()}
+        teeth="master/wads/TEETH.WAD", attack="master/wads/ATTACK.WAD", sigil="../rerelease/sigil.wad", sigil2="../rerelease/sigil2.wad").items()}
 wads = {n: p for n, p in wads.items() if os.path.exists(p)}
 UP, CTRL, F2, F3, LEFT = 0x40000052, 0x400000e0, 0x4000003b, 0x4000003c, 0x40000050
 # Starts a game from the menu, walks, shoots, saves, turns, loads and finishes the level.
@@ -120,7 +120,8 @@ def run(name, games):
 
 pairs = [["doom2", "doom"], ["doom", "doom2"], ["tnt", "plutonia"], ["doom2", "doom2+teeth"], ["doom2+teeth", "doom2"],
          ["doom2+teeth+attack", "doom2+attack"], ["doom2", "doom2"], ["doom", "tnt", "doom2+attack", "plutonia", "doom"],
-         ["doom2+patch", "doom2"], ["doom2", "doom2+patch"], ["doom+patch", "doom"], ["doom2+patch", "doom+patch"]]
+         ["doom2+patch", "doom2"], ["doom2", "doom2+patch"], ["doom+patch", "doom"], ["doom2+patch", "doom+patch"],
+         ["doom+sigil", "doom"], ["doom2", "doom+sigil"], ["doom+sigil+sigil2", "doom+sigil2"]]
 split = lambda games: [g.split("+") for g in games]
 pairs = [p for p in pairs if all(w in wads for g in split(p) for w in g)]
 jobs = {"+".join(g): [g] for p in pairs for g in split(p[-1:])} | {"-".join(p): split(p) for p in pairs}

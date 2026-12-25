@@ -2,8 +2,6 @@
 /// Once `g_game.c`.
 namespace doom
 
-/// Saved games of the original can't be bigger, so neither can these.
-priv const SAVE_LIMIT: i64 = 0x2c000
 priv const SAVE_NAME_SIZE: i32 = 32
 /// Nobody walks faster than this without the turbo option.
 priv const FASTEST: i32 = 0x32
@@ -67,7 +65,8 @@ pub fn exit_level() needs { Vars, std.Unsafe } {
 
 /// Does so by the secret exit. Without the secret levels, as in the German Doom II, it's like any other.
 pub fn exit_secret() needs { Engine, Vars, std.Unsafe } {
-    plans().set_secret(gamemode() != COMMERCIAL || has_lump("map31"))
+    let said: bool = info_here().some() && info_here().secret() != 0
+    plans().set_secret(gamemode() != COMMERCIAL || has_lump("map31") || said)
     set_gameaction(GA_COMPLETED)
 }
 
@@ -76,6 +75,12 @@ pub fn leave_scores() needs { Parts, Vars, std.Unsafe } {
     set_gameaction(GA_WORLDDONE)
     let secret: bool = plans().secret()
     if secret { player_at(consoleplayer()).set_didsecret(true) }
+    let i: LevelInfo = info_here()
+    if i.some() {
+        if outcome().ends() || (if secret { i.secret_tale() } else { i.tale() }) != 0 { start_ending(); return }
+        // It can also say that there's none.
+        if if secret { i.secret_told() } else { i.told() } { return }
+    }
     if gamemode() != COMMERCIAL { return }
     match gamemap() {
         15 | 31 => if secret { start_ending() },
@@ -87,11 +92,22 @@ pub fn leave_scores() needs { Parts, Vars, std.Unsafe } {
 /// Doom II's sky changes twice.
 priv fn sky_2(map: i32) -> str { if map < 12 { "SKY1" } else if map < 21 { "SKY2" } else { "SKY3" } }
 
+/// The sky of the first Doom's episodes. Those from add-ons may bring one.
+priv fn sky_1(episode: i32) -> str needs { Vars, std.Unsafe } {
+    if episode > 4 && find_texture(key_of("SKY$episode")) > 0 { return "SKY$episode" }
+    match episode { 2 => "SKY2", 3 => "SKY3", 4 => "SKY4", _ => "SKY1" }
+}
+
 /// Starts the level that the game has got to.
 pub fn start_level() needs { Play } {
     set_skyflatnum(flat_named(worded("F_SKY1")))
     // Only later versions change Doom II's sky with the level. The others do so when you start or load a game.
     if gamemode() == COMMERCIAL && (gameversion() == EXE_FINAL2 || gameversion() == EXE_CHEX) { set_skytexture(texture_named(worded(sky_2(gamemap())))) }
+    if level_infos() > 0 {
+        let i: LevelInfo = info_here()
+        let said: i32 = if i.some() && i.sky() != 0 { find_texture(i.sky()) } else { -1 }
+        set_skytexture(if said > 0 { said } else { texture_named(worded(if gamemode() == COMMERCIAL { sky_2(gamemap()) } else { sky_1(gameepisode()) })) })
+    }
     // The screen melts, even from one level to the next.
     if wipegamestate() == GS_LEVEL { set_wipegamestate(-1) }
     set_gamestate(GS_LEVEL)
@@ -153,9 +169,7 @@ pub fn begin_game(skill: i32, episode: i32, map: i32) needs { Play } {
     set_gameepisode(chapter)
     set_gamemap(number)
     set_gameskill(level)
-    let sky: str = if gamemode() == COMMERCIAL { sky_2(number) } else {
-        match chapter { 2 => "SKY2", 3 => "SKY3", 4 => "SKY4", _ => "SKY1" }
-    }
+    let sky: str = if gamemode() == COMMERCIAL { sky_2(number) } else { sky_1(chapter) }
     set_skytexture(texture_named(worded(sky)))
     start_level()
 }
@@ -180,9 +194,13 @@ priv fn finish_map() needs { Play } {
     if automapactive() { close_map() }
     let doom_2: bool = gamemode() == COMMERCIAL
     let map: i32 = gamemap()
+    let i: LevelInfo = info_here()
+    let said: i32 = if !i.some() { 0 } else if plans().secret() { i.secret() } else { i.next() }
+    let ends: bool = i.some() && i.ends() && !(plans().secret() && said != 0)
+    if ends && i.no_scores() { set_gameaction(GA_VICTORY); return }
     if !doom_2 {
         // Chex Quest has five levels.
-        if map == 8 || (map == 5 && gameversion() == EXE_CHEX) { set_gameaction(GA_VICTORY); return }
+        if !ends && said == 0 && (map == 8 || (map == 5 && gameversion() == EXE_CHEX)) { set_gameaction(GA_VICTORY); return }
         if map == 9 { for i in 0i32..MAX_PLAYERS { player_at(i).set_didsecret(true) } }
     }
 
@@ -202,7 +220,14 @@ priv fn finish_map() needs { Play } {
     } else if plans().secret() {
         next = 8
     } else if map == 9 {
-        next = match gameepisode() { 1 => 3, 2 => 5, 3 => 6, 4 => 2, _ => o.next_level() }
+        next = match gameepisode() { 1 => 3, 2 => 5, 3 => 6, 4 => 2, 5 => 6, 6 => 3, _ => o.next_level() }
+    }
+    o.set_ends(ends)
+    o.set_next_episode(gameepisode())
+    if said != 0 {
+        let (episode, number) = level_at_place(said)
+        o.set_next_episode(episode)
+        next = number - 1
     }
     o.set_next_level(next)
     o.set_maxkills(totalkills())
@@ -210,7 +235,8 @@ priv fn finish_map() needs { Play } {
     o.set_maxsecret(totalsecret())
     o.set_maxfrags(0)
     let changed: i32 = patched_par(par_place(doom_2, gameepisode(), map))
-    o.set_partime(TICRATE * if changed != 0 { changed } else { par(doom_2, gameepisode(), map) })
+    let own: i32 = if i.some() { i.par() } else { 0 }
+    o.set_partime(TICRATE * if own != 0 { own } else if changed != 0 { changed } else { par(doom_2, gameepisode(), map) })
     o.set_me(consoleplayer())
     for i in 0i32..MAX_PLAYERS {
         let p: Player = player_at(i)
@@ -222,6 +248,7 @@ priv fn finish_map() needs { Play } {
         s.set_tics(leveltime())
         for j in 0i32..MAX_PLAYERS { s.set_frags(j, p.frags(j)) }
     }
+    if i.some() && i.no_scores() { leave_scores(); return }
     set_gamestate(GS_INTERMISSION)
     set_viewactive(false)
     set_automapactive(false)
@@ -230,6 +257,7 @@ priv fn finish_map() needs { Play } {
 
 priv fn next_map() needs { Play } {
     set_gamestate(GS_LEVEL)
+    set_gameepisode(outcome().next_episode())
     set_gamemap(outcome().next_level() + 1)
     start_level()
     set_gameaction(GA_NOTHING)
@@ -280,7 +308,6 @@ priv fn save_game() needs { Play } {
     write_things()
     write_moving()
     write_end()
-    if Libc.ftell(file).to_i64() > SAVE_LIMIT { stop_with("Savegame buffer overrun") }
     let _ = Libc.fclose(file)
     if recovered {
         stop_with("Failed to open savegame file '${text_at(temp)}' for writing.\nBut your game has been saved to '${text_at(rescue)}' for recovery.")

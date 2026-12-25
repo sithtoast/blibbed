@@ -305,14 +305,13 @@ priv fn draw_hand(mut r: Render, mut screen: [u8], w: World, eye: Eye, h: Hand) 
 @overflow(wrap)
 pub fn draw_masked(mut r: Render, mut screen: [u8], w: World, eye: Eye, hands: bool) needs { Raw } {
     // The farthest first; ones equally far stay in the order they were found.
-    let order: [u64; 512] = [0; 512]
     for i in 0u64..r.vis_count {
         let at: u64 = i
-        while at > 0 && r.vis[order[at - 1]].scale > r.vis[i].scale { order[at] = order[at - 1]; at -= 1 }
-        order[at] = i
+        while at > 0 && r.vis[r.vis_order[at - 1]].scale > r.vis[i].scale { r.vis_order[at] = r.vis_order[at - 1]; at -= 1 }
+        r.vis_order[at] = i
     }
     for i in 0u64..r.vis_count {
-        let v: Vis = r.vis[order[i]]
+        let v: Vis = r.vis[r.vis_order[i]]
         draw_sprite(mut r, mut screen, w, v)
     }
     let n: u64 = r.wall_count

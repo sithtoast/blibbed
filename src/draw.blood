@@ -70,6 +70,19 @@ pub fn draw_column(mut r: Render, mut screen: [u8], w: World, c: Column) needs {
     }
 }
 
+/// Draws a column that's `height` rows tall. The usual one starts over after 128.
+@overflow(wrap)
+pub fn draw_tall(mut r: Render, mut screen: [u8], w: World, c: Column, height: i32) needs { std.Unsafe } {
+    let map: u64 = w.colormaps + c.shade.to_u64()
+    for y in c.y1..c.y2 + 1 {
+        let at: u64 = r.place(c.x, y)
+        let row: i32 = std.num.clamp((c.mid + (y - r.center_y) * c.step) >> 16, 0, height - 1)
+        let pixel: u8 = load<u8>(map + load<u8>(c.source + row.to_u64()).to_u64())
+        screen[at] = pixel
+        if r.low != 0 { screen[at + 1] = pixel }
+    }
+}
+
 /// Darkens what's already there, taking each pixel from the row above or below.
 @overflow(wrap)
 priv fn draw_shadow(mut r: Render, mut screen: [u8], w: World, c: Column) needs { std.Unsafe } {

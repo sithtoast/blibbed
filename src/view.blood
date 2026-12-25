@@ -44,6 +44,8 @@ pub struct World {
     side_count: i32, sector_count: i32, subsector_count: i32, node_count: i32,
     /// Goes up with every frame.
     frame: i32,
+    /// Whether an add-on brought the level.
+    added: bool,
     /// How far the picture is from the last tic to this one, of `FRACUNIT`, and how high the floors and ceilings were then.
     blend: i32, was_floor: u64, was_ceiling: u64,
     sky_flat: i32, sky_texture: i32,
@@ -127,7 +129,8 @@ pub struct Render {
     plain: View,
     /// How many of that picture's pixels there are for each of the screen's, each way, and how wide it is.
     fine: i32, stride: i32,
-    /// How many walls, floors and ceilings, and sprites can show. The original's limits, or more in Crispy mode.
+    /// How many walls, floors and ceilings, and sprites can show. The original's limits, or more in Crispy mode and in
+    /// levels from add-ons.
     most_walls: u64, most_planes: u64, most_vis: u64,
     /// How many bits of a scale make no difference to its shade.
     shade_shift: u32,
@@ -157,16 +160,16 @@ pub struct Render {
     solid: [Range; 324],
     solid_end: u64,
 
-    walls: [DrawSeg; 1024],
+    walls: [DrawSeg; 8192],
     wall_count: u64,
     /// These outlive a wall because the original's do: a very thin step uses the last wall's.
     wall_step: i32, high: i32, high_step: i32, low_edge: i32, low_step: i32,
 
-    planes: [Plane; 512],
+    planes: [Plane; 4096],
     plane_count: u64,
     /// The planes of the part of the level being drawn, or -1.
     floor_plane: i32, ceiling_plane: i32,
-    openings: [i16; 327680],
+    openings: [i16; 4194304],
     opening_end: i32,
     span_start: [i32; 400],
     row_height: [i32; 400],
@@ -175,7 +178,9 @@ pub struct Render {
     row_ystep: [i32; 400],
     base_xscale: i32, base_yscale: i32,
 
-    vis: [Vis; 512],
+    vis: [Vis; 4096],
+    /// Which of them to draw first, and so on.
+    vis_order: [u64; 4096],
     vis_count: u64,
     /// The brightness row for the sprites being added.
     sprite_light: i32,
@@ -218,10 +223,10 @@ pub struct Side { x_offset: i32, y_offset: i32, top: i16, bottom: i16, middle: i
 pub struct Sector { floor: i32, ceiling: i32, floor_flat: i16, ceiling_flat: i16, light: i16, special: i16 }
 
 @derive(Copy) @repr(C)
-pub struct Subsector { sector: u64, count: i16, first: i16, gap: i32 }
+pub struct Subsector { sector: u64, count: i32, first: i32 }
 
 @derive(Copy) @repr(C)
-pub struct Node { x: i32, y: i32, dx: i32, dy: i32, boxes: [[i32; 4]; 2], children: [u16; 2] }
+pub struct Node { x: i32, y: i32, dx: i32, dy: i32, boxes: [[i32; 4]; 2], children: [i32; 2] }
 
 pub const SECTOR_SIZE: u64 = 128
 pub const SECTOR_FRAME_AT: u64 = 88
@@ -229,7 +234,7 @@ pub const SECTOR_THINGS_AT: u64 = 96
 pub const LINE_FLAGS_AT: u64 = 24
 
 /// Set on a node's child that is a subsector.
-pub const IS_SUBSECTOR: i32 = 0x8000
+pub const IS_SUBSECTOR: i32 = std.i32.MIN
 
 /// The `T` at `address`.
 @inline(always)
@@ -321,9 +326,9 @@ pub fn find_subsector(nodes: u64, count: i32, x: i32, y: i32) -> i32 needs { std
     let n: i32 = count - 1
     while (n & IS_SUBSECTOR) == 0 {
         let node: Node = load_at<Node>(nodes, n)
-        n = node.children[side_of(x, y, node.x, node.y, node.dx, node.dy)].to_i32()
+        n = node.children[side_of(x, y, node.x, node.y, node.dx, node.dy)]
     }
-    n & 0x7fff
+    n & 0x7fffffff
 }
 
 /// The colormap offset for brightness step `level`.
@@ -372,9 +377,6 @@ priv fn resize(mut r: Render, w: World, blocks: i32, low: i32, fine: i32) needs 
     r.fine = fine
     r.stride = SCREEN_W * fine
     r.shade_shift = if fine == 2 { 13 } else { 12 }
-    r.most_walls = if fine == 2 { 1024 } else { 256 }
-    r.most_planes = if fine == 2 { 512 } else { 128 }
-    r.most_vis = if fine == 2 { 512 } else { 128 }
     r.plain = plain
     r.view = View { width, scaled: plain.scaled * fine, height, x: plain.x * fine, y: plain.y * fine }
     r.center_x = width / 2
@@ -430,6 +432,10 @@ priv fn begin(mut r: Render, w: World, eye: Eye) needs { std.Unsafe } {
     r.solid[0] = Range { first: -0x7fffffff, last: -1 }
     r.solid[1] = Range { first: r.view.width, last: 0x7fffffff }
     r.solid_end = 2
+    let more: bool = r.fine == 2 || w.added
+    r.most_walls = if more { r.walls.len() } else { 256 }
+    r.most_planes = if more { r.planes.len() } else { 128 }
+    r.most_vis = if more { r.vis.len() } else { 128 }
     r.wall_count = 0
     r.vis_count = 0
     clear_planes(mut r, w)
@@ -445,7 +451,7 @@ pub fn world_now() -> World needs { Vars, std.Unsafe } {
         flat_now: flat_now_address(), texture_now: texture_now_address(), texture_heights: textureheight_address(),
         sprites: sprites(),
         side_count: numsides(), sector_count: numsectors(), subsector_count: numsubsectors(), node_count: numnodes(),
-        frame: validcount(),
+        frame: validcount(), added: added_level(),
         blend: FRACUNIT, was_floor: was_floor_address(), was_ceiling: was_ceiling_address(),
         sky_flat: skyflatnum(), sky_texture: skytexture(),
         texture_count: texture_count(), first_flat: first_flat(), flat_count: numflats(),

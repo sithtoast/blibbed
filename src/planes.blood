@@ -124,11 +124,9 @@ priv fn draw_sky(mut r: Render, mut screen: [u8], w: World, n: u64) needs { Raw 
         if y1 > y2 { continue }
         let u: i32 = ((r.angle + r.x_angle[x.to_u64()]) >> 22).to_i32()
         // Always at full brightness, even while invulnerable.
-        let c: Column = Column {
-            x, y1, y2, step: r.hand_step >> r.low, mid: 100 * FRACUNIT,
-            source: texture_column(w, w.sky_texture, u), shade: 0, dye: -1,
-        }
-        draw_column(mut r, mut screen, w, c)
+        let (source, tall) = sky_column(w, u)
+        let c: Column = Column { x, y1, y2, step: r.hand_step >> r.low, mid: 100 * FRACUNIT, source, shade: 0, dye: -1 }
+        if tall { draw_tall(mut r, mut screen, w, c, load_at<i32>(w.texture_heights, w.sky_texture) >> 16) } else { draw_column(mut r, mut screen, w, c) }
     }
 }
 
