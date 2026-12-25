@@ -2,6 +2,10 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
+## Unreleased
+
+- What you change in the picker, such as your keys, is kept at once. On a Mac it was lost if you then chose Quit in the Dock while the picker was open.
+
 ## 0.22.0 - 2026-12-25
 
 Choose your own keys, record demos, and play Sigil and other add-ons with bigger levels or DeHackEd patches. Until you change something, the game plays as before.

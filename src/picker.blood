@@ -323,7 +323,7 @@ pub enum Choice { Play(Found, Vec<Found>), Back, End }
 /// Shows the picker until something is picked. `always` shows it even with no choice.
 pub fn pick_game(own: str, data: str, always: bool) -> Choice needs { Host, Vars, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let p: Picker = new_picker(find_wads(own), load_picked(data), own)
-    if always || p.has_choice() { if !show_picker(mut p, []) { return .End } }
+    if always || p.has_choice() { if !show_picker(mut p, [], data) { return .End } }
     finish_picking(p, data)
 }
 
@@ -342,7 +342,7 @@ pub fn pick_another(own: str, data: str, now: Found, add_ons: Vec<Found>) -> Cho
     set_title("Blibbed")
     let from: u32 = milliseconds()
     let was: (bool, bool) = (crispy(), crispy_sharp())
-    if show_picker(mut p, playing) { return finish_picking(p, data) }
+    if show_picker(mut p, playing, data) { return finish_picking(p, data) }
     if p.closed || !release_keys() { return .End }
     if (crispy(), crispy_sharp()) != was { set_view(screenblocks(), detail_level()) }
     // The time in the picker isn't the game's.
@@ -362,8 +362,21 @@ priv fn with_these(found: Vec<Found>, more: Vec<Found>) -> Vec<Found> {
     out
 }
 
+/// The settings and keys that were last kept in their files.
+priv struct LastKept { settings: Settings, keys: Bindings }
+
+/// Keeps in `data` what has changed since. The picker does this after each change, as the system can end the program while
+/// it shows, such as macOS when you choose Quit in the Dock.
+priv fn LastKept.keep(mut k: LastKept, data: str) needs { Vars, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
+    let settings: Settings = current_settings()
+    if settings != k.settings { let _ = save_settings(data, settings); k.settings = settings }
+    let keys: Bindings = current_keys()
+    if keys != k.keys { save_keys(data, keys); k.keys = keys }
+}
+
 /// Shows it until there's something to play, or returns false to leave. It always has those that are being played.
-priv fn show_picker(mut p: Picker, playing: Vec<Found>) -> bool needs { Host, Vars, std.Unsafe, std.sys.Env, std.sys.Fs } {
+priv fn show_picker(mut p: Picker, playing: Vec<Found>, data: str) -> bool needs { Host, Vars, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let kept: LastKept = LastKept { settings: current_settings(), keys: current_keys() }
     p.crispy = crispy()
     p.controls = current_controls()
     p.draw().show()
@@ -371,6 +384,7 @@ priv fn show_picker(mut p: Picker, playing: Vec<Found>) -> bool needs { Host, Va
         let next: Next = wait_for_player(mut p)
         set_crispy(p.crispy)
         p.controls.apply()
+        kept.keep(data)
         match next {
             .Play => return true,
             .Leave => return false,
@@ -575,4 +589,24 @@ test "what was picked, after its folder moved" {
     assert moved("C:\\d\\Doom Blood/wads/a.wad", "C:\\d\\Doom Blood", "C:\\d\\Blibbed") == "C:\\d\\Blibbed/wads/a.wad"
     assert moved("/h/doom-bloody/a.wad", "/h/doom-blood", "/h/blibbed") == "/h/doom-bloody/a.wad"
     assert moved("/steam/DOOM2.WAD", "/h/doom-blood", "/h/blibbed") == "/steam/DOOM2.WAD" && moved("", "/h", "/i") == ""
+}
+
+test "keeping what the picker changes" {
+    provide { Vars, std.Unsafe, std.sys.MemFs, std.sys.Stdio.Capture } {
+        let _ = make_memory()
+        Settings {}.apply()
+        first_keys().apply()
+        std.sys.Fs.make_dir_all("/data")?
+        let k: LastKept = LastKept { settings: current_settings(), keys: current_keys() }
+        // Nothing is written until something changes, and then only that.
+        k.keep("/data")
+        assert !(std.sys.Fs.exists("/data/settings.json")?) && !(std.sys.Fs.exists("/data/keys.json")?)
+        mouse_keys().apply()
+        k.keep("/data")
+        assert load_keys("/data") == mouse_keys() && !(std.sys.Fs.exists("/data/settings.json")?)
+        set_crispy(true)
+        set_always_run(true)
+        k.keep("/data")
+        assert load_settings("/data") == current_settings() && load_settings("/data").crispy && load_settings("/data").always_run
+    }
 }
