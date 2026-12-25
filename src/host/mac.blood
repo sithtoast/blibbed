@@ -83,9 +83,10 @@ pub fn open_mac(full: bool) -> str needs { Host, Libc, Vars, std.Unsafe } {
 
     // As big as other programs, but no bigger than the screen has room for, and in its middle.
     let free: Area = area_of(ask_mac(kind_of(c"NSScreen"), c"mainScreen"), c"visibleFrame")
-    let high: i32 = std.num.min(720, std.num.min((free.h * 0.9).to_i32(), (free.w * 0.675).to_i32()))
+    let shape: (i32, i32) = first_shape()
+    let high: i32 = std.num.min(720, std.num.min((free.h * 0.9).to_i32(), (free.w * 0.9 * shape.1.to_f64() / shape.0.to_f64()).to_i32()))
     if high <= 0 { high = 720 }
-    let inside: Area = Area { x: 0.0, y: 0.0, w: (high * 4 / 3).to_f64(), h: high.to_f64() }
+    let inside: Area = Area { x: 0.0, y: 0.0, w: (high * shape.0 / shape.1).to_f64(), h: high.to_f64() }
     let window: u64 = Host.make_window(ask_mac(kind_of(c"NSWindow"), c"alloc"), Host.message(c"initWithContentRect:styleMask:backing:defer:"), inside, 15, 2, 0)
     if window == 0 { return "macOS didn't open a window" }
     set_window_id(window)
@@ -191,11 +192,20 @@ priv fn measure_mac() needs { Host, Vars, std.Unsafe } {
     if w <= 0 || h <= 0 || scale <= 0.0 { return }
     set_window_wide(w)
     set_window_high(h)
-    let (x, y, across, down) = picture_place(w, h)
-    let place: Area = Area { x: x.to_f64() / scale, y: (h - y - down).to_f64() / scale, w: across.to_f64() / scale, h: down.to_f64() / scale }
     begin_change()
-    Host.set_area(mac_picture(), Host.message(c"setFrame:"), place)
+    place_mac()
     end_change()
+}
+
+/// Puts the layer that shows the picture where that goes in the window.
+priv fn place_mac() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    let scale: f64 = fraction_of(window_id(), c"backingScaleFactor")
+    if scale <= 0.0 { return }
+    let h: i32 = window_high()
+    let (x, y, across, down) = picture_place(window_wide(), h)
+    let place: Area = Area { x: x.to_f64() / scale, y: (h - y - down).to_f64() / scale, w: across.to_f64() / scale, h: down.to_f64() / scale }
+    Host.set_area(mac_picture(), Host.message(c"setFrame:"), place)
 }
 
 /// Between these, layers change at once, and not little by little.
@@ -216,11 +226,14 @@ pub fn name_mac(text: str) needs { Host, Vars, std.Unsafe } {
 pub fn show_mac() needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .MacOs) { return }
     let pool: u64 = Host.open_pool()
-    let data: u64 = Host.copy_data(0, pixel_at_address(), 640 * 400 * 4)
+    let wide: u64 = picture_wide().to_u64()
+    let data: u64 = Host.copy_data(0, pixel_at_address(), picture_wide().to_i64() * 400 * 4)
     let from: u64 = Host.data_source(data)
     // 8 bits each for red, green and blue in 32 that start with the lowest, and nothing to see through.
-    let image: u64 = Host.make_image(640, 400, 8, 32, 640 * 4, mac_colours(), 6 | 2 << 12, from, 0, 0, 0)
+    let image: u64 = Host.make_image(wide, 400, 8, 32, wide * 4, mac_colours(), 6 | 2 << 12, from, 0, 0, 0)
     begin_change()
+    // A picture of another width goes elsewhere, and both change at once, so that it never shows stretched.
+    if x_stale() { place_mac(); set_x_stale(false) }
     let _ = tell(mac_picture(), c"setContents:", image)
     end_change()
     // Nothing else may make it go to the screen now.

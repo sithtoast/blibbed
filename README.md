@@ -107,7 +107,7 @@ Blibbed looks and moves as Doom did in 1994, unless you turn Crispy mode on, wit
 
 - The level is drawn at 640 by 400 instead of 320 by 200. The menus, the status bar, the messages and the map are as coarse as before.
 - Everything moves smoothly between the 35 steps a second that the game takes, with as many frames as your display shows.
-- In a wide window, and in full screen on a wide display, you see more of the level to the left and right, up to 32:9, where there are black bars otherwise. The middle shows what it did. The map, the melt and the stories fill the window too, and stone goes beside the status bar. So do pictures made for wide screens, which Steam's newer versions of the games have. Others keep their bars, and so do the picker and, so far, the game on a Mac.
+- In a wide window, and in full screen on a wide display, you see more of the level to the left and right, up to 32:9, where there are black bars otherwise. The middle shows what it did. The map, the melt and the stories fill the window too, and stone goes beside the status bar. So do pictures made for wide screens, which Steam's newer versions of the games have. Others keep their bars, and so does the picker.
 
 The window starts at 16:9 if Crispy mode was on when you last played, and at 4:3 if not. Make it wider, or press Alt+Enter, to see more.
 
