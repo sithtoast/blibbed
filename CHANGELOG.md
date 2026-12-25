@@ -4,6 +4,8 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-24
+
 Blibbed now runs on a Mac too, with Apple silicon and macOS 15 or later. Every frame, sound, demo and saved game that the tests compare is the same there as on Linux. The Mac version changes nothing on Linux and Windows.
 
 - `tools/build-mac` makes `Blibbed.app`, to double-click, with an icon of its own. When something goes wrong there, it says so in a window, as on Windows. It isn't signed by a known developer, so macOS refuses to open it at first on a Mac other than the one that made it. README.md says what to do then.

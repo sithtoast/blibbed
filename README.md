@@ -132,7 +132,7 @@ The FM chip and the music player were also checked against their C originals, ou
 
 ## Versions
 
-`./blibbed --version` shows the version and build, such as `0.20.0 (build 31, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.20.0`.
+`./blibbed --version` shows the version and build, such as `0.21.0 (build 43, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.20.0`.
 
 ## Layout
 
