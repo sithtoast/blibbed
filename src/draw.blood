@@ -65,8 +65,21 @@ pub fn draw_column(mut r: Render, mut screen: [u8], w: World, c: Column) needs {
         }
         return
     }
+    plain_column(r, mut screen, map, c.x, c.y1, c.y2, c.source, c.mid, c.step)
+}
+
+/// Whether columns like this can go straight to `plain_column`, which is quicker than `draw_column`.
+@inline(always)
+pub fn is_plain(r: Render, shade: i32, dye: u64, mixes: u64) -> bool { shade != SHADOW && dye == 0 && mixes == 0 && r.low == 0 }
+
+/// The usual kind of column, with `shades` where its shade is.
+@inline(always)
+@overflow(wrap)
+pub fn plain_column(r: Render, mut screen: [u8], shades: u64, x: i32, y1: i32, y2: i32, source: u64, mid: i32, step: i32) needs { Engine } {
+    let at: u64 = r.place(x, y1)
+    let down: u64 = r.stride.to_u64()
     let _ = Engine.column_fn()
-    Engine.column(mut screen[at..at + (c.y2 - c.y1).to_u64() * down + 1], c.source, 128, map, 256, down, row.to_u32(), c.step.to_u32())
+    Engine.column(mut screen[at..at + (y2 - y1).to_u64() * down + 1], source, 128, shades, 256, down, (mid + (y1 - r.center_y) * step).to_u32(), step.to_u32())
 }
 
 /// The usual kind of column, from the first of `to` to the last, each `down` further on. `draw_column` calls this by its
@@ -188,14 +201,35 @@ pub fn draw_span(r: Render, mut screen: [u8], w: World, s: Span) needs { Engine,
     }
 }
 
+/// Four of a row's pixels at once.
+@inline(always)
+@overflow(wrap)
+priv fn four_across(mut to: [u8], texture: [u8], shades: [u8], spot: u32, step: u32) {
+    to[3] = shades[texture[flat_spot(spot + step * 3)].to_u64()]
+    to[0] = shades[texture[flat_spot(spot)].to_u64()]
+    to[1] = shades[texture[flat_spot(spot + step)].to_u64()]
+    to[2] = shades[texture[flat_spot(spot + step * 2)].to_u64()]
+}
+
+/// Which of a flat's pixels `spot` is on.
+@inline(always)
+priv fn flat_spot(spot: u32) -> u64 { (((spot >> 4) & 0xfc0) | (spot >> 26)).to_u64() }
+
 /// The usual kind of row, in the same way as `part_column`.
 @c_fn("part_span")
 @overflow(wrap)
 pub fn part_span(mut to: [u8], texture: [u8], shades: [u8], first: u32, step: u32) {
     if texture.len() != 4096 || shades.len() != 256 { return }
     let spot: u32 = first
-    for x in 0u64..to.len() {
-        to[x] = shades[texture[(((spot >> 4) & 0xfc0) | (spot >> 26)).to_u64()].to_u64()]
+    let x: u64 = 0
+    while to.len() >= 4 && x <= to.len() - 4 {
+        four_across(mut to[x..x + 4], texture, shades, spot, step)
+        x += 4
+        spot += step * 4
+    }
+    while x < to.len() {
+        to[x] = shades[texture[flat_spot(spot)].to_u64()]
+        x += 1
         spot += step
     }
 }
@@ -227,11 +261,12 @@ test "columns and rows, however long" {
             }
         }
     }
-    let to: Vec<u8> = Vec.filled(9, 0u8)
     // Two across and one down for each pixel, from the end of the first row.
-    part_span(mut to[0..8], texture, shades, 0xf8000000, 0x08000400)
-    for i in 0u64..8 { assert to[i] == shades[texture[i * 64 + (62 + i * 2) % 64].to_u64()] }
-    assert to[8] == 0
+    for count in 0u64..11 {
+        let to: Vec<u8> = Vec.filled(12, 0u8)
+        part_span(mut to[0..count], texture, shades, 0xf8000000, 0x08000400)
+        for i in 0u64..12 { assert to[i] == if i < count { shades[texture[i * 64 + (62 + i * 2) % 64].to_u64()] } else { 0u8 } }
+    }
 }
 
 /// The flat around a small view.

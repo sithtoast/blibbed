@@ -195,17 +195,18 @@ pub fn draw_posts(mut r: Render, mut screen: [u8], w: World, c: Column, scale: i
     let ceiling: i32 = r.clip_at(top_clip, c.x)
     let floor: i32 = r.clip_at(bottom_clip, c.x)
     let post: u64 = c.source
-    let part: Column = c
+    let plain: bool = is_plain(r, c.shade, c.dye, c.mixes)
+    let shades: u64 = w.colormaps + c.shade.to_u64()
     while load<u8>(post) != 0xff {
         let down: i32 = load<u8>(post).to_i32()
         let length: i32 = load<u8>(post + 1).to_i32()
         let first: i32 = top + scale * down
-        part.y1 = std.num.max((first + FRACUNIT - 1) >> 16, ceiling + 1)
-        part.y2 = std.num.min((first + scale * length - 1) >> 16, floor - 1)
-        if part.y1 <= part.y2 {
-            part.source = post + 3
-            part.mid = c.mid - (down << 16)
-            draw_column(mut r, mut screen, w, part)
+        let y1: i32 = std.num.max((first + FRACUNIT - 1) >> 16, ceiling + 1)
+        let y2: i32 = std.num.min((first + scale * length - 1) >> 16, floor - 1)
+        if y1 <= y2 {
+            let mid: i32 = c.mid - (down << 16)
+            if plain { plain_column(r, mut screen, shades, c.x, y1, y2, post + 3, mid, c.step) }
+            else { draw_column(mut r, mut screen, w, Column { x: c.x, y1, y2, step: c.step, mid, source: post + 3, shade: c.shade, dye: c.dye, mixes: c.mixes }) }
         }
         post += length.to_u64() + 4
     }

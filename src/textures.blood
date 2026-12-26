@@ -57,9 +57,9 @@ pub fn must_find_named(name: str) -> i32 needs { Engine, Vars, std.Unsafe } {
     n
 }
 
-/// The address in a patch of its column `x`.
+/// The address in a patch of its column `x`. The zone lines patches up, so this number can be read in one go.
 @inline
-pub fn patch_column(patch: u64, x: i32) -> u64 needs { std.Unsafe } { patch + lump_i32(patch + 8 + x.to_u64() * 4).to_u64() }
+pub fn patch_column(patch: u64, x: i32) -> u64 needs { std.Unsafe } { patch + load<i32>(patch + 8 + x.to_u64() * 4).to_u64() }
 
 /// `count` bytes that stay loaded.
 priv fn keep(count: i32) -> u64 needs { Engine, Vars, std.Unsafe } { alloc(count, PU_STATIC, 0) }
@@ -214,6 +214,27 @@ pub fn sky_column(w: World, u: i32) -> (u64, bool) needs { Raw } {
 /// The address of column `x` of texture `n`.
 pub fn texture_column(w: World, n: i32, x: i32) -> u64 needs { Raw } {
     column_at(w, n, x & load_at<Texture>(w.textures, n).mask)
+}
+
+/// The lump that a wall's last column came from, and where it is. It stays there as long as nothing else is loaded, so the
+/// next column can do without asking the zone.
+pub struct Held { lump: i32, at: u64 }
+
+/// The same as `texture_column`, for one column of a wall after another.
+@inline
+pub fn next_texture_column(w: World, mut held: Held, n: i32, x: i32) -> u64 needs { Raw } {
+    let t: Texture = load_at<Texture>(w.textures, n)
+    let c: TexColumn = load_at<TexColumn>(t.columns, x & t.mask)
+    if c.lump <= 0 {
+        // Making the texture can load others.
+        if t.made == 0 { held.lump = 0 }
+        return column_at(w, n, x & t.mask)
+    }
+    if c.lump != held.lump {
+        held.at = cache_lump(c.lump, PU_CACHE).raw()
+        held.lump = c.lump
+    }
+    held.at + c.offset.to_u64()
 }
 
 /// The same for a column that the texture has.

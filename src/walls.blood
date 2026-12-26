@@ -228,12 +228,22 @@ pub fn store_wall(mut r: Render, mut screen: [u8], w: World, wall: Wall, first: 
     r.wall_count = n + 1
 }
 
+/// Draws a column of a wall.
+@inline(always)
+@overflow(wrap)
+priv fn draw_part(mut r: Render, mut screen: [u8], w: World, x: i32, y1: i32, y2: i32, source: u64, mid: i32, step: i32, shade: i32) needs { Engine, std.Unsafe } {
+    if y2 < y1 { return }
+    if r.low == 0 { plain_column(r, mut screen, w.colormaps + shade.to_u64(), x, y1, y2, source, mid, step) }
+    else { draw_column(mut r, mut screen, w, Column { x, y1, y2, step, mid, source, shade, dye: 0, mixes: 0 }) }
+}
+
 /// Draws a wall's columns, and notes the floor and ceiling rows they leave showing.
 @overflow(wrap)
 priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Raw } {
     let scale: i32 = run.scale
     let top: i32 = run.top
     let bottom: i32 = run.bottom
+    let held: Held = Held { lump: 0, at: 0 }
     for x in run.x..run.end {
         let i: u64 = x.to_u64()
         let ceiling: i32 = r.ceiling_clip[i].to_i32()
@@ -258,17 +268,16 @@ priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Ra
             }
         }
         let u: i32 = 0
-        let c: Column = Column { x, y1, y2, step: 0, mid: 0, source: 0, shade: 0, dye: 0, mixes: 0 }
+        let shade: i32 = 0
+        let step: i32 = 0
         if run.textured {
             let angle: i32 = ((run.center_angle + r.x_angle[i]) >> 19).to_i32()
             u = (run.offset - mul(load_at<i32>(w.tangent, angle), run.distance)) >> 16
-            c.shade = r.scale_shade(run.light, scale)
-            c.step = (0xffffffffu32 / scale.to_u32()).to_i32()
+            shade = r.scale_shade(run.light, scale)
+            step = (0xffffffffu32 / scale.to_u32()).to_i32()
         }
         if run.middle != 0 {
-            c.mid = run.middle_mid
-            c.source = texture_column(w, run.middle, u)
-            draw_column(mut r, mut screen, w, c)
+            draw_part(mut r, mut screen, w, x, y1, y2, next_texture_column(w, mut held, run.middle, u), run.middle_mid, step, shade)
             r.ceiling_clip[i] = r.view.height.to_i16()
             r.floor_clip[i] = -1
         } else {
@@ -276,11 +285,7 @@ priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Ra
                 let y: i32 = std.num.min(r.high >> 12, floor - 1)
                 r.high += r.high_step
                 if y >= y1 {
-                    c.y1 = y1
-                    c.y2 = y
-                    c.mid = run.upper_mid
-                    c.source = texture_column(w, run.upper, u)
-                    draw_column(mut r, mut screen, w, c)
+                    draw_part(mut r, mut screen, w, x, y1, y, next_texture_column(w, mut held, run.upper, u), run.upper_mid, step, shade)
                     r.ceiling_clip[i] = y.to_i16()
                 } else { r.ceiling_clip[i] = (y1 - 1).to_i16() }
             } else if run.mark_ceiling { r.ceiling_clip[i] = (y1 - 1).to_i16() }
@@ -288,11 +293,7 @@ priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Ra
                 let y: i32 = std.num.max((r.low_edge + 4095) >> 12, r.ceiling_clip[i].to_i32() + 1)
                 r.low_edge += r.low_step
                 if y <= y2 {
-                    c.y1 = y
-                    c.y2 = y2
-                    c.mid = run.lower_mid
-                    c.source = texture_column(w, run.lower, u)
-                    draw_column(mut r, mut screen, w, c)
+                    draw_part(mut r, mut screen, w, x, y, y2, next_texture_column(w, mut held, run.lower, u), run.lower_mid, step, shade)
                     r.floor_clip[i] = y.to_i16()
                 } else { r.floor_clip[i] = (y2 + 1).to_i16() }
             } else if run.mark_floor { r.floor_clip[i] = (y2 + 1).to_i16() }
