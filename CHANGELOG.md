@@ -2,7 +2,7 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
-## Unreleased
+## 0.25.0 - 2026-12-26
 
 - Crispy mode has two more extras, which are off until you turn them on, as the others. With smooth light, the level gets darker bit by bit with distance, instead of in bands. With brightmaps, lamps, lit switches, exit signs, screens and some monsters' eyes shine in the dark. In `settings.json` they're `crispy_smooth_light` and `crispy_brightmaps`.
 - On a Mac, the graphics chip turns the game's colours into the display's, instead of the processor. The game draws the same picture, and on the screen some colours differ by 1 in 255 from before, as the two round differently.
