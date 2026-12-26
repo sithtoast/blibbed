@@ -6,15 +6,7 @@ The name is blood and gibbed. Until version 0.18.0 it was called Doom Blood.
 
 It needs less of the processor than two well-known engines that show about the same: [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom), which looks and plays as in 1994, and [Crispy Doom](https://github.com/fabiangreffrath/crispy-doom), next to Blibbed's Crispy mode. This is on one Mac, and [Speed](#speed) says how it was measured.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/playing-dark.svg">
-  <img src="docs/playing-light.svg" width="720" alt="Processor use while playing, as percent of one core. As in 1994, 35 frames a second: Blibbed 9%, Chocolate Doom 12%. Crispy, 120 frames a second: Blibbed 22%, Crispy Doom 38%.">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/frame-dark.svg">
-  <img src="docs/frame-light.svg" width="720" alt="Processor time for each frame, with a demo played as fast as it goes. As in 1994: Blibbed 0.25 ms, Chocolate Doom 0.75 ms. Crispy: Blibbed 0.44 ms, Crispy Doom 1.21 ms.">
-</picture>
+<img src="docs/speed.svg" width="760" alt="How much of the processor Blibbed needs, next to other engines. While playing, of one core: as in 1994, Blibbed 8.8% and Chocolate Doom 12.2%; crispy, Blibbed 22.1% and Crispy Doom 38.3%. For each frame, as fast as it goes: as in 1994, Blibbed 0.25 ms and Chocolate Doom 0.75 ms; crispy, Blibbed 0.44 ms and Crispy Doom 1.21 ms.">
 
 ## Play
 
@@ -163,7 +155,7 @@ Measured on 2026-12-26 on a MacBook Pro with an M5 Pro, macOS 27.3.1 and a 120 H
 - Frames a second at full speed aren't here, as Chocolate Doom and Crispy Doom spend half of that time or more waiting instead of working, so it says little about the engine.
 - These are for the Mac only. Linux and Windows show the picture in other ways, so the numbers there will differ.
 
-After measuring again, put the new numbers here and in `tools/charts`, and run that to draw the charts.
+After measuring again, put the new numbers here and in `tools/charts`, and run that to draw the chart. Its style is that of [Blood's website](https://blood-lang.org).
 
 ## Stages
 
@@ -224,7 +216,7 @@ The FM chip and the music player were also checked against their C originals, ou
 - `tools/build-windows`: tests and builds the Windows version, from WSL
 - `tools/build-mac`: tests and builds the Mac app, draws its icon and signs it without a name, on a Mac
 - `tools/layout`: writes `src/play/layout.blood`, which says where each variable and each part of a structure is in that memory, and `src/links.blood`, through which one part of the game asks another to do something. Its lists say what there is.
-- `tools/charts`: draws the charts above, in `docs/`
+- `tools/charts`: draws the chart above, `docs/speed.svg`
 - `tools/env`: runs a command with the Clang that Blood needs, and writes `src/build.blood`, which says which build it is
 
 ## Changes to the engine

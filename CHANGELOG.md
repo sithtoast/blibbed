@@ -5,7 +5,7 @@ Versions follow the port's progress: a new minor version for each part of the en
 ## Unreleased
 
 - On a Mac, the graphics chip turns the game's colours into the display's, instead of the processor. The game draws the same picture, and on the screen some colours differ by 1 in 255 from before, as the two round differently.
-- The README compares how much of the processor Blibbed, Chocolate Doom and Crispy Doom need on a Mac, with charts that `tools/charts` draws.
+- The README compares how much of the processor Blibbed, Chocolate Doom and Crispy Doom need on a Mac, with a chart that `tools/charts` draws.
 
 ## 0.24.0 - 2026-12-26
 
