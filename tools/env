@@ -15,6 +15,9 @@ namespace doom
 
 pub const BUILD: str = \"$build\""
 [ "$(cat "$here/src/build.blood" 2>/dev/null)" = "$text" ] || printf '%s\n' "$text" >"$here/src/build.blood"
+# When the version of Blood that package.blood names isn't installed, Blood would download it without asking. With this it
+# stops, and says which one to install.
+export BLOOD_TOOLCHAIN_AUTO="${BLOOD_TOOLCHAIN_AUTO:-0}"
 if [ "$(uname)" = Darwin ]; then
     export PATH="$PATH:$HOME/.blood/bin:$HOME/.local/blood" # where Blood's installer and its guide put it
     exec "$@"

@@ -18,7 +18,8 @@ with() { BLOOD_TOOLCHAIN=$new "$@"; }
 unset BLOOD_TOOLCHAIN
 now=$(tools/env blood --version)
 other=$(with tools/env blood --version)
-now=$(echo "$now" | awk '{ print $2; exit }') other=$(echo "$other" | awk '{ print $2; exit }')
+# The second word of the first line, as in "blood 0.0.23 (#304e45c1, store vintage #ce5d0f30)".
+now=$(echo "$now" | sed -n '1s/^[^ ]* \([^ ]*\).*/\1/p') other=$(echo "$other" | sed -n '1s/^[^ ]* \([^ ]*\).*/\1/p')
 [ "$other" = "$new" ] || { echo "try-blood: asked for Blood $new, and got $other" >&2; exit 1; }
 [ "$now" != "$new" ] || { echo "try-blood: this uses Blood $new already" >&2; exit 1; }
 echo "Blood $new, compared with $now"
