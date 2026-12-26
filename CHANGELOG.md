@@ -2,7 +2,7 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
-## Unreleased
+## 0.24.0 - 2026-12-26
 
 Crispy mode has eight extras. All are off until you turn them on, and none changes how the game plays.
 
