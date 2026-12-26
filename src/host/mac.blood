@@ -225,6 +225,7 @@ pub fn name_mac(text: str) needs { Host, Vars, std.Unsafe } {
 /// Memory for a picture so wide, which the graphics chip reads by itself. It makes the display's colours of the game's too:
 /// macOS does that on the processor for a picture in the program's own memory, and it takes longer than drawing the level.
 priv fn new_shared(wide: i32) -> u64 needs { Host } {
+    if !(std.os.target() is .MacOs) { return 0 }
     let about: u64 = ask_mac(kind_of(c"NSMutableDictionary"), c"dictionary")
     // The last is "BGRA": 8 bits each in 32 that start with the lowest, blue first.
     for (name, number) in [("IOSurfaceWidth", wide.to_u64()), ("IOSurfaceHeight", 400), ("IOSurfaceBytesPerElement", 4), ("IOSurfacePixelFormat", 0x42475241)] {
@@ -237,6 +238,7 @@ priv fn new_shared(wide: i32) -> u64 needs { Host } {
 
 /// Memory for the next picture, which nothing on the screen comes from any more.
 priv fn next_shared() -> u64 needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return 0 }
     let wide: i32 = picture_wide()
     if mac_shared_wide() != wide {
         // The screen keeps those that it still needs.
