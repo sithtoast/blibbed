@@ -170,8 +170,9 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, Vars, std.U
             else if (t.frame & BRIGHT) != 0 { 0 }
             else if r.fades { guise.shine + r.scale_shade(r.sprite_light.to_u64(), scale << r.low) }
             else { guise.shine + r.scale_light[r.sprite_light.to_u64()][std.num.min(scale >> (r.shade_shift.to_i32() - r.low), 47).to_u64()] },
-        dye: guise.dye, mixes: guise.mixes,
+        lit_rows: 0, dye: guise.dye, mixes: guise.mixes,
     }
+    if v.shade >= KIND_SIZE { v.lit_rows = lit_rows(t.sprite, t.frame) }
     if v.x1 > x1 { v.start += v.step * (v.x1 - x1) }
     r.vis[r.vis_count] = v
     r.vis_count += 1
@@ -233,6 +234,10 @@ priv fn draw_vis(mut r: Render, mut screen: [u8], w: World, v: Vis, top_clip: i3
     }
 }
 
+/// The first row of a view this high that's below the first `rows` of a picture. `top` is where its row 0 is, as in `draw_posts`.
+@overflow(wrap)
+priv fn end_of_rows(top: i32, scale: i32, rows: i32, height: i32) -> i32 { std.num.clamp((top + scale * rows + FRACUNIT - 1) >> 16, 0, height) }
+
 /// Draws a sprite, clipped to the walls in front of it.
 priv fn draw_sprite(mut r: Render, mut screen: [u8], w: World, v: Vis) needs { Raw } {
     for x in v.x1..v.x2 + 1 {
@@ -265,6 +270,14 @@ priv fn draw_sprite(mut r: Render, mut screen: [u8], w: World, v: Vis) needs { R
         let i: u64 = x.to_u64()
         if r.clip_bottom[i] == -2 { r.clip_bottom[i] = r.view.height.to_i16() }
         if r.clip_top[i] == -2 { r.clip_top[i] = -1 }
+    }
+    if v.lit_rows != 0 {
+        // All of it without what shines, and then the rows that do over that.
+        let dark: Vis = v
+        dark.shade = v.shade % KIND_SIZE
+        draw_vis(mut r, mut screen, w, dark, CLIP_TOP, CLIP_BOTTOM)
+        let end: i16 = end_of_rows(r.center_yf - mul(v.mid, v.scale), v.scale, v.lit_rows, r.view.height).to_i16()
+        for x in v.x1..v.x2 + 1 { r.clip_bottom[x.to_u64()] = std.num.min(r.clip_bottom[x.to_u64()], end) }
     }
     draw_vis(mut r, mut screen, w, v, CLIP_TOP, CLIP_BOTTOM)
 }
@@ -303,7 +316,7 @@ priv fn draw_hand(mut r: Render, mut screen: [u8], w: World, eye: Eye, h: Hand) 
             else if (h.frame & BRIGHT) != 0 { 0 }
             else if r.fades { r.scale_shade(r.sprite_light.to_u64(), 0x7fffffff) }
             else { r.scale_light[r.sprite_light.to_u64()][47] },
-        dye: 0, mixes: 0,
+        lit_rows: 0, dye: 0, mixes: 0,
     }
     if v.x1 > x1 { v.start += v.step * (v.x1 - x1) }
     draw_vis(mut r, mut screen, w, v, CLIP_NEG_ONE, CLIP_HEIGHT)
@@ -331,4 +344,21 @@ pub fn draw_masked(mut r: Render, mut screen: [u8], w: World, eye: Eye, hands: b
     if !hands { return }
     r.sprite_light = r.light_of(eye.light, 0).to_i32()
     for h in eye.hands { if h.active != 0 { draw_hand(mut r, mut screen, w, eye, h) } }
+}
+
+test "the rows of a sprite that shine" {
+    // Row 25 starts at 25 and 50 rows down, and part of a row belongs to the one above.
+    assert end_of_rows(0, FRACUNIT, 25, 200) == 25 && end_of_rows(10 * FRACUNIT, 2 * FRACUNIT, 25, 200) == 60 && end_of_rows(1, FRACUNIT, 25, 200) == 26
+    // Above the view, and below it.
+    assert end_of_rows(-90 * FRACUNIT, FRACUNIT, 25, 200) == 0 && end_of_rows(190 * FRACUNIT, FRACUNIT, 25, 200) == 200
+    // The row above it shows one of those rows, and the row itself doesn't, but for what `draw_posts` rounds.
+    for scale in [9000i32, 30001, 65536, 100003, 400009] {
+        for mid in [-20i32, 0, 13, 60] {
+            let top: i32 = 200 * FRACUNIT - mid * scale
+            let end: i32 = end_of_rows(top, scale, 25, 400)
+            let step: i32 = div(FRACUNIT, scale)
+            if end > 0 { assert mid * FRACUNIT + (end - 1 - 200) * step < 25 * FRACUNIT + 1000 }
+            if end < 400 { assert mid * FRACUNIT + (end - 200) * step > 25 * FRACUNIT - 1000 }
+        }
+    }
 }

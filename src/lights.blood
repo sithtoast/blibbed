@@ -19,7 +19,7 @@ priv const FADE_STEPS: i32 = 4
 /// The darkest of the smooth ones.
 priv const LAST_FADE: i32 = 31 * FADE_STEPS
 /// How far it is from the shades for one kind of colours to those for the next.
-priv const KIND_SIZE: i32 = (OWN_SHADES + LAST_FADE + 1) * 256
+pub const KIND_SIZE: i32 = (OWN_SHADES + LAST_FADE + 1) * 256
 
 /// The colours that shine. `lit_shades` in `tools/layout` has room for these, with 0 for none.
 priv const SHINE_KINDS: i32 = 11
@@ -36,7 +36,7 @@ priv const WHITE_LAMPS: i32 = 7
 priv const YELLOW_LAMPS: i32 = 8
 /// Whatever is bright, on something that isn't.
 priv const BRIGHTEST: i32 = 9
-/// Only yellow and the purest red, for small lamps and eyes on what has other bright spots.
+/// Red, and only clear yellow, for small lamps and eyes on what has other bright spots.
 priv const SMALL_LAMPS: i32 = 10
 
 priv const LIT_WALLS: [(i32, str); 11] = [
@@ -61,13 +61,12 @@ priv const LIT_FLATS: [(i32, str); 14] = [
 ]
 
 /// Which kind of colours of a sprite shine. Monsters' eyes do until they die, as there's blood in the pictures after that.
-/// A Pain Elemental's don't while it attacks: its open mouth has all the colours of its eye.
 priv fn lit_sprite(sprite: i32, frame: i32) -> i32 {
     match sprite {
         SPR_TROO => if frame < 8 { RED_LAMPS } else { 0 },
         SPR_SARG => if frame < 8 { YELLOW_LAMPS } else { 0 },
         SPR_HEAD => if frame < 6 { GREEN_LAMPS } else { 0 },
-        SPR_PAIN => if frame < 3 || frame == 6 { SMALL_LAMPS } else { 0 },
+        SPR_PAIN => if frame < 5 || frame == 6 { SMALL_LAMPS } else { 0 },
         SPR_BSPI => if frame < 9 { BLUE_LAMPS } else { 0 },
         SPR_SPID => if frame < 9 { RED_LAMPS } else { 0 },
         SPR_FATT => if frame < 10 { GREEN_LAMPS } else { 0 },
@@ -76,6 +75,13 @@ priv fn lit_sprite(sprite: i32, frame: i32) -> i32 {
         SPR_BFUG => RED_LAMPS,
         _ => 0,
     }
+}
+
+/// How many rows of a sprite's picture shine, from the top, or 0 for all. A Pain Elemental's mouth has all the colours of its
+/// eye, but is below it. It's always at full brightness in frame 5.
+pub fn lit_rows(sprite: i32, frame: i32) -> i32 {
+    if sprite != SPR_PAIN { return 0 }
+    match frame { 3 => 24, 4 => 23, _ => 25 }
 }
 
 priv fn is_lamp_red(c: Rgb) -> bool { c.r >= 150 && c.r > c.g * 2 && c.r > c.b * 2 && c.g * 4 <= c.r + 60 }
@@ -96,7 +102,7 @@ priv fn shines(kind: i32, c: Rgb) -> bool {
         WHITE_LAMPS => least >= 120 && most - least <= 60,
         YELLOW_LAMPS => c.r >= 200 && c.g >= 180 && c.b <= c.g - 10 || least == 255,
         BRIGHTEST => most >= 199,
-        SMALL_LAMPS => c.r >= 200 && c.r - c.g <= 30 && c.b <= c.g - 40 || c.r == 255 && c.g == 0 && c.b == 0,
+        SMALL_LAMPS => is_lamp_red(c) || c.r >= 200 && c.r - c.g <= 30 && c.b <= c.g - 40,
         _ => false,
     }
 }
@@ -258,9 +264,11 @@ test "what shines" {
     // The lamps on three doors, and the stray pixels low on those: orange and white.
     for b in [71i32, 143, 179, 215] { assert shines(SMALL_LAMPS, Rgb { r: 255, g: 255, b: b }) }
     assert !shines(SMALL_LAMPS, Rgb { r: 255, g: 187, b: 147 }) && !shines(SMALL_LAMPS, Rgb { r: 255, g: 255, b: 255 })
-    // A Pain Elemental's eye, and the brightest red of its mouth when that's closed.
-    assert shines(SMALL_LAMPS, red) && shines(SMALL_LAMPS, Rgb { r: 215, g: 187, b: 67 }) && !shines(SMALL_LAMPS, Rgb { r: 239, g: 0, b: 0 })
-    for frame in 0i32..13 { assert (lit_sprite(SPR_PAIN, frame) == SMALL_LAMPS) == (frame < 3 || frame == 6) && (lit_sprite(SPR_PAIN, frame) == 0) == (frame > 2 && frame != 6) }
+    // A Pain Elemental's eye, whose rows end above its mouth. No other sprite has a limit.
+    assert shines(SMALL_LAMPS, red) && shines(SMALL_LAMPS, Rgb { r: 155, g: 0, b: 0 }) && shines(SMALL_LAMPS, Rgb { r: 215, g: 187, b: 67 })
+    for frame in 0i32..13 { assert lit_sprite(SPR_PAIN, frame) == (if frame < 5 || frame == 6 { SMALL_LAMPS } else { 0 }) }
+    assert lit_rows(SPR_PAIN, 0) == 25 && lit_rows(SPR_PAIN, 2) == 25 && lit_rows(SPR_PAIN, 3) == 24 && lit_rows(SPR_PAIN, 4) == 23 && lit_rows(SPR_PAIN, 6) == 25
+    for sprite in 0i32..SPRITE_NAMES.len().to_i32() { assert (lit_rows(sprite, 0) != 0) == (sprite == SPR_PAIN) }
     assert lit_sprite(SPR_TROO, 0) == RED_LAMPS && lit_sprite(SPR_TROO, 8) == 0 && lit_sprite(SPR_POSS, 0) == 0
     // No name is there twice, or too long.
     let seen: Vec<u64> = []
