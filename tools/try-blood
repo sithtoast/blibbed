@@ -1,0 +1,61 @@
+#!/bin/sh
+# Tries another version of Blood: does it build the game, and is that the same game as the one from the version in use?
+# Usage: tools/try-blood VERSION     such as 0.0.23. It takes a few minutes.
+# The version in use is the one that package.blood names. The other has to be installed beside it first, which this doesn't do:
+#     tools/env blood toolchain install VERSION
+# It changes no file that is in Git. To move to the version after that, see AGENTS.md. It can't tell whether a window still
+# works, how fast the game is, or whether the programs for the other systems run: it only builds their code.
+set -eu
+[ $# = 1 ] || { sed -n '2,7s/^# //p' "$0" >&2; exit 2; }
+cd "$(dirname "$0")/.."
+new=$1
+if [ "$(uname)" = Darwin ]; then
+    export DOOM_WADS="${DOOM_WADS:-$HOME/Library/Application Support/Steam/steamapps/common/Ultimate Doom/base}"
+fi
+with() { BLOOD_TOOLCHAIN=$new "$@"; }
+
+# Asking for a version that isn't there fails, and says how to get it.
+unset BLOOD_TOOLCHAIN
+now=$(tools/env blood --version)
+other=$(with tools/env blood --version)
+now=$(echo "$now" | awk '{ print $2; exit }') other=$(echo "$other" | awk '{ print $2; exit }')
+[ "$other" = "$new" ] || { echo "try-blood: asked for Blood $new, and got $other" >&2; exit 1; }
+[ "$now" != "$new" ] || { echo "try-blood: this uses Blood $new already" >&2; exit 1; }
+echo "Blood $new, compared with $now"
+
+out=$PWD/.compare/blood-$new
+rm -rf "$out"
+mkdir -p "$out"
+bad=0
+
+# Runs a check, keeps what it prints, and says how it went. Arguments: name, then the command.
+try() {
+    name=$1; shift
+    if "$@" >"$out/$name.log" 2>&1; then echo "ok   $name: $(tail -1 "$out/$name.log")"
+    else echo "BAD  $name: see $out/$name.log"; tail -5 "$out/$name.log"; return 1; fi
+}
+
+try check with tools/env blood check || bad=1
+try test with tools/env blood test || bad=1
+for system in linux-x64 windows-x64 macos-arm64; do
+    try "code-$system" with tools/env blood build doom.main --target $system --emit ir -o "$out/$system" || bad=1
+    rm -rf "${out:?}/$system"
+done
+try build-now tools/build "$out/now" || exit 1
+try build with tools/build "$out/new" || exit 1
+
+# What the version in use makes of every script is what the other has to make of it.
+try hashes-now tools/hashes save "$out/hashes.gz" "$out/now" || exit 1
+# None of these needs another, so they run side by side.
+pids=
+try hashes tools/hashes check "$out/hashes.gz" "$out/new" & pids="$pids $!"
+try crispy tools/compare-crispy "$out/new" & pids="$pids $!"
+try change tools/compare-change "$out/new" & pids="$pids $!"
+try levels tools/compare-levels "$out/new" & pids="$pids $!"
+for p in $pids; do wait "$p" || bad=1; done
+# This needs Linux. tools/compare isn't here, as the hashes are of the same scripts.
+if [ "$(uname)" = Linux ]; then try dehacked tools/compare-dehacked "$out/new" || bad=1; fi
+
+[ $bad = 0 ] || { echo "Blood $new is not ready for this: its logs are in $out" >&2; exit 1; }
+rm -rf "$out"
+echo "Blood $new makes the same game as $now here. Not tried: a window, the speed, and running on other systems."

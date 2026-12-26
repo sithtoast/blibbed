@@ -15,6 +15,8 @@ tools/build
 ./blibbed
 ```
 
+That needs the version of [Blood](https://github.com/anomalyco/blood) that `package.blood` names under `toolchain`. If you have another, it says how to get that one beside it.
+
 For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\blibbed\app` in your Windows home, with `blibbed.exe`, which needs no other files. The top of the script says what has to be installed.
 
 For a Mac, run `tools/build-mac` there. It makes `Blibbed.app`, to double-click or put in Applications. It needs Apple silicon, macOS 15 or later, [Blood](https://github.com/anomalyco/blood) and Apple's Command Line Tools. The app isn't signed by a known developer. On the Mac that made it, it just opens. On another, macOS refuses at first: try to open it once, then open System Settings, then Privacy & Security, and choose Open Anyway. To give it options, run the program inside it, as in `Blibbed.app/Contents/MacOS/Blibbed --help`.
@@ -217,6 +219,7 @@ The FM chip and the music player were also checked against their C originals, ou
 - `tools/build-mac`: tests and builds the Mac app, draws its icon and signs it without a name, on a Mac
 - `tools/layout`: writes `src/play/layout.blood`, which says where each variable and each part of a structure is in that memory, and `src/links.blood`, through which one part of the game asks another to do something. Its lists say what there is.
 - `tools/charts`: draws the chart above, `docs/speed.svg`
+- `tools/try-blood`: tries another version of Blood, and checks that the game is the same with it
 - `tools/env`: runs a command with the Clang that Blood needs, and writes `src/build.blood`, which says which build it is
 
 ## Changes to the engine
