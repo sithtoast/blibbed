@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Draws the charts in README.md, in docs/, each once for a light page and once for a dark one.
+
+The numbers are here, and in the table in README.md, which also says how they were measured. After measuring again,
+change both and run this. It needs nothing but Python."""
+import os
+
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+# Each chart: its file, what it shows, what the numbers are, which would fill the width, how one is written, and the bars.
+# Those are in pairs that show about the same, and Blibbed is the first of each. They start at 0, and each has its number.
+CHARTS = [
+    ("playing", "Processor use while playing", "Percent of one processor core. Less is better.", 40, "{:.0f}%", [
+        ("As in 1994, 35 frames a second", [("Blibbed", 8.8), ("Chocolate Doom", 12.2)]),
+        ("Crispy, 120 frames a second", [("Blibbed", 22.1), ("Crispy Doom", 38.3)]),
+    ]),
+    ("frame", "Processor time for each frame", "Milliseconds, with a demo played as fast as it goes. Less is better.", 1.25, "{:.2f} ms", [
+        ("As in 1994", [("Blibbed", 0.25), ("Chocolate Doom", 0.75)]),
+        ("Crispy", [("Blibbed", 0.44), ("Crispy Doom", 1.21)]),
+    ]),
+]
+# Titles, other words, lines, Blibbed and the others.
+LOOKS = {"light": ("#1f2328", "#59636e", "#d1d9e0", "#257de0", "#8a929b"), "dark": ("#f0f6fc", "#9198a1", "#30363d", "#338ced", "#7d858f")}
+WIDE, LEFT, RIGHT, BAR = 720, 140, 660, 20
+
+
+def chart(look, title, about, most, number, groups):
+    ink, soft, line, ours, theirs = LOOKS[look]
+    out, y = [], 76
+    text = lambda x, y, words, size=14, fill=ink, more="": out.append(f'<text x="{x:g}" y="{y:g}" font-size="{size}" fill="{fill}"{more}>{words}</text>')
+    text(0, 18, title, 18, ink, ' font-weight="600"')
+    text(0, 40, about, 14, soft)
+    for name, rows in groups:
+        text(0, y, name, 13, soft)
+        y += 12
+        out.append(f'<path d="M{LEFT - .5} {y - 4}V{y + len(rows) * (BAR + 8) - 4}" stroke="{line}"/>')
+        for who, value in rows:
+            w = (RIGHT - LEFT) * value / most
+            text(LEFT - 10, y + 15, who, 14, ink, ' text-anchor="end"')
+            out.append(f'<path d="M{LEFT} {y}h{w - 4:.1f}a4 4 0 0 1 4 4v{BAR - 8}a4 4 0 0 1-4 4H{LEFT}z" fill="{ours if who == "Blibbed" else theirs}"/>')
+            text(LEFT + w + 8, y + 15, number.format(value), 14, ink, ' font-weight="600"')
+            y += BAR + 8
+        y += 28
+    high = y - 28
+    says = "; ".join(f"{name}: " + ", ".join(f"{who} {number.format(value)}" for who, value in rows) for name, rows in groups)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDE} {high}" width="{WIDE}" height="{high}" role="img" '
+            f'font-family="-apple-system, BlinkMacSystemFont, \'Segoe UI\', \'Noto Sans\', Helvetica, Arial, sans-serif">\n'
+            f'<title>{title}. {says}</title>\n' + "\n".join(out) + "\n</svg>\n")
+
+
+os.makedirs("docs", exist_ok=True)
+for file, *what in CHARTS:
+    for look in LOOKS:
+        with open(f"docs/{file}-{look}.svg", "w") as out:
+            out.write(chart(look, *what))
