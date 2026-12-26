@@ -10,7 +10,7 @@ Crispy mode has eight extras. All are off until you turn them on, and none chang
 - See-through fireballs, explosions and the like. Green blood for Barons and Hell Knights, and blue for Cacodemons. Monsters that sometimes fall the other way round.
 - X in the picker opens a page for these and the rest of what Crispy mode does, which was on the page of keys and options before. While you play, press F10, then C and X. In `settings.json` they're `crispy_crosshair` and the seven after it.
 - `tools/compare-crispy`, `tools/compare-levels` and `tools/hashes` play Crispy mode with all of them.
-- Drawing the level is about three times as fast, with and without Crispy mode, and looks the same.
+- Drawing the level takes about a third of the time it did, or a quarter in Crispy mode, and looks the same.
 
 ## 0.23.0 - 2026-12-25
 

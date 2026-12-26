@@ -96,13 +96,19 @@ priv fn draw_columns(left: i32, top: i32, patch: u64, mirrored: bool, skip: i32)
     }
 }
 
+/// Copies `from` for `copy_rect`, which calls this by its symbol to have both as arrays.
+@c_fn("part_copy")
+pub fn part_copy(mut to: [u8], from: [u8]) { let _ = std.slice.copy_bytes(mut to, from) }
+
 /// Copies part of the screen-wide picture at `from` to (`x`, `y`).
 pub fn copy_rect(from_x: i32, from_y: i32, from: u64, width: i32, height: i32, x: i32, y: i32) needs { Engine, Vars, std.Unsafe } {
     if !on_screen(from_x, from_y, width, height) || !on_screen(x, y, width, height) { stop_with("Bad V_CopyRect") }
+    if width <= 0 { return }
+    let _ = Engine.copy_fn()
     for row in 0i32..height {
         let source: u64 = from + ((from_y + row) * SCREEN_W + from_x).to_u64()
         let to: u64 = canvas_at() + ((y + row) * SCREEN_W + x).to_u64()
-        for i in 0i32..width { store_at<u8>(to, i, load_at<u8>(source, i)) }
+        Engine.copy(to, width.to_u64(), source, width.to_u64())
     }
 }
 

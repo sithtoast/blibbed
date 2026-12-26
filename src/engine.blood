@@ -10,6 +10,14 @@ pub extern service Engine {
     @target(os: "windows")
     fn write_file(file: u64, text: [u8], @ptr mut done: [u32], later: u64) -> i32 = "WriteFile"
 
+    /// For `src/draw.blood`: the address and length of the texture and of the shades.
+    fn column(mut to: [u8], texture: u64, size: u64, shades: u64, count: u64, down: u64, first: u32, step: u32) = "part_column"
+    @c_symbol("part_column") fn column_fn() -> std.ffi.CFn<Kept>
+    fn span(mut to: [u8], texture: u64, size: u64, shades: u64, count: u64, first: u32, step: u32) = "part_span"
+    @c_symbol("part_span") fn span_fn() -> std.ffi.CFn<Kept>
+    /// For `copy_rect`.
+    fn copy(to: u64, room: u64, from: u64, size: u64) = "part_copy"
+    @c_symbol("part_copy") fn copy_fn() -> std.ffi.CFn<Kept>
     /// For `stop_with`.
     fn stop(text: [u8]) = "part_stop"
     @c_symbol("part_stop") fn stop_fn() -> std.ffi.CFn<Kept>

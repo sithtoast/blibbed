@@ -34,7 +34,7 @@ priv fn Render.place(r: Render, x: i32, y: i32) -> u64 {
 }
 
 @overflow(wrap)
-pub fn draw_column(mut r: Render, mut screen: [u8], w: World, c: Column) needs { std.Unsafe } {
+pub fn draw_column(mut r: Render, mut screen: [u8], w: World, c: Column) needs { Engine, std.Unsafe } {
     if c.shade == SHADOW { draw_shadow(mut r, mut screen, w, c); return }
     if c.y2 < c.y1 { return }
     if c.mixes != 0 { draw_clear(r, mut screen, w, c); return }
@@ -65,11 +65,40 @@ pub fn draw_column(mut r: Render, mut screen: [u8], w: World, c: Column) needs {
         }
         return
     }
-    for y in c.y1..c.y2 + 1 {
-        screen[at] = load<u8>(map + load<u8>(c.source + ((row >> 16) & 127).to_u64()).to_u64())
-        at += down
-        row += c.step
+    let _ = Engine.column_fn()
+    Engine.column(mut screen[at..at + (c.y2 - c.y1).to_u64() * down + 1], c.source, 128, map, 256, down, row.to_u32(), c.step.to_u32())
+}
+
+/// The usual kind of column, from the first of `to` to the last, each `down` further on. `draw_column` calls this by its
+/// symbol, as that is the only way to see the texture and the shades as arrays. The first line says how long those are, so
+/// that the compiler knows no pixel can be outside them, and needn't check each one.
+@c_fn("part_column")
+@overflow(wrap)
+pub fn part_column(mut to: [u8], texture: [u8], shades: [u8], down: u64, first: u32, step: u32) {
+    if texture.len() != 128 || shades.len() != 256 || down > 4096 { return }
+    let at: u64 = 0
+    let row: u32 = first
+    let far: u64 = down * 3
+    while to.len() > far && at < to.len() - far {
+        four_rows(mut to[at..at + far + 1], texture, shades, down, row, step)
+        at += down * 4
+        row += step * 4
     }
+    while at < to.len() {
+        to[at] = shades[texture[((row >> 16) & 127).to_u64()].to_u64()]
+        at += down
+        row += step
+    }
+}
+
+/// Four of a column's pixels at once, as that is quicker.
+@inline(always)
+@overflow(wrap)
+priv fn four_rows(mut to: [u8], texture: [u8], shades: [u8], down: u64, row: u32, step: u32) {
+    to[down * 3] = shades[texture[(((row + step * 3) >> 16) & 127).to_u64()].to_u64()]
+    to[0] = shades[texture[((row >> 16) & 127).to_u64()].to_u64()]
+    to[down] = shades[texture[(((row + step) >> 16) & 127).to_u64()].to_u64()]
+    to[down * 2] = shades[texture[(((row + step * 2) >> 16) & 127).to_u64()].to_u64()]
 }
 
 /// Draws a column that's `height` rows tall. The usual one starts over after 128.
@@ -137,18 +166,36 @@ priv fn draw_shadow(mut r: Render, mut screen: [u8], w: World, c: Column) needs 
 pub struct Span { y: i32, x1: i32, x2: i32, x: i32, y_at: i32, xstep: i32, ystep: i32, source: u64, shade: i32 }
 
 @overflow(wrap)
-pub fn draw_span(r: Render, mut screen: [u8], w: World, s: Span) needs { std.Unsafe } {
+pub fn draw_span(r: Render, mut screen: [u8], w: World, s: Span) needs { Engine, std.Unsafe } {
     // Both coordinates in one number, each with 6 bits of whole part and 10 of fraction.
     let spot: u32 = ((s.x.to_u32() << 10) & 0xffff0000) | ((s.y_at >> 6).to_u32() & 0xffff)
     let step: u32 = ((s.xstep.to_u32() << 10) & 0xffff0000) | ((s.ystep >> 6).to_u32() & 0xffff)
     let map: u64 = w.colormaps + s.shade.to_u64()
     let at: u64 = r.place(s.x1, s.y)
     let wide: bool = r.low != 0
+    if !wide {
+        if s.x2 < s.x1 { return }
+        let _ = Engine.span_fn()
+        Engine.span(mut screen[at..at + (s.x2 - s.x1).to_u64() + 1], s.source, 4096, map, 256, spot, step)
+        return
+    }
     for x in s.x1..s.x2 + 1 {
         let pixel: u8 = load<u8>(map + load<u8>(s.source + (((spot >> 4) & 0xfc0) | (spot >> 26)).to_u64()).to_u64())
         screen[at] = pixel
         at += 1
         if wide { screen[at] = pixel; at += 1 }
+        spot += step
+    }
+}
+
+/// The usual kind of row, in the same way as `part_column`.
+@c_fn("part_span")
+@overflow(wrap)
+pub fn part_span(mut to: [u8], texture: [u8], shades: [u8], first: u32, step: u32) {
+    if texture.len() != 4096 || shades.len() != 256 { return }
+    let spot: u32 = first
+    for x in 0u64..to.len() {
+        to[x] = shades[texture[(((spot >> 4) & 0xfc0) | (spot >> 26)).to_u64()].to_u64()]
         spot += step
     }
 }
@@ -163,6 +210,28 @@ pub fn init_translations(mut w: World) needs { Engine, Vars, std.Unsafe } {
             store_at<u8>(w.translations, t * 256 + i, c.to_u8())
         }
     }
+}
+
+test "columns and rows, however long" {
+    let texture: Vec<u8> = Vec.filled(4096, 0u8)
+    let shades: Vec<u8> = Vec.filled(256, 0u8)
+    for i in 0u64..4096 { texture[i] = (i * 7 % 251).to_u8() }
+    for i in 0u64..256 { shades[i] = (255 - i).to_u8() }
+    for down in [1u64, 3u64, 320u64] {
+        for count in 1u64..11 {
+            let to: Vec<u8> = Vec.filled(4000, 0u8)
+            part_column(mut to[0..(count - 1) * down + 1], texture[0..128], shades, down, 0x7e8000, 0x18000)
+            for i in 0u64..4000 {
+                let drawn: bool = i % down == 0 && i / down < count
+                assert to[i] == if drawn { shades[texture[((0x7e8000 + i / down * 0x18000) >> 16) % 128].to_u64()] } else { 0u8 }
+            }
+        }
+    }
+    let to: Vec<u8> = Vec.filled(9, 0u8)
+    // Two across and one down for each pixel, from the end of the first row.
+    part_span(mut to[0..8], texture, shades, 0xf8000000, 0x08000400)
+    for i in 0u64..8 { assert to[i] == shades[texture[i * 64 + (62 + i * 2) % 64].to_u64()] }
+    assert to[8] == 0
 }
 
 /// The flat around a small view.
