@@ -19,7 +19,8 @@ pub struct Texture {
     /// Keeps a column number inside the texture: one less than a power of two.
     mask: i32,
     patch_count: i32,
-    gap: i32,
+    /// What to add to its shade for parts that shine, or 0: see `src/lights.blood`.
+    lit: i32,
 }
 
 /// Where a column's pixels are: `offset` into the lump `lump`, or into the texture's `made` when
@@ -119,7 +120,7 @@ priv fn read_texture(at: u64, patches: Vec<i32>) -> Texture needs { Raw } {
         width, height: lump_i16(at + 14),
         mask: mask - 1,
         patch_count: count,
-        gap: 0,
+        lit: 0,
     }
 }
 

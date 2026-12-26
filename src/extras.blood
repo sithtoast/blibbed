@@ -5,7 +5,7 @@
 /// game, so it isn't in saved games either: blood from a saved game is red.
 namespace doom
 
-pub const EXTRAS: i32 = 8
+pub const EXTRAS: i32 = 10
 /// A mark in the middle of the view.
 pub const EXTRA_CROSSHAIR: i32 = 0
 /// Kills, items, secrets and time on the map.
@@ -22,6 +22,9 @@ pub const EXTRA_CLEAR: i32 = 5
 pub const EXTRA_BLOOD: i32 = 6
 /// Corpses that lie the other way round.
 pub const EXTRA_MIRROR: i32 = 7
+/// Light that fades smoothly with distance, and parts that shine in the dark: see `src/lights.blood`.
+pub const EXTRA_FADE: i32 = 8
+pub const EXTRA_SHINE: i32 = 9
 
 /// Whether to show this one.
 @inline
@@ -64,9 +67,10 @@ pub fn prepare_extras() needs { Raw } {
 }
 
 @derive(Copy, std.Eq, std.Show)
-priv struct Rgb { r: i32, g: i32, b: i32 }
+pub struct Rgb { r: i32, g: i32, b: i32 }
 
-priv fn nearest(colours: [Rgb], c: Rgb) -> i32 {
+/// The colour that's most like `c`.
+pub fn nearest(colours: [Rgb], c: Rgb) -> i32 {
     let best: i32 = 0
     let least: i32 = 0x7fffffff
     for i in 0u64..colours.len() {
@@ -90,17 +94,19 @@ priv fn mixed_part(over: i32, under: i32) -> i32 { (over * (256 - SHOWS_THROUGH)
 
 // Things in the level.
 
-/// How a thing looks different: its recolouring or `RED_INK`, the mixes if it's see-through, or 0, and whether it's mirrored.
+/// How a thing looks different: its recolouring or `RED_INK`, the mixes if it's see-through, or 0, what to add to its shade
+/// for parts that shine, and whether it's mirrored.
 @derive(Copy, std.Eq, std.Show)
-pub struct Guise { dye: u64, mixes: u64, mirrored: bool }
-pub const NO_GUISE: Guise = Guise { dye: 0, mixes: 0, mirrored: false }
+pub struct Guise { dye: u64, mixes: u64, shine: i32, mirrored: bool }
+pub const NO_GUISE: Guise = Guise { dye: 0, mixes: 0, shine: 0, mirrored: false }
 
 /// Whether any extra changes how things look.
-pub fn has_guises() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_CLEAR) || extra(EXTRA_BLOOD) || extra(EXTRA_MIRROR) }
+pub fn has_guises() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_CLEAR) || extra(EXTRA_BLOOD) || extra(EXTRA_MIRROR) || extra(EXTRA_SHINE) }
 
 /// How the thing `m` looks, whose picture is `frame` of `sprite`.
 pub fn guise_of(m: Mobj, sprite: i32, frame: i32) -> Guise needs { Vars, std.Unsafe } {
     let g: Guise = NO_GUISE
+    g.shine = sprite_shine(sprite, frame & 0x7fff)
     if extra(EXTRA_CLEAR) && is_clear(sprite, frame & 0x7fff) { g.mixes = mixes_address() }
     if extra(EXTRA_BLOOD) {
         // What a door or a crusher leaves of a monster is all blood.

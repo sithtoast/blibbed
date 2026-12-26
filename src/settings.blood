@@ -35,6 +35,8 @@ pub struct Settings {
     crispy_see_through: bool = false,
     crispy_coloured_blood: bool = false,
     crispy_mirrored_corpses: bool = false,
+    crispy_smooth_light: bool = false,
+    crispy_brightmaps: bool = false,
 }
 
 priv const SETTINGS_FILE: str = "settings.json"
@@ -94,6 +96,8 @@ pub fn Settings.apply(s: Settings) needs { Vars, std.Unsafe } {
     set_extra_on(EXTRA_CLEAR, s.crispy_see_through)
     set_extra_on(EXTRA_BLOOD, s.crispy_coloured_blood)
     set_extra_on(EXTRA_MIRROR, s.crispy_mirrored_corpses)
+    set_extra_on(EXTRA_FADE, s.crispy_smooth_light)
+    set_extra_on(EXTRA_SHINE, s.crispy_brightmaps)
 }
 
 /// What the engine's settings are now.
@@ -120,6 +124,8 @@ pub fn current_settings() -> Settings needs { Vars, std.Unsafe } {
         crispy_see_through: extra_on(EXTRA_CLEAR),
         crispy_coloured_blood: extra_on(EXTRA_BLOOD),
         crispy_mirrored_corpses: extra_on(EXTRA_MIRROR),
+        crispy_smooth_light: extra_on(EXTRA_FADE),
+        crispy_brightmaps: extra_on(EXTRA_SHINE),
     }
 }
 
@@ -138,6 +144,7 @@ test "settings in use" {
         // Every other option, so that two that got mixed up would show.
         let s: Settings = Settings {
             always_run: true, crispy_sharp: false, crispy_wide: false, crispy_crosshair: true, crispy_secret_found: true, crispy_numbers_without_bar: true, crispy_coloured_blood: true,
+            crispy_smooth_light: true,
         }
         s.apply()
         assert current_settings() == s

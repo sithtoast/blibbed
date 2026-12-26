@@ -168,7 +168,8 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, Vars, std.U
         shade: if (flags & IS_SHADOW) != 0 { SHADOW }
             else if r.fixed_shade >= 0 { r.fixed_shade }
             else if (t.frame & BRIGHT) != 0 { 0 }
-            else { r.scale_light[r.sprite_light.to_u64()][std.num.min(scale >> (r.shade_shift.to_i32() - r.low), 47).to_u64()] },
+            else if r.fades { guise.shine + r.scale_shade(r.sprite_light.to_u64(), scale << r.low) }
+            else { guise.shine + r.scale_light[r.sprite_light.to_u64()][std.num.min(scale >> (r.shade_shift.to_i32() - r.low), 47).to_u64()] },
         dye: guise.dye, mixes: guise.mixes,
     }
     if v.x1 > x1 { v.start += v.step * (v.x1 - x1) }
@@ -180,7 +181,7 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, Vars, std.U
 pub fn add_sprites(mut r: Render, w: World, sector: u64) needs { Engine, Vars, std.Unsafe } {
     if load<i32>(sector + SECTOR_FRAME_AT) == w.frame { return }
     store<i32>(sector + SECTOR_FRAME_AT, w.frame)
-    r.sprite_light = light_row((load<Sector>(sector).light.to_i32() >> 4) + r.extra_light).to_i32()
+    r.sprite_light = r.light_of(load<Sector>(sector).light.to_i32(), 0).to_i32()
     let thing: u64 = load<u64>(sector + SECTOR_THINGS_AT)
     while thing != 0 {
         add_sprite(mut r, w, thing)
@@ -300,6 +301,7 @@ priv fn draw_hand(mut r: Render, mut screen: [u8], w: World, eye: Eye, h: Hand) 
         shade: if eye.shadowed != 0 { SHADOW }
             else if r.fixed_shade >= 0 { r.fixed_shade }
             else if (h.frame & BRIGHT) != 0 { 0 }
+            else if r.fades { r.scale_shade(r.sprite_light.to_u64(), 0x7fffffff) }
             else { r.scale_light[r.sprite_light.to_u64()][47] },
         dye: 0, mixes: 0,
     }
@@ -327,6 +329,6 @@ pub fn draw_masked(mut r: Render, mut screen: [u8], w: World, eye: Eye, hands: b
         if ds.masked != NO_CLIP { draw_see_through(mut r, mut screen, w, n, ds.x1, ds.x2) }
     }
     if !hands { return }
-    r.sprite_light = light_row((eye.light >> 4) + r.extra_light).to_i32()
+    r.sprite_light = r.light_of(eye.light, 0).to_i32()
     for h in eye.hands { if h.active != 0 { draw_hand(mut r, mut screen, w, eye, h) } }
 }

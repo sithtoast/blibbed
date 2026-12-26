@@ -50,6 +50,8 @@ pub struct World {
     blend: i32, was_floor: u64, was_ceiling: u64,
     /// Whether some things look different: see `guise_of`.
     guises: bool,
+    /// Whether light fades smoothly, and whether parts of some pictures shine: see `src/lights.blood`.
+    fades: bool, shines: bool,
     sky_flat: i32, sky_texture: i32,
     texture_count: i32, first_flat: i32, flat_count: i32, first_sprite: i32, sprite_lumps: i32, sprite_count: i32,
 }
@@ -157,6 +159,8 @@ pub struct Render {
     extra_light: i32,
     /// The one shade for everything, for the light goggles and invulnerability, or -1.
     fixed_shade: i32,
+    /// Whether light fades smoothly.
+    fades: bool,
 
     /// The rows still free in each column.
     floor_clip: [i16; 1712],
@@ -343,6 +347,13 @@ priv fn shade(level: i32) -> i32 { std.num.min(std.num.max(level, 0), SHADES - 1
 @overflow(wrap)
 pub fn light_row(light: i32) -> u64 { std.num.min(std.num.max(light, 0), LIGHTS - 1).to_u64() }
 
+/// How bright something is in a sector with this light, `more` steps brighter: a brightness row, or a finer number when light
+/// fades smoothly. `Render.scale_shade` and `depth_fade` take it.
+@overflow(wrap)
+pub fn Render.light_of(r: Render, light: i32, more: i32) -> u64 {
+    if r.fades { fine_light(light + (r.extra_light + more) * 16).to_u64() } else { light_row((light >> 4) + r.extra_light + more) }
+}
+
 /// Loads the textures and sprites and makes the tables that don't depend on the view's size.
 @overflow(wrap)
 priv fn init(mut r: Render, mut w: World) needs { Raw } {
@@ -439,6 +450,7 @@ priv fn begin(mut r: Render, w: World, eye: Eye) needs { std.Unsafe } {
     r.cos = cosine(w, eye.angle)
     r.extra_light = eye.extra_light
     r.fixed_shade = if eye.fixed_shade != 0 { eye.fixed_shade * 256 } else { -1 }
+    r.fades = w.fades
     r.solid[0] = Range { first: -0x7fffffff, last: -1 }
     r.solid[1] = Range { first: r.view.width, last: 0x7fffffff }
     r.solid_end = 2
@@ -456,13 +468,14 @@ pub fn world_now() -> World needs { Vars, std.Unsafe } {
     World {
         sine: finesine_address(), tangent: finetangent_address(), arctan: tantoangle_address(),
         segs: seg_at_address(), sides: side_at_address(), sectors: sector_at_address(), subsectors: subsector_at_address(), nodes: node_at_address(),
-        colormaps: colormaps(), translations: translations(),
+        colormaps: shades_at(), translations: translations(),
         textures: texture_list(), sprite_sizes: sprite_sizes(),
         flat_now: flat_now_address(), texture_now: texture_now_address(), texture_heights: textureheight_address(),
         sprites: sprites(),
         side_count: numsides(), sector_count: numsectors(), subsector_count: numsubsectors(), node_count: numnodes(),
         frame: validcount(), added: added_level(),
         blend: FRACUNIT, was_floor: was_floor_address(), was_ceiling: was_ceiling_address(), guises: has_guises(),
+        fades: has_fades(), shines: has_shine(),
         sky_flat: skyflatnum(), sky_texture: skytexture(),
         texture_count: texture_count(), first_flat: first_flat(), flat_count: numflats(),
         first_sprite: firstspritelump(), sprite_lumps: sprite_lumps(), sprite_count: sprite_count(),

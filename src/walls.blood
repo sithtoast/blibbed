@@ -28,6 +28,8 @@ priv struct Run {
     middle_mid: i32, upper_mid: i32, lower_mid: i32,
     center_angle: u32, offset: i32, distance: i32,
     light: u64,
+    /// What to add to the shade of each texture for parts that shine.
+    middle_shine: i32, upper_shine: i32, lower_shine: i32,
     scale: i32,
     top: i32, top_step: i32, bottom: i32, bottom_step: i32,
     /// Where see-through columns are noted, as in `DrawSeg.masked`.
@@ -46,15 +48,14 @@ priv fn Render.scale_at(r: Render, w: World, angle: u32, normal: u32, distance: 
 /// The brightness row for a wall: ones that run straight north are brighter, straight east darker.
 @overflow(wrap)
 priv fn Render.wall_light(r: Render, wall: Wall) -> u64 {
-    let light: i32 = (wall.front.light.to_i32() >> 4) + r.extra_light
-    if wall.v1.y == wall.v2.y { light -= 1 } else if wall.v1.x == wall.v2.x { light += 1 }
-    light_row(light)
+    r.light_of(wall.front.light.to_i32(), if wall.v1.y == wall.v2.y { -1 } else if wall.v1.x == wall.v2.x { 1 } else { 0 })
 }
 
 /// The shade for something that looks `scale` big.
 @inline
-priv fn Render.scale_shade(r: Render, light: u64, scale: i32) -> i32 {
+pub fn Render.scale_shade(r: Render, light: u64, scale: i32) -> i32 {
     if r.fixed_shade >= 0 { return r.fixed_shade }
+    if r.fades { return scale_fade(light.to_i32(), scale, r.shade_shift, r.plain.scaled) }
     r.scale_light[light][std.num.min(scale.to_u32() >> r.shade_shift, 47u32).to_u64()]
 }
 
@@ -99,7 +100,7 @@ pub fn store_wall(mut r: Render, mut screen: [u8], w: World, wall: Wall, first: 
         x: first, end: last + 1, middle: 0, upper: 0, lower: 0, see_through: false,
         mark_floor: true, mark_ceiling: true, textured: false,
         middle_mid: 0, upper_mid: 0, lower_mid: 0,
-        center_angle: 0, offset: 0, distance, light: 0,
+        center_angle: 0, offset: 0, distance, light: 0, middle_shine: 0, upper_shine: 0, lower_shine: 0,
         scale: scale1, top: 0, top_step: 0, bottom: 0, bottom_step: 0, masked: NO_CLIP,
     }
     if !wall.open {
@@ -168,6 +169,11 @@ pub fn store_wall(mut r: Render, mut screen: [u8], w: World, wall: Wall, first: 
         run.offset = (if away < ANG180 { -along } else { along }) + side.x_offset + wall.seg.offset
         run.center_angle = ANG90 + r.angle - normal
         run.light = r.wall_light(wall)
+        if w.shines {
+            run.middle_shine = r.wall_shine(w, run.middle)
+            run.upper_shine = r.wall_shine(w, run.upper)
+            run.lower_shine = r.wall_shine(w, run.lower)
+        }
     }
     // A floor above the eye or a ceiling below it doesn't show.
     if front.floor >= r.z { run.mark_floor = false }
@@ -277,7 +283,7 @@ priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Ra
             step = (0xffffffffu32 / scale.to_u32()).to_i32()
         }
         if run.middle != 0 {
-            draw_part(mut r, mut screen, w, x, y1, y2, next_texture_column(w, mut held, run.middle, u), run.middle_mid, step, shade)
+            draw_part(mut r, mut screen, w, x, y1, y2, next_texture_column(w, mut held, run.middle, u), run.middle_mid, step, shade + run.middle_shine)
             r.ceiling_clip[i] = r.view.height.to_i16()
             r.floor_clip[i] = -1
         } else {
@@ -285,7 +291,7 @@ priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Ra
                 let y: i32 = std.num.min(r.high >> 12, floor - 1)
                 r.high += r.high_step
                 if y >= y1 {
-                    draw_part(mut r, mut screen, w, x, y1, y, next_texture_column(w, mut held, run.upper, u), run.upper_mid, step, shade)
+                    draw_part(mut r, mut screen, w, x, y1, y, next_texture_column(w, mut held, run.upper, u), run.upper_mid, step, shade + run.upper_shine)
                     r.ceiling_clip[i] = y.to_i16()
                 } else { r.ceiling_clip[i] = (y1 - 1).to_i16() }
             } else if run.mark_ceiling { r.ceiling_clip[i] = (y1 - 1).to_i16() }
@@ -293,7 +299,7 @@ priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Ra
                 let y: i32 = std.num.max((r.low_edge + 4095) >> 12, r.ceiling_clip[i].to_i32() + 1)
                 r.low_edge += r.low_step
                 if y <= y2 {
-                    draw_part(mut r, mut screen, w, x, y, y2, next_texture_column(w, mut held, run.lower, u), run.lower_mid, step, shade)
+                    draw_part(mut r, mut screen, w, x, y, y2, next_texture_column(w, mut held, run.lower, u), run.lower_mid, step, shade + run.lower_shine)
                     r.floor_clip[i] = y.to_i16()
                 } else { r.floor_clip[i] = (y2 + 1).to_i16() }
             } else if run.mark_floor { r.floor_clip[i] = (y2 + 1).to_i16() }
@@ -312,6 +318,7 @@ pub fn draw_see_through(mut r: Render, mut screen: [u8], w: World, n: u64, x1: i
     let wall: Wall = load_wall(w, ds.seg)
     let texture: i32 = load_at<i32>(w.texture_now, wall.side.middle.to_i32())
     let light: u64 = r.wall_light(wall)
+    let shine: i32 = r.wall_shine(w, texture)
     let mid: i32 = wall.side.y_offset - r.z + if (load<u16>(wall.seg.line + LINE_FLAGS_AT) & PEG_BOTTOM) != 0 {
         std.num.max(wall.front.floor, wall.back.floor) + load_at<i32>(w.texture_heights, texture)
     } else { std.num.min(wall.front.ceiling, wall.back.ceiling) }
@@ -324,7 +331,7 @@ pub fn draw_see_through(mut r: Render, mut screen: [u8], w: World, n: u64, x1: i
             let c: Column = Column {
                 x, y1: 0, y2: 0, step: (0xffffffffu32 / scale.to_u32()).to_i32(), mid,
                 source: texture_column(w, texture, u.to_i32()) - 3,
-                shade: r.scale_shade(light, scale), dye: 0, mixes: 0,
+                shade: r.scale_shade(light, scale) + shine, dye: 0, mixes: 0,
             }
             draw_posts(mut r, mut screen, w, c, scale, r.center_yf - mul(mid, scale), ds.top_clip, ds.bottom_clip)
             r.openings[i] = DONE

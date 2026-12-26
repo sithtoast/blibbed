@@ -1,0 +1,262 @@
+/// Two extras of Crispy mode that change how bright things look: light that fades smoothly, and parts that shine in the dark.
+///
+/// Every pixel of the level goes through a list of 256 colours, its shade. The game has 32 of those, from bright to dark, and
+/// two more. Here they're copied, with others after them, and whoever draws just gets another list. So neither extra makes
+/// drawing a pixel any slower.
+///
+/// For smooth light there are three more shades between each two of the game's, and more steps of distance and of a sector's
+/// brightness that tell them apart.
+///
+/// What shines goes by colour: the red of a lamp on a grey wall, say. For each kind of colours there's a copy of all the
+/// shades in which those stay bright. Which pictures have parts that shine, and which kind, is in the lists below. They're
+/// Blibbed's own, made by looking at the pictures of Doom, Doom II and Final Doom.
+namespace doom
+
+/// The game's own shades come first: 32, the white one for invulnerability, and a black one.
+priv const OWN_SHADES: i32 = 34
+/// Steps from one of the 32 to the next.
+priv const FADE_STEPS: i32 = 4
+/// The darkest of the smooth ones.
+priv const LAST_FADE: i32 = 31 * FADE_STEPS
+/// How far it is from the shades for one kind of colours to those for the next.
+priv const KIND_SIZE: i32 = (OWN_SHADES + LAST_FADE + 1) * 256
+
+/// The colours that shine. `lit_shades` in `tools/layout` has room for these, with 0 for none.
+priv const SHINE_KINDS: i32 = 10
+priv const RED_LAMPS: i32 = 1
+priv const GREEN_LAMPS: i32 = 2
+priv const BLUE_LAMPS: i32 = 3
+/// Red and green.
+priv const LAMPS: i32 = 4
+/// Red, green and blue.
+priv const SCREENS: i32 = 5
+/// All but greys and what's nearly black, for pictures on a grey wall.
+priv const COLOURS: i32 = 6
+priv const WHITE_LAMPS: i32 = 7
+priv const YELLOW_LAMPS: i32 = 8
+/// Whatever is bright, on something that isn't.
+priv const BRIGHTEST: i32 = 9
+
+priv const LIT_WALLS: [(i32, str); 10] = [
+    (LAMPS, "SW1BRCOM SW2BRCOM SW1BRIK SW2BRIK SW1BRN1 SW2BRN1 SW2BRN2 SW2BRNGN SW1COMM SW2COMM SW1DIRT SW2DIRT SW1EXIT SW2EXIT SW1GRAY SW2GRAY SW2GRAY1 SW1MET2 SW2MET2 SW2METAL SW2MOD1 SW1SLAD SW2SLAD"),
+    (LAMPS, "SW1STARG SW2STARG SW1STON1 SW2STON1 SW1STON2 SW2STON2 SW1STON6 SW2STON6 SW1STONE SW2STONE SW1STRTN SW2STRTN SW2TEK SW2VINE SLAD2 SLAD3 SLAD4 SLAD5 SLAD6 SLAD7 SLAD8 SLAD9 SLAD10 SLAD11"),
+    (RED_LAMPS, "SW1COMP SW2COMP SW2BLUE SW2GSTON SW2MARB SW2PANEL SW2ROCK SW2WOOD SW2ZIM WOOD4 WOODSKUL WOODGARG SLADSKUL EXITSIGN EXITSTON PNK4EXIT LITERED LITERED1 LITERED2 DOORRED ZELDOOR"),
+    (BLUE_LAMPS, "LITEBLU1 LITEBLU2 LITEBLU3 LITEBLU4 DOORBLU SILVER2"),
+    (GREEN_LAMPS, "LITEGRN1 SPCDOOR3"),
+    (SCREENS, "COMP2 COMPTALL COMPUTE1 COMPUTE2 COMPUTE3 SW1WDMET SW2WDMET"),
+    (COLOURS, "COMPSTA1 COMPSTA2 PLANET1 SILVER3 DOORBLU2 DOORRED2 DOORYEL2"),
+    (WHITE_LAMPS, "LITE2 LITE3 LITE4 LITE5 LITE96 LITEMET LITESTON SLIME8 CUBICLE"),
+    (YELLOW_LAMPS, "LITEYEL1 LITEYEL2 LITEYEL3 DOORYEL M_YDOOR BIGBRIK3 BRONZE4 METAL6 METAL7 TEKGREN5 TEKBRON2 SPCDOOR1 SPCDOOR2 YELMETAL"),
+    (BRIGHTEST, "BRICKLIT BSTONE3"),
+]
+
+/// `lit_flat` has room for these.
+priv const LIT_FLATS: [(i32, str); 14] = [
+    (BRIGHTEST, "FLOOR1_7"), (BRIGHTEST, "TLITE6_1"), (BRIGHTEST, "TLITE6_4"), (BRIGHTEST, "TLITE6_5"), (BRIGHTEST, "TLITE6_6"),
+    (BRIGHTEST, "CEIL1_2"), (BRIGHTEST, "CEIL1_3"), (BRIGHTEST, "FLAT2"), (BRIGHTEST, "FLAT17"), (BRIGHTEST, "GRNLITE1"),
+    (BLUE_LAMPS, "FLAT22"), (SCREENS, "CONS1_1"), (SCREENS, "CONS1_5"), (SCREENS, "CONS1_7"),
+]
+
+/// Which kind of colours of a sprite shine. Monsters' eyes do until they die, as there's blood in the pictures after that.
+priv fn lit_sprite(sprite: i32, frame: i32) -> i32 {
+    match sprite {
+        SPR_TROO => if frame < 8 { RED_LAMPS } else { 0 },
+        SPR_SARG => if frame < 8 { YELLOW_LAMPS } else { 0 },
+        SPR_HEAD => if frame < 6 { GREEN_LAMPS } else { 0 },
+        SPR_PAIN => if frame < 7 { RED_LAMPS } else { 0 },
+        SPR_BSPI => if frame < 9 { BLUE_LAMPS } else { 0 },
+        SPR_SPID => if frame < 9 { RED_LAMPS } else { 0 },
+        SPR_FATT => if frame < 10 { GREEN_LAMPS } else { 0 },
+        // The lights on a cell and on a BFG that lies there.
+        SPR_CELL => GREEN_LAMPS,
+        SPR_BFUG => RED_LAMPS,
+        _ => 0,
+    }
+}
+
+priv fn is_lamp_red(c: Rgb) -> bool { c.r >= 150 && c.r > c.g * 2 && c.r > c.b * 2 && c.g * 4 <= c.r + 60 }
+priv fn is_lamp_green(c: Rgb) -> bool { c.g >= 110 && c.g * 3 > c.r * 4 && c.g * 3 > c.b * 4 }
+priv fn is_lamp_blue(c: Rgb) -> bool { c.b >= 100 && c.b * 3 > c.r * 4 && c.b * 3 > c.g * 4 }
+
+/// Whether this colour stays bright, for a kind of colours.
+priv fn shines(kind: i32, c: Rgb) -> bool {
+    let most: i32 = std.num.max(std.num.max(c.r, c.g), c.b)
+    let least: i32 = std.num.min(std.num.min(c.r, c.g), c.b)
+    match kind {
+        RED_LAMPS => is_lamp_red(c),
+        GREEN_LAMPS => is_lamp_green(c),
+        BLUE_LAMPS => is_lamp_blue(c),
+        LAMPS => is_lamp_red(c) || is_lamp_green(c),
+        SCREENS => is_lamp_red(c) || is_lamp_green(c) || is_lamp_blue(c),
+        COLOURS => most >= 80 && most - least >= 40,
+        WHITE_LAMPS => least >= 120 && most - least <= 60,
+        YELLOW_LAMPS => c.r >= 200 && c.g >= 180 && c.b <= c.g - 10 || least == 255,
+        BRIGHTEST => most >= 200,
+        _ => false,
+    }
+}
+
+/// Whether either of the two is on.
+priv fn wants_lights() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_FADE) || extra(EXTRA_SHINE) }
+
+/// Makes the shades and finds the pictures, once, if either extra is on.
+pub fn prepare_lights() needs { Raw } {
+    if has_lights() || !wants_lights() { return }
+    let palette: u64 = cache_lump(must_find_named("PLAYPAL"), PU_CACHE).raw()
+    let colours: Vec<Rgb> = []
+    for i in 0i32..256 { colours.push(colour_at_place(palette, i)) }
+    let own: Vec<u8> = []
+    for i in 0i32..OWN_SHADES * 256 { own.push(load_at<u8>(colormaps(), i)) }
+    let all: Vec<u8> = with_fades(own, colours)
+    for kind in 0i32..SHINE_KINDS {
+        for c in 0i32..256 {
+            let lit: bool = shines(kind, colours[c.to_u64()])
+            for s in 0i32..KIND_SIZE / 256 { set_lit_shades(kind * KIND_SIZE + s * 256 + c, all[(if lit { c } else { s * 256 + c }).to_u64()].to_i32()) }
+        }
+    }
+    for (kind, names) in LIT_WALLS {
+        for name in names.split(" ") {
+            let n: i32 = find_texture(key_of(name))
+            if n <= 0 { continue }
+            let t: Texture = load_at<Texture>(texture_list(), n)
+            t.lit = kind * KIND_SIZE
+            store_at<Texture>(texture_list(), n, t)
+        }
+    }
+    for i in 0i32..LIT_FLATS.len().to_i32() {
+        let (_, name) = LIT_FLATS[i.to_u64()]
+        set_lit_flat(i, find_lump(key_of(name)))
+    }
+    set_has_lights(true)
+}
+
+priv fn colour_at_place(palette: u64, i: i32) -> Rgb needs { std.Unsafe } {
+    Rgb { r: load_at<u8>(palette, i * 3).to_i32(), g: load_at<u8>(palette, i * 3 + 1).to_i32(), b: load_at<u8>(palette, i * 3 + 2).to_i32() }
+}
+
+/// The game's shades with the smooth ones after them.
+priv fn with_fades(own: [u8], colours: [Rgb]) -> Vec<u8> {
+    let all: Vec<u8> = []
+    for c in own { all.push(c) }
+    for f in 0i32..LAST_FADE + 1 {
+        let (from, part) = (f / FADE_STEPS, f % FADE_STEPS)
+        for c in 0i32..256 {
+            let a: u8 = own[(from * 256 + c).to_u64()]
+            let b: u8 = if part == 0 { a } else { own[(from * 256 + 256 + c).to_u64()] }
+            all.push(if a == b { a } else { nearest(colours, on_the_way(colours[a.to_u64()], colours[b.to_u64()], part)).to_u8() })
+        }
+    }
+    all
+}
+
+priv fn on_the_way(a: Rgb, b: Rgb, part: i32) -> Rgb {
+    Rgb { r: a.r + (b.r - a.r) * part / FADE_STEPS, g: a.g + (b.g - a.g) * part / FADE_STEPS, b: a.b + (b.b - a.b) * part / FADE_STEPS }
+}
+
+/// Where the renderer finds the shades: the game's own, unless one of the two extras is on.
+pub fn shades_at() -> u64 needs { Vars, std.Unsafe } { if wants_lights() && has_lights() { lit_shades_address() } else { colormaps() } }
+
+/// Whether light fades smoothly.
+pub fn has_fades() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_FADE) && has_lights() }
+
+/// Whether parts of some pictures shine.
+pub fn has_shine() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_SHINE) && has_lights() }
+
+/// What to add to the shade of a sprite for parts that shine, or 0.
+pub fn sprite_shine(sprite: i32, frame: i32) -> i32 needs { Vars, std.Unsafe } { if has_shine() { lit_sprite(sprite, frame) * KIND_SIZE } else { 0 } }
+
+/// The same for texture `n`. The one shade for everything, of the light goggles and invulnerability, stays as it is.
+@inline
+pub fn Render.wall_shine(r: Render, w: World, n: i32) -> i32 needs { std.Unsafe } {
+    if !w.shines || r.fixed_shade >= 0 { 0 } else { load_at<Texture>(w.textures, n).lit }
+}
+
+/// The same for the flat in `lump`.
+pub fn Render.flat_shine(r: Render, w: World, lump: i32) -> i32 needs { Vars, std.Unsafe } {
+    if !w.shines || r.fixed_shade >= 0 { return 0 }
+    for i in 0i32..LIT_FLATS.len().to_i32() {
+        if lit_flat(i) == lump { let (kind, _) = LIT_FLATS[i.to_u64()]; return kind * KIND_SIZE }
+    }
+    0
+}
+
+/// The brightness, from 0 to 240, of a sector with this light, when light fades smoothly.
+pub fn fine_light(light: i32) -> i32 { std.num.clamp(light, 0, 240) }
+
+/// The smooth shade for something this bright that is brighter by `near` for how near it is, both in steps.
+@inline
+priv fn fade_shade(light: i32, near: i32) -> i32 { (OWN_SHADES + std.num.clamp(240 - light - near, 0, LAST_FADE)) * 256 }
+
+/// The one for something that looks `scale` big, in a view `wide` of the screen's pixels wide. `shift` is how many bits of a
+/// scale make no difference to the game's own shades. Things don't get brighter past a certain size, as in the original.
+@inline
+pub fn scale_fade(light: i32, scale: i32, shift: u32, wide: i32) -> i32 {
+    let near: i32 = std.num.min(scale.to_u32() >> (shift - 2), (SCALE_LIGHTS * FADE_STEPS - 1).to_u32()).to_i32()
+    fade_shade(light, near * (SCREEN_W / 2) / wide)
+}
+
+/// The one for a floor or ceiling this far away. It's what a wall there has.
+@inline
+pub fn depth_fade(light: i32, distance: i32) -> i32 { fade_shade(light, 5120 * FRACUNIT / std.num.max(distance, FRACUNIT)) }
+
+test "smooth light" {
+    // The same as a wall at that distance: 160 / distance is how big things look.
+    for d in [40i32, 100, 250, 700, 2000] {
+        for light in [0i32, 100, 160, 240] {
+            let off: i32 = depth_fade(light, d * FRACUNIT) - scale_fade(light, 160 * FRACUNIT / d, 12, SCREEN_W)
+            // Walls stop getting brighter nearby.
+            assert d < 60 || abs(off) <= 256
+        }
+    }
+    // Never darker than the game's own, nor more than a step and a half brighter.
+    for d in 60i32..1500 {
+        for row in 0i32..16 {
+            let own: i32 = std.num.clamp((15 - row) * 4 - std.num.min((160 * FRACUNIT / d) >> 12, 47) / 2, 0, 31)
+            let smooth: i32 = scale_fade(row * 16, 160 * FRACUNIT / d, 12, SCREEN_W) / 256 - OWN_SHADES
+            assert smooth <= own * FADE_STEPS && smooth >= own * FADE_STEPS - 6
+        }
+    }
+    // It gets darker bit by bit.
+    for d in 60i32..1500 {
+        let step: i32 = depth_fade(128, (d + 1) * FRACUNIT) - depth_fade(128, d * FRACUNIT)
+        assert step >= 0 && step <= 512
+    }
+    assert depth_fade(240, 5000 * FRACUNIT) == OWN_SHADES * 256 && depth_fade(0, 0x7fffffff) == KIND_SIZE - 256 && fine_light(-20) == 0 && fine_light(255) == 240
+}
+
+test "shades in between" {
+    let colours: Vec<Rgb> = []
+    for i in 0i32..256 { colours.push(Rgb { r: i, g: i, b: i }) }
+    let own: Vec<u8> = []
+    for s in 0i32..OWN_SHADES { for c in 0i32..256 { own.push((c * (32 - std.num.min(s, 32)) / 32).to_u8()) } }
+    let all: Vec<u8> = with_fades(own, colours)
+    assert all.len() == KIND_SIZE.to_u64()
+    let first: u64 = (OWN_SHADES * 256).to_u64()
+    for c in 0u64..256 {
+        assert all[first + c] == own[c] && all[first + 4 * 256 + c] == own[256 + c] && all[all.len() - 256 + c] == own[31 * 256 + c]
+        for f in 1u64..125 { assert all[first + f * 256 + c] <= all[first + f * 256 - 256 + c] }
+    }
+}
+
+test "what shines" {
+    // Doom's own colours: a red lamp, a dark one, a green one, a dark one, a screen's blue, grey, brown, and a yellow lamp.
+    let red: Rgb = Rgb { r: 255, g: 0, b: 0 }
+    let green: Rgb = Rgb { r: 83, g: 175, b: 71 }
+    let blue: Rgb = Rgb { r: 0, g: 0, b: 203 }
+    let grey: Rgb = Rgb { r: 131, g: 131, b: 131 }
+    let brown: Rgb = Rgb { r: 143, g: 119, b: 83 }
+    assert shines(LAMPS, red) && shines(LAMPS, green) && !shines(LAMPS, blue) && !shines(LAMPS, grey) && !shines(LAMPS, brown) && shines(SCREENS, blue)
+    assert !shines(LAMPS, Rgb { r: 115, g: 0, b: 0 }) && !shines(LAMPS, Rgb { r: 31, g: 67, b: 23 }) && !shines(0, red)
+    assert shines(COLOURS, brown) && !shines(COLOURS, grey) && shines(WHITE_LAMPS, grey) && !shines(WHITE_LAMPS, brown) && shines(YELLOW_LAMPS, Rgb { r: 255, g: 255, b: 107 }) && !shines(YELLOW_LAMPS, grey)
+    assert lit_sprite(SPR_TROO, 0) == RED_LAMPS && lit_sprite(SPR_TROO, 8) == 0 && lit_sprite(SPR_POSS, 0) == 0
+    // No name is there twice, or too long.
+    let seen: Vec<u64> = []
+    for (kind, names) in LIT_WALLS {
+        assert kind > 0 && kind < SHINE_KINDS
+        for name in names.split(" ") {
+            assert name.len() > 0 && name.len() <= 8
+            for key in seen { assert key != key_of(name) }
+            seen.push(key_of(name))
+        }
+    }
+}

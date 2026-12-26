@@ -128,6 +128,8 @@ It also has extras, which are all off until you turn them on:
 - **See-through effects:** fireballs, explosions, puffs of smoke and the flash of a teleporter show some of what's behind them.
 - **Coloured blood:** Barons of Hell and Hell Knights bleed green, and Cacodemons blue. Blood that's in the air when you load a saved game is red.
 - **Mirrored corpses:** about half of the monsters fall the other way round.
+- **Smooth light:** the level gets darker bit by bit with distance, instead of in bands.
+- **Brightmaps:** lamps, lit switches, exit signs, screens and some monsters' eyes shine in the dark. Which ones goes by the names and colours of the games' own pictures, so an add-on's own don't.
 
 To choose, press X in the picker. While you play, choose Quit Game (or press F10), then C and X. That page has the parts above too, so you can have only some of them.
 
@@ -212,7 +214,7 @@ The FM chip and the music player were also checked against their C originals, ou
 - `src/dehacked.blood` reads DeHackEd patches and makes their changes.
 - `src/levels.blood` reads what add-ons say about their levels. `src/play/nodes.blood` has what bigger levels need.
 - `src/bindings.blood`: which keys do what, and `src/controls.blood`, the picker's page to choose them.
-- `src/crispy.blood`: Crispy mode, which draws the level on a finer picture of its own, and works out where things are between the steps. `src/wide.blood` has what a wide window shows beside the screen, `src/extras.blood` the extras, and `src/choices.blood` the picker's page for all that.
+- `src/crispy.blood`: Crispy mode, which draws the level on a finer picture of its own, and works out where things are between the steps. `src/wide.blood` has what a wide window shows beside the screen, `src/extras.blood` the extras, `src/lights.blood` the two of them about light, with the lists of what shines, and `src/choices.blood` the picker's page for all that.
 - `src/host/`: what it asks of the system. `window.blood` is the window, with `x11.blood` for Linux, `windows.blood` for Windows and `mac.blood` for macOS; `speakers.blood` is the sound for all three; `system.blood` has the clock, printing, and the one block of memory that holds the game's variables, as Blood has none outside functions; `calls.blood` lists the system's functions.
 - `tools/build`: builds the game
 - `tools/build-windows`: tests and builds the Windows version, from WSL

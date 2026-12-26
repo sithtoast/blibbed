@@ -4,6 +4,7 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
+- Crispy mode has two more extras, which are off until you turn them on, as the others. With smooth light, the level gets darker bit by bit with distance, instead of in bands. With brightmaps, lamps, lit switches, exit signs, screens and some monsters' eyes shine in the dark. In `settings.json` they're `crispy_smooth_light` and `crispy_brightmaps`.
 - On a Mac, the graphics chip turns the game's colours into the display's, instead of the processor. The game draws the same picture, and on the screen some colours differ by 1 in 255 from before, as the two round differently.
 - The README compares how much of the processor Blibbed, Chocolate Doom and Crispy Doom need on a Mac, with a chart that `tools/charts` draws.
 - Every system builds with the same version of Blood, 0.0.23, which `package.blood` names. Before, each had another one. If it isn't installed, the build stops instead of downloading it. `tools/try-blood` checks whether the game is the same with a newer one.

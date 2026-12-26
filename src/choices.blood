@@ -2,13 +2,14 @@
 namespace doom
 
 /// Crispy mode itself, three parts of it, and the extras, each at its row.
-priv const CHOICE_ROWS: u64 = 12
-priv const ROW_Y: [u64; 12] = [2, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17]
-priv const ROW_NAMES: [str; 12] = [
+priv const CHOICE_ROWS: u64 = 14
+priv const ROW_Y: [u64; 14] = [2, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+priv const ROW_NAMES: [str; 14] = [
     "Crispy mode", "A sharper picture", "Smoother motion", "Fill wide windows and screens",
     "Crosshair in the middle of the view", "Kills, items, secrets and time on the map", "Say when you find a secret",
     "Health, armor and ammo change colour as they get low or high", "Numbers without the status bar, when the view fills the screen",
     "See-through fireballs, explosions and the like", "Barons, Hell Knights and Cacodemons bleed in their own colours", "Some monsters fall the other way round",
+    "Light fades smoothly with distance", "Lamps, switches, screens and some eyes shine in the dark",
 ]
 /// The row of the first extra.
 priv const FIRST_EXTRA: u64 = 4
@@ -18,14 +19,14 @@ priv const ROW_W: u64 = 70
 @derive(std.Eq, std.Show)
 pub struct Choices {
     /// Those of `ROW_NAMES`.
-    on: [bool; 12],
+    on: [bool; 14],
     /// Which row the keys are at.
     at: u64 = 0,
 }
 
 /// What a first game has.
-pub fn usual_choices() -> [bool; 12] {
-    let on: [bool; 12] = [false; 12]
+pub fn usual_choices() -> [bool; 14] {
+    let on: [bool; 14] = [false; 14]
     for i in 1u64..FIRST_EXTRA { on[i] = true }
     on
 }
@@ -83,8 +84,8 @@ pub fn Choices.draw(c: Choices) -> Sheet {
         // What's chosen for Crispy mode does nothing without it.
         s.write(ROW_X, ROW_Y[i], ROW_W - 2, "${if c.on[i] { "[x]" } else { "[ ]" }} ${ROW_NAMES[i]}", if here { BRIGHT_INK } else if i > 0 && !c.on[0] { DIM } else { PLAIN_INK })
     }
-    s.write(2, 20, 76, if c.on[0] { "None of this changes how the game plays, only what shows." } else { "These show once Crispy mode is on." }, PLAIN_INK)
-    s.write(2, 21, 76, "Alt+C turns Crispy mode on and off while you play.", PLAIN_INK)
+    s.write(2, 21, 76, if c.on[0] { "None of this changes how the game plays, only what shows." } else { "These show once Crispy mode is on." }, PLAIN_INK)
+    s.write(2, 22, 76, "Alt+C turns Crispy mode on and off while you play.", PLAIN_INK)
     s.band(0, 24, SHEET_W, BAR)
     s.write(2, 24, 76, "Arrows: move   Enter: on or off   Esc: back", PLAIN_INK)
     s
@@ -92,10 +93,10 @@ pub fn Choices.draw(c: Choices) -> Sheet {
 
 test "choosing what Crispy mode does" {
     let c: Choices = Choices { on: usual_choices() }
-    assert c.draw().row(2) == "[ ] Crispy mode" && c.draw().row(4) == "[x] A sharper picture" && c.draw().row(10).starts_with("[ ] Crosshair") && c.draw().row(20).starts_with("These show once")
+    assert c.draw().row(2) == "[ ] Crispy mode" && c.draw().row(4) == "[x] A sharper picture" && c.draw().row(10).starts_with("[ ] Crosshair") && c.draw().row(21).starts_with("These show once")
     // A key that's still down does nothing more, but for the arrows.
     assert c.press(13, false) && c.on[0] && c.press(13, true) && c.on[0] && c.press(0x40000051, true) && c.at == 1 && c.press(32, false) && !c.on[1]
-    assert c.press(0x4000004d, false) && c.press(0x40000051, false) && c.at == CHOICE_ROWS - 1 && c.press(32, false) && c.on[11] && c.press('c', false) && !c.on[0]
+    assert c.press(0x4000004d, false) && c.press(0x40000051, false) && c.at == CHOICE_ROWS - 1 && c.press(32, false) && c.on[13] && c.press('c', false) && !c.on[0]
     assert c.press(0x4000004a, false) && c.press(0x40000052, false) && c.at == 0 && !c.press(27, false)
     c.click(ROW_X, 10)
     assert c.on[4] && c.at == 4
@@ -107,8 +108,8 @@ test "choosing what Crispy mode does" {
 test "what Crispy mode does now" {
     provide { Vars, std.Unsafe } {
         let _ = make_memory()
-        let c: Choices = Choices { on: [true, false, true, false, true, false, true, false, true, false, true, false] }
+        let c: Choices = Choices { on: [true, false, true, false, true, false, true, false, true, false, true, false, true, false] }
         c.apply()
-        assert current_choices() == c && crispy() && !crispy_sharp() && !crispy_wide() && extra_on(EXTRA_CROSSHAIR) && extra_on(EXTRA_BLOOD) && !extra_on(EXTRA_MIRROR)
+        assert current_choices() == c && crispy() && !crispy_sharp() && !crispy_wide() && extra_on(EXTRA_CROSSHAIR) && extra_on(EXTRA_BLOOD) && !extra_on(EXTRA_MIRROR) && extra_on(EXTRA_FADE) && !extra_on(EXTRA_SHINE)
     }
 }
