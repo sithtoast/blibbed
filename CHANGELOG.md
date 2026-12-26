@@ -11,6 +11,7 @@ Crispy mode has eight extras. All are off until you turn them on, and none chang
 - X in the picker opens a page for these and the rest of what Crispy mode does, which was on the page of keys and options before. While you play, press F10, then C and X. In `settings.json` they're `crispy_crosshair` and the seven after it.
 - `tools/compare-crispy`, `tools/compare-levels` and `tools/hashes` play Crispy mode with all of them.
 - Drawing the level takes less than a third of the time it did, and less than a quarter in Crispy mode, and looks the same.
+- Without smoother motion, each step of the game is drawn once instead of twice, which needs less of the processor. The shimmer of spectres, and of your weapon while you are partly invisible, is half as fast for it: 35 times a second, as in Chocolate Doom.
 
 ## 0.23.0 - 2026-12-25
 

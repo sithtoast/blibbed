@@ -99,6 +99,14 @@ pub fn Loop.catch_up(mut t: Loop) needs { Host, Parts, Vars, std.Unsafe } {
     for i in 0i32..due { if !t.make() { break } }
 }
 
+/// Whether to go back as soon as the clock moves on, as the original did. Then the last picture is drawn a second time, and
+/// the tic runs after that. Replays do, as their scripts count the pictures, and so does Crispy mode with smoother motion,
+/// which only waits here while nothing moves between the tics.
+priv fn keeps_old_way(replays: bool, smooth: bool) -> bool { replays || smooth }
+
+/// Whether to run the tics now that the clock has moved on, with commands for the tics before `made`, and `needed` to go on.
+priv fn runs_now(old: bool, made: i32, needed: i32) -> bool { !old && made >= needed }
+
 /// Runs the tics that are due. If none is, it waits for one, or in Crispy mode for the time to show another frame.
 pub fn Loop.run(mut t: Loop) needs { Play } {
     if is_smooth() {
@@ -115,8 +123,13 @@ pub fn Loop.run(mut t: Loop) needs { Play } {
     let count: i32 = std.num.max(if due < ready - 1 { due + 1 } else { std.num.min(due, ready) }, 1)
     while t.made < gametic() + count {
         t.catch_up()
-        // The menu works even so, and may need drawing.
-        if tics_now() > now { return }
+        if tics_now() > now {
+            let old: bool = keeps_old_way(replaying(), wants_smooth())
+            if !old { t.catch_up() }
+            if runs_now(old, t.made, gametic() + count) { break }
+            // The menu works even so, and may need drawing.
+            return
+        }
         sleep(1)
     }
     for i in 0i32..count {
@@ -129,4 +142,13 @@ pub fn Loop.run(mut t: Loop) needs { Play } {
         if wants_smooth() { set_ran_at(tics_now()) }
         t.catch_up()
     }
+}
+
+test "one picture for each tic" {
+    // The commands for tic 7 are there, so it runs, and its picture is the next.
+    assert runs_now(keeps_old_way(false, false), 8, 8) && runs_now(keeps_old_way(false, false), 9, 8)
+    // They aren't, so there is only the menu to draw.
+    assert !runs_now(keeps_old_way(false, false), 7, 8)
+    // The old way, the last picture comes again first.
+    assert !runs_now(keeps_old_way(true, false), 8, 8) && !runs_now(keeps_old_way(false, true), 8, 8)
 }

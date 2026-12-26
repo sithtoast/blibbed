@@ -234,7 +234,7 @@ The engine is [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`. 
 - `m_controls.c`, before it became part of `src/input.blood`: the mouse wheel changes weapons, and fire, use and strafe have their original keys again.
 - `g_game.c`, before it became `src/game.blood`: joysticks, keys for the next and last weapon, and taking pictures of the screen are gone, as nothing here could start them. So is checking that computers in a network game agree, as nothing here connects any. A deathmatch where one of the first players is missing no longer crashes as it starts.
 - The renderer, `d_loop.c` and `f_wipe.c`, too: Crispy mode, when it's on, draws the level twice as fine, wider in a wide window, and frames between the steps of the game. The map is wider then too. More walls, floors and sprites can show at once then. Its extras change how some things look and add a few numbers and words, if you turn them on.
-- `d_loop.c`, before it became `src/loop.blood`: keeping several computers in step is gone, for the same reason. The game no longer freezes after 17 hours, when the C ran out of room to count the time.
+- `d_loop.c`, before it became `src/loop.blood`: keeping several computers in step is gone, for the same reason. The game no longer freezes after 17 hours, when the C ran out of room to count the time. Without Crispy mode's smoother motion, each step of the game is drawn once. The C drew the last picture again when it was time for the next step, so spectres shimmered twice as fast.
 
 ## Licence
 
