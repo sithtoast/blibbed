@@ -2,6 +2,10 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
+## Unreleased
+
+- On a Mac, the graphics chip turns the game's colours into the display's, instead of the processor. The game draws the same picture, and on the screen some colours differ by 1 in 255 from before, as the two round differently.
+
 ## 0.24.0 - 2026-12-26
 
 Crispy mode has eight extras. All are off until you turn them on, and none changes how the game plays.

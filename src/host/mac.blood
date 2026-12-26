@@ -22,6 +22,8 @@ priv const SIDES: [(i32, u64, u64); 6] = [
 ]
 /// How many points of a trackpad are a notch of a wheel.
 priv const NOTCH: i64 = 30
+/// How many pictures the screen can have at once: one that shows, one that comes next, and some that it may still read.
+priv const PICTURES: i32 = 4
 /// Parts of a step of the mouse.
 priv const PARTS_OF_STEP: f64 = 65536.0
 
@@ -108,8 +110,6 @@ pub fn open_mac(full: bool) -> str needs { Host, Libc, Vars, std.Unsafe } {
     let _ = tell(picture, c"setOpaque:", 1)
     let _ = tell(back, c"addSublayer:", picture)
     set_mac_picture(picture)
-    let name: u64 = mac_text("kCGColorSpaceSRGB")
-    set_mac_colours(Host.colours_named(name))
     let _ = tell(view, c"setLayer:", back)
     let _ = tell(view, c"setWantsLayer:", 1)
     let _ = tell(window, c"setContentView:", view)
@@ -222,23 +222,62 @@ pub fn name_mac(text: str) needs { Host, Vars, std.Unsafe } {
     Host.empty_pool(pool)
 }
 
+/// Memory for a picture so wide, which the graphics chip reads by itself. It makes the display's colours of the game's too:
+/// macOS does that on the processor for a picture in the program's own memory, and it takes longer than drawing the level.
+priv fn new_shared(wide: i32) -> u64 needs { Host } {
+    let about: u64 = ask_mac(kind_of(c"NSMutableDictionary"), c"dictionary")
+    // The last is "BGRA": 8 bits each in 32 that start with the lowest, blue first.
+    for (name, number) in [("IOSurfaceWidth", wide.to_u64()), ("IOSurfaceHeight", 400), ("IOSurfaceBytesPerElement", 4), ("IOSurfacePixelFormat", 0x42475241)] {
+        let _ = Host.tell_2(about, Host.message(c"setObject:forKey:"), tell(kind_of(c"NSNumber"), c"numberWithUnsignedLongLong:", number), mac_text(name))
+    }
+    let shared: u64 = tell(ask_mac(kind_of(c"IOSurface"), c"alloc"), c"initWithProperties:", about)
+    let _ = Host.tell_2(shared, Host.message(c"setAttachment:forKey:"), mac_text("kCGColorSpaceSRGB"), mac_text("IOSurfaceColorSpace"))
+    shared
+}
+
+/// Memory for the next picture, which nothing on the screen comes from any more.
+priv fn next_shared() -> u64 needs { Host, Vars, std.Unsafe } {
+    let wide: i32 = picture_wide()
+    if mac_shared_wide() != wide {
+        // The screen keeps those that it still needs.
+        for i in 0i32..PICTURES { if mac_shared(i) != 0 { Host.let_go(mac_shared(i)); set_mac_shared(i, 0) } }
+        set_mac_shared_wide(wide)
+    }
+    // From the oldest on. If the screen still reads them all, the oldest is left to it, and new memory takes its place.
+    let oldest: i32 = (mac_shown() + 1) % PICTURES
+    let at: i32 = oldest
+    while mac_shared(at) != 0 && (ask_mac(mac_shared(at), c"isInUse") & 0xff) != 0 {
+        at = (at + 1) % PICTURES
+        if at == oldest { Host.let_go(mac_shared(at)); set_mac_shared(at, 0) }
+    }
+    if mac_shared(at) == 0 { set_mac_shared(at, new_shared(wide)) }
+    set_mac_shown(at)
+    mac_shared(at)
+}
+
 /// Gives the screen a copy of the picture.
 pub fn show_mac() needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .MacOs) { return }
     let pool: u64 = Host.open_pool()
     let wide: u64 = picture_wide().to_u64()
-    let data: u64 = Host.copy_data(0, pixel_at_address(), picture_wide().to_i64() * 400 * 4)
-    let from: u64 = Host.data_source(data)
-    // 8 bits each for red, green and blue in 32 that start with the lowest, and nothing to see through.
-    let image: u64 = Host.make_image(wide, 400, 8, 32, wide * 4, mac_colours(), 6 | 2 << 12, from, 0, 0, 0)
+    let shared: u64 = next_shared()
+    let _ = Host.tell_2(shared, Host.message(c"lockWithOptions:seed:"), 0, 0)
+    let (to, row) = (ask_mac(shared, c"baseAddress"), ask_mac(shared, c"bytesPerRow"))
+    if to != 0 {
+        for y in 0u64..400 {
+            let (a, b) = (pixel_at_address() + y * wide * 4, to + y * row)
+            // The highest 8 bits say that nothing shows through.
+            for x in 0u64..wide { store<u32>(b + x * 4, load<u32>(a + x * 4) | 0xff00_0000) }
+        }
+    }
+    let _ = Host.tell_2(shared, Host.message(c"unlockWithOptions:seed:"), 0, 0)
     begin_change()
     // A picture of another width goes elsewhere, and both change at once, so that it never shows stretched.
     if x_stale() { place_mac(); set_x_stale(false) }
-    let _ = tell(mac_picture(), c"setContents:", image)
+    let _ = tell(mac_picture(), c"setContents:", shared)
     end_change()
     // Nothing else may make it go to the screen now.
     let _ = ask_mac(kind_of(c"CATransaction"), c"flush")
-    for thing in [image, from, data] { if thing != 0 { Host.let_go(thing) } }
     Host.empty_pool(pool)
 }
 
