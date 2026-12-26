@@ -22,7 +22,7 @@ priv const LAST_FADE: i32 = 31 * FADE_STEPS
 priv const KIND_SIZE: i32 = (OWN_SHADES + LAST_FADE + 1) * 256
 
 /// The colours that shine. `lit_shades` in `tools/layout` has room for these, with 0 for none.
-priv const SHINE_KINDS: i32 = 10
+priv const SHINE_KINDS: i32 = 11
 priv const RED_LAMPS: i32 = 1
 priv const GREEN_LAMPS: i32 = 2
 priv const BLUE_LAMPS: i32 = 3
@@ -36,17 +36,20 @@ priv const WHITE_LAMPS: i32 = 7
 priv const YELLOW_LAMPS: i32 = 8
 /// Whatever is bright, on something that isn't.
 priv const BRIGHTEST: i32 = 9
+/// Only yellow and the purest red, for small lamps and eyes on what has other bright spots.
+priv const SMALL_LAMPS: i32 = 10
 
-priv const LIT_WALLS: [(i32, str); 10] = [
-    (LAMPS, "SW1BRCOM SW2BRCOM SW1BRIK SW2BRIK SW1BRN1 SW2BRN1 SW2BRN2 SW2BRNGN SW1COMM SW2COMM SW1DIRT SW2DIRT SW1EXIT SW2EXIT SW1GRAY SW2GRAY SW2GRAY1 SW1MET2 SW2MET2 SW2METAL SW2MOD1 SW1SLAD SW2SLAD"),
-    (LAMPS, "SW1STARG SW2STARG SW1STON1 SW2STON1 SW1STON2 SW2STON2 SW1STON6 SW2STON6 SW1STONE SW2STONE SW1STRTN SW2STRTN SW2TEK SW2VINE SLAD2 SLAD3 SLAD4 SLAD5 SLAD6 SLAD7 SLAD8 SLAD9 SLAD10 SLAD11"),
-    (RED_LAMPS, "SW1COMP SW2COMP SW2BLUE SW2GSTON SW2MARB SW2PANEL SW2ROCK SW2WOOD SW2ZIM WOOD4 WOODSKUL WOODGARG SLADSKUL EXITSIGN EXITSTON PNK4EXIT LITERED LITERED1 LITERED2 DOORRED ZELDOOR"),
+priv const LIT_WALLS: [(i32, str); 11] = [
+    (LAMPS, "SW1BRCOM SW2BRCOM SW1BRIK SW2BRIK SW1BRN1 SW2BRN1 SW2BRN2 SW2BRNGN SW1COMM SW2COMM SW1DIRT SW2DIRT SW2EXIT SW2GRAY SW2GRAY1 SW1MET2 SW2MET2 SW2METAL SW2MOD1 SW1SLAD SW2SLAD"),
+    (LAMPS, "SW1STARG SW2STARG SW1STON1 SW2STON1 SW1STON2 SW2STON2 SW2STON6 SW1STONE SW2STONE SW1STRTN SW2STRTN SW2TEK SW2VINE SLAD2 SLAD3 SLAD4 SLAD5 SLAD6 SLAD7 SLAD8 SLAD9 SLAD10 SLAD11"),
+    (RED_LAMPS, "SW2COMP SW2BLUE SW2GSTON SW2MARB SW2PANEL SW2ROCK SW2WOOD SW2ZIM WOOD4 WOODSKUL WOODGARG SLADSKUL EXITSIGN EXITSTON PNK4EXIT LITERED LITERED1 LITERED2 DOORRED ZELDOOR"),
     (BLUE_LAMPS, "LITEBLU1 LITEBLU2 LITEBLU3 LITEBLU4 DOORBLU SILVER2"),
     (GREEN_LAMPS, "LITEGRN1 SPCDOOR3"),
     (SCREENS, "COMP2 COMPTALL COMPUTE1 COMPUTE2 COMPUTE3 SW1WDMET SW2WDMET"),
     (COLOURS, "COMPSTA1 COMPSTA2 PLANET1 SILVER3 DOORBLU2 DOORRED2 DOORYEL2"),
     (WHITE_LAMPS, "LITE2 LITE3 LITE4 LITE5 LITE96 LITEMET LITESTON SLIME8 CUBICLE"),
-    (YELLOW_LAMPS, "LITEYEL1 LITEYEL2 LITEYEL3 DOORYEL M_YDOOR BIGBRIK3 BRONZE4 METAL6 METAL7 TEKGREN5 TEKBRON2 SPCDOOR1 SPCDOOR2 YELMETAL"),
+    (YELLOW_LAMPS, "LITEYEL1 LITEYEL2 LITEYEL3 DOORYEL M_YDOOR BIGBRIK3 BRONZE4 METAL6 METAL7 TEKGREN5 YELMETAL"),
+    (SMALL_LAMPS, "TEKBRON2 SPCDOOR1 SPCDOOR2"),
     (BRIGHTEST, "BRICKLIT BSTONE3"),
 ]
 
@@ -58,12 +61,13 @@ priv const LIT_FLATS: [(i32, str); 14] = [
 ]
 
 /// Which kind of colours of a sprite shine. Monsters' eyes do until they die, as there's blood in the pictures after that.
+/// A Pain Elemental's don't while it attacks: its open mouth has all the colours of its eye.
 priv fn lit_sprite(sprite: i32, frame: i32) -> i32 {
     match sprite {
         SPR_TROO => if frame < 8 { RED_LAMPS } else { 0 },
         SPR_SARG => if frame < 8 { YELLOW_LAMPS } else { 0 },
         SPR_HEAD => if frame < 6 { GREEN_LAMPS } else { 0 },
-        SPR_PAIN => if frame < 7 { RED_LAMPS } else { 0 },
+        SPR_PAIN => if frame < 3 || frame == 6 { SMALL_LAMPS } else { 0 },
         SPR_BSPI => if frame < 9 { BLUE_LAMPS } else { 0 },
         SPR_SPID => if frame < 9 { RED_LAMPS } else { 0 },
         SPR_FATT => if frame < 10 { GREEN_LAMPS } else { 0 },
@@ -91,7 +95,8 @@ priv fn shines(kind: i32, c: Rgb) -> bool {
         COLOURS => most >= 80 && most - least >= 40,
         WHITE_LAMPS => least >= 120 && most - least <= 60,
         YELLOW_LAMPS => c.r >= 200 && c.g >= 180 && c.b <= c.g - 10 || least == 255,
-        BRIGHTEST => most >= 200,
+        BRIGHTEST => most >= 199,
+        SMALL_LAMPS => c.r >= 200 && c.r - c.g <= 30 && c.b <= c.g - 40 || c.r == 255 && c.g == 0 && c.b == 0,
         _ => false,
     }
 }
@@ -248,6 +253,14 @@ test "what shines" {
     assert shines(LAMPS, red) && shines(LAMPS, green) && !shines(LAMPS, blue) && !shines(LAMPS, grey) && !shines(LAMPS, brown) && shines(SCREENS, blue)
     assert !shines(LAMPS, Rgb { r: 115, g: 0, b: 0 }) && !shines(LAMPS, Rgb { r: 31, g: 67, b: 23 }) && !shines(0, red)
     assert shines(COLOURS, brown) && !shines(COLOURS, grey) && shines(WHITE_LAMPS, grey) && !shines(WHITE_LAMPS, brown) && shines(YELLOW_LAMPS, Rgb { r: 255, g: 255, b: 107 }) && !shines(YELLOW_LAMPS, grey)
+    // A row of the lamps on FLAT2 and FLAT17, and what's around them.
+    assert shines(BRIGHTEST, Rgb { r: 199, g: 199, b: 199 }) && !shines(BRIGHTEST, Rgb { r: 191, g: 191, b: 191 })
+    // The lamps on three doors, and the stray pixels low on those: orange and white.
+    for b in [71i32, 143, 179, 215] { assert shines(SMALL_LAMPS, Rgb { r: 255, g: 255, b: b }) }
+    assert !shines(SMALL_LAMPS, Rgb { r: 255, g: 187, b: 147 }) && !shines(SMALL_LAMPS, Rgb { r: 255, g: 255, b: 255 })
+    // A Pain Elemental's eye, and the brightest red of its mouth when that's closed.
+    assert shines(SMALL_LAMPS, red) && shines(SMALL_LAMPS, Rgb { r: 215, g: 187, b: 67 }) && !shines(SMALL_LAMPS, Rgb { r: 239, g: 0, b: 0 })
+    for frame in 0i32..13 { assert (lit_sprite(SPR_PAIN, frame) == SMALL_LAMPS) == (frame < 3 || frame == 6) && (lit_sprite(SPR_PAIN, frame) == 0) == (frame > 2 && frame != 6) }
     assert lit_sprite(SPR_TROO, 0) == RED_LAMPS && lit_sprite(SPR_TROO, 8) == 0 && lit_sprite(SPR_POSS, 0) == 0
     // No name is there twice, or too long.
     let seen: Vec<u64> = []
@@ -255,6 +268,8 @@ test "what shines" {
         assert kind > 0 && kind < SHINE_KINDS
         for name in names.split(" ") {
             assert name.len() > 0 && name.len() <= 8
+            // Only the edge of these buttons is red enough, which looked like an outline.
+            assert name != "SW1EXIT" && name != "SW1GRAY" && name != "SW1COMP" && name != "SW1STON6"
             for key in seen { assert key != key_of(name) }
             seen.push(key_of(name))
         }
