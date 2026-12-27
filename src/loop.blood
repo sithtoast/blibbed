@@ -1,6 +1,7 @@
 /// Runs the tics as time passes, 35 in a second, whatever the speed of drawing. Once `d_loop.c`.
 ///
-/// It could also keep several computers in step. Nothing here connects any, so there is one player.
+/// With others on other computers, a step of the game can only run when everyone's moves for it are here, so they all stay
+/// together: `src/net/net.blood` has those. A step is one tic, unless the player who started the game wants more in one.
 namespace doom
 
 /// Added to a key's number when it was pressed, not let go.
@@ -9,6 +10,9 @@ priv const KEY_DOWN: i32 = 256
 priv const KEPT: i32 = 128
 /// How many tics can wait, when they take longer to run than they should.
 priv const MOST_WAITING: i32 = 5
+/// How many steps to be ahead of the others at most, and how many tics to wait for them before the menu has a turn.
+priv const MOST_AHEAD: i32 = 8
+priv const MOST_STUCK: i32 = 2
 
 /// The loop, and what the player is doing.
 @derive(Copy)
@@ -21,12 +25,14 @@ pub struct Loop {
     did: [i32; 3],
     /// Who has gone too fast lately.
     fast: [bool; 4],
-    /// Where the player was in each of the last tics, a little of it, for other computers to check.
-    places: [i32; 128],
+    /// Where the players were in each of the last steps, a little of it, for other computers to check.
+    places: [[i32; 4]; 128],
     /// How many tics the player has given commands for. `gametic()` is how many have run.
     made: i32,
     /// `tics_now()` when commands were last made.
     seen: i32,
+    /// With others, how many steps the clock was moved back that aren't made up for.
+    owed: i32,
     /// `tics_now()` when tics were last run.
     ran: i32,
 }
@@ -39,7 +45,10 @@ pub fn Command.set_from(c: Command, from: Command) needs { std.Unsafe } {
 }
 
 /// Starts counting the time.
-pub fn Loop.start(mut t: Loop) needs { Host, Vars, std.Unsafe } { t.seen = tics_now() }
+pub fn Loop.start(mut t: Loop) needs { Host, Vars, std.Unsafe } { t.seen = if net_on() { steps_now() } else { tics_now() } }
+
+/// Which step of the game tic `tic` is in.
+pub fn step_of(tic: i32) -> i32 needs { Vars, std.Unsafe } { if net_on() { tic / net_every() } else { tic } }
 
 /// Reads the keys and the mouse, and then shows what they did to the menu and to the game.
 priv fn Loop.read(mut t: Loop) needs { Host, Parts, Vars, std.Unsafe } {
@@ -81,10 +90,12 @@ priv fn Loop.offer(mut t: Loop, kind: i32, a: i32, b: i32, c: i32) needs { Parts
 priv fn Loop.make(mut t: Loop) -> bool needs { Host, Parts, Vars, std.Unsafe } {
     t.read()
     menu_tic()
-    if t.made - gametic() >= MOST_WAITING { return false }
-    let c: Command = command_for(t.made, 0)
-    c.set_consistancy(t.places[(t.made & (KEPT - 1)).to_u64()])
+    if t.made - step_of(gametic()) >= (if net_on() { MOST_AHEAD + 1 } else { MOST_WAITING }) { return false }
+    let me: i32 = if net_on() { consoleplayer() } else { 0 }
+    let c: Command = command_for(t.made, me)
+    c.set_consistancy(t.places[(t.made & (KEPT - 1)).to_u64()][me.to_u64()])
     t.input.command(c, next_letter())
+    if net_on() { net_tell(t.made, c) }
     t.made += 1
     true
 }
@@ -93,10 +104,59 @@ priv fn Loop.make(mut t: Loop) -> bool needs { Host, Parts, Vars, std.Unsafe } {
 pub fn Loop.catch_up(mut t: Loop) needs { Host, Parts, Vars, std.Unsafe } {
     // Then each frame has one tic, and makes it itself.
     if singletics() { return }
+    if net_on() { t.catch_up_with_others(); return }
     let now: i32 = tics_now()
     let due: i32 = now - t.seen
     t.seen = now
     for i in 0i32..due { if !t.make() { break } }
+}
+
+/// The same with others, where the clock can also go back a little.
+priv fn Loop.catch_up_with_others(mut t: Loop) needs { Host, Parts, Vars, std.Unsafe } {
+    net_step()
+    let now: i32 = steps_now()
+    let due: i32 = now - t.seen - t.owed
+    t.seen = now
+    t.owed = std.num.max(-due, 0)
+    for i in 0i32..due { if !t.make() { break } }
+}
+
+/// How many steps can run: everyone's moves for them are here.
+priv fn Loop.whole(t: Loop) -> i32 needs { Vars, std.Unsafe } { std.num.min(t.made, net_first()) - step_of(gametic()) }
+
+/// Runs the steps for which everyone's moves are here. If there are none it waits, but not for long, as someone else may be
+/// what's holding it up, and the menu should work even then.
+priv fn Loop.run_with_others(mut t: Loop) needs { Play } {
+    t.catch_up()
+    if is_smooth() {
+        while !frame_is_due() { sleep(1); t.catch_up() }
+    } else {
+        let from: i32 = tics_now()
+        while t.whole() < 1 {
+            if tics_now() - from >= MOST_STUCK { return }
+            sleep(1)
+            t.catch_up()
+        }
+    }
+    let count: i32 = t.whole()
+    for i in 0i32..count {
+        let step: i32 = step_of(gametic())
+        net_fetch(step)
+        for j in 0i32..net_every() {
+            if advancedemo() { next_title() }
+            game_tic(mut t)
+            for n in 0i32..MAX_PLAYERS {
+                // What happens once must not happen again in the other tics of a step.
+                let c: Command = command_for(step, n)
+                c.set_letter(0)
+                if (c.buttons() & BT_SPECIAL) != 0 { c.set_buttons(0) }
+            }
+            set_gametic(gametic() + 1)
+            note_tic()
+            if wants_smooth() { set_ran_at(tics_now()) }
+        }
+        t.catch_up()
+    }
 }
 
 /// Whether to go back as soon as the clock moves on, as the original did. Then the last picture is drawn a second time, and
@@ -109,6 +169,7 @@ priv fn runs_now(old: bool, made: i32, needed: i32) -> bool { !old && made >= ne
 
 /// Runs the tics that are due. If none is, it waits for one, or in Crispy mode for the time to show another frame.
 pub fn Loop.run(mut t: Loop) needs { Play } {
+    if net_on() { t.run_with_others(); return }
     if is_smooth() {
         // There are frames between the tics too.
         t.catch_up()

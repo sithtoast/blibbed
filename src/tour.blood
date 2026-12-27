@@ -150,18 +150,22 @@ priv fn trace_of(m: Mobj) -> i32 needs { std.Unsafe } { if m.some() { m.x() ^ m.
 
 priv fn number_of(s: SectorRef) -> i32 needs { Vars, std.Unsafe } { if s.some() { s.index() } else { -1 } }
 
-/// A hash of the state of the game.
+/// A hash of the state of the game. In a game with others it leaves out what differs from one player's computer to the next.
 pub fn tour_hash() -> u64 needs { Vars, std.Unsafe } {
     if gametic() == hashed_tic() { return state_hash() }
     set_hashed_tic(gametic())
     set_state_hash(0xcbf29ce484222325)
     mix_all([
-        gamestate(), gamemap(), rndindex(), prndindex(), leveltime(), totalkills(), totalitems(), totalsecret(),
-        gameepisode(), gameskill(), bit(respawnmonsters()), paused(), bit(usergame()), bit(viewactive()), bit(netgame()), deathmatch(),
-        bit(demoplayback()), consoleplayer(), displayplayer(),
+        gamestate(), gamemap(), if net_on() { 0 } else { rndindex() }, prndindex(), leveltime(), totalkills(), totalitems(), totalsecret(),
+        gameepisode(), gameskill(), bit(respawnmonsters()), paused(), bit(usergame()), bit(viewactive() && !net_on()), bit(netgame()), deathmatch(),
+        bit(demoplayback()), if net_on() { 0 } else { consoleplayer() }, if net_on() { 0 } else { displayplayer() },
     ])
     // The original has all but the last two, which only add-ons that describe their levels can change.
-    for i in 0i32..OUTCOME_SIZE / 4 - 2 { mix(load_at<i32>(outcome().at, i).to_i64()) }
+    for i in 0i32..OUTCOME_SIZE / 4 - 2 {
+        // Whether this player found a secret exit, and which one they are.
+        if net_on() && (i == 1 || i == 9) { continue }
+        mix(load_at<i32>(outcome().at, i).to_i64())
+    }
     if level_infos() != 0 { mix_all([outcome().next_episode(), bit(outcome().ends())]) }
     if gamestate() != GS_LEVEL || !thinkercap().next().some() { return state_hash() }
     for i in 0i32..MAX_PLAYERS { if playing(i) { mix_player(player_at(i)) } }
@@ -174,7 +178,7 @@ pub fn tour_hash() -> u64 needs { Vars, std.Unsafe } {
         let m: Mobj = s.thinglist()
         while m.some() { mix(trace_of(m).to_i64()); m = m.snext() }
     }
-    let seen: i32 = if hash_unmapped() { ML_MAPPED ^ -1 } else { -1 }
+    let seen: i32 = if hash_unmapped() || net_on() { ML_MAPPED ^ -1 } else { -1 }
     for i in 0i32..numlines() { mix_all([line_at(i).special(), line_at(i).flags() & seen, line_at(i).tag()]) }
     for i in 0i32..numsides() {
         let s: SideRef = side_at(i)
@@ -190,7 +194,7 @@ pub fn tour_hash() -> u64 needs { Vars, std.Unsafe } {
 
 priv fn mix_player(p: Player) needs { Vars, std.Unsafe } {
     mix_all([
-        p.forwardmove(), p.sidemove(), p.angleturn(), p.buttons(), p.chatchar(), p.consistancy(),
+        p.forwardmove(), p.sidemove(), p.angleturn(), p.buttons(), if net_on() { 0 } else { p.chatchar() }, p.consistancy(),
         trace_of(p.mo()), p.playerstate(), p.viewz(), p.viewheight(), p.deltaviewheight(),
         p.bob(), p.health(), p.armorpoints(), p.armortype(), bit(p.backpack()),
     ])
@@ -206,12 +210,18 @@ priv fn mix_player(p: Player) needs { Vars, std.Unsafe } {
         // Whoever hurt the player last may have been in the level before this one, and be gone.
         if p.damagecount() != 0 { trace_of(p.attacker()) } else { 1 },
     ])
+    // What each reads, and what their letters become, is their own.
+    if net_on() { mix_weapons(p); return }
     if p.message() != 0 {
         let i: i32 = 0
         while load_at<u8>(p.message(), i) != 0 { mix(load_at<i8>(p.message(), i).to_i64()); i += 1 }
     }
     // What the player sends to the others.
     if p.chatchar() != 0 { mix(p.chatchar().to_i64()) }
+    mix_weapons(p)
+}
+
+priv fn mix_weapons(p: Player) needs { Vars, std.Unsafe } {
     for j in 0i32..2 {
         let s: Psp = p.psprite(j)
         if s.state().some() { mix_all([s.state().index(), s.tics(), s.sx(), s.sy()]) } else { mix(-1) }

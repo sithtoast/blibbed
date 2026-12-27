@@ -128,6 +128,40 @@ To choose, press X in the picker. While you play, choose Quit Game (or press F10
 
 Crispy mode changes only what you see: the rules, demos and saved games are the same.
 
+## Play with others
+
+Up to four can play over a network. One of them opens a game:
+
+```sh
+./blibbed --host
+```
+
+The others join it, with the address of that computer:
+
+```sh
+./blibbed --join 192.168.1.20
+```
+
+Everyone needs the same game, with the same add-ons in the same order. You're told if they differ. A page shows who has joined. When everyone is there, the host presses Enter. Nobody can join after that.
+
+The host's options say how it's played:
+
+- `--warp`, `--skill`, `--fast`, `--respawn` and `--no-monsters` work as they do alone. Without `--warp`, it starts on the first level.
+- `--deathmatch` has the players fight each other instead of the monsters. With `--altdeath`, items come back too. `--timer 10` ends each level after ten minutes.
+- `--players 3` starts by itself once three are there.
+- `--port 2343` uses another UDP port than 2342. Then the others add it to the address, as in `--join 192.168.1.20:2343`.
+
+`--name Ann` is what the others see on that page. In the game, players go by their colours: green, indigo, brown and red. Press T to write to all of them. Everyone can have Crispy mode as they like it, as it doesn't change the game.
+
+Some things to know:
+
+- The host's firewall has to let the others' UDP packets through to the game. Windows and a Mac may ask you. Over the Internet, the host's router also has to pass that port on, or you all use a VPN. What you send isn't encrypted, and whoever can reach the port can join, so don't leave a game open that you don't need. Blibbed only uses IPv4, and never lists your game anywhere.
+- The game waits for whoever is slowest. If someone doesn't answer for half a minute, it goes on without them. If the host leaves, everyone goes on alone.
+- Saving in such a game saves it on everyone's computer, in the same place of the list, over what was there. To go on with one, the host adds `--load 1`, for the first place in the list, and everyone needs that file there.
+- You can't change to another game with C until you quit.
+
+Players with [Chocolate Doom](https://www.chocolate-doom.org/) 3 or [Crispy Doom](https://github.com/fabiangreffrath/crispy-doom) can join too, with `-connect` and the address, and Blibbed can join a game on their server. There, whoever joins first has the options above and starts the game.
+
 ## Demos and other rules
 
 `./blibbed --record FILE` records what you do to `FILE.lmp`, in the folder you start it from, until you press Q or quit. It starts on the first level at once, or where `--warp` and `--skill` say. If you play with Q, quit instead. It never writes over a file. `--demo FILE` plays it again. It has to be the same game, with the same add-ons. The files are in the format of Doom 1.9.

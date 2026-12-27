@@ -1,0 +1,293 @@
+/// A player's end of a game with others: it joins, waits until the game starts, sends the player's moves and gets everyone
+/// else's. Once Chocolate Doom's `net_client.c`.
+namespace doom
+
+/// Where the server is for the player who hosts the game, and that player for the server: in the same program.
+pub const HERE: u64 = 0
+
+/// How far it is.
+pub const JOINS: i32 = 0
+/// Everyone is gathering.
+pub const WAITS: i32 = 1
+/// The game is launched, so this has to set it up and then call `ready`.
+pub const SETS_UP: i32 = 2
+pub const IN_GAME: i32 = 3
+pub const REFUSED: i32 = 4
+pub const APART: i32 = 5
+
+/// How long to go on knocking.
+priv const PATIENCE: u32 = 5000
+
+/// The player's moves, until the server has them.
+@derive(Copy)
+@repr(C)
+priv struct Sent { tic: i32, at: u32, news: News }
+
+/// Everyone else's in one tic, that have arrived but perhaps wait for those of an earlier one.
+@derive(Copy)
+@repr(C)
+priv struct Got { here: bool, asked: bool, asked_at: u32, who: i32, news: [News; 4] }
+
+@derive(Copy)
+@repr(C)
+pub struct Client {
+    state: i32,
+    link: Link,
+    guest: Guest,
+    name: [u8; 30],
+    since: u32,
+    knocked: bool,
+    knocked_at: u32,
+    terms: Terms,
+    /// The last moves that were sent, and the next tic to send any for.
+    last: Moves,
+    sent: [Sent; 128],
+    /// The first tic for which not everyone's moves are here. Those before it are in `moves` and `who`, for as long as nothing
+    /// needs their place, which `ran` guards: it's the first tic that hasn't run.
+    first: i32,
+    ran: i32,
+    got: [Got; 128],
+    before: [Moves; 4],
+    moves: [[Moves; 4]; 128],
+    who: [i32; 128],
+    owes_answer: bool,
+    heard_tics_at: u32,
+    /// How long it takes until the others' moves are back after sending one's own, and what that says about the clock.
+    delay: i32,
+    error: i32,
+    errors: i32,
+    /// How far this player's clock should be moved, in ms.
+    offset: i32,
+}
+
+/// What a client has to say to the player.
+pub struct Said { texts: Vec<str>, waiting: Option<Waiting> }
+
+pub fn nothing_said() -> Said { Said { texts: [], waiting: .None } }
+
+/// Starts to join the game at `to`. It's done in place, as this is big.
+pub fn Client.join(mut c: Client, to: u64, guest: Guest, name: str, now: u32) {
+    c.state = JOINS
+    c.link = new_link(to, LINK_KNOCKS, now)
+    c.guest = guest
+    c.name = [0; 30]
+    for i in 0u64..std.num.min(name.len(), NAME_ROOM - 1) { c.name[i] = name.byte(i) }
+    c.since = now
+    c.knocked = false
+    c.terms = usual_terms()
+    c.delay = 0
+    c.error = 0
+    c.errors = 0
+    c.offset = 0
+}
+
+pub fn Client.is_connected(c: Client) -> bool { c.link.is_open() }
+
+/// Starts the game for everyone, if this player leads.
+pub fn Client.launch(mut c: Client) { if c.state == WAITS && c.link.is_open() { c.link.send_surely(PACKET_LAUNCH, []) } }
+
+/// Says that the game is set up, and how it should be played, which only counts from who leads.
+pub fn Client.ready(mut c: Client, t: Terms) {
+    let rest = std.bytes.Bytes.new()
+    t.write(mut rest)
+    c.link.send_surely(PACKET_START, rest)
+}
+
+priv fn Client.begin(mut c: Client, t: Terms, now: u32) {
+    c.terms = t
+    c.last = no_moves()
+    for i in 0u64..128 { c.sent[i].tic = -1; c.got[i].here = false; c.got[i].asked = false }
+    c.first = 0
+    c.ran = 0
+    c.before = [no_moves(); 4]
+    c.owes_answer = false
+    c.heard_tics_at = now
+    c.state = IN_GAME
+}
+
+priv fn Client.send_tics(mut c: Client, from: i32, to: i32, now: u32, mut out: Vec<Sending>) {
+    let packet = packet_of(PACKET_TICS)
+    for n in [c.first, from, to - from] { add_byte(mut packet, n) }
+    for tic in from..to {
+        packet.push_u16_be(c.delay.to_u16())
+        c.sent[spot(tic)].news.write(mut packet, c.terms.coarse)
+    }
+    c.link.send(packet, now, mut out)
+    c.owes_answer = false
+}
+
+/// Sends what this player does in tic `tic`.
+pub fn Client.tell(mut c: Client, tic: i32, moves: Moves, now: u32, mut out: Vec<Sending>) {
+    c.sent[spot(tic)] = Sent { tic, at: now, news: news_since(c.last, moves) }
+    c.last = moves
+    if c.link.is_open() { c.send_tics(std.num.max(tic - std.num.min(c.terms.extra, 8), 0), tic + 1, now, mut out) }
+}
+
+/// Asks for tics again, up to but not `to`.
+priv fn Client.ask_again(mut c: Client, from: i32, to: i32, now: u32, mut out: Vec<Sending>) {
+    let packet = packet_of(PACKET_AGAIN)
+    packet.push_u32_be(from.to_u32())
+    add_byte(mut packet, to - from)
+    c.link.send(packet, now, mut out)
+    for tic in from..to { c.got[spot(tic)].asked = true; c.got[spot(tic)].asked_at = now }
+}
+
+/// Moves this player's clock a little, so that everyone's moves for a tic reach the server at about the same time. `theirs` is
+/// the longest that anyone else waits. The numbers are Chocolate Doom's.
+priv fn Client.set_clock(mut c: Client, tic: i32, theirs: i32, now: u32) {
+    let s: Sent = c.sent[spot(tic)]
+    if s.tic > tic { return }
+    // If this one isn't sent yet, there was nothing to wait for.
+    let delay: i32 = if s.tic == tic { std.num.min(since(now, s.at), 30000).to_i32() } else { 0 }
+    let error: i32 = delay - theirs
+    c.errors = std.num.clamp(c.errors + error, -1000000, 1000000)
+    c.offset = (0.1 * error.to_f64() - 0.01 * c.errors.to_f64() + 0.02 * (c.error - error).to_f64()).to_i32()
+    c.error = error
+    c.delay = delay
+}
+
+/// The others' moves arrive.
+priv fn Client.hear(mut c: Client, packet: [u8], mut at: u64, now: u32, mut out: Vec<Sending>) fails { Garbled } {
+    let from: i32 = whole_tic(c.first, get_byte(packet, mut at)?)
+    let count: i32 = get_byte(packet, mut at)?
+    if !c.owes_answer { c.owes_answer = true; c.heard_tics_at = now }
+    for tic in from..from + count {
+        let delay: i32 = get_two(packet, mut at)?.to_i16().to_i32()
+        let g: Got = Got { here: true, asked: false, asked_at: 0, who: get_byte(packet, mut at)?, news: [News { what: 0, moves: no_moves() }; 4] }
+        for n in 0u64..SEATS {
+            if (g.who >> n.to_i32()) & 1 == 0 { continue }
+            let news: News = get_news(packet, mut at, c.terms.coarse)?
+            if n < 4 { g.news[n] = news }
+        }
+        if tic < c.first || tic >= c.first + TICS { continue }
+        c.got[spot(tic)] = g
+        // Only the last is new. The others were here before, or got lost.
+        if tic == from + count - 1 { c.set_clock(tic, delay, now) }
+    }
+    let to: i32 = std.num.min(from, c.first + TICS - 1)
+    let gap: i32 = to
+    while gap > c.first && !c.got[spot(gap - 1)].here && !c.got[spot(gap - 1)].asked { gap -= 1 }
+    if gap < to { c.ask_again(gap, to, now, mut out) }
+}
+
+/// Sends the player's moves again that the server asks for, if they're still here.
+priv fn Client.repeat(mut c: Client, packet: [u8], mut at: u64, now: u32, mut out: Vec<Sending>) fails { Garbled } {
+    let first: u32 = get_four(packet, mut at)?
+    let count: i32 = get_byte(packet, mut at)?
+    if first >= 0x7fff_0000 { return }
+    let from: i32 = first.to_i32()
+    let to: i32 = from + count
+    while from < to && c.sent[spot(from)].tic != from { from += 1 }
+    while from < to && c.sent[spot(to - 1)].tic != to - 1 { to -= 1 }
+    // No more than there is room for, so each of them is the one it should be.
+    if from < to && to - from <= TICS { c.send_tics(from, to, now, mut out) }
+}
+
+/// Works out everyone's moves for the tics that are complete.
+priv fn Client.move_on(mut c: Client) {
+    // Tics that haven't run yet keep their places.
+    while c.got[spot(c.first)].here && c.first < c.ran + TICS - 8 {
+        let i: u64 = spot(c.first)
+        let g: Got = c.got[i]
+        for n in 0u64..4 { if (g.who >> n.to_i32()) & 1 != 0 { c.before[n] = g.news[n].after(c.before[n]) } }
+        c.moves[i] = c.before
+        c.who[i] = g.who
+        c.got[i].here = false
+        c.got[i].asked = false
+        c.first += 1
+    }
+}
+
+/// Asks again for what was asked for and didn't come in time.
+priv fn Client.chase(mut c: Client, now: u32, mut out: Vec<Sending>) {
+    let stuck: bool = since(now, c.heard_tics_at) > 1000
+    let from: i32 = -1
+    for tic in c.first..c.first + TICS {
+        let g: Got = c.got[spot(tic)]
+        // Without any for a second, what this waits for may have got lost on the way.
+        let late: bool = !g.here && ((g.asked && since(now, g.asked_at) > 300) || (tic == c.first && !g.asked && stuck))
+        if late && from < 0 { from = tic }
+        if !late && from >= 0 { c.ask_again(from, tic, now, mut out); from = -1 }
+    }
+    if from >= 0 { c.ask_again(from, c.first + TICS, now, mut out) }
+    // The server hears what is here with the player's moves. Who only watches sends none.
+    if c.owes_answer && since(now, c.heard_tics_at) > 200 {
+        let packet = packet_of(PACKET_GOT_TICS)
+        add_byte(mut packet, c.first)
+        c.link.send(packet, now, mut out)
+        c.owes_answer = false
+    }
+}
+
+priv fn Client.knock(mut c: Client, now: u32, mut out: Vec<Sending>) {
+    let packet = packet_of(PACKET_HELLO)
+    packet.push_u32_be(MAGIC)
+    add_text(mut packet, "Blibbed $VERSION")
+    add_protocols(mut packet)
+    c.guest.write(mut packet)
+    let n: u64 = 0
+    while n < NAME_ROOM && c.name[n] != 0 { n += 1 }
+    packet.push_bytes(c.name[0..n])
+    packet.push_byte(0)
+    c.link.send(packet, now, mut out)
+}
+
+/// Takes a packet from the server.
+pub fn Client.take(mut c: Client, packet: [u8], now: u32, mut out: Vec<Sending>, mut said: Said) {
+    try { c.read(packet, now, mut out, mut said)? } catch { Garbled {} => () }
+}
+
+priv fn Client.read(mut c: Client, packet: [u8], now: u32, mut out: Vec<Sending>, mut said: Said) fails { Garbled } {
+    if c.link.is_over() { return }
+    let at: u64 = 0
+    let kind: i32 = get_two(packet, mut at)?
+    match c.link.take(kind, packet, mut at, now, mut out)? {
+        PACKET_HELLO => if c.state == JOINS {
+            let version: str = get_text(packet, mut at)?
+            if get_text(packet, mut at)? != PROTOCOL { return }
+            c.link.state = LINK_OPEN
+            c.state = WAITS
+            if c.link.to != HERE { said.texts.push("Joined a game that $version hosts.") }
+        },
+        PACKET_REFUSED => if c.state == JOINS {
+            let why: str = get_text(packet, mut at)?
+            c.link.state = LINK_GONE
+            c.state = REFUSED
+            said.texts.push(why)
+        },
+        PACKET_WAITING => if c.state == WAITS || c.state == SETS_UP {
+            let w: Waiting = get_waiting(packet, mut at)?
+            if (w.me < 0) == c.guest.watches { said.waiting = .Some(w) }
+        },
+        PACKET_LAUNCH => if c.state == WAITS { c.state = SETS_UP },
+        PACKET_START => if c.state == SETS_UP {
+            let t: Terms = get_terms(packet, mut at)?
+            if !t.make_sense() || t.players < 1 || t.players > MAX_PLAYERS || t.me >= t.players || (t.me < 0) != c.guest.watches { return }
+            c.begin(t, now)
+        },
+        PACKET_TICS => if c.state == IN_GAME { c.hear(packet, mut at, now, mut out)? },
+        PACKET_AGAIN => if c.state == IN_GAME && !c.guest.watches { c.repeat(packet, mut at, now, mut out)? },
+        PACKET_SAY => said.texts.push(get_text(packet, mut at)?),
+        _ => (),
+    }
+}
+
+/// Does what is due.
+pub fn Client.run(mut c: Client, now: u32, mut out: Vec<Sending>) {
+    if c.state == JOINS {
+        if since(now, c.since) > PATIENCE { c.link.state = LINK_GONE; c.state = REFUSED; return }
+        if !c.knocked || since(now, c.knocked_at) > 1000 { c.knock(now, mut out); c.knocked = true; c.knocked_at = now }
+        return
+    }
+    if c.link.is_over() { if c.state != REFUSED { c.state = APART }; return }
+    c.link.run(now, mut out)
+    if !c.link.is_open() { c.state = APART; return }
+    if c.state == IN_GAME { c.move_on(); c.chase(now, mut out) }
+}
+
+/// Whether player `n` is there in tic `tic`, which is before `first`.
+pub fn Client.has_player(c: Client, tic: i32, n: i32) -> bool { ((c.who[spot(tic)] >> n) & 1) != 0 }
+pub fn Client.moves_of(c: Client, tic: i32, n: i32) -> Moves { c.moves[spot(tic)][n.to_u64()] }
+
+/// Says goodbye.
+pub fn Client.leave(mut c: Client) { if c.state == JOINS { c.link.state = LINK_GONE } else { c.link.leave() } }

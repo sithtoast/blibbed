@@ -94,6 +94,18 @@ pub extern service Parts {
     @c_symbol("part_run_loop") fn run_loop_fn() -> std.ffi.CFn<Kept>
     fn catch_up(at: u64) = "part_catch_up"
     @c_symbol("part_catch_up") fn catch_up_fn() -> std.ffi.CFn<Kept>
+    fn meet_others(at: u64, a0: i32, a1: i32, a2: i32, a3: i32) = "part_meet_others"
+    @c_symbol("part_meet_others") fn meet_others_fn() -> std.ffi.CFn<Kept>
+    fn net_term(at: u64, a0: i32) -> i32 = "part_net_term"
+    @c_symbol("part_net_term") fn net_term_fn() -> std.ffi.CFn<Kept>
+    fn net_step(at: u64) = "part_net_step"
+    @c_symbol("part_net_step") fn net_step_fn() -> std.ffi.CFn<Kept>
+    fn net_tell(at: u64, a0: i32, a1: u64) = "part_net_tell"
+    @c_symbol("part_net_tell") fn net_tell_fn() -> std.ffi.CFn<Kept>
+    fn net_fetch(at: u64, a0: i32) = "part_net_fetch"
+    @c_symbol("part_net_fetch") fn net_fetch_fn() -> std.ffi.CFn<Kept>
+    fn leave_others(at: u64) = "part_leave_others"
+    @c_symbol("part_leave_others") fn leave_others_fn() -> std.ffi.CFn<Kept>
     fn open_display(at: u64, a0: i32) = "part_open_display"
     @c_symbol("part_open_display") fn open_display_fn() -> std.ffi.CFn<Kept>
     fn draw_frame(at: u64) = "part_draw_frame"
@@ -157,6 +169,7 @@ pub fn make_parts() needs { Engine, Libc, Vars, std.Unsafe } {
     set_demo_part(make_room(std.mem.size_of<Demo>()))
     set_title_part(make_room(std.mem.size_of<Title>()))
     set_loop_part(make_room(std.mem.size_of<Loop>()))
+    set_net_part(make_room(std.mem.size_of<Net>()))
     set_display_part(make_room(std.mem.size_of<Display>()))
     set_melt_part(make_room(std.mem.size_of<Melt>()))
     set_render_part(make_room(std.mem.size_of<Render>()))
@@ -173,6 +186,7 @@ pub fn free_parts() needs { Libc, Vars, std.Unsafe } {
     Libc.free(demo_part())
     Libc.free(title_part())
     Libc.free(loop_part())
+    Libc.free(net_part())
     Libc.free(display_part())
     Libc.free(melt_part())
     Libc.free(render_part())
@@ -486,6 +500,54 @@ pub fn part_catch_up(mut p: Loop) { provide { Engine, Host, Libc, Parts, Vars, s
 pub fn catch_up() needs { Parts, Vars, std.Unsafe } {
     let _ = Parts.catch_up_fn()
     Parts.catch_up(loop_part())
+}
+
+@c_fn("part_meet_others")
+pub fn part_meet_others(mut p: Net, a0: i32, a1: i32, a2: i32, a3: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe, std.sys.Net.Live, std.sys.Dns.Live } { p.meet(a0, a1, a2, a3) } }
+pub fn meet_others(a0: i32, a1: i32, a2: i32, a3: i32) needs { Parts, Vars, std.Unsafe } {
+    if net_part() == 0 { return }
+    let _ = Parts.meet_others_fn()
+    Parts.meet_others(net_part(), a0, a1, a2, a3)
+}
+
+@c_fn("part_net_term")
+pub fn part_net_term(mut p: Net, a0: i32) -> i32 { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe, std.sys.Net.Live, std.sys.Dns.Live } { p.term(a0) } }
+pub fn net_term(a0: i32) -> i32 needs { Parts, Vars, std.Unsafe } {
+    if net_part() == 0 { return 0 }
+    let _ = Parts.net_term_fn()
+    Parts.net_term(net_part(), a0)
+}
+
+@c_fn("part_net_step")
+pub fn part_net_step(mut p: Net) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe, std.sys.Net.Live, std.sys.Dns.Live } { p.step() } }
+pub fn net_step() needs { Parts, Vars, std.Unsafe } {
+    if net_part() == 0 { return }
+    let _ = Parts.net_step_fn()
+    Parts.net_step(net_part())
+}
+
+@c_fn("part_net_tell")
+pub fn part_net_tell(mut p: Net, a0: i32, a1: u64) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe, std.sys.Net.Live, std.sys.Dns.Live } { p.tell(a0, Command { at: a1 }) } }
+pub fn net_tell(a0: i32, a1: Command) needs { Parts, Vars, std.Unsafe } {
+    if net_part() == 0 { return }
+    let _ = Parts.net_tell_fn()
+    Parts.net_tell(net_part(), a0, a1.at)
+}
+
+@c_fn("part_net_fetch")
+pub fn part_net_fetch(mut p: Net, a0: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe, std.sys.Net.Live, std.sys.Dns.Live } { p.fetch(a0) } }
+pub fn net_fetch(a0: i32) needs { Parts, Vars, std.Unsafe } {
+    if net_part() == 0 { return }
+    let _ = Parts.net_fetch_fn()
+    Parts.net_fetch(net_part(), a0)
+}
+
+@c_fn("part_leave_others")
+pub fn part_leave_others(mut p: Net) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe, std.sys.Net.Live, std.sys.Dns.Live } { p.leave() } }
+pub fn leave_others() needs { Parts, Vars, std.Unsafe } {
+    if net_part() == 0 { return }
+    let _ = Parts.leave_others_fn()
+    Parts.leave_others(net_part())
 }
 
 @c_fn("part_open_display")

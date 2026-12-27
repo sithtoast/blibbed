@@ -383,11 +383,14 @@ pub fn game_tic(mut t: Loop) needs { Play } {
     remember_places()
 
     let now: i32 = gametic()
+    let step: i32 = step_of(now)
+    // Whether it's the first tic of the step. Without others, each is.
+    let fresh: bool = !net_on() || now % net_every() == 0
     for n in 0i32..MAX_PLAYERS {
         if !playing(n) { continue }
         let p: Player = player_at(n)
         let c: Command = p.command()
-        c.set_from(command_for(now, n))
+        c.set_from(command_for(step, n))
         if demoplayback() { read_demo(c) }
         if demorecording() {
             if t.input.stops_demo() { end_demo() }
@@ -404,9 +407,13 @@ pub fn game_tic(mut t: Loop) needs { Play } {
                 _ => c"Red:  is turbo!",
             })
         }
-        // In a game over a network, each computer would check that the others agree with it.
-        if netgame() && !netdemo() && n == consoleplayer() {
-            t.places[(now & 127).to_u64()] = (if p.mo().some() { p.mo().x() } else { rndindex() }) & 255
+        // Each computer checks that the others agree with it about where everyone was, as far as they said so 128 steps later.
+        if netgame() && !netdemo() && fresh {
+            let was: i32 = t.places[(step & 127).to_u64()][n.to_u64()]
+            if net_on() && now > 128 && c.consistancy() != was {
+                stop_with("The players' computers don't agree about the game any more: about player ${n + 1}, at tic $now. They may have different WADs or patches, or programs that don't play alike.")
+            }
+            t.places[(step & 127).to_u64()][n.to_u64()] = (if p.mo().some() { p.mo().x() } else { rndindex() }) & 255
         }
     }
 

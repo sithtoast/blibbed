@@ -1,0 +1,229 @@
+/// Games between several computers, all in memory, over a bad network that loses, repeats and mixes up what is sent. Only the
+/// tests use this.
+namespace doom
+
+/// A packet on its way.
+priv struct Flying { at: u32, from: u64, to: u64, bytes: Vec<u8> }
+
+/// The player's side, and what they did and saw: a sum of everyone's moves for each tic that ran.
+priv struct Seen { made: i32, ran: i32, sums: Vec<u32>, texts: Vec<str>, names: u64, leads: bool, own: Vec<Moves>, stopped: bool }
+
+/// `lost` and `twice` are how many in 100 are, and `late` the longest that one is under way, in ms.
+priv struct Trial { server: Server, clients: Vec<Client>, seen: Vec<Seen>, air: Vec<Flying>, now: u32, chance: u32, lost: u32, twice: u32, late: u32 }
+
+priv const SERVER: u64 = 1000
+
+/// The memory of a game starts as zeros. These do too.
+priv fn no_news() -> News { News { what: 0, moves: no_moves() } }
+priv fn no_client() -> Client {
+    Client {
+        state: 0, link: new_link(0, 0, 0), guest: new_guest(false), name: [0; 30], since: 0, knocked: false, knocked_at: 0, terms: usual_terms(),
+        last: no_moves(), sent: [Sent { tic: 0, at: 0, news: no_news() }; 128], first: 0, ran: 0,
+        got: [Got { here: false, asked: false, asked_at: 0, who: 0, news: [no_news(); 4] }; 128],
+        before: [no_moves(); 4], moves: [[no_moves(); 4]; 128], who: [0; 128], owes_answer: false, heard_tics_at: 0, delay: 0, error: 0, errors: 0, offset: 0,
+    }
+}
+priv fn no_server() -> Server {
+    let m: Member = Member {
+        link: new_link(0, 0, 0), seat: 0, ready: false, since: 0, runs: false, told: false, told_at: 0, moved_at: 0, next: 0, has: 0, guest: new_guest(false),
+        name: [0; 30], tics: [Told { tic: 0, delay: 0, who: 0, news: [no_news(); 4] }; 128],
+    }
+    let h: Heard = Heard { here: false, asked: false, asked_at: 0, delay: 0, news: no_news() }
+    Server { state: 0, members: [m; 8], seats: [0; 4], terms: usual_terms(), first: 0, heard: [[h; 4]; 128] }
+}
+
+@overflow(wrap)
+priv fn Trial.random(mut t: Trial, below: u32) -> u32 {
+    t.chance = t.chance * 1103515245 + 12345
+    ((t.chance >> 8) & 0xffff) % below
+}
+
+priv fn new_guest(watches: bool) -> Guest { Guest { mode: COMMERCIAL, mission: DOOM_2, coarse: false, watches, most: 4, freedoom: 0, wads: [1; 20], patches: [2; 20] } }
+
+priv fn new_trial(players: u64, watchers: u64, lost: u32, twice: u32, late: u32) -> Trial {
+    let t: Trial = Trial { server: no_server(), clients: [], seen: [], air: [], now: 5, chance: 99, lost, twice, late }
+    t.server.open()
+    for i in 0u64..players + watchers { t.add(new_guest(i >= players), "Player $i") }
+    t
+}
+
+priv fn Trial.add(mut t: Trial, guest: Guest, name: str) {
+    let c: Client = no_client()
+    c.join(SERVER, guest, name, t.now)
+    t.clients.push(c)
+    t.seen.push(Seen { made: 0, ran: 0, sums: [], texts: [], names: 0, leads: false, own: [], stopped: false })
+}
+
+priv fn Trial.post(mut t: Trial, from: u64, out: Vec<Sending>) {
+    for s in out {
+        if t.random(100) < t.lost { continue }
+        let times: u32 = if t.random(100) < t.twice { 2 } else { 1 }
+        for _ in 0u32..times { t.air.push(Flying { at: t.now + t.random(t.late + 1), from, to: s.to, bytes: s.bytes.clone() }) }
+    }
+}
+
+/// Lets a millisecond pass.
+priv fn Trial.pass(mut t: Trial, launch_at: u64) {
+    t.now += 1
+    let still: Vec<Flying> = []
+    let here: Vec<Flying> = []
+    for f in t.air { let g: Flying = Flying { at: f.at, from: f.from, to: f.to, bytes: f.bytes.clone() }; if f.at <= t.now { here.push(g) } else { still.push(g) } }
+    t.air = still
+    for f in here {
+        let out: Vec<Sending> = []
+        if f.to == SERVER { t.server.take(f.from, f.bytes, t.now, mut out); t.post(SERVER, out); continue }
+        let i: u64 = f.to - 1
+        let said: Said = nothing_said()
+        t.clients[i].take(f.bytes, t.now, mut out, mut said)
+        for text in said.texts { t.seen[i].texts.push(text.clone()) }
+        if said.waiting is .Some(w) { t.seen[i].names = w.names.len(); t.seen[i].leads = w.leads }
+        t.post(f.to, out)
+    }
+    let out: Vec<Sending> = []
+    t.server.run(t.now, mut out)
+    t.post(SERVER, out)
+    for i in 0u64..t.clients.len() { if !t.seen[i].stopped { t.play(i, launch_at) } }
+}
+
+/// What one player's program does in that time.
+priv fn Trial.play(mut t: Trial, i: u64, launch_at: u64) {
+    let out: Vec<Sending> = []
+    let state: i32 = t.clients[i].state
+    t.clients[i].run(t.now, mut out)
+    if state == WAITS && t.seen[i].leads && t.seen[i].names == launch_at && t.clients[i].link.waiting == 0 { t.clients[i].launch() }
+    if state == SETS_UP && t.clients[i].guest.most != 0 { t.clients[i].ready(Terms { map: 7, me: 0, ..usual_terms() }); t.clients[i].guest.most = 0 }
+    if state == IN_GAME {
+        let c: Terms = t.clients[i].terms
+        // 35 times a second, and never far ahead of the others.
+        if t.now % 29 == 0 && t.seen[i].made - t.seen[i].ran <= 8 && c.me >= 0 {
+            let m: Moves = Moves { forward: t.random(100).to_i8(), turn: (t.random(8) * 1000).to_i16(), letter: if t.random(9) == 0 { 'k' } else { 0 }, ..no_moves() }
+            t.seen[i].own.push(m)
+            t.clients[i].tell(t.seen[i].made, m, t.now, mut out)
+            t.seen[i].made += 1
+        }
+        while t.seen[i].ran < t.clients[i].first && (c.me < 0 || t.seen[i].ran < t.seen[i].made) {
+            let tic: i32 = t.seen[i].ran
+            let sum: u32 = 0
+            for n in 0i32..4 {
+                let there: bool = n == c.me || t.clients[i].has_player(tic, n)
+                let m: Moves = if !there { no_moves() } else if n == c.me { t.seen[i].own[tic.to_u64()] } else { t.clients[i].moves_of(tic, n) }
+                sum = (sum * 31 + (m.forward.to_i32() * 7 + m.turn.to_i32() * 3 + m.letter.to_i32() + 70000).to_u32() + (if there { 1u32 } else { 0u32 })) % 100000007
+            }
+            t.seen[i].sums.push(sum)
+            t.seen[i].ran += 1
+            t.clients[i].ran = t.seen[i].ran
+        }
+    }
+    t.post(i + 1, out)
+}
+
+/// How many tics all of them ran alike, or -1 if two differ.
+priv fn Trial.agree(t: Trial) -> i32 {
+    let least: u64 = std.u64.MAX
+    for s in t.seen { least = std.num.min(least, s.sums.len()) }
+    for n in 0u64..least { for s in t.seen { if s.sums[n] != t.seen[0].sums[n] { return -1 } } }
+    least.to_i32()
+}
+
+test "a game of four, and two who watch, on a perfect network" {
+    let t: Trial = new_trial(4, 2, 0, 0, 0)
+    for _ in 0i32..12000 { t.pass(4) }
+    assert t.agree() > 370
+    for c in t.clients { assert c.state == IN_GAME && c.terms.map == 7 && c.terms.players == 4 }
+    assert t.clients[5].terms.me == -1 && t.clients[3].terms.me != t.clients[2].terms.me
+}
+
+test "bad networks" {
+    for (players, lost, twice, late) in [(2u64, 0u32, 0u32, 80u32), (4, 10, 10, 60), (3, 30, 5, 40), (2, 0, 100, 5)] {
+        let t: Trial = new_trial(players, 1, lost, twice, late)
+        for _ in 0i32..25000 { t.pass(players) }
+        assert t.agree() > 100
+        // What comes late is still right.
+        t.lost = 0
+        let before: i32 = t.agree()
+        for _ in 0i32..5000 { t.pass(players) }
+        assert t.agree() > before + 100
+    }
+}
+
+test "leaving a game" {
+    let t: Trial = new_trial(3, 0, 5, 5, 30)
+    for _ in 0i32..8000 { t.pass(3) }
+    // One says goodbye, and the others go on and agree about when that was.
+    t.clients[1].leave()
+    for _ in 0i32..8000 { t.pass(3) }
+    assert t.clients[1].state == APART
+    let ran: i32 = t.seen[0].ran
+    t.seen[1].sums = t.seen[0].sums.clone()
+    assert t.agree() > 300 && !t.clients[0].has_player(ran - 1, t.clients[1].terms.me)
+    // Another just stops, and is given up on after half a minute.
+    t.seen[2].stopped = true
+    for _ in 0i32..40000 { t.pass(3) }
+    assert t.seen[0].ran > ran + 100
+    // When nobody is left, a new game can start.
+    t.clients[0].leave()
+    for _ in 0i32..8000 { t.pass(3) }
+    assert t.server.is_empty()
+    t.add(new_guest(false), "Late")
+    for _ in 0i32..3000 { t.pass(9) }
+    assert t.clients[3].state == WAITS && t.seen[3].leads && t.seen[3].names == 1
+}
+
+test "who can't join" {
+    let t: Trial = new_trial(4, 0, 0, 0, 0)
+    for _ in 0i32..50 { t.pass(9) }
+    t.add(new_guest(false), "Fifth")
+    t.add(Guest { mission: TNT, ..new_guest(true) }, "Other")
+    for _ in 0i32..50 { t.pass(9) }
+    assert t.clients[4].state == REFUSED && t.seen[4].texts == ["The game is full."]
+    assert t.seen[5].texts == ["The host plays another game: Doom II, not TNT: Evilution."]
+    t.clients[0].launch()
+    for _ in 0i32..50 { t.pass(9) }
+    t.add(new_guest(true), "Late")
+    for _ in 0i32..50 { t.pass(9) }
+    assert t.seen[6].texts == ["The game has already started."]
+    // Nobody answers at all.
+    let c: Client = no_client()
+    c.join(77, new_guest(false), "x", 0)
+    let out: Vec<Sending> = []
+    for n in 0u32..60 { c.run(n * 100, mut out) }
+    assert c.state == REFUSED && out.len() == 5
+    // A program from before version 3.
+    let old = packet_of(PACKET_HELLO)
+    old.push_u32_be(OLD_MAGIC)
+    out.clear()
+    t.server.take(5555, old, t.now, mut out)
+    assert out.len() == 1 && out[0].bytes[1] == 2
+}
+
+test "nobody gets moves before they send some" {
+    let t: Trial = new_trial(2, 0, 0, 0, 0)
+    // The second is slow to start, and the first isn't.
+    for _ in 0i32..2000 {
+        if t.clients[1].state == IN_GAME && t.seen[1].made == 0 { t.seen[1].stopped = true }
+        t.pass(2)
+    }
+    assert t.seen[1].stopped && t.seen[0].made > 5 && t.server.members[1].next == 0
+    t.seen[1].stopped = false
+    for _ in 0i32..3000 { t.pass(2) }
+    assert t.agree() > 60
+}
+
+test "junk" {
+    let t: Trial = new_trial(3, 0, 0, 0, 10)
+    for n in 0i32..12000 {
+        t.pass(3)
+        // From a stranger, from a player and from the server, with a right start or without.
+        let junk = std.bytes.Bytes.new()
+        if n % 2 == 0 { junk.push_u16_be((t.random(17) + (if n % 3 == 0 { 0x8000u32 } else { 0u32 })).to_u16()) }
+        for _ in 0u32..t.random(40) { junk.push_byte(t.random(256).to_u8()) }
+        let out: Vec<Sending> = []
+        t.server.take(4000 + t.random(50).to_u64(), junk, t.now, mut out)
+        if n > 6000 {
+            // These two can spoil the game, but must never stop the program.
+            t.server.take(1, junk, t.now, mut out)
+            let said: Said = nothing_said()
+            t.clients[1].take(junk, t.now, mut out, mut said)
+        } else if n == 6000 { assert t.agree() > 100 }
+    }
+}

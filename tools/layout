@@ -131,6 +131,10 @@ totalkills:i32 totalitems:i32 totalsecret:i32 outcome:@Outcome
 event_now:@Event command_at:Command[512]
 save_stream:u64 savegame_error:bool path_text:u8[64]
 
+# A game with others on other computers (src/net/net.blood), if this is one: the first step for which not all their moves
+# are here, for how many tics each counts, how much to move the clock, in ms, and the last thing the network had to say.
+net_on:bool net_first:i32 net_every:i32 net_offset:i32 net_text:u8[80]
+
 # The players, and where they start.
 player_at:Player[4] playing:bool[4] consoleplayer:i32 displayplayer:i32 body_at:Mobj[32]@ bodyqueslot:i32
 playerstart:MapThing[4] deathmatchstart:MapThing[10] deathmatch_p:u64
@@ -291,6 +295,12 @@ next_title = Title.next(Demo)
 start_loop = Loop.start()
 run_loop = Loop.run()
 catch_up = Loop.catch_up()
+meet_others = Net?.meet(i32 i32 i32 i32)
+net_term = Net?.term(i32) i32
+net_step = Net?.step()
+net_tell = Net?.tell(i32 Command)
+net_fetch = Net?.fetch(i32)
+leave_others = Net?.leave()
 open_display = Display.open(bool)
 draw_frame = Display.draw()
 keep_old = Melt.keep_old(shown)
@@ -488,6 +498,8 @@ pub const MEMORY_AT: u64 = 0x3000_0000_0000
     f.write("\n".join(constants) + "\n")
 
 ALL = "Engine, Host, Libc, Parts, Vars, std.Unsafe"
+# Sockets and the names of computers, only for the part that plays with others.
+NETWORK = ", std.sys.Net.Live, std.sys.Dns.Live"
 
 
 def argument(i, kind):
@@ -512,7 +524,7 @@ for name, part, maybe, method, args, result in called:
     back = {"": "", "bool": " -> i32"}.get(result, f" -> {result}")
     services.append(f'    fn {name}({listed(2, "at: u64")}){back} = "part_{name}"\n    @c_symbol("part_{name}") fn {name}_fn() -> std.ffi.CFn<Kept>\n')
     call = f"p.{method}({listed(4)})"
-    links.append(f'@c_fn("part_{name}")\npub fn part_{name}({listed(3, f"mut p: {part}")}){back} {{ provide {{ {ALL} }} {{ {f"if {call} {{ 1 }} else {{ 0 }}" if result == "bool" else call} }} }}\n')
+    links.append(f'@c_fn("part_{name}")\npub fn part_{name}({listed(3, f"mut p: {part}")}){back} {{ provide {{ {ALL + NETWORK if part == "Net" else ALL} }} {{ {f"if {call} {{ 1 }} else {{ 0 }}" if result == "bool" else call} }} }}\n')
     none = {"": "return", "bool": "return false"}.get(result, "return 0")
     links.append(f"pub fn {name}({listed(0)}){f' -> {result}' if result else ''} needs {{ Parts, Vars, std.Unsafe }} {{\n"
                  + (f"    if {part.lower()}_part() == 0 {{ {none} }}\n" if maybe else "")

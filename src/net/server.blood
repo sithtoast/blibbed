@@ -1,0 +1,468 @@
+/// What holds a game together: every player sends it their moves, and it sends each of them everyone else's, a tic at a
+/// time. It runs in the program of the player who hosts the game. It never knows what happens in the game. Once Chocolate
+/// Doom's `net_server.c`, without what registers a game with a list on the Internet: Blibbed never tells anyone of a game
+/// but those who ask its computer.
+namespace doom
+
+/// How many can connect: the players, and as many who only watch.
+priv const MEMBERS: u64 = 8
+/// How many tics there is room for. Each is used again after as many.
+pub const TICS: i32 = 128
+/// How far to send ahead of what the slowest has.
+priv const AHEAD: i32 = 40
+
+/// What the server is doing.
+priv const GATHERS: i32 = 0
+/// The game is launched, and waits until everyone has set it up.
+priv const PREPARES: i32 = 1
+priv const PLAYS: i32 = 2
+
+/// The moves of one tic, for one of those connected: everyone else's.
+@derive(Copy)
+@repr(C)
+priv struct Told { tic: i32, delay: i32, who: i32, news: [News; 4] }
+
+/// One of those connected.
+@derive(Copy)
+@repr(C)
+priv struct Member {
+    link: Link,
+    /// Which player this is, or -1.
+    seat: i32,
+    /// Whether it has set up the game.
+    ready: bool,
+    since: u32,
+    /// Whether any of its player's moves arrived in this game.
+    runs: bool,
+    /// When it last heard who's there, and when it last sent moves.
+    told: bool,
+    told_at: u32,
+    moved_at: u32,
+    /// The next tic to send, and the first that it doesn't say it has.
+    next: i32,
+    has: i32,
+    guest: Guest,
+    name: [u8; 30],
+    tics: [Told; 128],
+}
+
+/// What a player said they do in a tic.
+@derive(Copy)
+@repr(C)
+priv struct Heard { here: bool, asked: bool, asked_at: u32, delay: i32, news: News }
+
+@derive(Copy)
+@repr(C)
+pub struct Server {
+    state: i32,
+    members: [Member; 8],
+    /// Which member each player is, or -1.
+    seats: [i32; 4],
+    terms: Terms,
+    /// The first tic that isn't done with.
+    first: i32,
+    heard: [[Heard; 4]; 128],
+}
+
+/// Starts afresh, with nobody there. It's done in place, as this is big.
+pub fn Server.open(mut s: Server) {
+    s.state = GATHERS
+    for i in 0u64..MEMBERS { s.members[i].link.state = LINK_NONE }
+    s.seats = [-1; 4]
+    s.terms = usual_terms()
+    s.first = 0
+}
+
+priv fn Server.is_in(s: Server, i: u64) -> bool { s.members[i].link.is_open() }
+priv fn Server.plays(s: Server, i: u64) -> bool { s.is_in(i) && !s.members[i].guest.watches }
+
+/// The member of player `n`, if they're still there.
+priv fn Server.player(s: Server, n: u64) -> Option<u64> {
+    if s.seats[n] < 0 || !s.is_in(s.seats[n].to_u64()) { .None } else { .Some(s.seats[n].to_u64()) }
+}
+
+/// Gives the players their numbers.
+priv fn Server.seat_players(mut s: Server) {
+    s.seats = [-1; 4]
+    let n: u64 = 0
+    for i in 0u64..MEMBERS {
+        s.members[i].seat = -1
+        if s.plays(i) && n < 4 { s.members[i].seat = n.to_i32(); s.seats[n] = i.to_i32(); n += 1 }
+    }
+}
+
+priv fn Server.count_players(s: Server) -> i32 {
+    let n: i32 = 0
+    for i in 0u64..MEMBERS { if s.plays(i) { n += 1 } }
+    n
+}
+
+/// Who decides about the game: the player who has been there longest.
+priv fn Server.leader(s: Server) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0u64..MEMBERS {
+        if !s.plays(i) { continue }
+        if best is .Some(b) { if s.members[i].since >= s.members[b].since { continue } }
+        best = .Some(i)
+    }
+    best
+}
+
+priv fn Server.most_players(s: Server) -> i32 {
+    for i in 0u64..MEMBERS { if s.is_in(i) { return std.num.clamp(s.members[i].guest.most, 1, MAX_PLAYERS) } }
+    MAX_PLAYERS
+}
+
+priv fn Member.called(n: Member) -> str {
+    let i: u64 = 0
+    while i < NAME_ROOM && n.name[i] != 0 { i += 1 }
+    std.text.from_utf8_lossy(n.name[0..i])
+}
+
+/// Has everyone's program print `text`.
+priv fn Server.say(mut s: Server, text: str) {
+    let bytes = std.bytes.Bytes.new()
+    add_text(mut bytes, text)
+    for i in 0u64..MEMBERS { if s.is_in(i) { s.members[i].link.send_surely(PACKET_SAY, bytes) } }
+}
+
+/// Tells member `i` who's there.
+priv fn Server.tell_who(mut s: Server, i: u64, now: u32, mut out: Vec<Sending>) {
+    s.seat_players()
+    let leader: u64 = s.leader() ?? i
+    let ready: i32 = 0
+    for n in 0u64..MEMBERS { if s.plays(n) && s.members[n].ready { ready += 1 } }
+    let watchers: i32 = 0
+    for n in 0u64..MEMBERS { if s.is_in(n) && s.members[n].guest.watches { watchers += 1 } }
+    let lead: Guest = s.members[leader].guest
+    let w: Waiting = Waiting {
+        watchers, ready, most: s.most_players(), leads: leader == i && !s.members[i].guest.watches, me: s.members[i].seat,
+        names: [], places: [], wads: lead.wads, patches: lead.patches, freedoom: lead.freedoom,
+    }
+    for n in 0u64..4 {
+        if s.player(n) is .Some(p) {
+            w.names.push(s.members[p].called())
+            // Where the others are is nobody's business. Chocolate Doom shows this beside the names.
+            w.places.push(if s.members[p].link.to == HERE { "hosts the game" } else { "" })
+        }
+    }
+    let packet = packet_of(PACKET_WAITING)
+    w.write(mut packet)
+    s.members[i].link.send(packet, now, mut out)
+}
+
+priv fn refuse(to: u64, why: str, mut out: Vec<Sending>) {
+    let packet = packet_of(PACKET_REFUSED)
+    add_text(mut packet, why)
+    out.push(Sending { to, bytes: packet.into_vec() })
+}
+
+/// Whether there is such a game: a version of Doom, Doom II or what was made from them.
+priv fn is_game(mode: i32, mission: i32) -> bool {
+    match mission { DOOM => mode == SHAREWARE || mode == REGISTERED || mode == RETAIL, DOOM_2 | TNT | PLUTONIA | HACX => mode == COMMERCIAL, CHEX_QUEST => mode == RETAIL || mode == SHAREWARE, _ => false }
+}
+
+/// Someone wants to join.
+priv fn Server.welcome(mut s: Server, from: u64, known: Option<u64>, packet: [u8], mut at: u64, now: u32, mut out: Vec<Sending>) fails { Garbled } {
+    let magic: u32 = get_four(packet, mut at)?
+    if magic == OLD_MAGIC { refuse(from, "This game needs Chocolate Doom 3 or newer, or something that can play with it.", mut out) }
+    if magic != MAGIC { return }
+    let version: str = get_text(packet, mut at)?
+    if !get_protocols(packet, mut at)? { refuse(from, "This is Blibbed $VERSION, which can't play with ${version}.", mut out); return }
+    let guest: Guest = get_guest(packet, mut at)?
+    let name: str = get_text(packet, mut at)?
+    if !is_game(guest.mode, guest.mission) { return }
+    // They ask again until they're answered, so this may not be the first time.
+    if known is .Some(i) { if s.members[i].link.state != LINK_GONE { return } }
+    if s.state != GATHERS { refuse(from, "The game has already started.", mut out); return }
+    if !guest.watches && s.count_players() >= s.most_players() { refuse(from, "The game is full.", mut out); return }
+    if s.leader() is .Some(l) {
+        let g: Guest = s.members[l].guest
+        if g.mode != guest.mode || g.mission != guest.mission { refuse(from, "The host plays another game: ${mission_name(g.mission)}, not ${mission_name(guest.mission)}.", mut out); return }
+    }
+    let place: Option<u64> = .None
+    for i in 0u64..MEMBERS { if place.is_none() && s.members[i].link.is_over() { place = .Some(i) } }
+    let .Some(i) = place else { refuse(from, "The game is full.", mut out); return }
+    s.members[i].link = new_link(from, LINK_OPEN, now)
+    s.members[i].seat = -1
+    s.members[i].ready = false
+    s.members[i].since = now
+    s.members[i].runs = false
+    s.members[i].told = false
+    s.members[i].moved_at = now
+    s.members[i].next = 0
+    s.members[i].has = 0
+    s.members[i].guest = guest
+    s.members[i].name = [0; 30]
+    for n in 0u64..std.num.min(name.len(), NAME_ROOM - 1) { s.members[i].name[n] = name.byte(n) }
+    for n in 0u64..128 { s.members[i].tics[n].tic = -1 }
+    let answer = std.bytes.Bytes.new()
+    add_text(mut answer, "Blibbed $VERSION")
+    add_text(mut answer, PROTOCOL)
+    s.members[i].link.send_surely(PACKET_HELLO, answer)
+    // Whoever joins is told by their own program, but the host should know too.
+    if s.leader() is .Some(l) {
+        let g: Guest = s.members[l].guest
+        let which: str = if g.wads != guest.wads { "WADs" } else if g.patches != guest.patches { "DeHackEd patches" } else { "" }
+        if !which.is_empty() { s.say("${s.members[i].called()}'s $which aren't the same as the host's.") }
+    }
+}
+
+pub fn mission_name(mission: i32) -> str {
+    match mission { DOOM => "Doom", DOOM_2 => "Doom II", TNT => "TNT: Evilution", PLUTONIA => "The Plutonia Experiment", CHEX_QUEST => "Chex Quest", HACX => "Hacx", _ => "something else" }
+}
+
+/// Answers someone who looks for games.
+priv fn Server.answer(s: Server, to: u64, mut out: Vec<Sending>) {
+    let packet = packet_of(PACKET_ANSWER)
+    let (mode, mission): (i32, i32) = if s.leader() is .Some(l) { (s.members[l].guest.mode, s.members[l].guest.mission) } else { (4, 0) }
+    add_text(mut packet, "Blibbed $VERSION")
+    for n in [s.state, s.count_players(), s.most_players(), mode, mission] { add_byte(mut packet, n) }
+    add_text(mut packet, "Blibbed")
+    add_protocols(mut packet)
+    out.push(Sending { to, bytes: packet.into_vec() })
+}
+
+/// The leader wants to start. Everyone sets up the game now, and nobody else can join.
+priv fn Server.launch(mut s: Server, i: u64) {
+    if s.state != GATHERS || s.leader() != .Some(i) { return }
+    s.seat_players()
+    let count: u8 = s.count_players().to_u8()
+    for n in 0u64..MEMBERS { if s.is_in(n) { s.members[n].link.send_surely(PACKET_LAUNCH, [count]) } }
+    s.state = PREPARES
+}
+
+/// Member `i` has set up the game. The leader says how it's played.
+priv fn Server.prepare(mut s: Server, i: u64, packet: [u8], mut at: u64, now: u32, mut out: Vec<Sending>) fails { Garbled } {
+    if s.state != PREPARES { return }
+    if s.leader() == .Some(i) {
+        let t: Terms = get_terms(packet, mut at)?
+        if !t.make_sense() { return }
+        s.terms = t
+    }
+    s.members[i].ready = true
+    s.begin_if_ready(now)
+    if s.state == PREPARES { for n in 0u64..MEMBERS { if s.is_in(n) && s.members[n].ready { s.tell_who(n, now, mut out) } } }
+}
+
+priv fn Server.begin_if_ready(mut s: Server, now: u32) {
+    if s.count_players() == 0 { return }
+    for i in 0u64..MEMBERS { if s.is_in(i) && !s.members[i].ready { return } }
+    s.seat_players()
+    s.terms.coarse = false
+    for i in 0u64..MEMBERS { if s.plays(i) && s.members[i].guest.coarse { s.terms.coarse = true } }
+    s.terms.players = s.count_players()
+    for i in 0u64..MEMBERS {
+        if !s.is_in(i) { continue }
+        s.terms.me = s.members[i].seat
+        let rest = std.bytes.Bytes.new()
+        s.terms.write(mut rest)
+        s.members[i].link.send_surely(PACKET_START, rest)
+        s.members[i].moved_at = now
+    }
+    s.first = 0
+    let none: Heard = Heard { here: false, asked: false, asked_at: 0, delay: 0, news: News { what: 0, moves: no_moves() } }
+    for t in 0u64..128 { s.heard[t] = [none; 4] }
+    s.state = PLAYS
+}
+
+priv fn spot(tic: i32) -> u64 { (tic & (TICS - 1)).to_u64() }
+
+/// Asks member `i` for tics again, up to but not `to`.
+priv fn Server.ask_again(mut s: Server, i: u64, from: i32, to: i32, now: u32, mut out: Vec<Sending>) {
+    let packet = packet_of(PACKET_AGAIN)
+    packet.push_u32_be(from.to_u32())
+    add_byte(mut packet, to - from)
+    s.members[i].link.send(packet, now, mut out)
+    let n: u64 = s.members[i].seat.to_u64()
+    for tic in from..to { if tic < s.first + TICS { s.heard[spot(tic)][n].asked = true; s.heard[spot(tic)][n].asked_at = now } }
+}
+
+/// Member `i` says that it has everything before tic `to`.
+priv fn Server.has(mut s: Server, i: u64, to: i32) { if to > s.members[i].has && to <= s.members[i].next { s.members[i].has = to } }
+
+/// Member `i` sends its player's moves.
+priv fn Server.hear(mut s: Server, i: u64, packet: [u8], mut at: u64, now: u32, mut out: Vec<Sending>) fails { Garbled } {
+    if s.state != PLAYS || s.members[i].seat < 0 || !s.is_in(i) { return }
+    let n: u64 = s.members[i].seat.to_u64()
+    let has: i32 = whole_tic(s.first, get_byte(packet, mut at)?)
+    let from: i32 = whole_tic(s.first, get_byte(packet, mut at)?)
+    let count: i32 = get_byte(packet, mut at)?
+    for tic in from..from + count {
+        let delay: i32 = get_two(packet, mut at)?.to_i16().to_i32()
+        let news: News = get_news(packet, mut at, s.terms.coarse)?
+        if tic < s.first || tic >= s.first + TICS { continue }
+        s.heard[spot(tic)][n].here = true
+        s.heard[spot(tic)][n].news = news
+        s.heard[spot(tic)][n].delay = delay
+        s.members[i].moved_at = now
+        s.members[i].runs = true
+    }
+    s.has(i, has)
+    // If some before these didn't arrive, and nobody asked for them yet, ask.
+    let to: i32 = std.num.min(from, s.first + TICS - 1)
+    let gap: i32 = to
+    while gap > s.first && !s.heard[spot(gap - 1)][n].here && !s.heard[spot(gap - 1)][n].asked { gap -= 1 }
+    if gap < to { s.ask_again(i, gap, to, now, mut out) }
+}
+
+/// Sends member `i` tics from `from` up to but not `to`, if it still has them all.
+priv fn Server.send_tics(mut s: Server, i: u64, from: i32, to: i32, now: u32, mut out: Vec<Sending>) {
+    for tic in from..to { if s.members[i].tics[spot(tic)].tic != tic { return } }
+    // Only as many as fit in a packet. What is left is asked for again.
+    let packet = packet_of(PACKET_TICS)
+    add_byte(mut packet, from)
+    let last: i32 = std.num.min(to, from + 32)
+    add_byte(mut packet, last - from)
+    for tic in from..last {
+        let t: Told = s.members[i].tics[spot(tic)]
+        packet.push_u16_be(t.delay.to_u16())
+        add_byte(mut packet, t.who)
+        for n in 0u64..4 { if (t.who >> n.to_i32()) & 1 != 0 { t.news[n].write(mut packet, s.terms.coarse) } }
+    }
+    s.members[i].link.send(packet, now, mut out)
+}
+
+/// Sends member `i` the next tic, if everyone else's moves for it are there.
+priv fn Server.pump(mut s: Server, i: u64, now: u32, mut out: Vec<Sending>) {
+    // Chocolate Doom only knows which player it is a moment after it's told that the game starts. If moves come sooner, it
+    // takes the first player's for its own, and that player for gone. Once it sends some, it's ready.
+    if s.members[i].seat >= 0 && !s.members[i].runs { return }
+    let slowest: i32 = s.slowest()
+    let tic: i32 = s.members[i].next
+    if tic - slowest > AHEAD || tic < s.first || tic >= s.first + TICS { return }
+    let others: i32 = 0
+    for n in 0u64..4 {
+        if s.player(n) is .Some(p) { if p != i { if !s.heard[spot(tic)][n].here { return }; others += 1 } }
+    }
+    // Alone, nothing else holds it back.
+    if others == 0 && tic > s.first + 10 { return }
+    let t: Told = Told { tic, delay: 0, who: 0, news: [News { what: 0, moves: no_moves() }; 4] }
+    for n in 0u64..4 {
+        let h: Heard = s.heard[spot(tic)][n]
+        if s.seats[n] < 0 || s.seats[n] == i.to_i32() || !h.here { continue }
+        t.who |= 1 << n.to_i32()
+        t.news[n] = h.news
+        t.delay = std.num.max(t.delay, h.delay)
+    }
+    s.members[i].tics[spot(tic)] = t
+    s.members[i].next = tic + 1
+    s.send_tics(i, std.num.max(tic - s.terms.extra, 0), tic + 1, now, mut out)
+}
+
+/// The first tic that not everyone has.
+priv fn Server.slowest(s: Server) -> i32 {
+    let least: i32 = std.i32.MAX
+    for i in 0u64..MEMBERS { if s.is_in(i) { least = std.num.min(least, s.members[i].has) } }
+    least
+}
+
+/// Forgets the tics that everyone has.
+priv fn Server.move_on(mut s: Server) {
+    if s.count_players() == 0 { return }
+    let slowest: i32 = s.slowest()
+    while s.first < slowest {
+        for n in 0u64..4 { if s.player(n).is_some() && !s.heard[spot(s.first)][n].here { return } }
+        for n in 0u64..4 { s.heard[spot(s.first)][n].here = false; s.heard[spot(s.first)][n].asked = false }
+        s.first += 1
+    }
+}
+
+/// Asks again for what member `i` was asked for and didn't send in time.
+priv fn Server.chase(mut s: Server, i: u64, now: u32, mut out: Vec<Sending>) {
+    let n: u64 = s.members[i].seat.to_u64()
+    let from: i32 = -1
+    for tic in s.first..s.first + TICS {
+        let h: Heard = s.heard[spot(tic)][n]
+        let late: bool = !h.here && h.asked && since(now, h.asked_at) > 300
+        if late && from < 0 { from = tic }
+        if !late && from >= 0 { s.ask_again(i, from, tic, now, mut out); from = -1 }
+    }
+    if from >= 0 { s.ask_again(i, from, s.first + TICS, now, mut out) }
+    if since(now, s.members[i].moved_at) <= 1000 { return }
+    // Nothing for a second. Perhaps each waits for something that got lost on its way to the other.
+    s.members[i].moved_at = now
+    for tic in s.first..s.first + TICS {
+        if s.heard[spot(tic)][n].here { continue }
+        s.ask_again(i, tic, tic + 6, now, mut out)
+        if s.members[i].next > s.members[i].has { s.send_tics(i, s.members[i].has, s.members[i].next, now, mut out) }
+        return
+    }
+}
+
+/// Everyone has left, so a new game can start.
+priv fn Server.end_game(mut s: Server) {
+    s.state = GATHERS
+    for i in 0u64..MEMBERS { s.members[i].link.leave() }
+}
+
+/// Takes a packet that arrived from `from`.
+pub fn Server.take(mut s: Server, from: u64, packet: [u8], now: u32, mut out: Vec<Sending>) {
+    // What makes no sense is left alone.
+    try { s.read(from, packet, now, mut out)? } catch { Garbled {} => () }
+}
+
+priv fn Server.read(mut s: Server, from: u64, packet: [u8], now: u32, mut out: Vec<Sending>) fails { Garbled } {
+    let known: Option<u64> = .None
+    for i in 0u64..MEMBERS { if s.members[i].link.state != LINK_NONE && s.members[i].link.to == from && (known.is_none() || !s.members[i].link.is_over()) { known = .Some(i) } }
+    let at: u64 = 0
+    let kind: i32 = get_two(packet, mut at)?
+    if kind == PACKET_HELLO { s.welcome(from, known, packet, mut at, now, mut out)?; return }
+    if kind == PACKET_ASK { s.answer(from, mut out); return }
+    let .Some(i) = known else { return }
+    if s.members[i].link.is_over() { return }
+    match s.members[i].link.take(kind, packet, mut at, now, mut out)? {
+        PACKET_LAUNCH => s.launch(i),
+        PACKET_START => s.prepare(i, packet, mut at, now, mut out)?,
+        PACKET_TICS => s.hear(i, packet, mut at, now, mut out)?,
+        PACKET_GOT_TICS => if s.state == PLAYS { s.has(i, whole_tic(s.first, get_byte(packet, mut at)?)) },
+        PACKET_AGAIN => {
+            let first: u32 = get_four(packet, mut at)?
+            let count: i32 = get_byte(packet, mut at)?
+            if s.state == PLAYS && first < 0x7fff_0000 { s.send_tics(i, first.to_i32(), first.to_i32() + count, now, mut out) }
+        },
+        _ => (),
+    }
+}
+
+/// Does what is due.
+pub fn Server.run(mut s: Server, now: u32, mut out: Vec<Sending>) {
+    for i in 0u64..MEMBERS {
+        if s.members[i].link.is_over() { continue }
+        let was_in: bool = s.is_in(i)
+        s.members[i].link.run(now, mut out)
+        if s.members[i].link.is_over() {
+            if was_in && s.members[i].link.who_left == LEFT_SILENT { s.say("${s.members[i].called()} doesn't answer any more.") }
+            if s.state == PREPARES && !s.members[i].guest.watches {
+                s.say("The game didn't start, as ${s.members[i].called()} left.")
+                s.end_game()
+            }
+            if s.count_players() == 0 { s.end_game() }
+        }
+        if !s.is_in(i) { continue }
+        if s.state == GATHERS && (!s.members[i].told || since(now, s.members[i].told_at) > 1000) {
+            s.tell_who(i, now, mut out)
+            s.members[i].told = true
+            s.members[i].told_at = now
+        }
+        if s.state == PLAYS {
+            s.pump(i, now, mut out)
+            if s.members[i].seat >= 0 { s.chase(i, now, mut out) }
+        }
+    }
+    if s.state == PREPARES { s.begin_if_ready(now) }
+    if s.state == PLAYS { s.move_on() }
+}
+
+/// Says goodbye to everyone.
+pub fn Server.leave(mut s: Server) { for i in 0u64..MEMBERS { s.members[i].link.leave() } }
+/// Whether everyone has heard that.
+pub fn Server.is_settled(s: Server) -> bool {
+    for i in 0u64..MEMBERS { if !s.members[i].link.is_settled() { return false } }
+    true
+}
+/// Whether everyone has gone.
+pub fn Server.is_empty(s: Server) -> bool {
+    for i in 0u64..MEMBERS { if !s.members[i].link.is_over() { return false } }
+    true
+}

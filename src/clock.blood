@@ -8,6 +8,8 @@ priv fn ticks() -> u32 needs { Host, Vars, std.Unsafe } { if replaying() { repla
 pub fn sleep(ms: i32) needs { Host, Libc, Parts, Vars, std.Unsafe } {
     if replaying() {
         replay_sleep(ms)
+        // The others really take their time.
+        if net_on() { wait_for(ms) }
         feed_sound()
         return
     }
@@ -30,6 +32,17 @@ pub fn tics_now() -> i32 needs { Host, Vars, std.Unsafe } {
     tics_between(basetime(), now)
 }
 
+/// The same in steps of a game with others, with the clock moved so that they stay together.
+pub fn steps_now() -> i32 needs { Host, Vars, std.Unsafe } {
+    if basetime() == 0 { let _ = tics_now() }
+    steps_between(basetime(), ticks(), net_offset(), net_every())
+}
+
+@overflow(wrap)
+priv fn steps_between(from: u32, to: u32, offset: i32, every: i32) -> i32 {
+    (std.num.max((to - from).to_i64() + offset.to_i64(), 0) * 35 / 1000 / std.num.max(every, 1).to_i64()).to_i32()
+}
+
 /// The original ran out of room after 34 hours, and started again from 0.
 @overflow(wrap)
 priv fn tics_between(from: u32, to: u32) -> i32 { ((to - from).to_u64() * 35 / 1000).to_i32() }
@@ -45,5 +58,6 @@ pub fn frames_now(rate: i32) -> i32 needs { Host, Vars, std.Unsafe } { ((ticks()
 
 test "tics" {
     assert tics_between(5, 5) == 0 && tics_between(5, 33) == 0 && tics_between(5, 34) == 1 && tics_between(5, 1005) == 35
+    assert steps_between(5, 1005, 0, 1) == 35 && steps_between(5, 1005, 1000, 2) == 35 && steps_between(5, 6, -9, 1) == 0
     assert tics_between(0, 122713352) == 4294967 && tics_between(0xffffff00, 0x2f0) == 35
 }

@@ -38,9 +38,11 @@ The engine is [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`. 
 - `m_controls.c`, too: the keys can be chosen, and running can be the usual. `src/bindings.blood` has them now.
 - `g_game.c`, too: with `--fast`, `--respawn` and `--no-monsters`, the games that the menu starts and that you load have those rules too. The original's `-fast` made monsters faster again each time you loaded a game, until it hung.
 - `m_controls.c`, before it became part of `src/input.blood`: the mouse wheel changes weapons, and fire, use and strafe have their original keys again.
-- `g_game.c`, before it became `src/game.blood`: joysticks, keys for the next and last weapon, and taking pictures of the screen are gone, as nothing here could start them. So is checking that computers in a network game agree, as nothing here connects any. A deathmatch where one of the first players is missing no longer crashes as it starts.
+- `g_game.c`, before it became `src/game.blood`: joysticks, keys for the next and last weapon, and taking pictures of the screen are gone, as nothing here could start them. When computers in a network game don't agree any more, the message says so in words. A deathmatch where one of the first players is missing no longer crashes as it starts.
 - The renderer, `d_loop.c` and `f_wipe.c`, too: Crispy mode, when it's on, draws the level twice as fine, wider in a wide window, and frames between the steps of the game. The map is wider then too. More walls, floors and sprites can show at once then. Its extras change how some things look and add a few numbers and words, if you turn them on.
-- `d_loop.c`, before it became `src/loop.blood`: keeping several computers in step is gone, for the same reason. The game no longer freezes after 17 hours, when the C ran out of room to count the time. Without Crispy mode's smoother motion, each step of the game is drawn once. The C drew the last picture again when it was time for the next step, so spectres shimmered twice as fast.
+- `d_loop.c`, before it became `src/loop.blood`: of the two ways to keep several computers in step, only the newer one is here, which Chocolate Doom uses by itself. Someone else's `-oldsync` has no effect. The game no longer freezes after 17 hours, when the C ran out of room to count the time. Without Crispy mode's smoother motion, each step of the game is drawn once. The C drew the last picture again when it was time for the next step, so spectres shimmered twice as fast.
+
+- The network follows Chocolate Doom 3.1.1, which is newer than the C engine this started from. That one had only the headers. Differences: nobody gets the others' moves before their own first ones arrived, as Chocolate Doom takes the first player's for its own if they come while it's still starting. The host is told when someone's WADs or patches differ. A game is never listed on the Internet, and there is no search for games, no help to get through a router, and no IPv6. Blibbed can't join only to watch, though programs that can may watch its games.
 
 ## What became Blood
 
@@ -60,6 +62,7 @@ The engine is [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`. 
 | Endings | `f_finale.c` |
 | The melt | `f_wipe.c` |
 | Start-up and the title screen | `d_main.c`, `d_iwad.c`, `d_net.c`, `w_main.c`, `doomgeneric.c` |
+| Playing with others | Chocolate Doom's `net_client.c`, `net_server.c`, `net_common.c`, `net_structrw.c`, `net_packet.c`, `net_io.c`, `net_sdl.c`, `net_loop.c`, `d_loop.c`, `w_checksum.c` and `sha1.c` |
 | The game itself, with its demos and keys | `g_game.c`, `m_controls.c` |
 | The loop that runs it | `d_loop.c` |
 | Memory | `z_zone.c` |
@@ -73,4 +76,4 @@ The engine is [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`. 
 ## What is gone
 
 - `dstrings.c`, as its words are in `src/menu.blood`. `doomdef.c` was empty.
-- Nothing used these: `mus2mid.c`, `memio.c`, `d_mode.c`, `i_endoom.c`, `statdump.c`, `w_checksum.c`, `sha1.c`, `i_joystick.c`, `i_cdmus.c`, `i_scale.c`, `m_bbox.c`, `dummy.c`, the network's headers (`net_*.h`) and others that nothing includes.
+- Nothing used these: `mus2mid.c`, `memio.c`, `d_mode.c`, `i_endoom.c`, `statdump.c`, `i_joystick.c`, `i_cdmus.c`, `i_scale.c`, `m_bbox.c`, `dummy.c`, and others that nothing includes.

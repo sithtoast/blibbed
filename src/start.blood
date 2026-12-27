@@ -261,8 +261,11 @@ priv fn choose_place() -> Place needs { Play } {
     to
 }
 
-/// Sets up a game of one player, on this computer.
-priv fn join(to: Place) needs { Play } {
+/// Sets up a game: with others, if the options ask for that, or else of one player on this computer. `slot` is the saved game
+/// to go on with, or -1. Returns where to start and that.
+priv fn join(asked: Place, slot: i32) -> (Place, i32) needs { Play } {
+    if wants_others() { return join_others(asked, slot) }
+    let to: Place = asked
     // While recording, the mouse must turn in the same steps as the demo has.
     set_lowres_turn(option("-record", 0) > 0 && option("-longtics", 0) == 0)
     if lowres_turn() {
@@ -272,6 +275,33 @@ priv fn join(to: Place) needs { Play } {
     for i in 0i32..4 { set_playing(i, i == 0) }
     print_text("startskill ${to.skill}  deathmatch: ${deathmatch()}  startmap: ${to.map}  startepisode: ${to.episode}\n")
     print_text("player 1 of 1 (1 nodes)\n")
+    say_minutes()
+    (to, slot)
+}
+
+/// Joins a game with others or opens one, and plays as whoever started it says.
+priv fn join_others(asked: Place, slot: i32) -> (Place, i32) needs { Play } {
+    set_net_part(make_room(std.mem.size_of<Net>()))
+    meet_others(asked.skill, asked.episode, asked.map, slot)
+    let to: Place = Place { skill: net_term(TERM_SKILL), episode: net_term(TERM_EPISODE), map: net_term(TERM_MAP), at_once: true }
+    set_deathmatch(net_term(TERM_DEATHMATCH))
+    set_nomonsters(net_term(TERM_NO_MONSTERS) != 0)
+    set_fastparm(net_term(TERM_FAST) != 0)
+    set_respawnparm(net_term(TERM_RESPAWN) != 0)
+    set_timelimit(net_term(TERM_MINUTES))
+    set_lowres_turn(net_term(TERM_COARSE) != 0)
+    let program: i32 = program_numbered(net_term(TERM_PROGRAM))
+    if program < 0 { stop_with("The host plays by the rules of a version of Doom that isn't known here.") }
+    set_gameversion(program)
+    set_consoleplayer(net_term(TERM_ME))
+    for i in 0i32..MAX_PLAYERS { set_playing(i, i < net_term(TERM_PLAYERS)) }
+    print_text("startskill ${to.skill}  deathmatch: ${deathmatch()}  startmap: ${to.map}  startepisode: ${to.episode}\n")
+    print_text("player ${consoleplayer() + 1} of ${net_term(TERM_PLAYERS)}\n")
+    say_minutes()
+    (to, net_term(TERM_SLOT))
+}
+
+priv fn say_minutes() needs { Play } {
     if timelimit() > 0 && deathmatch() != 0 {
         if timelimit() == 20 && option("-avg", 0) != 0 {
             print_text("Austin Virtual Gaming: Levels will end after 20 minutes\n")
@@ -333,13 +363,14 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
         open_sound()
     }
     // One player, with the rules for many.
-    set_netgame(option("-solo-net", 0) > 0)
+    set_netgame(option("-solo-net", 0) > 0 || wants_others())
     // For screens to either side of another player's.
     if option("-left", 0) > 0 { set_viewangleoffset(0x40000000) }
     if option("-right", 0) > 0 { set_viewangleoffset(-0x40000000) }
     let to: Place = choose_place()
     if netgame() { to.at_once = true }
-    let slot: i32 = option("-loadgame", 1)
+    let saved: i32 = option("-loadgame", 1)
+    let slot: i32 = if saved != 0 { to_number(argument(saved + 1)) } else { -1 }
 
     print_text("M_Init: Init miscellaneous info.\n")
     open_menu()
@@ -350,7 +381,9 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     print_text("S_Init: Setting up sound.\n")
     prepare_sound(sfx_volume() * 8, music_volume() * 8)
     print_text("D_CheckNetGame: Checking network game status.\n")
-    join(to)
+    let (from, going_on) = join(to, slot)
+    to = from
+    slot = going_on
     for (name, _, program) in PROGRAMS {
         if program == gameversion() { print_text("Emulating the behavior of the '$name' executable.\n") }
     }
@@ -376,9 +409,9 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
             set_singletics(true)
         }
         d.play_later(name)
-    } else if slot != 0 && to_number(argument(slot + 1)) >= 0 {
-        if !file_exists(save_path(to_number(argument(slot + 1)))) { stop_with("There is no saved game ${argument(slot + 1)}") }
-        plan_load(to_number(argument(slot + 1)))
+    } else if slot >= 0 {
+        if !file_exists(save_path(slot)) { stop_with("There is no saved game $slot") }
+        plan_load(slot)
     } else if to.at_once {
         begin_game(to.skill, to.episode, to.map)
     } else {

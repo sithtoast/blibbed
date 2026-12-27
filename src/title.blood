@@ -77,11 +77,16 @@ pub fn miss_players() -> i32 needs { Play } {
     if demoplayback() { return gone }
     for i in 1i32..MAX_PLAYERS {
         if !playing(i) { continue }
-        set_playing(i, false)
-        player_at(consoleplayer()).set_message(c_text("Player ${i + 1} left the game").raw())
+        miss(i)
         gone += 1
     }
     gone
+}
+
+/// Player `i` has left.
+pub fn miss(i: i32) needs { Play } {
+    set_playing(i, false)
+    player_at(consoleplayer()).set_message(c_text("Player ${i + 1} left the game").raw())
 }
 
 /// Whether the game should keep the mouse pointer: only while someone plays.

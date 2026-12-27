@@ -63,6 +63,8 @@ For some of these it also makes other games' WADs, such as the shareware and thr
 
 `tools/compare-crispy` plays every level and demo with Crispy mode and all its extras and without, and compares the state of the game and its sounds. The windows for those have different shapes. `tools/compare-change` checks that a game is the same after another one, in the same run, as it is on its own. Both work on a Mac too, with `DOOM_WADS` set to the folder that has `DOOM.WAD`.
 
+`tools/compare-net` plays games of two to four players, each in a program of their own on this computer, and checks that every tic is the same for all of them. Some have a bad network between them, that loses, repeats and delays packets. It takes about a minute and a half, as these games really wait for each other. Run it after a change to `src/net/`, `src/loop.blood` or the rules of the game. `tools/env blood test` plays such games too, with only the network's part and all of it in memory.
+
 `tools/compare-levels` writes the games' levels again as add-ons in the forms that bigger ones need, and checks that they play the same as before. If Sigil and other add-ons from Steam's newer versions of the games are there, it plays those with Crispy mode and without, and with the Windows program also with this tree's Linux one.
 
 `tools/compare-dehacked` makes DeHackEd patches at random and plays them through this tree and through the last version with the rules in C, with the same changes made to its tables directly, and compares every frame. `-n` says how many patches, and `-s` with which to start. Give it the Windows program to test that instead.
@@ -85,6 +87,7 @@ The FM chip and the music player were also checked against their C originals, ou
 - `src/levels.blood` reads what add-ons say about their levels. `src/play/nodes.blood` has what bigger levels need.
 - `src/bindings.blood`: which keys do what, and `src/controls.blood`, the picker's page to choose them.
 - `src/crispy.blood`: Crispy mode, which draws the level on a finer picture of its own, and works out where things are between the steps. `src/wide.blood` has what a wide window shows beside the screen, `src/extras.blood` the extras, `src/lights.blood` the two of them about light, with the lists of what shines, and `src/choices.blood` the picker's page for all that.
+- `src/net/`: playing with others. `messages.blood` has what goes over the network, `link.blood` one connection, `client.blood` and `server.blood` a player's end and the host's. They don't touch the network, only `net.blood` does, so `trial.blood` can test them in memory. `src/sums.blood` tells whether players have the same WADs.
 - `src/host/`: what it asks of the system. `window.blood` is the window, with `x11.blood` for Linux, `windows.blood` for Windows and `mac.blood` for macOS; `speakers.blood` is the sound for all three; `system.blood` has the clock, printing, and the one block of memory that holds the game's variables, as Blood has none outside functions; `calls.blood` lists the system's functions.
 - `tools/build`: builds the game
 - `tools/build-windows`: tests and builds the Windows version, from WSL

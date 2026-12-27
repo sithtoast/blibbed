@@ -1,0 +1,436 @@
+/// What computers in one game tell each other, byte by byte. This is the protocol of Chocolate Doom since its version 3,
+/// which it calls `CHOCOLATE_DOOM_0`, so that Blibbed can play with it and with what descends from it. Once its
+/// `net_packet.c` and `net_structrw.c`.
+///
+/// Everything that arrives here comes from someone else's computer, or from anyone at all. So what reads it never goes past
+/// the end, and what it says is checked before it's used.
+namespace doom
+
+/// How many players the protocol has room for. Doom has `MAX_PLAYERS`.
+pub const SEATS: u64 = 8
+
+/// The first number of who wants to join, and what it was before version 3.
+pub const MAGIC: u32 = 1454104972
+pub const OLD_MAGIC: u32 = 3436803284
+pub const PROTOCOL: str = "CHOCOLATE_DOOM_0"
+
+/// The kinds of packets.
+pub const PACKET_HELLO: i32 = 0
+pub const PACKET_REFUSED: i32 = 2
+pub const PACKET_STILL_HERE: i32 = 3
+pub const PACKET_WAITING: i32 = 4
+pub const PACKET_START: i32 = 5
+pub const PACKET_TICS: i32 = 6
+pub const PACKET_GOT_TICS: i32 = 7
+pub const PACKET_BYE: i32 = 8
+pub const PACKET_BYE_TOO: i32 = 9
+pub const PACKET_GOT_IT: i32 = 10
+pub const PACKET_AGAIN: i32 = 11
+pub const PACKET_SAY: i32 = 12
+pub const PACKET_ASK: i32 = 13
+pub const PACKET_ANSWER: i32 = 14
+pub const PACKET_LAUNCH: i32 = 15
+/// Added to the kind of a packet that is sent until the other end says it has it.
+pub const SURELY: i32 = 0x8000
+
+/// The longest packet that anyone sends, and more than fits in one of the Internet's.
+pub const LONGEST_PACKET: u64 = 1500
+/// The room for a player's name, with a 0 at its end.
+pub const NAME_ROOM: u64 = 30
+
+/// A packet that ends too soon, or says what can't be.
+@derive(Copy, std.Eq)
+pub struct Garbled {}
+
+/// A packet to send, and where to.
+pub struct Sending { to: u64, bytes: Vec<u8> }
+
+/// The next byte of `from`, from `at` on.
+pub fn get_byte(from: [u8], mut at: u64) -> i32 fails { Garbled } {
+    if at >= from.len() { fail Garbled {} }
+    at += 1
+    from[at - 1].to_i32()
+}
+
+/// A byte that can be less than 0.
+pub fn get_small(from: [u8], mut at: u64) -> i32 fails { Garbled } { get_byte(from, mut at)?.to_i8().to_i32() }
+
+/// Two bytes, the higher one first.
+pub fn get_two(from: [u8], mut at: u64) -> i32 fails { Garbled } {
+    let high: i32 = get_byte(from, mut at)?
+    high * 256 + get_byte(from, mut at)?
+}
+
+pub fn get_four(from: [u8], mut at: u64) -> u32 fails { Garbled } {
+    let high: u32 = get_two(from, mut at)?.to_u32()
+    (high << 16) + get_two(from, mut at)?.to_u32()
+}
+
+/// Text up to a 0, without anything that isn't a letter, a digit or a sign that shows.
+pub fn get_text(from: [u8], mut at: u64) -> str fails { Garbled } {
+    let out = std.bytes.Bytes.new()
+    while true {
+        let c: i32 = get_byte(from, mut at)?
+        if c == 0 { break }
+        if c >= 32 && c < 127 { out.push_byte(c.to_u8()) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn get_sum(from: [u8], mut at: u64) -> [u8; 20] fails { Garbled } {
+    let sum: [u8; 20] = [0; 20]
+    for i in 0u64..20 { sum[i] = get_byte(from, mut at)?.to_u8() }
+    sum
+}
+
+/// The start of a packet of one kind.
+pub fn packet_of(kind: i32) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_u16_be(kind.to_u16())
+    out
+}
+
+pub fn add_byte(mut to: std.bytes.Bytes, n: i32) { to.push_byte((n & 255).to_u8()) }
+
+pub fn add_text(mut to: std.bytes.Bytes, text: str) {
+    for i in 0u64..text.len() { if text.byte(i) != 0 { to.push_byte(text.byte(i)) } }
+    to.push_byte(0)
+}
+
+/// What a player does in a tic, as `Command` has it.
+@derive(Copy, std.Eq)
+@repr(C)
+pub struct Moves { forward: i8, side: i8, turn: i16, buttons: u8, place: u8, letter: u8, none: u8 }
+
+pub fn no_moves() -> Moves { Moves { forward: 0, side: 0, turn: 0, buttons: 0, place: 0, letter: 0, none: 0 } }
+
+/// How the moves of a tic differ from those of the one before. Only what is different is sent, and `what` says which that is.
+@derive(Copy, std.Eq)
+@repr(C)
+pub struct News { what: i32, moves: Moves }
+
+priv const NEW_FORWARD: i32 = 1
+priv const NEW_SIDE: i32 = 2
+priv const NEW_TURN: i32 = 4
+priv const NEW_BUTTONS: i32 = 8
+priv const NEW_PLACE: i32 = 16
+priv const HAS_LETTER: i32 = 32
+/// For Heretic and Hexen, and for Strife. Nobody who plays Doom sends these, but they must be read to get past them.
+priv const FOR_RAVEN: i32 = 64
+priv const FOR_STRIFE: i32 = 128
+
+pub fn news_since(before: Moves, now: Moves) -> News {
+    let what: i32 = 0
+    if now.forward != before.forward { what |= NEW_FORWARD }
+    if now.side != before.side { what |= NEW_SIDE }
+    if now.turn != before.turn { what |= NEW_TURN }
+    if now.buttons != before.buttons { what |= NEW_BUTTONS }
+    if now.place != before.place { what |= NEW_PLACE }
+    // A letter is only for its own tic.
+    if now.letter != 0 { what |= HAS_LETTER }
+    News { what, moves: now }
+}
+
+/// The moves that come after `before`.
+pub fn News.after(n: News, before: Moves) -> Moves {
+    let now: Moves = before
+    if (n.what & NEW_FORWARD) != 0 { now.forward = n.moves.forward }
+    if (n.what & NEW_SIDE) != 0 { now.side = n.moves.side }
+    if (n.what & NEW_TURN) != 0 { now.turn = n.moves.turn }
+    if (n.what & NEW_BUTTONS) != 0 { now.buttons = n.moves.buttons }
+    if (n.what & NEW_PLACE) != 0 { now.place = n.moves.place }
+    now.letter = if (n.what & HAS_LETTER) != 0 { n.moves.letter } else { 0 }
+    now
+}
+
+/// `coarse` is for when someone records a demo that has only a byte for each turn.
+pub fn News.write(n: News, mut to: std.bytes.Bytes, coarse: bool) {
+    add_byte(mut to, n.what)
+    if (n.what & NEW_FORWARD) != 0 { add_byte(mut to, n.moves.forward.to_i32()) }
+    if (n.what & NEW_SIDE) != 0 { add_byte(mut to, n.moves.side.to_i32()) }
+    if (n.what & NEW_TURN) != 0 {
+        if coarse { add_byte(mut to, n.moves.turn.to_i32() / 256) } else { to.push_u16_be(n.moves.turn.to_u16()) }
+    }
+    if (n.what & NEW_BUTTONS) != 0 { to.push_byte(n.moves.buttons) }
+    if (n.what & NEW_PLACE) != 0 { to.push_byte(n.moves.place) }
+    if (n.what & HAS_LETTER) != 0 { to.push_byte(n.moves.letter) }
+}
+
+pub fn get_news(from: [u8], mut at: u64, coarse: bool) -> News fails { Garbled } {
+    let what: i32 = get_byte(from, mut at)?
+    let moves: Moves = no_moves()
+    if (what & NEW_FORWARD) != 0 { moves.forward = get_byte(from, mut at)?.to_i8() }
+    if (what & NEW_SIDE) != 0 { moves.side = get_byte(from, mut at)?.to_i8() }
+    if (what & NEW_TURN) != 0 { moves.turn = if coarse { (get_small(from, mut at)? * 256).to_i16() } else { get_two(from, mut at)?.to_i16() } }
+    if (what & NEW_BUTTONS) != 0 { moves.buttons = get_byte(from, mut at)?.to_u8() }
+    if (what & NEW_PLACE) != 0 { moves.place = get_byte(from, mut at)?.to_u8() }
+    if (what & HAS_LETTER) != 0 { moves.letter = get_byte(from, mut at)?.to_u8() }
+    if (what & FOR_RAVEN) != 0 { let _ = get_two(from, mut at)? }
+    if (what & FOR_STRIFE) != 0 { let _ = get_byte(from, mut at)?; let _ = get_two(from, mut at)? }
+    News { what: what & (FOR_RAVEN - 1), moves }
+}
+
+/// What the game is and how it's played. The first player to join says, and the server tells the others.
+@derive(Copy, std.Eq)
+@repr(C)
+pub struct Terms {
+    /// For how many tics each move counts, and how many earlier ones are sent along in case those got lost.
+    every: i32,
+    extra: i32,
+    deathmatch: i32,
+    no_monsters: bool,
+    fast: bool,
+    respawn: bool,
+    episode: i32,
+    map: i32,
+    skill: i32,
+    /// Which program to imitate, as Chocolate Doom numbers them.
+    program: i32,
+    coarse: bool,
+    /// Whether to keep in step the way that came with version 3. Here it's always that.
+    new_sync: bool,
+    minutes: i32,
+    /// The saved game to go on with, or -1.
+    slot: i32,
+    /// How many players there are, and which of them this one is, or -1 for one who only watches.
+    players: i32,
+    me: i32,
+}
+
+pub fn usual_terms() -> Terms {
+    Terms {
+        every: 1, extra: 1, deathmatch: 0, no_monsters: false, fast: false, respawn: false, episode: 1, map: 1, skill: 2, program: 0,
+        coarse: false, new_sync: true, minutes: 0, slot: -1, players: 1, me: 0,
+    }
+}
+
+priv fn bit_of(b: bool) -> i32 { if b { 1 } else { 0 } }
+
+pub fn Terms.write(t: Terms, mut to: std.bytes.Bytes) {
+    for n in [
+        t.every, t.extra, t.deathmatch, bit_of(t.no_monsters), bit_of(t.fast), bit_of(t.respawn), t.episode, t.map, t.skill,
+        t.program, bit_of(t.coarse), bit_of(t.new_sync),
+    ] { add_byte(mut to, n) }
+    to.push_u32_be(t.minutes.to_u32())
+    // The 0 is for Strife.
+    for n in [t.slot, 0, t.players, t.me] { add_byte(mut to, n) }
+    // The kind of hero each player is, in Hexen.
+    for _ in 0i32..t.players { add_byte(mut to, 0) }
+}
+
+pub fn get_terms(from: [u8], mut at: u64) -> Terms fails { Garbled } {
+    let t: Terms = usual_terms()
+    t.every = get_byte(from, mut at)?
+    t.extra = get_byte(from, mut at)?
+    t.deathmatch = get_byte(from, mut at)?
+    t.no_monsters = get_byte(from, mut at)? != 0
+    t.fast = get_byte(from, mut at)? != 0
+    t.respawn = get_byte(from, mut at)? != 0
+    t.episode = get_byte(from, mut at)?
+    t.map = get_byte(from, mut at)?
+    t.skill = get_small(from, mut at)?
+    t.program = get_byte(from, mut at)?
+    t.coarse = get_byte(from, mut at)? != 0
+    t.new_sync = get_byte(from, mut at)? != 0
+    t.minutes = std.num.min(get_four(from, mut at)?, 100000).to_i32()
+    t.slot = get_small(from, mut at)?
+    let _ = get_byte(from, mut at)?
+    t.players = get_byte(from, mut at)?
+    t.me = get_small(from, mut at)?
+    for _ in 0i32..std.num.min(t.players, SEATS.to_i32()) { let _ = get_byte(from, mut at)? }
+    t
+}
+
+/// Whether a game can be played like this at all. Whether there is such a level shows when it starts.
+pub fn Terms.make_sense(t: Terms) -> bool {
+    t.every > 0 && t.every <= 16 && t.extra <= 16 && t.deathmatch <= 2 && t.skill >= -1 && t.skill <= 4 && t.map >= 1 && t.slot >= -1
+}
+
+/// What someone who wants to join says about their game.
+@derive(Copy, std.Eq)
+@repr(C)
+pub struct Guest {
+    mode: i32,
+    mission: i32,
+    coarse: bool,
+    /// Whether they only watch, as the screens to either side of another player's do.
+    watches: bool,
+    most: i32,
+    freedoom: i32,
+    /// Sums of the WADs and of the patches, which say whether two players have the same.
+    wads: [u8; 20],
+    patches: [u8; 20],
+}
+
+pub fn Guest.write(g: Guest, mut to: std.bytes.Bytes) {
+    for n in [g.mode, g.mission, bit_of(g.coarse), bit_of(g.watches), g.most, g.freedoom] { add_byte(mut to, n) }
+    to.push_bytes(g.wads)
+    to.push_bytes(g.patches)
+    add_byte(mut to, 0)
+}
+
+pub fn get_guest(from: [u8], mut at: u64) -> Guest fails { Garbled } {
+    let mode: i32 = get_byte(from, mut at)?
+    let mission: i32 = get_byte(from, mut at)?
+    let coarse: bool = get_byte(from, mut at)? != 0
+    let watches: bool = get_byte(from, mut at)? != 0
+    let most: i32 = get_byte(from, mut at)?
+    let freedoom: i32 = get_byte(from, mut at)?
+    let wads: [u8; 20] = get_sum(from, mut at)?
+    let patches: [u8; 20] = get_sum(from, mut at)?
+    let _ = get_byte(from, mut at)?
+    Guest { mode, mission, coarse, watches, most, freedoom, wads, patches }
+}
+
+/// The protocols that the program knows: their number, and their names.
+pub fn add_protocols(mut to: std.bytes.Bytes) { add_byte(mut to, 1); add_text(mut to, PROTOCOL) }
+
+/// Whether the one here is among those that someone else knows.
+pub fn get_protocols(from: [u8], mut at: u64) -> bool fails { Garbled } {
+    let known: bool = false
+    let count: i32 = get_byte(from, mut at)?
+    for _ in 0i32..count { if get_text(from, mut at)? == PROTOCOL { known = true } }
+    known
+}
+
+/// Who is there, before the game starts.
+pub struct Waiting {
+    watchers: i32,
+    ready: i32,
+    most: i32,
+    /// Whether this player is the one who starts the game.
+    leads: bool,
+    me: i32,
+    names: Vec<str>,
+    places: Vec<str>,
+    /// The sums of whoever leads.
+    wads: [u8; 20],
+    patches: [u8; 20],
+    freedoom: i32,
+}
+
+pub fn Waiting.write(w: Waiting, mut to: std.bytes.Bytes) {
+    for n in [w.names.len().to_i32(), w.watchers, w.ready, w.most, bit_of(w.leads), w.me] { add_byte(mut to, n) }
+    for i in 0u64..w.names.len() { add_text(mut to, w.names[i]); add_text(mut to, w.places[i]) }
+    to.push_bytes(w.wads)
+    to.push_bytes(w.patches)
+    add_byte(mut to, w.freedoom)
+}
+
+pub fn get_waiting(from: [u8], mut at: u64) -> Waiting fails { Garbled } {
+    let count: i32 = get_byte(from, mut at)?
+    let watchers: i32 = get_byte(from, mut at)?
+    let ready: i32 = get_byte(from, mut at)?
+    let most: i32 = get_byte(from, mut at)?
+    let leads: bool = get_byte(from, mut at)? != 0
+    let me: i32 = get_small(from, mut at)?
+    if count > most || ready > count || most > SEATS.to_i32() || me >= count { fail Garbled {} }
+    let names: Vec<str> = []
+    let places: Vec<str> = []
+    for _ in 0i32..count {
+        for i in 0i32..2 {
+            let text: str = get_text(from, mut at)?
+            if text.len() >= NAME_ROOM { fail Garbled {} }
+            if i == 0 { names.push(text) } else { places.push(text) }
+        }
+    }
+    let wads: [u8; 20] = get_sum(from, mut at)?
+    let patches: [u8; 20] = get_sum(from, mut at)?
+    let freedoom: i32 = get_byte(from, mut at)?
+    Waiting { watchers, ready, most, leads, me, names, places, wads, patches, freedoom }
+}
+
+/// The number of a tic of which only the lowest byte was sent, when `near` is one not far from it.
+pub fn whole_tic(near: i32, low: i32) -> i32 {
+    let here: i32 = near & 255
+    let tic: i32 = near - here + low
+    if here < 0x40 && low > 0xb0 { tic - 256 } else if here > 0xb0 && low < 0x40 { tic + 256 } else { tic }
+}
+
+/// How long ago `then` was. The clock starts again from 0 after 49 days.
+@overflow(wrap)
+pub fn since(now: u32, then: u32) -> u32 { now - then }
+
+test "bytes of a packet" {
+    let p: [u8; 8] = [1, 255, 128, 2, 0x56, 0, 0xab, 0xcd]
+    let at: u64 = 0
+    assert get_byte(p, mut at)? == 1 && get_small(p, mut at)? == -1 && get_two(p, mut at)? == 0x8002 && get_text(p, mut at)? == "V"
+    assert at == 6 && (try get_four(p, mut at)).is_err()
+    at = 0
+    assert get_four(p, mut at)? == 0x01ff8002
+    at = 8
+    assert (try get_byte(p, mut at)).is_err() && (try get_text(p, mut at)).is_err() && at == 8
+    // Text that never ends, and text that would move the cursor of a terminal.
+    at = 6
+    assert (try get_text(p, mut at)).is_err()
+    at = 0
+    assert get_text([27, '[', 'H', 10, 'i', 200, 0], mut at)? == "[Hi"
+}
+
+test "moves and what changes" {
+    let one: Moves = Moves { forward: 50, side: -24, turn: -640, buttons: 3, place: 200, letter: 0, none: 0 }
+    let two: Moves = Moves { forward: 50, letter: 'x', turn: 1280, ..one }
+    for coarse in [false, true] {
+        for (before, now) in [(no_moves(), one), (one, two), (two, one), (one, one)] {
+            let out = std.bytes.Bytes.new()
+            news_since(before, now).write(mut out, coarse)
+            let at: u64 = 0
+            let read: News = get_news(out, mut at, coarse)?
+            assert at == out.len()
+            let same: Moves = now
+            // -640 is -2 and a half of what fits in a byte, and it's cut as C cuts it.
+            if coarse && now.turn != before.turn { same.turn = (now.turn.to_i32() / 256 * 256).to_i16() }
+            assert read.after(before) == same
+            // One that ends anywhere before its end is no good.
+            for n in 0u64..out.len() { at = 0; assert (try get_news(out.view_of()[0..n], mut at, coarse)).is_err() }
+        }
+    }
+    let same = std.bytes.Bytes.new()
+    news_since(one, one).write(mut same, false)
+    assert same.len() == 1
+    // What other games send is passed over.
+    let at: u64 = 0
+    assert get_news([0xe1, 7, 'a', 1, 2, 3, 4, 5], mut at, false)?.moves == Moves { forward: 7, letter: 'a', ..no_moves() } && at == 8
+}
+
+test "terms, guests and who is there" {
+    let t: Terms = Terms { every: 2, extra: 3, deathmatch: 2, fast: true, episode: 3, map: 31, skill: -1, program: 5, minutes: 70000, slot: 4, players: 3, me: 2, ..usual_terms() }
+    let out = std.bytes.Bytes.new()
+    t.write(mut out)
+    assert out.len() == 23
+    let at: u64 = 0
+    assert get_terms(out, mut at)? == t && at == 23 && t.make_sense()
+    for n in 0u64..23 { at = 0; assert (try get_terms(out.view_of()[0..n], mut at)).is_err() }
+    assert !Terms { every: 0, ..t }.make_sense() && !Terms { skill: 5, ..t }.make_sense() && !Terms { deathmatch: 3, ..t }.make_sense() && !Terms { map: 0, ..t }.make_sense()
+
+    let g: Guest = Guest { mode: 2, mission: 1, coarse: false, watches: true, most: 4, freedoom: 0, wads: [7; 20], patches: [9; 20] }
+    out.clear()
+    g.write(mut out)
+    at = 0
+    assert get_guest(out, mut at)? == g && at == 47 && out.len() == 47
+
+    let w: Waiting = Waiting { watchers: 1, ready: 0, most: 4, leads: true, me: 1, names: ["Ann", "Bo"], places: ["here", ""], wads: [1; 20], patches: [2; 20], freedoom: 0 }
+    out.clear()
+    w.write(mut out)
+    at = 0
+    let r: Waiting = get_waiting(out, mut at)?
+    assert at == out.len() && r.names.len() == 2 && r.names[1] == "Bo" && r.places[0] == "here" && r.leads && r.me == 1 && r.patches[19] == 2
+    for n in 0u64..out.len() { at = 0; assert (try get_waiting(out.view_of()[0..n], mut at)).is_err() }
+    // More players than there can be, and being one who isn't there.
+    at = 0
+    assert (try get_waiting([200, 0, 0, 255, 0, 0], mut at)).is_err()
+    at = 0
+    assert (try get_waiting([1, 0, 0, 4, 0, 1, 0, 0], mut at)).is_err()
+    out.clear()
+    add_protocols(mut out)
+    at = 0
+    assert get_protocols(out, mut at)?
+    at = 0
+    assert !get_protocols([1, 'X', 0], mut at)?
+}
+
+test "numbers of tics" {
+    assert whole_tic(0, 5) == 5 && whole_tic(300, 45) == 301 && whole_tic(250, 3) == 259 && whole_tic(258, 250) == 250 && whole_tic(0, 255) == -1
+    for near in [0i32, 100, 200, 255, 256, 5000] { for tic in near - 60..near + 60 { if tic >= 0 { assert whole_tic(near, tic & 255) == tic } } }
+    assert since(5, 0xffff_fffb) == 10
+}

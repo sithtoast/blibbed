@@ -14,6 +14,15 @@ pub struct Cli {
     @cli.Command(help: "monsters and what they throw are faster, as in Nightmare") fast: bool,
     @cli.Command(help: "monsters come back, as in Nightmare") respawn: bool,
     @cli.Command(help: "there are no monsters") no_monsters: bool,
+    @cli.Command(help: "open a game that others can join over the network") host: bool,
+    @cli.Command(last_wins: true, default: "", value_name: "ADDRESS", help: "join a game that someone hosts, such as 192.168.1.20") join: str,
+    @cli.Command(last_wins: true, default: "", value_name: "2-4", help: "start by itself once this many are there, if you were first") players: str,
+    @cli.Command(last_wins: true, default: "", value_name: "NAME", help: "what the others see you as while the players gather") name: str,
+    @cli.Command(last_wins: true, default: "", value_name: "PORT", help: "with --host, the UDP port to listen on (default: 2342)") port: str,
+    @cli.Command(last_wins: true, default: "", value_name: "1-6", help: "go on with this saved game, which every player must have") load: str,
+    @cli.Command(help: "players fight each other, not together. Whoever was there first decides") deathmatch: bool,
+    @cli.Command(help: "the same, but items come back") altdeath: bool,
+    @cli.Command(last_wins: true, default: "", value_name: "MINUTES", help: "in a deathmatch, how long each level lasts") timer: str,
     @cli.Command(help: "fill the screen (Alt+Enter switches)") fullscreen: bool,
     @cli.Command(help: "turn Crispy mode on: a sharper picture and smoother motion (Alt+C switches)") crispy: bool,
 }
@@ -121,6 +130,13 @@ pub fn main() -> u8 {
         open_memory()
         let c: Cli = try { cli.parse_versioned<Cli>("blibbed", full_version(), std.os.args())? } catch { u => return cli.report(u) }
         if c.list { list_wads("${data_dir()}/wads"); return 0 }
+        let together: bool = c.host || !c.join.is_empty()
+        if c.host && !c.join.is_empty() { complain("--host opens a game and --join goes to another's, so give only one of them"); return 2 }
+        if together && !c.demo.is_empty() { complain("a demo can't play in a game with others"); return 2 }
+        if !together && (!c.players.is_empty() || c.deathmatch || c.altdeath || !c.timer.is_empty() || !c.load.is_empty()) { complain("--players, --load, --deathmatch, --altdeath and --timer go with --host or --join"); return 2 }
+        if !c.host && !c.port.is_empty() { complain("--port goes with --host. To join at another port, put it after the address, as in 192.168.1.20:2343"); return 2 }
+        if !c.load.is_empty() && (to_number(c.load) < 1 || to_number(c.load) > 6) { complain("there are 6 places for saved games"); return 2 }
+        if !c.players.is_empty() && (to_number(c.players) < 1 || to_number(c.players) > MAX_PLAYERS) { complain("a game has 1 to $MAX_PLAYERS players"); return 2 }
         rename_data()
         let data: str = data_dir()
         let own: str = "$data/wads"
@@ -206,10 +222,20 @@ pub fn main() -> u8 {
                 if c.respawn { add_word("-respawn") }
                 if c.no_monsters { add_word("-nomonsters") }
             }
+            if first && together {
+                if c.host { add_word("-privateserver") } else { add_word("-connect"); add_word(c.join) }
+                for (word, value) in [("-nodes", c.players.clone()), ("-playername", c.name.clone()), ("-port", c.port.clone()), ("-timer", c.timer.clone())] {
+                    if !value.is_empty() { add_word(word); add_word(value) }
+                }
+                if !c.load.is_empty() { add_word("-loadgame"); add_word("${to_number(c.load) - 1}") }
+                if c.deathmatch { add_word("-deathmatch") }
+                if c.altdeath { add_word("-altdeath") }
+            }
             first = false
             wanted.apply()
-            set_can_change(!replaying())
             start_game()
+            // The others wouldn't wait while you pick.
+            set_can_change(!replaying() && !net_on())
             // The engine ends the program itself when you quit.
             let changed: bool = false
             while !changed {

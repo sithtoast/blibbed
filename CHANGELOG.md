@@ -2,6 +2,12 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
+## Unreleased
+
+- You can play with others over a network, together or in a deathmatch, with two to four players. One opens a game with `--host`, and the others join it with `--join ADDRESS`. A page shows who is there, and the host starts the game with Enter. [How to play](docs/playing.md#play-with-others) says more.
+- It speaks Chocolate Doom's language, so players with Chocolate Doom 3.1.1 or Crispy Doom can join a game that Blibbed hosts, and Blibbed can join one on their server.
+- If the players' games ever stop being the same, Blibbed says so and stops, as the original did. `tools/compare-net` plays games of up to four players over good and bad connections, and checks that every tic is the same for everyone.
+
 ## 0.25.1 - 2026-12-26
 
 - On Windows, the game needs less of the processor, most of all at 35 frames a second: about 40% less on the PC where it was measured. It asked Windows how far the sound had played each time it looked at the clock, and now it only asks when the speakers can need more.
