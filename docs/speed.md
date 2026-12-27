@@ -25,7 +25,7 @@ Measured on 2026-12-26 on a MacBook Pro with an M5 Pro, macOS 27.3.1 and a 120 H
 
 ## On Windows
 
-Measured on 2026-12-26 on a PC with an Intel Core Ultra 7 270K Plus, a Radeon RX 7900 XTX, Windows 11 and a 240 Hz display, with the version after 0.25.0, Chocolate Doom 3.1.1 and Crispy Doom 7.2.
+Measured on 2026-12-26 on a PC with an Intel Core Ultra 7 270K Plus, a Radeon RX 7900 XTX, Windows 11 and a 240 Hz display, with Blibbed 0.25.1, Chocolate Doom 3.1.1 and Crispy Doom 7.2.
 
 | | Blibbed | Chocolate Doom | Blibbed, Crispy mode | Crispy Doom |
 |---|---|---|---|---|
@@ -33,7 +33,7 @@ Measured on 2026-12-26 on a PC with an Intel Core Ultra 7 270K Plus, a Radeon RX
 | Processor use, of one core | 3.0% | 3.8% | 11.5% | 17.6% |
 | Processor time for each frame, as fast as it goes | 0.15 ms | 0.28 ms | 0.34 ms | 0.72 ms |
 
-- Blibbed 0.25.0 isn't as good at this. It asked Windows about 550 times a second how far the sound had played, and that took about half of its time at 35 frames a second. So there it needed more than Chocolate Doom, by a fifth to two fifths. Now it asks about 115 times.
+- Blibbed 0.25.0 needed more. It asked Windows about 550 times a second how far the sound had played, and that took about half of its time at 35 frames a second. So there it needed a fifth to two fifths more than Chocolate Doom. Now it asks about 115 times.
 - The demos and what the engines drew are as on the Mac, and the windows are as big, in pixels. Each number is the middle one of five runs, and the engines took turns in random order.
 - The time is what Windows counts for the whole program, on all its threads, in ticks of the processor's clock. All were kept to the fast cores, so that none was timed on a slow one. For each frame, what it takes to start is taken off.
 - Sound was on and went through Windows, with each program muted.
