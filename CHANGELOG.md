@@ -2,7 +2,7 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
-## Unreleased
+## 0.26.0 - 2026-12-27
 
 - You can play with others over a network, together or in a deathmatch, with two to four players. One opens a game with `--host`, and the others join it with `--join ADDRESS`. A page shows who is there, and the host starts the game with Enter. [How to play](docs/playing.md#play-with-others) says more.
 - N in the picker opens a page for that, so you don't need the options. It has your name, the address to join, and for a game of your own the level, the difficulty, whether the players fight each other, and more. The host sees which addresses the others can use. If joining doesn't work, you're back on the page, which says why. F10 and then C goes to the picker from such a game too.
