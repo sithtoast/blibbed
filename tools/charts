@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Draws the chart in README.md, docs/speed.svg, in the style of https://blood-lang.org.
 
-The numbers are here, and in the table in docs/speed.md, which also says how they were measured. After measuring again,
+The numbers are here, and in the tables in docs/speed.md, which also says how they were measured. After measuring again,
 change both and run this. It needs nothing but Python. Each bar is Blibbed's part of what the other engine needs, which
-is the whole track. The picture is dark on every page, as that website is."""
+is the whole track. Where Blibbed needs more, its bar goes on past the end of the track. The picture is dark on every page,
+as that website is."""
 import math, os
 
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -11,17 +12,21 @@ os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 # What was measured, in which unit, and for each pair: what it shows, the other engine, and the numbers of Blibbed and of it.
 PARTS = [
     ("while playing", "share of one processor core", "{:.1f}%", [
-        ("as in 1994, 35 fps", "Chocolate Doom", 8.8, 12.2),
-        ("crispy, 120 fps", "Crispy Doom", 22.1, 38.3),
+        ("Mac, as in 1994", "Chocolate Doom", 8.8, 12.2),
+        ("Mac, crispy", "Crispy Doom", 22.1, 38.3),
+        ("Windows, as in 1994", "Chocolate Doom", 2.99, 3.84),
+        ("Windows, crispy", "Crispy Doom", 11.5, 17.6),
     ]),
     ("for each frame", "processor time, as fast as it goes", "{:.2f} ms", [
-        ("as in 1994", "Chocolate Doom", 0.25, 0.75),
-        ("crispy", "Crispy Doom", 0.44, 1.21),
+        ("Mac, as in 1994", "Chocolate Doom", 0.25, 0.75),
+        ("Mac, crispy", "Crispy Doom", 0.44, 1.21),
+        ("Windows, as in 1994", "Chocolate Doom", 0.152, 0.281),
+        ("Windows, crispy", "Crispy Doom", 0.339, 0.7153),
     ]),
 ]
 PAGE, WHITE, INK, SOFT, HATCH, RED, RED_INK = "#0a0a0a", "#f2f2f2", "#e6e6e6", "#a2a2a2", "#5a5a5a", "#dc1f3a", "#f4475f"
-WIDE, EDGE, LEFT, RIGHT, HIGH = 760, 28, 206, 446, 18
-# The ends of the last three columns: how much less, Blibbed's number and the other's.
+WIDE, EDGE, LEFT, RIGHT, HIGH = 760, 28, 206, 416, 18
+# The ends of the last three columns: how much less or more, Blibbed's number and the other's.
 LESS, OURS, THEIRS = 540, 636, WIDE - EDGE
 # A red tile with dark dots, more of them where two waves say so, as in print. Each 4 by 4 dots have these thresholds.
 TILE, DOT, ORDER = 120, 1.5, (0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
@@ -63,9 +68,12 @@ def draw():
             w = (RIGHT - LEFT) * ours / theirs
             text(EDGE, y + 7, name, INK, 14)
             text(EDGE, y + 24, "vs " + other, SOFT, 13)
-            out.append(f'<path d="M{LEFT + w:.1f} {y}H{RIGHT}v{HIGH}H{LEFT + w:.1f}z" fill="url(#hatch)"/>')
+            if w < RIGHT - LEFT:
+                out.append(f'<path d="M{LEFT + w:.1f} {y}H{RIGHT}v{HIGH}H{LEFT + w:.1f}z" fill="url(#hatch)"/>')
             out.append(f'<g transform="translate({LEFT} {y})"><path d="M0 0h{w:.1f}v{HIGH}H0z" fill="{RED}"/><path d="M0 0h{w:.1f}v{HIGH}H0z" fill="url(#dots)"/></g>')
-            text(LESS, y + 14, f"{1 - ours / theirs:.0%} less", RED_INK, 14, end)
+            if ours > theirs:
+                out.append(f'<path d="M{RIGHT} {y - 3}v{HIGH + 6}" stroke="{WHITE}" stroke-width="2"/>')
+            text(LESS, y + 14, f"{1 - ours / theirs:.0%} less" if ours < theirs else f"{ours / theirs - 1:.0%} more", RED_INK if ours < theirs else WHITE, 14, end)
             text(OURS, y + 14, number.format(ours), WHITE, 14, end)
             text(THEIRS, y + 14, number.format(theirs), SOFT, 14, end)
             y += 28

@@ -5,6 +5,8 @@ Versions follow the port's progress: a new minor version for each part of the en
 ## Unreleased
 
 - The README is much shorter. How to play, the speed measurements, development and the changes to the engine have pages of their own in `docs/`.
+- On Windows, the game needs about 40% less of the processor at 35 frames a second. It asked Windows how far the sound had played each time it looked at the clock, and now it only asks when the speakers can need more.
+- The chart of how much of the processor Blibbed, Chocolate Doom and Crispy Doom need has Windows too.
 
 ## 0.25.0 - 2026-12-26
 

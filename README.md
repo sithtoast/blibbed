@@ -6,9 +6,9 @@
 
 [Download](https://github.com/sithtoast/blibbed/releases/latest) · [How to play](docs/playing.md) · [Speed](docs/speed.md) · [Development](docs/development.md) · [Changelog](CHANGELOG.md)
 
-<img src="docs/speed.svg" width="760" alt="How much of the processor Blibbed needs, next to other engines. While playing, of one core: as in 1994, Blibbed 8.8% and Chocolate Doom 12.2%; crispy, Blibbed 22.1% and Crispy Doom 38.3%. For each frame, as fast as it goes: as in 1994, Blibbed 0.25 ms and Chocolate Doom 0.75 ms; crispy, Blibbed 0.44 ms and Crispy Doom 1.21 ms.">
+<img src="docs/speed.svg" width="760" alt="How much of the processor Blibbed needs, next to other engines. While playing, share of one processor core: Mac, as in 1994, Blibbed 8.8% and Chocolate Doom 12.2%; Mac, crispy, Blibbed 22.1% and Crispy Doom 38.3%; Windows, as in 1994, Blibbed 3.0% and Chocolate Doom 3.8%; Windows, crispy, Blibbed 11.5% and Crispy Doom 17.6%. For each frame, processor time, as fast as it goes: Mac, as in 1994, Blibbed 0.25 ms and Chocolate Doom 0.75 ms; Mac, crispy, Blibbed 0.44 ms and Crispy Doom 1.21 ms; Windows, as in 1994, Blibbed 0.15 ms and Chocolate Doom 0.28 ms; Windows, crispy, Blibbed 0.34 ms and Crispy Doom 0.72 ms.">
 
-<sub>On one Mac. Less is better. <a href="docs/speed.md">How it was measured</a></sub>
+<sub>On one Mac and one Windows PC. Less is better. <a href="docs/speed.md">How it was measured</a></sub>
 
 </div>
 

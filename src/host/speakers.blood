@@ -274,6 +274,7 @@ priv fn open_wave() -> str needs { Engine, Host, Libc, Vars, std.Unsafe } {
     }
     set_wave_next(0)
     set_wave_given(0)
+    set_wave_ask_at(milliseconds())
     ""
 }
 
@@ -290,15 +291,25 @@ priv fn close_wave() needs { Host, Libc, Vars, std.Unsafe } {
 /// A block that waits to be played says so.
 priv fn waits(i: i32) -> bool needs { Vars, std.Unsafe } { (load<u32>(note_at(i) + 24) & 0x10) != 0 }
 
+/// How many ms it takes until there is room for a block, when there is room for `room` samples now. What's worth a block is
+/// filled at once, up to `SOUND_AHEAD`.
+priv fn until_block(room: i32) -> i32 {
+    let left: i32 = std.num.clamp(if room < LEAST { room } else { room - SOUND_AHEAD }, 0, LEAST)
+    ((LEAST - left) * 1000 + SOUND_RATE - 1) / SOUND_RATE
+}
+
 @overflow(wrap)
 priv fn wave_wants() -> i32 needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .Windows) { return 0 }
-    if wave_id() == 0 || waits(wave_next()) { return 0 }
+    // Asking Windows how far the sound is takes about as long as all else the game does, so it doesn't ask before it has to.
+    let now: u32 = milliseconds()
+    if wave_id() == 0 || (now - wave_ask_at()).to_i32() < 0 || waits(wave_next()) { return 0 }
     // Counted in samples, if it can.
     let place: [u32; 3] = [2, 0, 0]
     if Host.wave_place(wave_id(), mut place, 12) != 0 { return 0 }
     let heard: u32 = if place[0] == 4 { place[1] / 4 } else { place[1] }
     let room: i32 = QUEUE - (wave_given() - heard).to_i32()
+    set_wave_ask_at(now + until_block(room).to_u32())
     if room < LEAST { 0 } else { room }
 }
 
@@ -312,6 +323,13 @@ priv fn play_wave(samples: u64, count: i32) needs { Host, Vars, std.Unsafe } {
     if Host.wave_write(wave_id(), note, NOTE.to_u32()) != 0 { return }
     set_wave_given(wave_given() + count.to_u32())
     set_wave_next((wave_next() + 1) % BLOCKS)
+}
+
+test "when to ask Windows for the sound's place" {
+    // Just filled, half of a block, nearly one, and one that is filled now.
+    assert until_block(0) == 10 && until_block(220) == 6 && until_block(440) == 1 && until_block(LEAST) == 10
+    // All is empty: more than goes in at once, so it asks again right away.
+    assert until_block(QUEUE) == 0 && until_block(-5) == 10 && until_block(100000) == 0
 }
 
 // macOS: Core Audio's usual output, which follows the one that is chosen when that changes. It takes a few samples at a
