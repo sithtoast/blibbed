@@ -1,0 +1,135 @@
+# How to play
+
+Blibbed finds the games you have from Steam, on Windows, on a Mac and on Linux (also Steam from Flatpak or Snap, and other library folders), and lets you pick one. `./blibbed --help` lists the options, and `--list` the WADs it finds. On a Mac, the program is inside the app: `Blibbed.app/Contents/MacOS/Blibbed --help`.
+
+- [Pick a game and add-ons](#pick-a-game-and-add-ons)
+- [Keys and mouse](#keys-and-mouse)
+- [Saved games and settings](#saved-games-and-settings)
+- [Crispy mode](#crispy-mode)
+- [Demos and other rules](#demos-and-other-rules)
+
+## Pick a game and add-ons
+
+If there's something to choose, a picker opens first: games on the left, and add-ons for the chosen game on the right. It starts on what you picked last time, so Enter is enough to play that again.
+
+| Key | Does |
+|---|---|
+| Up, Down | move |
+| Left, Right, Tab | go to the games or the add-ons |
+| Space | add an add-on, or take it off |
+| Enter | play |
+| C | turn [Crispy mode](#crispy-mode) on or off |
+| X | choose what Crispy mode does, and its extras |
+| K | choose [the keys and other options](#your-own-keys-and-options) |
+| R | look for WADs again |
+| Esc | quit |
+
+The mouse works too. The numbers beside the add-ons are the order they load in: where two change the same thing, the later one wins.
+
+To pick another while you play, choose Quit Game (or press F10) and then C. Esc in the picker goes back to the game you were in. It ends when another starts, so save it first.
+
+### Your own WADs
+
+Put WADs of your own, in folders or not, in `~/.local/share/blibbed/wads`, `%APPDATA%\Blibbed\wads` on Windows, or `~/Library/Application Support/Blibbed/wads` on a Mac. The Finder hides `Library`: choose Go to Folder in its Go menu, and type that. It also looks in `DOOMWADDIR` and `DOOMWADPATH`, which other Doom programs use, and where Linux distributions put games such as Freedoom. On a Mac, an app that you double-click doesn't see variables that you set in the Terminal.
+
+To go past the picker, give the WADs: `--wad FILE` (or the variable `DOOM2_WAD`) for the game and `--add FILE` for each add-on, also for DeHackEd patches.
+
+### Which add-ons work
+
+Add-ons for the original Doom and Doom II work: levels, pictures, sprites, floors, sounds and music. If one has no first level, New Game starts at the first it has. Those that need a newer engine, such as Legacy of Rust, are shown dimmed. Not every such add-on says so. One that the game can't play stops it with a message.
+
+Sigil and Sigil II work, with the Ultimate Doom, and so do other add-ons with more or bigger levels than the original could take. Their episodes are in the menu, in place of the game's own, as they ask for. An add-on can say what its levels are called, which music and sky they have, which comes next and how the story goes, in a lump called `UMAPINFO`, and its music can be MIDI, which plays on the same FM chip. Those with the kinds of lines and floors that Boom added don't work, nor do levels in the formats of Hexen and UDMF. A few levels of other add-ons have walls taller than 128, which repeat after that, as in the original.
+
+### DeHackEd patches
+
+DeHackEd patches work too. They change the rules: monsters, items, weapons, ammunition, sounds, cheats, par times and the game's texts. They come inside an add-on, or as a file whose name ends in `.deh` or `.bex`, which you put with the WADs and choose in the picker like any other add-on. With several, the later one wins. What Boom added to them works: texts, par times and actions by name. Where a patch says something the game doesn't understand or can't do, it prints which line, and does the rest. It can't do things and frames beyond the 137 and 967 of the original, as in patches for MBF21 or DSDHacked, or `INCLUDE`, which reads another file. A demo or a saved game needs the patches it was made with.
+
+## Keys and mouse
+
+These are the keys at first, those of 1994. You can [choose others](#your-own-keys-and-options).
+
+| Key | Does |
+|---|---|
+| Arrows | move and turn |
+| Ctrl | fire |
+| Space | open doors, use switches |
+| Shift | run |
+| `,` and `.`, or Alt with the arrows | strafe |
+| 1-7 | choose a weapon |
+| Tab | map |
+| Esc | menu |
+| Alt+Enter | full screen |
+| Alt+C | Crispy mode, or back |
+
+| Mouse | Does |
+|---|---|
+| Move | turn, and walk forward and back |
+| Left button | fire |
+| Right button | strafe while held; double-click to open doors and use switches |
+| Middle button | walk forward |
+| Wheel | next and last weapon |
+
+The game keeps the pointer while you play and lets go of it in the menu, when paused and between levels. The menu works by keyboard. If you'd rather the mouse only turned, turn that off on the page of keys and options.
+
+On the map, `=` and `-` zoom, 0 shows the whole level, F stops it following you so the arrows move it, G shows a grid, M marks the middle and C clears the marks.
+
+Esc, then Options and Sound Volume, sets the volume of sounds and music.
+
+### Your own keys and options
+
+Press K in the picker. While you play, choose Quit Game (or press F10), then C and K. Esc goes back, one page at a time. If the picker doesn't show at the start, as there's only one game, `./blibbed --pick` shows it.
+
+- Each thing you do can have two keys. Move to one, press Enter and then the key to use. Backspace takes a key away.
+- 2 chooses W, A, S and D to walk, E to open doors, and turning with the mouse only. The arrows and Space still work. 1 goes back to the keys of 1994.
+- The next and last weapon can have keys too.
+- You can also choose to always run, and whether the mouse walks.
+
+Esc, Tab, Enter, Pause, F1 to F12, `-`, `=` and 1 to 8 always do what they did. So do the letters of the map while it's open. The menu keeps the arrows and Enter, and the mouse buttons can't be changed. The keys are kept in `keys.json`, next to `settings.json`.
+
+### On a Mac
+
+- Alt is the Option key, so Option+Enter fills the screen and Option+C is Crispy mode.
+- For F1 to F12, most Mac keyboards need Fn held down too, unless System Settings says otherwise.
+- Two fingers up or down on a trackpad are the wheel.
+- The shortcuts of macOS rest while the game has the pointer, as Ctrl with an arrow would go to another desktop instead of firing. They're back while you hold Command, so Command+Tab goes to another program and Command+Q quits.
+
+### Under WSL
+
+Windows doesn't let a Linux window keep the pointer, so on Windows the Windows version is the one to play. The Linux version under WSL follows the pointer, and goes on turning while it's at or past the left or right edge. Play in full screen there, or clicks outside the window go to whatever is under them.
+
+## Saved games and settings
+
+Saved games are in `~/.local/share/blibbed`, in `%APPDATA%\Blibbed` on Windows, or in `~/Library/Application Support/Blibbed` on a Mac. Those of games other than Doom II, or with add-on levels, are in a folder each below that, in `games`. Next to them is `settings.json`, which keeps what you choose in the menu (volumes, messages, detail, screen size, mouse speed), the brightness you set with F11, Crispy mode, and the options you choose in the picker. Delete it to go back to the usual settings. Until version 0.18.0, Blibbed was called Doom Blood. On Linux and Windows, a folder from then, `doom-blood` or `Doom Blood`, gets the new name, with everything in it, the first time you play.
+
+## Crispy mode
+
+Blibbed looks and moves as Doom did in 1994, unless you turn Crispy mode on, with Alt+C while you play, C in the picker, or `--crispy`. It's named after [Crispy Doom](https://github.com/fabiangreffrath/crispy-doom), which does the same and more. It's kept for next time.
+
+- The level is drawn at 640 by 400 instead of 320 by 200. The menus, the status bar, the messages and the map are as coarse as before.
+- Everything moves smoothly between the 35 steps a second that the game takes, with as many frames as your display shows.
+- In a wide window, and in full screen on a wide display, you see more of the level to the left and right, up to 32:9, where there are black bars otherwise. The middle shows what it did. The map, the melt and the stories fill the window too, and stone goes beside the status bar. So do pictures made for wide screens, which Steam's newer versions of the games have. Others keep their bars, and so does the picker.
+
+The window starts at 16:9 if Crispy mode was on when you last played, and at 4:3 if not. Make it wider, or press Alt+Enter, to see more.
+
+It also has extras, which are all off until you turn them on:
+
+- **Crosshair:** a small mark in the middle of the view. You aim as before.
+- **Level counts:** kills, items, secrets and time, on the map.
+- **Secret found:** the game says so when you step into a secret area, unless you turned its messages off.
+- **Coloured numbers:** health, armor and ammo are red below 25%, gold below 50% and green up to 100%. More than 100% is blue.
+- **Numbers without the bar:** ammo, health, armor and keys show over the level when the view fills the screen.
+- **See-through effects:** fireballs, explosions, puffs of smoke and the flash of a teleporter show some of what's behind them.
+- **Coloured blood:** Barons of Hell and Hell Knights bleed green, and Cacodemons blue. Blood that's in the air when you load a saved game is red.
+- **Mirrored corpses:** about half of the monsters fall the other way round.
+- **Smooth light:** the level gets darker bit by bit with distance, instead of in bands.
+- **Brightmaps:** lamps, lit switches, exit signs, screens and some monsters' eyes shine in the dark. Which ones goes by the names and colours of the games' own pictures, so an add-on's own don't.
+
+To choose, press X in the picker. While you play, choose Quit Game (or press F10), then C and X. That page has the parts above too, so you can have only some of them.
+
+Crispy mode changes only what you see: the rules, demos and saved games are the same.
+
+## Demos and other rules
+
+`./blibbed --record FILE` records what you do to `FILE.lmp`, in the folder you start it from, until you press Q or quit. It starts on the first level at once, or where `--warp` and `--skill` say. If you play with Q, quit instead. It never writes over a file. `--demo FILE` plays it again. It has to be the same game, with the same add-ons. The files are in the format of Doom 1.9.
+
+`--fast` makes monsters faster, `--respawn` brings them back and `--no-monsters` leaves them out, in every game you start or load until you quit or change to another in the picker.

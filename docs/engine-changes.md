@@ -1,0 +1,76 @@
+# Changes to the engine
+
+The engine is [doomgeneric](https://github.com/ozkl/doomgeneric) at `e257a095`. The changes were made on 2026-12-23 and 2026-12-24, and everything in it is now Blood or gone. The tags in Git show each step.
+
+## What works differently
+
+- `i_system.c`, before it became `src/leaving.blood`: choosing Quit ends the program.
+- `i_system.c`, too: an error while quitting ends the program instead of repeating forever.
+- `i_system.c`, too: on Windows and macOS, an error shows in a box only if there is no console to print it in.
+- `d_main.c`, before it became `src/start.blood`: a demo's name is kept, so the game no longer crashes when the demo ends.
+- `i_video.c`, before it became `src/video.blood`: the screen starts black instead of with whatever was in memory. The option `-gfxmode` is gone, as its only other choice garbled the window. `-scaling` takes 1 or 2 and stops at anything else, instead of writing past the end of the window's picture.
+- `w_wad.c`, before it became `src/wad.blood`: the option `-merge`, which `--add` and the picker use, puts an add-on's sprites and floors among the game's. `-file` works as it did.
+- DeHackEd patches work, which the C engine here was built without. Where a patch made the original crash, the game goes on or stops with a message: when frames follow or start each other without end, when a monster that shoots has a speed of 0, when a thing weighs nothing, when a monster has a frame that does what only a weapon can, and when you load a game that was saved after the patch made the player's own body go away.
+- `m_menu.c`, too: with those add-ons, New Game starts at the first level they have in the episode. The question about quitting also offers another game.
+- `v_video.c`, before it became `src/patches.blood`: pictures for wide screens, as in Steam's newer versions of the games, show their middle instead of stopping the game, or all that fits in a wide window in Crispy mode. The rabbit at the end of the third episode walks on through both of its pictures when one is wide.
+- `z_zone.c`, before it became `src/zone.blood`: a gap of zeros after each block, so textures that read past their end don't flicker.
+- `r_data.c`, before it became `src/textures.blood`: holes in a texture are cleared, for the same reason.
+- `p_saveg.c`, before it became `src/play/saves.blood`: saved games hold no memory addresses.
+- `z_zone.c`, too: memory for a level's moving parts starts as zeros, so runs can be compared. `-mb` takes 1 to 2047. With add-ons, there are 128 MB unless it says otherwise.
+- `p_setup.c`, before it became `src/play/level.blood`: a level can have up to 65535 lines, sides, corners and parts of sides, twice what the original took. Its nodes can also have 32-bit numbers, as DeePBSP and ZDBSP write them, packed or not. For a level without a block map, or with one too big for its numbers, the game makes one. Nodes that lead nowhere, or round in circles, stop it with a message instead of crashing it.
+- `p_plats.c`, `p_switch.c`, `p_spec.c`, `p_enemy.c` and `g_game.c`, too: where the original stopped, there can be 1024 moving lifts, 256 pressed switches, 8192 scrolling walls and 1024 places for the last boss to send monsters, and a saved game can be of any size.
+- In levels from add-ons, more walls, floors and sprites can show at once, also outside Crispy mode, and a shot can meet 8192 things and lines and a step can touch 256 special lines without writing over anything. While a demo plays or is recorded, the last two are as in the original.
+- `UMAPINFO` is read, from add-ons only, as are the lists of animations and switches that Boom added, `ANIMATED` and `SWITCHES`. Without `UMAPINFO`, episodes from the fifth on use the sky, music and pictures that are named after them.
+- `r_sky.c` and `r_data.c`, too: a sky can be taller than 128 and of any width.
+- `i_oplmusic.c`, before it became `src/sound/music.blood`: it also plays MIDI files, through `src/sound/midi.blood`, and follows how loud they say a note is for now, which Chocolate Doom leaves out.
+- `info.c`, before it became `src/play/states.blood` and `src/play/kinds.blood`: what each state does is a number that `src/play/actions.blood` knows, not a function.
+- `p_maputl.c` and `p_map.c`, before they became `src/play/geometry.blood` and `src/play/move.blood`: in the game's own levels, a shot meets at most 189 things and lines, and a step touches at most 20 special lines. More than that wrote over other variables, and could crash the game. What the original did past its own limits of 128 and 8, which some demos need, is as it was. That could leave it going round in circles for ever, and now it stops with a message.
+- `p_enemy.c`, before it became `src/play/monsters.blood`: the last boss of Doom II no longer crashes on a map with nowhere to send its monsters.
+- `i_timer.c`, before it became `src/clock.blood`: quitting waits for the last sound, as in the original. The clock no longer starts again from 0 after 34 hours.
+- `s_sound.c`, before it became `src/sound/sounds.blood`: the number of sounds at once isn't a setting. It is always eight, as in the original.
+- `i_input.c` and `g_game.c`, before they became Blood: the mouse works, one event for each tic, with none of its movement lost. `src/mouse.blood` makes the events.
+- `m_menu.c`, before it became `src/menu.blood`: the mouse doesn't work the menu. The Blood menu also has no joystick, no choice of keys, which is in the picker, and no mode for testing the controls, as nothing here could turn those on.
+- `wi_stuff.c`, before it became `src/scores.blood`: nothing frees the pictures of the screens between levels, as each one is loaded when it's drawn.
+- `g_game.c`, before its demos became `src/demos.blood`: a demo that is cut short ends there, and a lump too short to be a demo is refused, instead of reading on through memory. Recorded demos say 1 for the options `-respawn`, `-fast` and `-nomonsters`, not where those were on the command line.
+- `d_main.c`: `-loadgame` stops with a message if there is no such saved game, instead of crashing. `-testcontrols`, `-devparm` and `-statdump` are gone, as they did nothing here, and so are searching for a WAD, which `src/main.blood` does, and what a demo needed to be longer than the original allowed, as nothing could turn that on.
+- `v_video.c`, before it became `src/patches.blood`: the box for testing the mouse is gone with `-testcontrols`, and so is what drew for other games.
+- `i_system.c`, `i_video.c`, too: the banners and the window's name are in `src/start.blood`.
+- `m_controls.c`, too: the keys can be chosen, and running can be the usual. `src/bindings.blood` has them now.
+- `g_game.c`, too: with `--fast`, `--respawn` and `--no-monsters`, the games that the menu starts and that you load have those rules too. The original's `-fast` made monsters faster again each time you loaded a game, until it hung.
+- `m_controls.c`, before it became part of `src/input.blood`: the mouse wheel changes weapons, and fire, use and strafe have their original keys again.
+- `g_game.c`, before it became `src/game.blood`: joysticks, keys for the next and last weapon, and taking pictures of the screen are gone, as nothing here could start them. So is checking that computers in a network game agree, as nothing here connects any. A deathmatch where one of the first players is missing no longer crashes as it starts.
+- The renderer, `d_loop.c` and `f_wipe.c`, too: Crispy mode, when it's on, draws the level twice as fine, wider in a wide window, and frames between the steps of the game. The map is wider then too. More walls, floors and sprites can show at once then. Its extras change how some things look and add a few numbers and words, if you turn them on.
+- `d_loop.c`, before it became `src/loop.blood`: keeping several computers in step is gone, for the same reason. The game no longer freezes after 17 hours, when the C ran out of room to count the time. Without Crispy mode's smoother motion, each step of the game is drawn once. The C drew the last picture again when it was time for the next step, so spectres shimmered twice as fast.
+
+## What became Blood
+
+| Part | Files in C |
+|---|---|
+| Maths and random numbers | `m_fixed.c`, `m_random.c` |
+| WAD files | `w_wad.c`, `w_file.c`, `w_file_stdc.c` |
+| Renderer | `r_*.c` |
+| Game logic | `p_*.c` |
+| Sound | `s_sound.c`, `i_sound.c` |
+| Menus | `m_menu.c` |
+| Status bar | `st_stuff.c`, `st_lib.c` |
+| Map | `am_map.c` |
+| Messages | `hu_stuff.c`, `hu_lib.c` |
+| Cheats | `m_cheat.c` |
+| Screens between levels | `wi_stuff.c` |
+| Endings | `f_finale.c` |
+| The melt | `f_wipe.c` |
+| Start-up and the title screen | `d_main.c`, `d_iwad.c`, `d_net.c`, `w_main.c`, `doomgeneric.c` |
+| The game itself, with its demos and keys | `g_game.c`, `m_controls.c` |
+| The loop that runs it | `d_loop.c` |
+| Memory | `z_zone.c` |
+| Drawing pictures | `v_video.c` |
+| Screen, clock, keys and quitting | `i_video.c`, `i_timer.c`, `i_input.c`, `d_event.c`, `i_system.c` |
+| Options and files | `m_argv.c`, `m_misc.c` |
+| Tables | `info.c`, `sounds.c`, `d_items.c`, `tables.c` |
+| Variables and structures | `doomstat.c` and the headers |
+| Settings | `m_config.c` and the code in other files that fed it |
+
+## What is gone
+
+- `dstrings.c`, as its words are in `src/menu.blood`. `doomdef.c` was empty.
+- Nothing used these: `mus2mid.c`, `memio.c`, `d_mode.c`, `i_endoom.c`, `statdump.c`, `w_checksum.c`, `sha1.c`, `i_joystick.c`, `i_cdmus.c`, `i_scale.c`, `m_bbox.c`, `dummy.c`, the network's headers (`net_*.h`) and others that nothing includes.

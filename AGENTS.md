@@ -1,4 +1,4 @@
-The Doom engine, moved from C to Blood. GPL-2.0. See README.md for the layout and stages.
+The Doom engine, moved from C to Blood. GPL-2.0. See docs/development.md for the layout and stages. Keep README.md short: details go in `docs/`.
 
 - There is no C in this repository, and it stays that way: what the game needs of a system, Blood calls.
 - The default look, timing, rules and demos stay as they are, on every system. Don't add lines to Doom's own menus.
@@ -29,7 +29,7 @@ The Doom engine, moved from C to Blood. GPL-2.0. See README.md for the layout an
 - Add changes a player or developer would notice to CHANGELOG.md under **Unreleased**, in the same commit.
 - To release: move Unreleased under a new version and date, set the same version in `package.blood` and `src/version.blood`, commit, and tag it `vX.Y.Z`. Build after that, from a clean tree, so that no `+` follows the build number. Zip the Mac app with `ditto -c -k --keepParent`, which keeps its signature.
 - `tools/build-mac` signs the app without a name. Don't sign or notarize it with a developer's certificate unless the user asks for that. Its identifier, `io.github.sithtoast.blibbed`, stays the same from one version to the next.
-- List in README.md, under Changes to the engine, what works differently from the original.
+- List in docs/engine-changes.md what works differently from the original.
 - Don't play sound aloud in tests: replays don't. Otherwise, on Linux set `PULSE_SERVER` to a server of its own with a null sink, or to a path that isn't there, on Windows mute the test program's own sound session, and on a Mac put a function of a test library's in place of the one given to `AudioUnitSetProperty`, which can note the samples and hands on silence. The error box on Windows plays a sound of the system's: turn off `NtUserMessageBeep` in the test program's memory first. Volumes of 0 in `settings.json` aren't enough: the music still plays faintly.
 - Run the game in tests, even for a moment, with `HOME` (`APPDATA` for the Windows program) set to a scratch folder, as it writes settings and saved games there, and renames the folder of older versions.
 - Never commit WADs, saved games or pictures of the game.

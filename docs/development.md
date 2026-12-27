@@ -1,0 +1,120 @@
+# Development
+
+[AGENTS.md](../AGENTS.md) has the rules for changing the code. They're written for coding agents, but hold for people too.
+
+- [Build](#build)
+- [Check a change](#check-a-change)
+- [Versions](#versions)
+- [Layout](#layout)
+- [How it was moved to Blood](#how-it-was-moved-to-blood)
+
+## Build
+
+```sh
+tools/build
+./blibbed
+```
+
+That needs the version of [Blood](https://github.com/anomalyco/blood) that `package.blood` names under `toolchain`. If you have another, it says how to get that one beside it. The program uses no libraries but the C library.
+
+For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\blibbed\app` in your Windows home, with `blibbed.exe`, which needs no other files. The top of the script says what has to be installed.
+
+For a Mac, run `tools/build-mac` there. It makes `Blibbed.app`, to double-click or put in Applications. It needs Apple silicon, macOS 15 or later, [Blood](https://github.com/anomalyco/blood) and Apple's Command Line Tools. The app isn't signed by a known developer. On the Mac that made it, it just opens. On another, macOS refuses at first: try to open it once, then open System Settings, then Privacy & Security, and choose Open Anyway.
+
+## Check a change
+
+```sh
+tools/env blood test
+tools/compare
+```
+
+### `tools/compare`
+
+This plays the same input through this tree and through an earlier version. It compares every frame (the picture, and the state of every monster, door, player and so on), every sound that starts, changes or stops, and everything it prints. Saved games and recorded demos must match too, and in two of the runs, everything the speakers would play.
+
+The earlier version is a tag. Each is the last that had these parts in C:
+
+| Tag | Still in C |
+|---|---|
+| `c-data`, the usual one | the variables and structures that the pieces share, and what joins the pieces |
+| `c-core` | memory, drawing, the tables of monsters and what talks to the system |
+| `c-game` | new games, input, loading, saving and the loop |
+| `c-screens` | the sound rules, menus, status bar, map, messages, scores and endings |
+| `c-logic` | the game logic |
+
+To use another than the usual one, name it, as in `tools/compare c-core`. Those differ in the runs that need something they lack, such as the mouse or sound.
+
+It plays the demos in each game WAD you have, and scripted runs that:
+
+- save and load, go through every view size and detail, and play four players at once
+- open every menu, answer every question, name saved games and type the cheats, or press those keys at random
+- move, zoom and mark the map, open it on every level, and have four players talk to each other
+- finish level after level with made-up scores, and sit through every ending
+- hold keys, move the mouse and click at random while the clock jumps
+- have players die and come back where their starts are taken, turned or missing
+- leave the title screen alone until it comes round again, and open menus while one screen melts into another
+- record demos, play demos from other versions, and start the game with each of the original's options
+- run it short of memory, spoil pictures in a WAD, and go past the limits that the original broke
+- set off every kind of switch, monster, item and weapon, with `src/tour.blood`
+
+For some of these it also makes other games' WADs, such as the shareware and three-episode versions of Doom, by hiding or adding names in a copy, which it deletes afterwards. Replays use a clock that only moves with the game, so they are exact and run faster than real time. They play nothing aloud.
+
+### The other checks
+
+`tools/compare-crispy` plays every level and demo with Crispy mode and all its extras and without, and compares the state of the game and its sounds. The windows for those have different shapes. `tools/compare-change` checks that a game is the same after another one, in the same run, as it is on its own. Both work on a Mac too, with `DOOM_WADS` set to the folder that has `DOOM.WAD`.
+
+`tools/compare-levels` writes the games' levels again as add-ons in the forms that bigger ones need, and checks that they play the same as before. If Sigil and other add-ons from Steam's newer versions of the games are there, it plays those with Crispy mode and without, and with the Windows program also with this tree's Linux one.
+
+`tools/compare-dehacked` makes DeHackEd patches at random and plays them through this tree and through the last version with the rules in C, with the same changes made to its tables directly, and compares every frame. `-n` says how many patches, and `-s` with which to start. Give it the Windows program to test that instead.
+
+`tools/hashes save FILE` plays the same scripts, some of them in Crispy mode too, and writes the hashes of every frame, and what else came out, to a file. `tools/hashes check FILE` plays them on another computer and compares. That is how the Mac, where `tools/compare` can't build the older versions, is checked against Linux. Both computers need the same WADs. Give it a tag to play that version instead of this tree, as in `tools/hashes save FILE v0.20.0`. The file has nothing of the games in it.
+
+`tools/compare windows EXE` plays the same games through the Windows program and this tree's Linux one. Run it straight after `tools/build-windows`.
+
+The FM chip and the music player were also checked against their C originals, outside this repository: four minutes of each of the 137 songs in Doom, Doom II, TNT and Plutonia, with volume changes and pauses, came out the same to the last sample.
+
+## Versions
+
+`./blibbed --version` shows the version and build, such as `0.25.0 (build 68, 1a2b3c4)`. The build is the number of commits, then the commit; a `+` means there were changes since. [CHANGELOG.md](../CHANGELOG.md) lists what's in each version, and each is tagged, as in `v0.20.0`.
+
+## Layout
+
+- `src/`: the Blood program, with the game's rules in `src/play/` and its sound in `src/sound/`. For tests, `src/replay.blood` runs scripted keys and saves or hashes frames and records sound, and `src/tour.blood` sets things off.
+- `src/finder.blood` finds the WADs, and `src/picker.blood` shows the picker, with the letters in `src/letters.blood`. `src/change.blood` goes from one game to another.
+- `src/dehacked.blood` reads DeHackEd patches and makes their changes.
+- `src/levels.blood` reads what add-ons say about their levels. `src/play/nodes.blood` has what bigger levels need.
+- `src/bindings.blood`: which keys do what, and `src/controls.blood`, the picker's page to choose them.
+- `src/crispy.blood`: Crispy mode, which draws the level on a finer picture of its own, and works out where things are between the steps. `src/wide.blood` has what a wide window shows beside the screen, `src/extras.blood` the extras, `src/lights.blood` the two of them about light, with the lists of what shines, and `src/choices.blood` the picker's page for all that.
+- `src/host/`: what it asks of the system. `window.blood` is the window, with `x11.blood` for Linux, `windows.blood` for Windows and `mac.blood` for macOS; `speakers.blood` is the sound for all three; `system.blood` has the clock, printing, and the one block of memory that holds the game's variables, as Blood has none outside functions; `calls.blood` lists the system's functions.
+- `tools/build`: builds the game
+- `tools/build-windows`: tests and builds the Windows version, from WSL
+- `tools/build-mac`: tests and builds the Mac app, draws its icon and signs it without a name, on a Mac
+- `tools/layout`: writes `src/play/layout.blood`, which says where each variable and each part of a structure is in that memory, and `src/links.blood`, through which one part of the game asks another to do something. Its lists say what there is.
+- `tools/charts`: draws the chart in the README, `docs/speed.svg`
+- `tools/try-blood`: tries another version of Blood, and checks that the game is the same with it
+- `tools/env`: runs a command with the Clang that Blood needs, and writes `src/build.blood`, which says which build it is
+
+## How it was moved to Blood
+
+In this order:
+
+1. The start: Blood finds the WAD, runs the main loop and translates the keys.
+2. The engine, with each piece checked against the C version:
+   - Fixed-point maths (`src/fixed.blood`)
+   - WAD files and lumps (`src/wad.blood`)
+   - Renderer (`src/view.blood` and the files it names)
+   - Game logic: monsters, weapons, doors, damage, saved games and the rest of the rules (`src/play/`)
+   - Settings (`src/settings.blood`)
+   - Menus, status bar and cheats (`src/menu.blood`, `src/bar.blood`, `src/cheats.blood`)
+   - Map and messages (`src/map.blood`, `src/messages.blood`, `src/names.blood`)
+   - The screens between levels and the endings (`src/scores.blood`, `src/ending.blood`, `src/stories.blood`)
+   - The melt from one screen to the next, the drawing of each frame, the title screen, demos and start-up (`src/melt.blood`, `src/display.blood`, `src/title.blood`, `src/demos.blood`, `src/start.blood`)
+   - The game itself: new games, input, loading and saving, and the loop that runs the tics (`src/game.blood`, `src/input.blood`, `src/play/rebirth.blood`, `src/loop.blood`)
+   - Memory, drawing pictures on the screen, the tables of monsters, weapons, sounds and angles, and the clock, options, files and quitting (`src/zone.blood`, `src/patches.blood`, `src/video.blood`, `src/play/states.blood`, `src/play/kinds.blood`, `src/sound/names.blood`, `src/angles.blood`, `src/clock.blood`, `src/options.blood`, `src/files.blood`, `src/leaving.blood`)
+   - The variables and structures that the pieces share, what joins the pieces, and the scripted runs that test it all (`src/play/layout.blood`, `src/links.blood`, `src/memory.blood`, `src/events.blood`, `src/replay.blood`, `src/tour.blood`)
+3. Sound and music, all in Blood (`src/sound/`): the mixer, the music player, and a copy of the FM chip in a Sound Blaster, so the music sounds as it did in 1994.
+4. A Windows version (`tools/build-windows`).
+5. The window, the keys, the mouse and the speakers, in place of SDL2 (`src/host/`). There is no C left in this repository. On Linux it speaks to the X server and the sound server itself, and on Windows it calls the functions that come with Windows.
+6. A macOS version (`tools/build-mac`), for Apple silicon. The window is AppKit's and the sound goes through Core Audio, both called from Blood.
+
+The tags in Git show each step. [What works differently](engine-changes.md) from the C engine is on a page of its own.
