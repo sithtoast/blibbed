@@ -2,6 +2,10 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
+## Unreleased
+
+- `tools/compare-net` no longer reports an error when the last moves of a player who leaves get lost on a bad network. Those who stay must still agree about every tic.
+
 ## 0.26.0 - 2026-12-27
 
 - You can play with others over a network, together or in a deathmatch, with two to four players. One opens a game with `--host`, and the others join it with `--join ADDRESS`. A page shows who is there, and the host starts the game with Enter. [How to play](docs/playing.md#play-with-others) says more.
