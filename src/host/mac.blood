@@ -498,8 +498,9 @@ priv fn key_with_code(code: i32) -> i32 {
         // F15 and Help are where other keyboards have Pause and Insert.
         113 => 0x40000048, 114 => 0x40000049, 115 => 0x4000004a, 116 => 0x4000004b, 119 => 0x4000004d, 121 => 0x4000004e,
         124 => 0x4000004f, 123 => 0x40000050, 125 => 0x40000051, 126 => 0x40000052,
-        65 | 67 | 69 | 71 | 75 | 78 | 81 => -1,
-        _ => if code >= 82 && code <= 92 { -1 } else { 0 },
+        65 => PAD_DOT, 91 => PAD_1 + 7, 92 => PAD_1 + 8,
+        67 | 69 | 71 | 75 | 78 | 81 | 90 => -1,
+        _ => if code >= 82 && code <= 89 { pad_digit(code - 82) } else { 0 },
     }
 }
 
@@ -514,7 +515,7 @@ priv fn letter_with_code(code: i32) -> i32 {
 
 test "keys on macOS" {
     assert key_with_code(36) == 13 && key_with_code(126) == 0x40000052 && key_with_code(122) == F1 && key_with_code(111) == 0x40000045
-    assert key_with_code(0) == 0 && key_with_code(83) == -1 && key_with_code(76) == 0x40000058
+    assert key_with_code(0) == 0 && key_with_code(83) == PAD_1 && key_with_code(82) == PAD_0 && key_with_code(92) == PAD_1 + 8 && key_with_code(65) == PAD_DOT && key_with_code(81) == -1 && key_with_code(76) == 0x40000058
     assert letter_with_code(0) == 'a' && letter_with_code(8) == 'c' && letter_with_code(13) == 'w' && letter_with_code(18) == '1' && letter_with_code(29) == '0'
     assert letter_with_code(43) == ',' && letter_with_code(47) == '.' && letter_with_code(50) == '`' && letter_with_code(46) == 'm' && letter_with_code(51) == 0 && letter_with_code(-1) == 0
 }

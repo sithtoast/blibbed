@@ -21,6 +21,7 @@ If there's something to choose, a picker opens first: games on the left, and add
 | C | turn [Crispy mode](#crispy-mode) on or off |
 | X | choose what Crispy mode does, and its extras |
 | K | choose [the keys and other options](#your-own-keys-and-options) |
+| N | [play with others](#play-with-others) |
 | R | look for WADs again |
 | Esc | quit |
 
@@ -60,6 +61,7 @@ These are the keys at first, those of 1994. You can [choose others](#your-own-ke
 | Esc | menu |
 | Alt+Enter | full screen |
 | Alt+C | Crispy mode, or back |
+| Alt+X | [what Crispy mode does](#crispy-mode), and its extras |
 
 | Mouse | Does |
 |---|---|
@@ -88,7 +90,7 @@ Esc, Tab, Enter, Pause, F1 to F12, `-`, `=` and 1 to 8 always do what they did. 
 
 ### On a Mac
 
-- Alt is the Option key, so Option+Enter fills the screen and Option+C is Crispy mode.
+- Alt is the Option key, so Option+Enter fills the screen, Option+C is Crispy mode, and Option+X opens its options.
 - For F1 to F12, most Mac keyboards need Fn held down too, unless System Settings says otherwise.
 - Two fingers up or down on a trackpad are the wheel.
 - The shortcuts of macOS rest while the game has the pointer, as Ctrl with an arrow would go to another desktop instead of firing. They're back while you hold Command, so Command+Tab goes to another program and Command+Q quits.
@@ -124,13 +126,15 @@ It also has extras, which are all off until you turn them on:
 - **Smooth light:** the level gets darker bit by bit with distance, instead of in bands.
 - **Brightmaps:** lamps, lit switches, exit signs, screens and some monsters' eyes shine in the dark. Which ones goes by the names and colours of the games' own pictures, so an add-on's own don't.
 
-To choose, press X in the picker. While you play, choose Quit Game (or press F10), then C and X. That page has the parts above too, so you can have only some of them.
+To choose, press Alt+X while you play, or X in the picker. Esc goes back to the game, which waits meanwhile, unless you play with others. That page has the parts above too, so you can have only some of them.
 
 Crispy mode changes only what you see: the rules, demos and saved games are the same.
 
 ## Play with others
 
-Up to four can play over a network. One of them opens a game:
+Up to four can play over a network. Press N in the picker, or, while you play, F10, then C and N. To open a game, choose how it's played and press Enter there. A page then shows this computer's addresses, and who has joined. The others type one of those addresses on the same page of theirs, and press Enter. If that doesn't work, you're back on the page, which says why. Blibbed remembers what you typed and chose, but for the level. To type a colon, press the key with the semicolon, or Shift and the dot.
+
+It works without the picker too. One of you opens a game:
 
 ```sh
 ./blibbed --host
@@ -158,7 +162,7 @@ Some things to know:
 - The host's firewall has to let the others' UDP packets through to the game. Windows and a Mac may ask you. Over the Internet, the host's router also has to pass that port on, or you all use a VPN. What you send isn't encrypted, and whoever can reach the port can join, so don't leave a game open that you don't need. Blibbed only uses IPv4, and never lists your game anywhere.
 - The game waits for whoever is slowest. If someone doesn't answer for half a minute, it goes on without them. If the host leaves, everyone goes on alone.
 - Saving in such a game saves it on everyone's computer, in the same place of the list, over what was there. To go on with one, the host adds `--load 1`, for the first place in the list, and everyone needs that file there.
-- You can't change to another game with C until you quit.
+- F10 and then C leaves the game and opens the picker. The others go on without you.
 
 Players with [Chocolate Doom](https://www.chocolate-doom.org/) 3 or [Crispy Doom](https://github.com/fabiangreffrath/crispy-doom) can join too, with `-connect` and the address, and Blibbed can join a game on their server. There, whoever joins first has the options above and starts the game.
 

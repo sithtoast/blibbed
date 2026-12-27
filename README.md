@@ -30,7 +30,7 @@ Blibbed (blood and gibbed) plays Doom, Doom II and Final Doom from your own copy
 | Windows 10/11, 64-bit | a processor with AVX2 | `blibbed.exe` | `%APPDATA%\Blibbed\wads` |
 | Linux x86-64 | AVX2, glibc 2.34+, X11 or Xwayland, PulseAudio or PipeWire | `./blibbed` | `~/.local/share/blibbed/wads` |
 
-The arrows move, Ctrl fires, Space opens doors and Shift runs. The mouse works too. In the picker, K changes the keys, and X chooses what Crispy mode does. To get back there while you play, press F10 and then C. [How to play](docs/playing.md) has the rest.
+The arrows move, Ctrl fires, Space opens doors and Shift runs. The mouse works too. In the picker, K changes the keys, and N plays with others. Alt+X chooses what Crispy mode does. To get back there while you play, press F10 and then C. [How to play](docs/playing.md) has the rest.
 
 ## Build
 

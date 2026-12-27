@@ -5,6 +5,9 @@ Versions follow the port's progress: a new minor version for each part of the en
 ## Unreleased
 
 - You can play with others over a network, together or in a deathmatch, with two to four players. One opens a game with `--host`, and the others join it with `--join ADDRESS`. A page shows who is there, and the host starts the game with Enter. [How to play](docs/playing.md#play-with-others) says more.
+- N in the picker opens a page for that, so you don't need the options. It has your name, the address to join, and for a game of your own the level, the difficulty, whether the players fight each other, and more. The host sees which addresses the others can use. If joining doesn't work, you're back on the page, which says why. F10 and then C goes to the picker from such a game too.
+- Alt+X opens the page of Crispy mode's options while you play, and Esc goes back to the game. You don't have to leave through Quit Game for that any more. A game alone waits meanwhile, and one with others goes on.
+- The window's title has the version, the build and the commit, after the game's name.
 - It speaks Chocolate Doom's language, so players with Chocolate Doom 3.1.1 or Crispy Doom can join a game that Blibbed hosts, and Blibbed can join one on their server.
 - If the players' games ever stop being the same, Blibbed says so and stops, as the original did. `tools/compare-net` plays games of up to four players over good and bad connections, and checks that every tic is the same for everyone.
 

@@ -17,6 +17,8 @@ pub const WHEEL: i32 = 5
 pub const LEFT_FOR: i32 = 6
 /// Alt and C were pressed together.
 pub const CRISPY: i32 = 7
+/// Alt and X were.
+pub const CRISPY_PAGE: i32 = 8
 
 /// How many things that happened can wait. Each is three numbers.
 priv const MOST_HAPPENED: i32 = 1024
@@ -25,7 +27,7 @@ priv const MOST_HELD: i32 = 32
 /// Opens the window, or says why it can't and returns false.
 pub fn open_window(full: bool) -> bool needs { Engine, Host, Libc, Vars, std.Unsafe, std.sys.Env, std.sys.Fs } {
     let trouble: str = if on_windows() { open_windows(full) } else if on_mac() { open_mac(full) } else { open_x(full) }
-    if trouble.is_empty() { return true }
+    if trouble.is_empty() { set_title(window_name("")); return true }
     warn("blibbed: $trouble\n")
     alert(trouble)
     false
@@ -83,7 +85,8 @@ priv fn holder(key: i32) -> i32 needs { Vars, std.Unsafe } {
 /// Whether `key` is down.
 pub fn holds(key: i32) -> bool needs { Vars, std.Unsafe } { holder(key) >= 0 }
 
-/// Takes note of a key. Alt and Enter together switch to the whole screen and back, and Alt and C to Crispy mode and back.
+/// Takes note of a key. Alt and Enter together switch to the whole screen and back, Alt and C to Crispy mode and
+/// back, and Alt and X open the page of its options.
 pub fn key_changed(key: i32, down: bool) needs { Host, Vars, std.Unsafe } {
     let at: i32 = holder(key)
     if key == 0 || (!down && at < 0) { return }
@@ -91,8 +94,8 @@ pub fn key_changed(key: i32, down: bool) needs { Host, Vars, std.Unsafe } {
         if at < 0 { hold(key); if on_windows() { switch_windows() } else if on_mac() { switch_mac() } else { switch_x() } }
         return
     }
-    if down && key == 'c' && (holds(LEFT_ALT) || holds(RIGHT_ALT)) {
-        if at < 0 { hold(key); happen(CRISPY, 0, 0) }
+    if down && (key == 'c' || key == 'x') && (holds(LEFT_ALT) || holds(RIGHT_ALT)) {
+        if at < 0 { hold(key); happen(if key == 'c' { CRISPY } else { CRISPY_PAGE }, 0, 0) }
         return
     }
     if down { if at < 0 { hold(key) } } else { set_held_key(at, 0) }
@@ -108,6 +111,13 @@ pub fn focus_changed(on: bool) needs { Vars, std.Unsafe } {
     if on { return }
     let_go_keys()
     happen(LEFT_FOR, 0, 0)
+}
+
+/// The keys that are down.
+pub fn keys_down() -> Vec<i32> needs { Vars, std.Unsafe } {
+    let out: Vec<i32> = []
+    for i in 0i32..MOST_HELD { if held_key(i) != 0 { out.push(held_key(i)) } }
+    out
 }
 
 /// Lets go of every key that is down.
@@ -168,6 +178,12 @@ pub const RIGHT_CTRL: i32 = 0x400000e4
 pub const RIGHT_SHIFT: i32 = 0x400000e5
 pub const RIGHT_ALT: i32 = 0x400000e6
 pub const F1: i32 = 0x4000003a
+// The digits and the dot of the number pad. The game has no use for them, only the picker, for typing an address.
+pub const PAD_1: i32 = 0x40000059
+pub const PAD_0: i32 = 0x40000062
+pub const PAD_DOT: i32 = 0x40000063
+/// The number for a digit of the number pad.
+pub fn pad_digit(n: i32) -> i32 { if n == 0 { PAD_0 } else { PAD_1 + n - 1 } }
 
 test "a display's frames in a second" {
     // Remote Desktop says 32, and 0 and 1 mean the usual.

@@ -25,6 +25,13 @@ pub fn Display.open(mut d: Display, hidden: bool) {
 
 pub fn Display.draw(mut d: Display) needs { Play } {
     if d.hidden { return }
+    if options_open() {
+        // The game's own screen waits below, and in a game alone, so does the game.
+        catch_up()
+        options_sheet().paint()
+        show_picture()
+        return
+    }
     // The window can have another shape now.
     if wide_wanted() != screen_wide() { set_view(screenblocks(), detail_level()) }
     if setsizeneeded() {

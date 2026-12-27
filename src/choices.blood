@@ -85,7 +85,7 @@ pub fn Choices.draw(c: Choices) -> Sheet {
         s.write(ROW_X, ROW_Y[i], ROW_W - 2, "${if c.on[i] { "[x]" } else { "[ ]" }} ${ROW_NAMES[i]}", if here { BRIGHT_INK } else if i > 0 && !c.on[0] { DIM } else { PLAIN_INK })
     }
     s.write(2, 21, 76, if c.on[0] { "None of this changes how the game plays, only what shows." } else { "These show once Crispy mode is on." }, PLAIN_INK)
-    s.write(2, 22, 76, "Alt+C turns Crispy mode on and off while you play.", PLAIN_INK)
+    s.write(2, 22, 76, "While you play: Alt+C turns Crispy mode on and off, Alt+X opens this page.", PLAIN_INK)
     s.band(0, 24, SHEET_W, BAR)
     s.write(2, 24, 76, "Arrows: move   Enter: on or off   Esc: back", PLAIN_INK)
     s
@@ -93,7 +93,7 @@ pub fn Choices.draw(c: Choices) -> Sheet {
 
 test "choosing what Crispy mode does" {
     let c: Choices = Choices { on: usual_choices() }
-    assert c.draw().row(2) == "[ ] Crispy mode" && c.draw().row(4) == "[x] A sharper picture" && c.draw().row(10).starts_with("[ ] Crosshair") && c.draw().row(21).starts_with("These show once")
+    assert c.draw().row(2) == "[ ] Crispy mode" && c.draw().row(4) == "[x] A sharper picture" && c.draw().row(10).starts_with("[ ] Crosshair") && c.draw().row(21).starts_with("These show once") && c.draw().row(22).ends_with("this page.")
     // A key that's still down does nothing more, but for the arrows.
     assert c.press(13, false) && c.on[0] && c.press(13, true) && c.on[0] && c.press(0x40000051, true) && c.at == 1 && c.press(32, false) && !c.on[1]
     assert c.press(0x4000004d, false) && c.press(0x40000051, false) && c.at == CHOICE_ROWS - 1 && c.press(32, false) && c.on[13] && c.press('c', false) && !c.on[0]

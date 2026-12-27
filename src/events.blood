@@ -120,19 +120,20 @@ pub fn collect_events() needs { Host, Libc, Parts, Vars, std.Unsafe } {
     while !hidden() {
         match next_event(mut what) {
             CLOSED => quit_game(),
-            KEY => take_key(what[0] != 0, what[1]),
+            KEY => if options_open() { options_take(what[0] != 0, what[1]) } else { take_key(what[0] != 0, what[1]) },
             MOVED => if grabbed() && !follows() { move_mouse(what[0], what[1]) },
-            BUTTON => press_button(what[0], what[1] != 0),
-            WHEEL => set_mouse_wheel(mouse_wheel() + what[0]),
+            BUTTON => if options_open() { if what[0] == 1 && what[1] != 0 { options_click() } } else { press_button(what[0], what[1] != 0) },
+            WHEEL => if !options_open() { set_mouse_wheel(mouse_wheel() + what[0]) },
             LEFT_FOR => set_mouse_down(0),
             CRISPY => switch_crispy(),
+            CRISPY_PAGE => if options_open() { set_options_open(false) } else { open_options() },
             _ => break,
         }
     }
     if follows() { follow_pointer() }
     while true {
         match replay_input() {
-            .Key(pressed, sym) => take_key(pressed, sym),
+            .Key(pressed, sym) => if options_open() { options_take(pressed, sym) } else { take_key(pressed, sym) },
             .Move(x, y) => if grabbed() { move_mouse(x, y) },
             .Button(number, pressed) => press_button(number, pressed),
             .Wheel(by) => set_mouse_wheel(mouse_wheel() + by),

@@ -8,7 +8,7 @@ namespace doom
 pub const MEMORY_AT: u64 = 0x3000_0000_0000
 /// How much of it is one game's, and how much there is with what stays when that is over.
 pub const MEMORY_SIZE: u64 = 7547328
-pub const WHOLE_MEMORY: u64 = 7581032
+pub const WHOLE_MEMORY: u64 = 7581288
 
 
 /// A picture in the WAD. This is the address of one; 0 is none.
@@ -1755,6 +1755,18 @@ pub fn set_flat_now_array(at: u64) needs { Vars, std.Unsafe } { store<u64>(MEMOR
 @inline(always) pub fn set_mac_seen(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 7581024, v) }
 @inline(always) pub fn mac_seen_at() -> u32 needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 7581028) }
 @inline(always) pub fn set_mac_seen_at(v: u32) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 7581028, v) }
+@inline(always) pub fn net_missed() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 7581032) != 0 }
+@inline(always) pub fn set_net_missed(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 7581032, if v { 1 } else { 0 }) }
+/// Where the first is.
+@inline(always) pub fn net_why_address() -> u64 needs { Vars, std.Unsafe } { MEMORY_AT + 7581036 }
+@inline(always) pub fn net_why(i: i32) -> i32 needs { Vars, std.Unsafe } { load<u8>(MEMORY_AT + 7581036 + i.to_u64() * 1).to_i32() }
+@inline(always) pub fn set_net_why(i: i32, v: i32) needs { Vars, std.Unsafe } { store<u8>(MEMORY_AT + 7581036 + i.to_u64() * 1, v.to_u8()) }
+@inline(always) pub fn options_open() -> bool needs { Vars, std.Unsafe } { load<u32>(MEMORY_AT + 7581276) != 0 }
+@inline(always) pub fn set_options_open(v: bool) needs { Vars, std.Unsafe } { store<u32>(MEMORY_AT + 7581276, if v { 1 } else { 0 }) }
+@inline(always) pub fn options_row() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 7581280) }
+@inline(always) pub fn set_options_row(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 7581280, v) }
+@inline(always) pub fn options_key() -> i32 needs { Vars, std.Unsafe } { load<i32>(MEMORY_AT + 7581284) }
+@inline(always) pub fn set_options_key(v: i32) needs { Vars, std.Unsafe } { store<i32>(MEMORY_AT + 7581284, v) }
 
 pub const MOBJ_AT_FLAGS: u64 = 160
 pub const PLAYER_AT_VIEWZ: u64 = 28

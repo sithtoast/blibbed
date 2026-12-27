@@ -59,7 +59,7 @@ priv fn Loop.read(mut t: Loop) needs { Host, Parts, Vars, std.Unsafe } {
         let key: i32 = next_key()
         if key < 0 { break }
         let down: bool = key >= KEY_DOWN
-        if key % KEY_DOWN == KEY_RSHIFT { t.shifts += if down { 1 } else { -1 } }
+        if key % KEY_DOWN == KEY_RSHIFT { t.shifts = std.num.max(t.shifts + if down { 1 } else { -1 }, 0) }
         keys[count] = key
         typed[count] = if down { typed_by(key - KEY_DOWN, t.shifts > 0) } else { 0 }
         count += 1

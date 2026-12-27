@@ -55,8 +55,14 @@ pub fn letters_in(text: str) -> u64 {
 /// A row as text, for tests.
 pub fn Sheet.row(s: Sheet, y: u64) -> str { std.text.from_utf8_lossy(s.letters[y * SHEET_W..(y + 1) * SHEET_W]).trim().clone() }
 
-/// Puts the sheet in the picture for the window. Each letter is 8 pixels wide and 16 high.
+/// Shows the sheet in the window.
 pub fn Sheet.show(s: Sheet) needs { Host, Vars, std.Unsafe } {
+    s.paint()
+    show_pixels()
+}
+
+/// Puts it in the picture for the window. Each letter is 8 pixels wide and 16 high.
+pub fn Sheet.paint(s: Sheet) needs { Vars, std.Unsafe } {
     for i in 0u64..SHEET_W * SHEET_H {
         let shape: u64 = SHAPES[(s.letters[i] - 32).to_u64()]
         let ink: u32 = SHEET_COLOURS[s.inks[i].to_u64()]
@@ -70,7 +76,6 @@ pub fn Sheet.show(s: Sheet) needs { Host, Vars, std.Unsafe } {
         }
     }
     size_picture(PIXELS_W)
-    show_pixels()
 }
 
 /// The letters from the space to "~", from the font8x8 of Daniel Hepper and Marcel Sondaar, which is in the public domain.

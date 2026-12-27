@@ -1,0 +1,67 @@
+/// The page of Crispy mode's options (`src/choices.blood`) while you play, which Alt+X opens. A game alone waits meanwhile, as it
+/// does in the menu. One with others goes on.
+namespace doom
+
+pub fn open_options() needs { Vars, std.Unsafe } {
+    // The page gets the keys now, so the game wouldn't see these let go.
+    for key in keys_down() { take_key(false, key) }
+    set_mouse_down(0)
+    set_options_key(0)
+    set_options_open(true)
+}
+
+/// What the page is now. Alt+C can have changed that too.
+priv fn options_now() -> Choices needs { Vars, std.Unsafe } {
+    let c: Choices = current_choices()
+    c.at = options_row().to_u64()
+    c
+}
+
+/// Puts what changed on the page in use.
+priv fn use_options(c: Choices) needs { Vars, std.Unsafe } {
+    set_options_row(c.at.to_i32())
+    if c.on == current_choices().on { return }
+    c.apply()
+    set_view(screenblocks(), detail_level())
+}
+
+/// A key was pressed or let go, by SDL's number, while the page shows.
+pub fn options_take(pressed: bool, sym: i32) needs { Vars, std.Unsafe } {
+    if !pressed { if sym == options_key() { set_options_key(0) }; return }
+    let again: bool = sym == options_key()
+    set_options_key(sym)
+    let c: Choices = options_now()
+    let stays: bool = c.press(sym, again)
+    use_options(c)
+    if !stays { set_options_open(false) }
+}
+
+/// The mouse was clicked there.
+pub fn options_click() needs { Host, Vars, std.Unsafe } {
+    let .Some((x, y)) = under_pointer() else { return }
+    let c: Choices = options_now()
+    c.click(x, y)
+    use_options(c)
+}
+
+pub fn options_sheet() -> Sheet needs { Vars, std.Unsafe } { options_now().draw() }
+
+test "Crispy mode's options while playing" {
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        let before: Choices = current_choices()
+        take_key(true, 'w')
+        set_held_key(0, 'w')
+        open_options()
+        // The game sees the key let go that was down.
+        assert options_open() && next_key() == 'w' + 256 && next_key() == 'w' && next_key() == -1
+        options_take(true, 0x40000051); options_take(true, 0x40000051); options_take(false, 0x40000051)
+        options_take(true, 13); options_take(true, 13)
+        assert options_row() == 2 && crispy_smooth() != before.on[2] && next_key() == -1 && options_sheet().row(0) == "Crispy mode"
+        options_take(true, 27)
+        assert !options_open()
+        // It's at the same row the next time.
+        open_options()
+        assert options_row() == 2
+    }
+}

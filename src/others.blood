@@ -1,0 +1,385 @@
+/// The picker's page for playing with others: it joins a game at an address, or opens one and says how it's played.
+namespace doom
+
+/// The rows of the page, and where each is.
+priv const ROW_NAME: u64 = 0
+priv const ROW_ADDRESS: u64 = 1
+priv const ROW_LEVEL: u64 = 2
+priv const ROW_SKILL: u64 = 3
+priv const ROW_FIGHT: u64 = 4
+priv const ROW_MINUTES: u64 = 5
+priv const ROW_MONSTERS: u64 = 6
+priv const ROW_PORT: u64 = 7
+priv const FIELDS: u64 = 8
+priv const ROWS_Y: [u64; 8] = [3, 7, 11, 12, 13, 14, 15, 16]
+priv const ROW_LABELS: [str; 8] = ["Your name", "Its address", "Level", "Difficulty", "The players", "Each level ends", "Monsters", "UDP port"]
+priv const LABEL_X: u64 = 4
+priv const VALUE_X: u64 = 22
+priv const VALUE_W: u64 = 42
+/// The button, for the mouse.
+priv const GO_X: u64 = 66
+priv const GO_W: u64 = 12
+
+priv const SKILLS_SAID: [str; 5] = ["I'm too young to die", "Hey, not too rough", "Hurt me plenty", "Ultra-Violence", "Nightmare!"]
+priv const FIGHTS: [str; 3] = ["Fight the monsters together", "Fight each other", "Fight each other, and items come back"]
+priv const MINUTES: [i64; 8] = [0, 5, 10, 15, 20, 30, 45, 60]
+/// The longest name that the others see, and the longest address.
+priv const LONGEST_NAME: u64 = 20
+priv const LONGEST_ADDRESS: u64 = 60
+
+/// How to play with others. It's kept in `others.json`, beside the settings, but for the level.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Party {
+    name: str = "",
+    /// Whether to join a game, at `address`, or else to open one.
+    joins: bool = false,
+    address: str = "",
+    /// Which to start on, from 1 as the page counts them, or 0 for the first.
+    level: i64 = 0,
+    /// From 1 to 5.
+    skill: i64 = 3,
+    /// Which of `FIGHTS`.
+    fight: i64 = 0,
+    minutes: i64 = 0,
+    monsters: bool = true,
+    port: i64 = 2342,
+}
+
+pub struct Others {
+    party: Party = Party {},
+    /// The port as it's typed.
+    port: str = "2342",
+    at: u64 = 0,
+    /// Whether the game is like Doom II, with one row of levels, and otherwise how many episodes it can have.
+    second: bool = true,
+    episodes: i64 = 4,
+    /// What's played: the game and its add-ons.
+    what: str = "",
+    /// Whether Shift is down.
+    shift: bool = false,
+    /// Why it didn't work, if it didn't.
+    note: str = "",
+    /// Whether starting loses what isn't saved.
+    unsaved: bool = false,
+}
+
+pub fn new_others(kept: Party) -> Others {
+    let o: Others = Others { party: kept.clone(), port: "${kept.port}" }
+    o.party.level = 0
+    o.at = if kept.name.is_empty() { ROW_NAME } else if kept.joins { ROW_ADDRESS } else { ROW_LEVEL }
+    o
+}
+
+/// Says what's going to be played. A level that another game has isn't kept.
+pub fn Others.play(mut o: Others, game: Found, add_ons: Vec<Found>) {
+    let second: bool = game.goes_with == SECOND_GAME
+    let episodes: i64 = if game.shareware { 1 } else if add_ons.is_empty() { 4 } else { 9 }
+    if second != o.second || episodes != o.episodes { o.party.level = 0 }
+    o.second = second
+    o.episodes = episodes
+    o.what = game.title.clone()
+    for i in 0u64..add_ons.len() { o.what = "${o.what}${if i == 0 { " with " } else { ", " }}${add_ons[i].title}" }
+}
+
+priv fn Others.level_name(o: Others, level: i64) -> str {
+    if level == 0 { return "The first" }
+    if o.second { "MAP${if level < 10 { "0" } else { "" }}$level" } else { "E${(level - 1) / 9 + 1}M${(level - 1) % 9 + 1}" }
+}
+
+/// What a row says.
+priv fn Others.value(o: Others, row: u64) -> str {
+    let p: Party = o.party
+    match row {
+        ROW_NAME => p.name.clone(),
+        ROW_ADDRESS => p.address.clone(),
+        ROW_LEVEL => o.level_name(p.level),
+        ROW_SKILL => SKILLS_SAID[(p.skill - 1).to_u64()],
+        ROW_FIGHT => FIGHTS[p.fight.to_u64()],
+        ROW_MINUTES => if p.fight == 0 { "at its exit" } else if p.minutes == 0 { "at its exit" } else { "after ${p.minutes} minutes, or at its exit" },
+        ROW_MONSTERS => if p.monsters { "Yes" } else { "No" },
+        _ => o.port.clone(),
+    }
+}
+
+/// Whether a row is typed, and not chosen.
+priv fn is_typed(row: u64) -> bool { row == ROW_NAME || row == ROW_ADDRESS || row == ROW_PORT }
+
+/// `n` and `by` more, going round among `count`.
+priv fn round(n: i64, by: i64, count: i64) -> i64 { (n + by + count) % count }
+
+/// Goes to the next choice of the row the keys are at, or to the one before.
+priv fn Others.turn(mut o: Others, by: i64) {
+    match o.at {
+        ROW_LEVEL => o.party.level = round(o.party.level, by, if o.second { 33 } else { o.episodes * 9 + 1 }),
+        ROW_SKILL => o.party.skill = round(o.party.skill - 1, by, 5) + 1,
+        ROW_FIGHT => o.party.fight = round(o.party.fight, by, 3),
+        ROW_MINUTES => {
+            if o.party.fight == 0 { return }
+            let i: i64 = 0
+            for n in 0i64..8 { if MINUTES[n.to_u64()] == o.party.minutes { i = n } }
+            o.party.minutes = MINUTES[round(i, by, 8).to_u64()]
+        },
+        ROW_MONSTERS => o.party.monsters = !o.party.monsters,
+        _ => (),
+    }
+}
+
+/// The letter that a key types in a row, or 0.
+priv fn letter_for(row: u64, sym: i32, shift: bool) -> u8 {
+    let key: i32 = if sym >= PAD_1 && sym < PAD_0 { sym - PAD_1 + '1' } else if sym == PAD_0 { '0' } else if sym == PAD_DOT { '.' } else { sym }
+    if key < 32 || key > 126 { return 0 }
+    let digit: bool = key >= '0' && key <= '9'
+    if row == ROW_PORT { return if digit { key.to_u8() } else { 0 } }
+    if row == ROW_ADDRESS {
+        if digit || key == '-' || (key >= 'a' && key <= 'z') { return key.to_u8() }
+        // Where the colon is depends on the keyboard, and an address has no other use for these keys.
+        return if key == ':' || key == ';' || (key == '.' && shift) { ':' } else if key == '.' || key == ',' { '.' } else { 0 }
+    }
+    let typed: i32 = typed_by(key, shift && sym < PAD_1)
+    if typed >= 32 && typed <= 126 { typed.to_u8() } else { 0 }
+}
+
+/// Adds a letter to what's typed, if there's room.
+priv fn with_letter(text: str, c: u8, most: u64) -> str {
+    if text.len() >= most { return text.clone() }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(text)
+    out.push_byte(c)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The same without its last letter, which can take more than one byte if the file was written by hand.
+priv fn without_last(text: str) -> str {
+    let n: u64 = text.len()
+    while n > 0 { n -= 1; if text.byte(n) < 128 || text.byte(n) >= 192 { break } }
+    text[0..n].clone()
+}
+
+priv fn Others.type(mut o: Others, text: str) {
+    match o.at { ROW_NAME => o.party.name = text.clone(), ROW_ADDRESS => o.party.address = text.clone(), _ => o.port = text.clone() }
+}
+
+/// Whether Enter joins a game, or opens one, where the keys are.
+priv fn Others.joins_here(o: Others) -> bool { if o.at == ROW_NAME { o.party.joins } else { o.at == ROW_ADDRESS } }
+
+/// Joins or opens a game, if all it needs is there.
+priv fn Others.go(mut o: Others) -> Next {
+    o.party.joins = o.joins_here()
+    if o.party.joins {
+        if !o.party.address.is_empty() { return .Play }
+        o.at = ROW_ADDRESS
+        o.note = "Type the address of the computer that hosts the game."
+        return .Stay
+    }
+    let port: i64 = if o.port.len() > 5 { 0 } else { to_number(o.port).to_i64() }
+    if port >= 1 && port <= 65535 { o.party.port = port; return .Play }
+    o.at = ROW_PORT
+    o.note = "The port must be a number from 1 to 65535."
+    .Stay
+}
+
+/// A key was pressed, by SDL's number. `again` says that it's still down from before. `.Leave` goes back to the lists, and
+/// `.Play` starts.
+pub fn Others.press(mut o: Others, sym: i32, again: bool) -> Next {
+    if sym == 27 { return if again { .Stay } else { .Leave } }
+    if sym == 13 || sym == 0x40000058 { return if again { .Stay } else { o.note = ""; o.go() } }
+    match sym {
+        9 => o.at = if o.shift { (o.at + FIELDS - 1) % FIELDS } else { (o.at + 1) % FIELDS },
+        0x40000051 => o.at = std.num.min(o.at + 1, FIELDS - 1),
+        0x40000052 => o.at = std.num.max(o.at, 1) - 1,
+        0x4000004f => o.turn(1),
+        0x40000050 => o.turn(-1),
+        8 | 127 => if is_typed(o.at) { o.note = ""; o.type(without_last(o.value(o.at))) },
+        _ => if !is_typed(o.at) { if sym == 32 && !again { o.turn(1) } } else {
+            let c: u8 = letter_for(o.at, sym, o.shift)
+            if c != 0 { o.note = ""; o.type(with_letter(o.value(o.at), c, match o.at { ROW_NAME => LONGEST_NAME, ROW_ADDRESS => LONGEST_ADDRESS, _ => 5 })) }
+        },
+    }
+    .Stay
+}
+
+/// The mouse was clicked at this letter.
+pub fn Others.click(mut o: Others, x: u64, y: u64) -> Next {
+    if y == 24 { return if x >= GO_X && x < GO_X + GO_W { o.note = ""; o.go() } else { .Stay } }
+    for row in 0u64..FIELDS {
+        if ROWS_Y[row] != y || x < LABEL_X || x >= VALUE_X + VALUE_W { continue }
+        o.at = row
+        if x >= VALUE_X { o.turn(1) }
+    }
+    .Stay
+}
+
+/// `text` in lines of at most `width` letters, broken at spaces.
+pub fn wrapped(text: str, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line: str = ""
+    for part in text.split(" ") {
+        if !line.is_empty() && letters_in(line) + 1 + letters_in(part) > width { out.push(line.clone()); line = part.clone() } else { line = if line.is_empty() { part.clone() } else { "$line $part" } }
+    }
+    out.push(line)
+    out
+}
+
+pub fn Others.draw(o: Others) -> Sheet {
+    let s: Sheet = new_sheet()
+    s.band(0, 0, SHEET_W, BAR)
+    s.write(2, 0, 40, "Play with others", BRIGHT_INK)
+    s.write(2, 5, 40, "Join a game", ACCENT)
+    s.write(2, 9, 40, "Or open one", ACCENT)
+    for row in 0u64..FIELDS {
+        let (y, here) = (ROWS_Y[row], row == o.at)
+        // This one only counts when they fight each other.
+        let idle: bool = row == ROW_MINUTES && o.party.fight == 0
+        s.write(LABEL_X, y, VALUE_X - LABEL_X - 2, ROW_LABELS[row], if here { BRIGHT_INK } else { PLAIN_INK })
+        if here { s.band(VALUE_X - 1, y, VALUE_W + 2, CURSOR) }
+        let value: str = o.value(row)
+        if is_typed(row) {
+            // The end shows while it's typed, as that is where the letters go.
+            let shown: str = if here { "${last_letters(value, VALUE_W - 1)}_" } else if value.is_empty() { match row { ROW_NAME => "Player", _ => "such as 192.168.1.20" } } else { value.clone() }
+            s.write(VALUE_X, y, VALUE_W, shown, if here { BRIGHT_INK } else if value.is_empty() { DIM } else { PLAIN_INK })
+        } else {
+            s.write(VALUE_X, y, VALUE_W, if here && !idle { "< $value >" } else { value }, if idle { DIM } else if here { BRIGHT_INK } else { PLAIN_INK })
+        }
+    }
+    if o.note.is_empty() {
+        s.write(2, 19, 76, "Everyone needs the same game and add-ons. This plays:", DIM)
+        s.write(2, 20, 76, o.what, PLAIN_INK)
+    } else {
+        let lines: Vec<str> = wrapped(o.note, 76)
+        for i in 0u64..std.num.min(lines.len(), 4) { s.write(2, 18 + i, 76, lines[i], ACCENT) }
+    }
+    if o.unsaved { s.write(2, 23, 76, "Starting a game ends the one you're in. What you haven't saved is lost.", ACCENT) }
+    s.band(0, 24, SHEET_W, BAR)
+    s.write(2, 24, 62, "Arrows: move   ${if is_typed(o.at) { "Type to change it" } else { "Left and right: change it" }}   Esc: back", PLAIN_INK)
+    s.band(GO_X, 24, GO_W, CURSOR)
+    s.write(GO_X, 24, GO_W, if o.joins_here() { "Enter: Join" } else { "Enter: Open" }, BRIGHT_INK)
+    s
+}
+
+/// The last `most` letters of `text`.
+priv fn last_letters(text: str, most: u64) -> str {
+    let skip: u64 = std.num.max(letters_in(text), most) - most
+    let n: u64 = 0
+    for i in 0u64..text.len() {
+        if text.byte(i) >= 128 && text.byte(i) < 192 { continue }
+        if n == skip { return text[i..].clone() }
+        n += 1
+    }
+    ""
+}
+
+priv const OTHERS_FILE: str = "others.json"
+
+/// Brings what was read within the limits that the page has.
+priv fn Party.within(p: Party) -> Party {
+    Party {
+        name: first_letters(p.name, LONGEST_NAME), joins: p.joins, address: first_letters(p.address, LONGEST_ADDRESS), level: 0, skill: std.num.clamp(p.skill, 1, 5),
+        fight: std.num.clamp(p.fight, 0, 2), minutes: if MINUTES.any({ m => m == p.minutes }) { p.minutes } else { 0 }, monsters: p.monsters, port: std.num.clamp(p.port, 1, 65535),
+    }
+}
+
+/// `text`, up to what isn't a plain letter or is too long.
+priv fn first_letters(text: str, most: u64) -> str {
+    let n: u64 = 0
+    while n < text.len() && n < most && text.byte(n) >= 32 && text.byte(n) < 127 { n += 1 }
+    text[0..n].clone()
+}
+
+pub fn load_party(dir: str) -> Party needs { std.sys.Fs } {
+    // One that's missing or damaged is only a first time.
+    try { std.json.Cursor.new(std.sys.Fs.read_text("$dir/$OTHERS_FILE")?).decode<Party>()?.within() } catch { _ => Party {} }
+}
+
+pub fn save_party(dir: str, p: Party) needs { std.sys.Fs, std.sys.Stdio } {
+    try { std.sys.Fs.write_atomic("$dir/$OTHERS_FILE", "${std.json.encode(p)}\n")? } catch {
+        _ => std.sys.Stdio.eprintln("blibbed: can't keep how you play with others in $dir/$OTHERS_FILE")
+    }
+}
+
+/// The options that ask for this. `second` says that the game is like Doom II.
+pub fn Party.words(p: Party, second: bool) -> Vec<str> {
+    // If it doesn't work, the picker comes back.
+    let out: Vec<str> = ["-askagain"]
+    if !p.name.is_empty() { out.push("-playername"); out.push(p.name.clone()) }
+    if p.joins { out.push("-connect"); out.push(p.address.clone()); return out }
+    for w in ["-privateserver", "-port", "${p.port}", "-skill", "${p.skill}"] { out.push(w.clone()) }
+    if p.level > 0 {
+        out.push("-warp")
+        if second { out.push("${p.level}") } else { out.push("${(p.level - 1) / 9 + 1}"); out.push("${(p.level - 1) % 9 + 1}") }
+    }
+    if p.fight == 1 { out.push("-deathmatch") }
+    if p.fight == 2 { out.push("-altdeath") }
+    if p.fight != 0 && p.minutes > 0 { out.push("-timer"); out.push("${p.minutes}") }
+    if !p.monsters { out.push("-keeprules"); out.push("-nomonsters") }
+    out
+}
+
+priv fn Others.keys(mut o: Others, text: str) { for i in 0u64..text.len() { let _ = o.press(text.byte(i).to_i32(), false) } }
+
+test "joining from the page" {
+    let o: Others = new_others(Party {})
+    // Without an address there's nowhere to go.
+    assert o.at == ROW_NAME && o.draw().row(3).contains("_")
+    o.shift = true; o.keys("a"); o.shift = false; o.keys("nn")
+    let _ = o.press(9, false)
+    assert o.party.name == "Ann" && o.at == ROW_ADDRESS && o.press(13, false) == .Stay && o.draw().row(18).starts_with("Type the address")
+    // The colon is where it is on an American keyboard, and digits can come from the number pad.
+    o.keys("10")
+    for key in [PAD_DOT, PAD_0, PAD_DOT, PAD_1, PAD_1 + 8] { let _ = o.press(key, false) }
+    o.keys(";77/ x")
+    assert o.party.address == "10.0.19:77x" && o.note.is_empty()
+    let _ = o.press(8, false)
+    assert o.draw().row(7).contains("10.0.19:77_") && o.draw().row(24).ends_with("Enter: Join") && o.press(13, true) == .Stay && o.press(13, false) == .Play && o.party.joins
+    assert std.text.join(o.party.words(true), " ") == "-askagain -playername Ann -connect 10.0.19:77" && o.press(27, false) == .Leave
+    for _ in 0i32..90 { o.keys("a") }
+    assert o.party.address.len() == LONGEST_ADDRESS && o.draw().row(7).ends_with("aaaa_")
+}
+
+test "opening a game from the page" {
+    let o: Others = new_others(Party { name: "Ann" })
+    o.play(Found { path: "/d2", title: "Doom II", file: "d2", whole: true, goes_with: SECOND_GAME }, [Found { path: "/a", title: "One", file: "a" }, Found { path: "/b", title: "Two", file: "b" }])
+    assert o.at == ROW_LEVEL && o.draw().row(20) == "Doom II with One, Two" && std.text.join(o.party.words(true), " ") == "-askagain -playername Ann -privateserver -port 2342 -skill 3"
+    let _ = o.press(0x40000050, false)
+    assert o.party.level == 32 && o.draw().row(11).contains("< MAP32 >")
+    let _ = o.press(0x4000004f, false); let _ = o.press(0x4000004f, false)
+    assert o.draw().row(11).contains("< MAP01 >")
+    // How long a level takes only counts when they fight each other.
+    o.at = ROW_MINUTES
+    let _ = o.press(0x4000004f, false)
+    assert o.party.minutes == 0
+    let _ = o.click(VALUE_X, ROWS_Y[ROW_FIGHT]); let _ = o.click(VALUE_X, ROWS_Y[ROW_MINUTES]); let _ = o.click(VALUE_X, ROWS_Y[ROW_MONSTERS]); let _ = o.click(LABEL_X, ROWS_Y[ROW_SKILL])
+    assert o.at == ROW_SKILL && o.press(0x40000050, false) == .Stay
+    assert std.text.join(o.party.words(true), " ") == "-askagain -playername Ann -privateserver -port 2342 -skill 2 -warp 1 -deathmatch -timer 5 -keeprules -nomonsters"
+    // A port that can't be.
+    let _ = o.click(VALUE_X, ROWS_Y[ROW_PORT])
+    o.keys("9")
+    assert o.port == "23429" && o.click(GO_X, 24) == .Play && o.party.port == 23429
+    for _ in 0i32..9 { let _ = o.press(8, false) }
+    assert o.port.is_empty() && o.press(13, false) == .Stay && o.note.starts_with("The port")
+    o.keys("99999")
+    assert o.press(13, false) == .Stay
+    // Another game has other levels.
+    o.play(Found { path: "/d", title: "Doom", file: "d", whole: true, goes_with: FIRST_GAME }, [])
+    assert o.party.level == 0
+    o.party.level = 17
+    assert o.level_name(17) == "E2M8" && std.text.join(o.party.words(false), " ").contains("-warp 2 8 ")
+}
+
+test "how to play with others is kept" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/d")?
+        assert load_party("/d") == Party {}
+        let p: Party = Party { name: "Ann", joins: true, address: "a.b:7", level: 4, skill: 5, fight: 2, minutes: 20, monsters: false, port: 99 }
+        save_party("/d", p)
+        p.level = 0
+        assert load_party("/d") == p
+        std.sys.Fs.write_atomic("/d/others.json", "{\"name\": \"a much longer name than there is room for\", \"skill\": 77, \"minutes\": 3, \"port\": 0}")?
+        assert load_party("/d") == Party { name: "a much longer name t", skill: 5, port: 1 }
+        std.sys.Fs.write_atomic("/d/others.json", "{")?
+        assert load_party("/d") == Party {}
+    }
+}
+
+test "text in lines" {
+    assert wrapped("one two three", 7) == ["one two", "three"] && wrapped("", 5) == [""] && wrapped("longer than", 3) == ["longer", "than"]
+}

@@ -137,7 +137,7 @@ priv fn game_name() -> str needs { Engine, Vars, std.Unsafe } {
 }
 
 /// Has the window say which game it is.
-pub fn name_window() needs { Engine, Host, Vars, std.Unsafe } { set_title(game_name()) }
+pub fn name_window() needs { Engine, Host, Vars, std.Unsafe } { set_title(window_name(game_name())) }
 
 /// Adds the patch that word `p` names, as the lump that it would be in a WAD.
 priv fn add_patch(p: i32) needs { Play } {
@@ -282,7 +282,10 @@ priv fn join(asked: Place, slot: i32) -> (Place, i32) needs { Play } {
 /// Joins a game with others or opens one, and plays as whoever started it says.
 priv fn join_others(asked: Place, slot: i32) -> (Place, i32) needs { Play } {
     set_net_part(make_room(std.mem.size_of<Net>()))
-    meet_others(asked.skill, asked.episode, asked.map, slot)
+    // Without a level, it's the first that the add-ons have, as in the menu.
+    let map: i32 = if option("-warp", 1) == 0 && first_map(asked.episode) > 0 { first_map(asked.episode) } else { asked.map }
+    meet_others(asked.skill, asked.episode, map, slot)
+    if net_missed() { return (asked, slot) }
     let to: Place = Place { skill: net_term(TERM_SKILL), episode: net_term(TERM_EPISODE), map: net_term(TERM_MAP), at_once: true }
     set_deathmatch(net_term(TERM_DEATHMATCH))
     set_nomonsters(net_term(TERM_NO_MONSTERS) != 0)
@@ -382,6 +385,7 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     prepare_sound(sfx_volume() * 8, music_volume() * 8)
     print_text("D_CheckNetGame: Checking network game status.\n")
     let (from, going_on) = join(to, slot)
+    if net_missed() { return true }
     to = from
     slot = going_on
     for (name, _, program) in PROGRAMS {
@@ -424,10 +428,12 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     hidden
 }
 
-/// Starts the game and shows its first frame.
+/// Starts the game and shows its first frame, unless it should be with others and that doesn't work out: see `net_missed`.
 pub fn start_game() needs { Play } {
     make_parts()
-    open_display(start_up())
+    let hidden: bool = start_up()
+    if net_missed() { return }
+    open_display(hidden)
     run_loop()
     open_video()
     change_view()

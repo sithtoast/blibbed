@@ -22,6 +22,16 @@ pub struct Net {
     server: Server,
 }
 
+/// What went wrong before the game started: the picker shows it, if this came from there, or else the program ends with it.
+/// `why` is empty if the player went back. What calls this has to stop too.
+priv fn Net.give_up(mut n: Net, why: str) needs { Play, std.sys.Net } {
+    if option("-askagain", 0) == 0 { if why.is_empty() { quit_game() } else { stop_with(why) } }
+    if !why.is_empty() { print_text("$why\n") }
+    put_text(net_why_address(), why, 240)
+    set_net_missed(true)
+    n.close()
+}
+
 /// Whether the options ask to play with others.
 pub fn wants_others() -> bool needs { Engine, Vars, std.Unsafe } { option("-privateserver", 0) != 0 || option("-connect", 1) != 0 }
 
@@ -137,20 +147,25 @@ pub fn Net.meet(mut n: Net, skill: i32, episode: i32, map: i32, slot: i32) needs
     n.hosts = option("-privateserver", 0) != 0
     let at: i32 = option("-port", 1)
     let port: i32 = if at != 0 { to_number(argument(at + 1)) } else { USUAL_PORT }
-    if port < 1 || port > 65535 { stop_with("The port must be a number from 1 to 65535.") }
+    if port < 1 || port > 65535 { n.give_up("The port must be a number from 1 to 65535."); return }
     let to: u64 = HERE
     let there: str = ""
+    // Where the others find this computer, if it's known.
+    let here: str = ""
     if n.hosts {
+        let level: str = level_lump_name(episode, map)
+        if slot < 0 && !has_lump(level) { n.give_up("There is no level $level to start on."); return }
         // Tests only listen to this computer.
         let only: u64 = Libc.getenv(c"BLIBBED_LISTEN")
         let ip: std.sys.Ipv4Addr = try { std.sys.Ipv4Addr.parse(if only != 0 { text_at(std.ffi.Ptr.from_raw<u8>(only)) } else { "0.0.0.0" })? } catch { _ => std.sys.Ipv4Addr.LOCALHOST }
-        if !n.open(ip, port) { stop_with("Can't host a game on port $port. Another program may use it: try another with --port.") }
+        if !n.open(ip, port) { n.give_up("Can't host a game on port $port. Another program may use it: try another${if option("-askagain", 0) == 0 { " with --port" } else { "" }}."); return }
+        here = own_addresses(ip, port)
         n.server.open()
         print_text("Hosting a game on port $port.\n")
     } else {
         there = argument(option("-connect", 1) + 1)
-        match look_up(there) { .Ok(found) => to = found, .Err(why) => stop_with(why) }
-        if !n.open(std.sys.Ipv4Addr.UNSPECIFIED, 0) { stop_with("Can't use the network.") }
+        match look_up(there) { .Ok(found) => to = found, .Err(why) => { n.give_up(why); return } }
+        if !n.open(std.sys.Ipv4Addr.UNSPECIFIED, 0) { n.give_up("Can't use the network."); return }
         print_text("Joining the game at $there.\n")
     }
     let guest: Guest = Guest {
@@ -160,12 +175,13 @@ pub fn Net.meet(mut n: Net, skill: i32, episode: i32, map: i32, slot: i32) needs
     let name: i32 = option("-playername", 1)
     n.client.join(to, guest, if name != 0 { argument(name + 1) } else { "Player" }, milliseconds())
     let need: i32 = option("-nodes", 1)
-    n.wait(guest, there, if need != 0 { to_number(argument(need + 1)) } else { 0 })
+    n.wait(guest, there, here, if need != 0 { to_number(argument(need + 1)) } else { 0 })
+    if net_missed() { return }
     n.client.ready(Terms {
         deathmatch: deathmatch(), no_monsters: nomonsters(), fast: fastparm(), respawn: respawnparm(), episode, map, skill,
         program: program_number(gameversion()), minutes: timelimit(), slot, coarse: guest.coarse, ..usual_terms()
     })
-    while n.client.state != IN_GAME { n.wait_a_little(there) }
+    while n.client.state != IN_GAME { n.wait_a_little(there); if net_missed() { return } }
     let t: Terms = n.client.terms
     set_net_on(true)
     set_net_every(t.every)
@@ -177,15 +193,16 @@ priv fn Net.wait_a_little(mut n: Net, there: str) -> Said needs { Play, std.sys.
     let said: Said = n.go_on()
     if n.client.state != REFUSED { for text in said.texts { print_text("$text\n") } }
     if n.client.state == REFUSED {
-        stop_with(if said.texts.is_empty() { "Nobody at $there answers. Is a game open there? Its firewall must let UDP through to the game." } else { "Can't join the game at ${there}: ${said.texts[said.texts.len() - 1]}" })
+        n.give_up(if said.texts.is_empty() { "Nobody at $there answers. Is a game open there? Its firewall must let UDP through to the game." } else { "Can't join the game at ${there}: ${said.texts[said.texts.len() - 1]}" })
+        return said
     }
-    if n.client.state == APART { stop_with(if said.texts.is_empty() { "The host has left." } else { said.texts[said.texts.len() - 1] }) }
+    if n.client.state == APART { n.give_up(if said.texts.is_empty() { "The host has left." } else { said.texts[said.texts.len() - 1] }); return said }
     wait_for(5)
     said
 }
 
 /// Shows who's there until the game is launched. It starts by itself when `need` players are there, if that isn't 0.
-priv fn Net.wait(mut n: Net, guest: Guest, there: str, need: i32) needs { Play, std.sys.Net } {
+priv fn Net.wait(mut n: Net, guest: Guest, there: str, here: str, need: i32) needs { Play, std.sys.Net } {
     let leads: bool = false
     let what: [i32; 2] = [0; 2]
     let shown: str = ""
@@ -195,10 +212,13 @@ priv fn Net.wait(mut n: Net, guest: Guest, there: str, need: i32) needs { Play, 
     let starting: bool = false
     // Since when enough players are there, if they are.
     let enough: Option<u32> = .None
-    waiting_sheet(.None, there, "", need).show_if_seen()
+    // The key that chose this in the picker can still be down, and mustn't start the game too.
+    let ready: bool = !holds(13) && !holds(0x40000058)
+    waiting_sheet(.None, there, here, "", need).show_if_seen()
     while n.client.state == JOINS || n.client.state == WAITS {
         let joined: bool = n.client.state == WAITS
         let said: Said = n.wait_a_little(there)
+        if net_missed() { return }
         if joined { for text in said.texts { note = text.clone() } }
         if said.waiting is .Some(w) {
             let differs: str = if w.wads != guest.wads { "Your WADs aren't the same as the host's, or were added in another order." } else if w.patches != guest.patches { "Your DeHackEd patches aren't the same as the host's." } else { "" }
@@ -207,7 +227,7 @@ priv fn Net.wait(mut n: Net, guest: Guest, there: str, need: i32) needs { Play, 
                 if w.names != names { print_text("Here now: ${std.text.join(w.names, ", ")}.\n") }
                 names = w.names.clone()
                 if !differs.is_empty() { print_text("$differs The game may not work.\n") }
-                waiting_sheet(said.waiting, there, if differs.is_empty() { note } else { differs }, need).show_if_seen()
+                waiting_sheet(said.waiting, there, here, if differs.is_empty() { note } else { differs }, need).show_if_seen()
             }
             shown = now
             if need <= 0 || !w.leads || w.names.len().to_i32() < need { enough = .None } else if enough.is_none() { enough = .Some(milliseconds()) }
@@ -220,8 +240,11 @@ priv fn Net.wait(mut n: Net, guest: Guest, there: str, need: i32) needs { Play, 
         while true {
             let kind: i32 = next_event(mut what)
             if kind == 0 { break }
-            if kind == CLOSED || (kind == KEY && what[0] != 0 && what[1] == 27) { n.leave(); quit_game() }
-            if kind == KEY && what[0] != 0 && (what[1] == 13 || what[1] == 0x40000058) && leads && !starting { n.client.launch(); starting = true }
+            if kind == CLOSED { n.leave(); quit_game() }
+            if kind == KEY && what[0] != 0 && what[1] == 27 { n.leave(); n.give_up(""); return }
+            let enter: bool = kind == KEY && (what[1] == 13 || what[1] == 0x40000058)
+            if enter && what[0] == 0 { ready = true }
+            if enter && what[0] != 0 && ready && leads && !starting { n.client.launch(); starting = true }
         }
     }
     print_text("Starting.\n")
@@ -230,8 +253,28 @@ priv fn Net.wait(mut n: Net, guest: Guest, there: str, need: i32) needs { Play, 
 
 priv fn Sheet.show_if_seen(s: Sheet) needs { Host, Vars, std.Unsafe } { if !hidden() { s.show() } }
 
+/// Where the others find this computer: its addresses in the networks it's in, or nothing if that isn't known.
+priv fn own_addresses(listens: std.sys.Ipv4Addr, port: i32) -> str needs { std.sys.Net } {
+    let all: Vec<std.sys.Ipv4Addr> = try { std.sys.Net.local_addrs()? } catch { _ => [] }
+    let bits: Vec<u32> = []
+    for one in all { bits.push(one.bits()) }
+    addresses_to_show(if listens.bits() == 0 { bits } else { [listens.bits()] }, port)
+}
+
+/// The same, from the addresses as numbers. Those that only this computer knows, or that say it found no network, are left out,
+/// unless there is only that one, as in a test.
+priv fn addresses_to_show(all: Vec<u32>, port: i32) -> str {
+    let out: Vec<str> = []
+    for bits in all {
+        if all.len() > 1 && (bits >> 24 == 127 || bits >> 16 == 0xa9fe) { continue }
+        let text: str = unpacked((bits.to_u64() << 16) + port.to_u64()).text()
+        if out.len() < 3 { out.push(if port == USUAL_PORT { split_address(text).0.clone() } else { text.clone() }) }
+    }
+    std.text.join(out, "  or  ")
+}
+
 /// What shows while the players gather.
-priv fn waiting_sheet(w: Option<Waiting>, there: str, differs: str, need: i32) -> Sheet {
+priv fn waiting_sheet(w: Option<Waiting>, there: str, here: str, differs: str, need: i32) -> Sheet {
     let s: Sheet = new_sheet()
     s.band(0, 0, SHEET_W, BAR)
     s.write(2, 0, 8, "Blibbed", BRIGHT_INK)
@@ -239,22 +282,23 @@ priv fn waiting_sheet(w: Option<Waiting>, there: str, differs: str, need: i32) -
     s.band(0, 24, SHEET_W, BAR)
     let .Some(now) = w else {
         s.write(4, 4, 72, if there.is_empty() { "Opening a game..." } else { "Looking for the game at $there..." }, BRIGHT_INK)
-        s.write(2, 24, 60, "Esc: quit", PLAIN_INK)
+        s.write(2, 24, 60, "Esc: leave", PLAIN_INK)
         return s
     }
-    s.write(4, 3, 72, if there.is_empty() { "Your game is open. Others can join it now." } else { "You're in the game at $there." }, BRIGHT_INK)
-    s.write(4, 5, 72, "Players", ACCENT)
+    s.write(4, 3, 72, if there.is_empty() { "Your game is open. Others can join it${if here.is_empty() { " now." } else { " at" }}" } else { "You're in the game at $there." }, BRIGHT_INK)
+    s.write(4, 4, 72, here, ACCENT)
+    s.write(4, 6, 72, "Players", ACCENT)
     for i in 0u64..now.names.len() {
-        s.write(4, 7 + i, 4, "${i + 1}", PLAIN_INK)
-        s.write(8, 7 + i, 40, "${now.names[i]}${if now.me == i.to_i32() { "  (you)" } else { "" }}", if now.me == i.to_i32() { BRIGHT_INK } else { PLAIN_INK })
+        s.write(4, 8 + i, 4, "${i + 1}", PLAIN_INK)
+        s.write(8, 8 + i, 40, "${now.names[i]}${if now.me == i.to_i32() { "  (you)" } else { "" }}", if now.me == i.to_i32() { BRIGHT_INK } else { PLAIN_INK })
     }
-    for i in now.names.len()..now.most.to_u64() { s.write(4, 7 + i, 40, "${i + 1}   ...", DIM) }
+    for i in now.names.len()..now.most.to_u64() { s.write(4, 8 + i, 40, "${i + 1}   ...", DIM) }
     if !differs.is_empty() {
         s.write(4, 16, 72, differs, ACCENT)
         s.write(4, 17, 72, "The players may see different things, and then the game stops.", ACCENT)
     }
     s.write(4, 20, 72, if need > now.names.len().to_i32() { "It starts when $need players are here." } else if now.leads { "Start it when everyone is here. Nobody can join after that." } else { "It starts when the first player says so." }, PLAIN_INK)
-    s.write(2, 24, 60, if now.leads { "Enter: start   Esc: quit" } else { "Esc: quit" }, PLAIN_INK)
+    s.write(2, 24, 60, if now.leads { "Enter: start   Esc: leave" } else { "Esc: leave" }, PLAIN_INK)
     s
 }
 
@@ -351,11 +395,22 @@ test "addresses" {
     assert unpacked(packed(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([10, 1, 2, 250]), 65535))).text() == "10.1.2.250:65535"
 }
 
+test "the addresses that a host shows" {
+    let all: Vec<u32> = [0x7f000001, 0xc0a80114, 0xa9fe0102, 0x0a000005, 0x0a000006, 0x0a000007]
+    assert addresses_to_show(all, 2342) == "192.168.1.20  or  10.0.0.5  or  10.0.0.6" && addresses_to_show(all, 77).starts_with("192.168.1.20:77  or ")
+    assert addresses_to_show([], 2342).is_empty() && addresses_to_show([0x7f000001], 2342) == "127.0.0.1"
+}
+
+test "this computer's own addresses" {
+    // Every system has to be able to say them. This sends nothing.
+    provide { std.sys.Net.Live } { assert std.sys.Net.local_addrs()?.any({ a => a.bits() == 0x7f000001 }) && !own_addresses(std.sys.Ipv4Addr.UNSPECIFIED, 77).is_empty() }
+}
+
 test "the sheet while waiting" {
     let w: Waiting = Waiting { watchers: 0, ready: 0, most: 4, leads: true, me: 0, names: ["Ann", "Bo"], places: ["", ""], wads: [0; 20], patches: [0; 20], freedoom: 0 }
-    let s: Sheet = waiting_sheet(.Some(w), "", "", 0)
-    assert s.row(7) == "1   Ann  (you)" && s.row(8) == "2   Bo" && s.row(9) == "3   ..." && s.row(11) == "" && s.row(24) == "Enter: start   Esc: quit"
-    assert waiting_sheet(.None, "there", "", 0).row(4) == "Looking for the game at there..."
+    let s: Sheet = waiting_sheet(.Some(w), "", "10.0.0.2", "", 0)
+    assert s.row(4) == "10.0.0.2" && s.row(8) == "1   Ann  (you)" && s.row(9) == "2   Bo" && s.row(10) == "3   ..." && s.row(12) == "" && s.row(24) == "Enter: start   Esc: leave"
+    assert waiting_sheet(.None, "there", "", "", 0).row(4) == "Looking for the game at there..."
 }
 
 /// The programs to imitate, as Chocolate Doom numbers them now. It has one more than the C engine had, Doom 1.5.

@@ -87,6 +87,8 @@ The FM chip and the music player were also checked against their C originals, ou
 - `src/levels.blood` reads what add-ons say about their levels. `src/play/nodes.blood` has what bigger levels need.
 - `src/bindings.blood`: which keys do what, and `src/controls.blood`, the picker's page to choose them.
 - `src/crispy.blood`: Crispy mode, which draws the level on a finer picture of its own, and works out where things are between the steps. `src/wide.blood` has what a wide window shows beside the screen, `src/extras.blood` the extras, `src/lights.blood` the two of them about light, with the lists of what shines, and `src/choices.blood` the picker's page for all that.
+- `src/overlay.blood`: the page of Crispy mode's options while you play.
+- `src/others.blood`: the picker's page for playing with others.
 - `src/net/`: playing with others. `messages.blood` has what goes over the network, `link.blood` one connection, `client.blood` and `server.blood` a player's end and the host's. They don't touch the network, only `net.blood` does, so `trial.blood` can test them in memory. `src/sums.blood` tells whether players have the same WADs.
 - `src/host/`: what it asks of the system. `window.blood` is the window, with `x11.blood` for Linux, `windows.blood` for Windows and `mac.blood` for macOS; `speakers.blood` is the sound for all three; `system.blood` has the clock, printing, and the one block of memory that holds the game's variables, as Blood has none outside functions; `calls.blood` lists the system's functions.
 - `tools/build`: builds the game

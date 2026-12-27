@@ -362,6 +362,9 @@ priv fn key_at(code: i32, second: bool) -> i32 needs { Vars, std.Unsafe } {
     // Where digits need Shift, as on French keyboards, they still choose weapons.
     let shifted: u32 = x_sym(i * 4 + first + 1)
     if shifted >= 48 && shifted <= 57 { return shifted.to_i32() }
+    // On the number pad, a digit or the dot is what comes with Num Lock.
+    if shifted >= 0xffb0 && shifted <= 0xffb9 { return pad_digit(shifted.to_i32() - 0xffb0) }
+    if shifted == 0xffae || shifted == 0xffac { return PAD_DOT }
     let key: i32 = key_named(x_sym(i * 4 + first))
     // With other alphabets, the Latin letters are often in the other layout.
     if key != 0 { key } else { key_named(x_sym(i * 4 + 2 - first)) }
