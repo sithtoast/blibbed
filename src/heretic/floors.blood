@@ -1,0 +1,43 @@
+/// Floors, stairs and doors, where Heretic's aren't as in Doom's `play/floors.blood` and `play/doors.blood`. Once parts of its
+/// `p_floor.c` and `p_doors.c`.
+namespace heretic
+
+/// `Floor.kind` for these. The others have Doom's numbers.
+pub const FLOOR_DONUT: i32 = 10
+priv const FLOOR_STEP: i32 = 11
+
+pub fn floor_think(f: doom.Floor) needs { doom.Play } {
+    let s: doom.SectorRef = f.sector()
+    let arrived: bool = match doom.move_floor_plane(s, f.speed(), f.floordestheight(), f.crush(), f.direction()) { .Arrived => true, _ => false }
+    if (doom.leveltime() & 7) == 0 { s.sound(SFX_DORMOV) }
+    if !arrived { return }
+    s.set_specialdata(0)
+    if f.kind() == FLOOR_STEP { s.sound(SFX_PSTOP) }
+    doom.finish_floor(f, FLOOR_DONUT)
+}
+
+/// Raises stairs, each step `step` units higher than the last. True when any moved.
+pub fn build_stairs(line: doom.LineRef, step: i32) -> bool needs { doom.Play } {
+    doom.raise_stairs(line.tag(), FLOOR_STEP, FRACUNIT, step * FRACUNIT)
+}
+
+/// Turns a door round that is in use. A player can use one at a sector that something else moves. The original doesn't look at what
+/// that is, and changes what it has in the place of a door's direction.
+pub fn turn_door(at: u64, by_player: bool) needs { std.Unsafe } {
+    let run: u64 = doom.Thinker { at: at }.run()
+    let way: i32 = match run {
+        doom.RUN_LIFT => doom.Plat { at: at }.wait(),
+        doom.RUN_FLOOR => doom.Floor { at: at }.newspecial(),
+        doom.RUN_CEILING => doom.Ceiling { at: at }.speed(),
+        _ => doom.Door { at: at }.direction(),
+    }
+    // Monsters never close doors.
+    if way != -1 && !by_player { return }
+    way = if way == -1 { 1 } else { -1 }
+    match run {
+        doom.RUN_LIFT => doom.Plat { at: at }.set_wait(way),
+        doom.RUN_FLOOR => doom.Floor { at: at }.set_newspecial(way),
+        doom.RUN_CEILING => doom.Ceiling { at: at }.set_speed(way),
+        _ => doom.Door { at: at }.set_direction(way),
+    }
+}

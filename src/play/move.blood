@@ -6,11 +6,11 @@
 namespace doom
 
 /// Higher steps than this can't be climbed, and most monsters won't drop down one.
-priv const STEP: i32 = 24 * FRACUNIT
+pub const STEP: i32 = 24 * FRACUNIT
 
 /// Notes the thing being moved and where, and the floor and ceiling at that point.
 @overflow(wrap)
-priv fn begin_move(m: Mobj, x: i32, y: i32) needs { Vars, std.Unsafe } {
+pub fn begin_move(m: Mobj, x: i32, y: i32) needs { Vars, std.Unsafe } {
     set_tmthing(m)
     set_tmflags(m.flags())
     set_tmx(x)
@@ -31,11 +31,11 @@ priv fn begin_move(m: Mobj, x: i32, y: i32) needs { Vars, std.Unsafe } {
 
 /// The blocks from `x1` to `x2` and `y1` to `y2`.
 @derive(Copy)
-priv struct Blocks { x1: i32, x2: i32, y1: i32, y2: i32 }
+pub struct Blocks { x1: i32, x2: i32, y1: i32, y2: i32 }
 
 /// The blocks the moving thing touches, or with `margin` those of things that could touch it.
 @overflow(wrap)
-priv fn blocks_around(margin: i32) -> Blocks needs { Vars, std.Unsafe } {
+pub fn blocks_around(margin: i32) -> Blocks needs { Vars, std.Unsafe } {
     Blocks {
         x1: (tmbbox(BOX_LEFT) - bmaporgx() - margin) >> BLOCK_SHIFT,
         x2: (tmbbox(BOX_RIGHT) - bmaporgx() + margin) >> BLOCK_SHIFT,
@@ -46,7 +46,7 @@ priv fn blocks_around(margin: i32) -> Blocks needs { Vars, std.Unsafe } {
 
 /// Whether the moving thing, at its new place, overlaps `m`.
 @overflow(wrap)
-priv fn overlaps(m: Mobj) -> bool needs { Vars, std.Unsafe } {
+pub fn overlaps(m: Mobj) -> bool needs { Vars, std.Unsafe } {
     let gap: i32 = m.radius() + tmthing().radius()
     abs(m.x() - tmx()) < gap && abs(m.y() - tmy()) < gap && m != tmthing()
 }
@@ -54,7 +54,8 @@ priv fn overlaps(m: Mobj) -> bool needs { Vars, std.Unsafe } {
 /// Kills what's in the way of a teleport. False when it can't: only players do that, except on level 30.
 priv fn stomp(m: Mobj) -> bool needs { Play } {
     if !m.has(MF_SHOOTABLE) || !overlaps(m) { return true }
-    if !tmthing().player().some() && gamemap() != 30 { return false }
+    let may: bool = if is_heretic() { (tmthing().flags2() & heretic.MF2_TELESTOMP) != 0 } else { tmthing().player().some() || gamemap() == 30 }
+    if !may { return false }
     damage_mobj(m, tmthing(), tmthing(), 10000)
     true
 }
@@ -78,7 +79,7 @@ pub fn teleport_move(m: Mobj, x: i32, y: i32) -> bool needs { Play } {
     true
 }
 
-priv fn move_to(m: Mobj, x: i32, y: i32) needs { Vars, std.Unsafe } {
+pub fn move_to(m: Mobj, x: i32, y: i32) needs { Vars, std.Unsafe } {
     unplace(m)
     m.set_floorz(tmfloorz())
     m.set_ceilingz(tmceilingz())
@@ -108,7 +109,7 @@ priv fn too_many_lines(line: LineRef) needs { Play } {
 /// The most special lines that fit in the list of those touched.
 priv const MOST_TOUCHED: i32 = 20
 /// And in a level from an add-on.
-priv const MANY_TOUCHED: i32 = 256
+pub const MANY_TOUCHED: i32 = 256
 
 /// Whether the moving thing can cross `line`, if it touches it. Narrows the gap it's in.
 @overflow(wrap)
@@ -116,6 +117,7 @@ priv fn check_line(line: LineRef) -> bool needs { Play } {
     if tmbbox(BOX_RIGHT) <= line.bbox(BOX_LEFT) || tmbbox(BOX_LEFT) >= line.bbox(BOX_RIGHT)
         || tmbbox(BOX_TOP) <= line.bbox(BOX_BOTTOM) || tmbbox(BOX_BOTTOM) >= line.bbox(BOX_TOP) { return true }
     if box_side(line) != -1 { return true }
+    if is_heretic() { return heretic.check_line(line) }
     if !line.backsector().some() { return false }
     let m: Mobj = tmthing()
     if !m.has(MF_MISSILE) {
@@ -144,6 +146,7 @@ priv fn check_line(line: LineRef) -> bool needs { Play } {
 @overflow(wrap)
 priv fn check_thing(m: Mobj) -> bool needs { Play } {
     if !m.has(MF_SOLID | MF_SPECIAL | MF_SHOOTABLE) || !overlaps(m) { return true }
+    if is_heretic() { return heretic.check_thing(m) }
     let mover: Mobj = tmthing()
     if mover.has(MF_SKULLFLY) {
         let damage: i32 = (random() % 8 + 1) * mover.info().damage()
@@ -222,6 +225,7 @@ pub fn next_touched() -> LineRef needs { Vars, std.Unsafe } {
 /// Moves a thing to (`x`, `y`) if it can go there, setting off the lines it crosses.
 @overflow(wrap)
 pub fn try_move(m: Mobj, x: i32, y: i32) -> bool needs { Play } {
+    if is_heretic() { return heretic.try_move(m, x, y) }
     set_floatok(false)
     if !check_position(m, x, y) { return false }
     if !m.has(MF_NOCLIP) {
@@ -356,7 +360,7 @@ pub fn aim_past(hit: Intercept) -> bool needs { Vars, std.Unsafe } {
         return topslope() > bottomslope()
     }
     let m: Mobj = hit.thing()
-    if m == shootthing() || !m.has(MF_SHOOTABLE) { return true }
+    if m == shootthing() || !m.has(MF_SHOOTABLE) || (is_heretic() && m.kind() == heretic.MT_POD) { return true }
     let top: i32 = div(m.z() + m.height() - shootz(), far)
     if top < bottomslope() { return true }
     let bottom: i32 = div(m.z() - shootz(), far)
@@ -386,7 +390,7 @@ pub fn shoot_past(hit: Intercept, r: Ray) -> bool needs { Play } {
         if line.special() != 0 { shoot_line(shootthing(), line) }
         if goes_through(line, mul(attackrange(), hit.frac())) { return true }
     } else {
-        if m == shootthing() || !m.has(MF_SHOOTABLE) { return true }
+        if m == shootthing() || !m.has(MF_SHOOTABLE) || (is_heretic() && heretic.shot_passes(m, shootthing())) { return true }
         let far: i32 = mul(attackrange(), hit.frac())
         if div(m.z() + m.height() - shootz(), far) < aimslope() { return true }
         if div(m.z() - shootz(), far) > aimslope() { return true }
@@ -403,9 +407,10 @@ pub fn shoot_past(hit: Intercept, r: Ray) -> bool needs { Play } {
             if z > line.frontsector().ceilingheight() { return false }
             if line.backsector().some() && line.backsector().ceilingpic() == skyflatnum() { return false }
         }
-        spawn_puff(x, y, z)
+        if is_heretic() { heretic.leave_puff(x, y, z) } else { spawn_puff(x, y, z) }
         return false
     }
+    if is_heretic() { heretic.hit_with_shot(m, x, y, z); return false }
     if m.has(MF_NOBLOOD) { spawn_puff(x, y, z) } else { spawn_blood(x, y, z, la_damage(), m) }
     if la_damage() != 0 { damage_mobj(m, shootthing(), shootthing(), la_damage()) }
     false
@@ -433,7 +438,7 @@ pub fn aim(who: Mobj, angle: u32, range: i32) -> i32 needs { Play } {
 pub fn shoot(m: Mobj, angle: u32, range: i32, slope: i32, damage: i32) needs { Play } {
     set_shootthing(m)
     set_la_damage(damage)
-    set_shootz(m.z() + (m.height() >> 1) + 8 * FRACUNIT)
+    set_shootz(m.z() + (m.height() >> 1) + (if is_heretic() && heretic.stands_deep(m) { -2 } else { 8 }) * FRACUNIT)
     set_attackrange(range)
     set_aimslope(slope)
     let x: i32 = m.x() + (range >> 16) * cos_at(fine(angle))
@@ -447,10 +452,12 @@ pub fn use_past(hit: Intercept) -> bool needs { Play } {
     if line.special() == 0 {
         line_opening(line)
         if openrange() > 0 { return true }
-        usething().sound(SFX_NOWAY)
+        if !is_heretic() { usething().sound(SFX_NOWAY) }
         return false
     }
-    let _ = use_line(usething(), line, line_side(usething().x(), usething().y(), line))
+    let side: i32 = line_side(usething().x(), usething().y(), line)
+    // Heretic's lines only work from the front.
+    if side == 0 || !is_heretic() { let _ = use_line(usething(), line, side) }
     false
 }
 
@@ -467,7 +474,7 @@ pub fn use_lines(p: Player) needs { Play } {
 @overflow(wrap)
 priv fn blast(m: Mobj) needs { Play } {
     // The two biggest monsters aren't hurt by explosions.
-    if !m.has(MF_SHOOTABLE) || m.kind() == MT_CYBORG || m.kind() == MT_SPIDER { return }
+    if !m.has(MF_SHOOTABLE) || (if is_heretic() { heretic.stands_blasts(m.kind()) } else { m.kind() == MT_CYBORG || m.kind() == MT_SPIDER }) { return }
     let spot: Mobj = bombspot()
     let far: i32 = std.num.max(abs(m.x() - spot.x()), abs(m.y() - spot.y()))
     let near: i32 = std.num.max((far - m.radius()) >> 16, 0)
@@ -503,8 +510,11 @@ pub fn explode(spot: Mobj, source: Mobj, damage: i32) needs { Play } {
 priv fn squeeze(m: Mobj) needs { Play } {
     if refit(m) { return }
     if m.health() <= 0 {
-        let _ = start_state(m, S_GIBS)
-        m.turn_off(MF_SOLID)
+        // Heretic's just get flat.
+        if !is_heretic() {
+            let _ = start_state(m, S_GIBS)
+            m.turn_off(MF_SOLID)
+        }
         m.set_height(0)
         m.set_radius(0)
         return
@@ -514,7 +524,7 @@ priv fn squeeze(m: Mobj) needs { Play } {
     set_nofit(1)
     if crushchange() != 0 && (leveltime() & 3) == 0 {
         damage_mobj(m, NO_MOBJ, NO_MOBJ, 10)
-        let blood: Mobj = spawn_mobj(m.x(), m.y(), m.z() + m.height() / 2, MT_BLOOD)
+        let blood: Mobj = spawn_mobj(m.x(), m.y(), m.z() + m.height() / 2, if is_heretic() { heretic.MT_BLOOD } else { MT_BLOOD })
         blood.set_momx(random_spread() << 12)
         blood.set_momy(random_spread() << 12)
     }

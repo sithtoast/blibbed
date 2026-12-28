@@ -1,0 +1,768 @@
+/// What each kind of thing in Heretic is like: every monster, item, missile and decoration. Once part of its `info.c`.
+namespace heretic
+
+/// By the numbers that start with `MT_`.
+priv const KINDS: [doom.Kind; 161] = [
+    doom.Kind { // MT_MISC0
+        number: 81, start: S_ITEM_PTN1_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_ITEMSHIELD1
+        number: 85, start: S_ITEM_SHLD1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_ITEMSHIELD2
+        number: 31, start: S_ITEM_SHD2_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC1
+        number: 8, start: S_ITEM_BAGH1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC2
+        number: 35, start: S_ITEM_SPMP1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_ARTIINVISIBILITY
+        number: 75, start: S_ARTI_INVS1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_SHADOW | MF_COUNTITEM, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC3
+        number: 82, start: S_ARTI_PTN2_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_ARTIFLY
+        number: 83, start: S_ARTI_SOAR1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_ARTIINVULNERABILITY
+        number: 84, start: S_ARTI_INVU1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_ARTITOMEOFPOWER
+        number: 86, start: S_ARTI_PWBK1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_ARTIEGG
+        number: 30, start: S_ARTI_EGGC1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_EGGFX
+        number: -1, start: S_EGGFX1, health: 1000, reaction: 8, death: S_EGGFXI1_1, speed: 18 * FRACUNIT, radius: 8 * FRACUNIT,
+        height: 8 * FRACUNIT, mass: 100, damage: 1, flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY,
+        flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_ARTISUPERHEAL
+        number: 32, start: S_ARTI_SPHL1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC4
+        number: 33, start: S_ARTI_TRCH1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC5
+        number: 34, start: S_ARTI_FBMB1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_FIREBOMB
+        number: -1, start: S_FIREBOMB1, health: 1000, reaction: 8, death_sound: SFX_PHOHIT, radius: 20 * FRACUNIT,
+        height: 16 * FRACUNIT, mass: 100, flags: MF_NOGRAVITY | MF_SHADOW, ..doom.NOTHING
+    },
+    doom.Kind { // MT_ARTITELEPORT
+        number: 36, start: S_ARTI_ATLP1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_COUNTITEM, flags2: MF2_FLOATBOB, ..doom.NOTHING
+    },
+    doom.Kind { // MT_POD
+        number: 2035, start: S_POD_WAIT1, health: 45, reaction: 8, pain: S_POD_PAIN1, pain_chance: 255, death: S_POD_DIE1,
+        death_sound: SFX_PODEXP, radius: 16 * FRACUNIT, height: 54 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_NOBLOOD | MF_SHOOTABLE | MF_DROPOFF,
+        flags2: MF2_WINDTHRUST | MF2_PUSHABLE | MF2_SLIDE | MF2_PASSMOBJ | MF2_TELESTOMP, ..doom.NOTHING
+    },
+    doom.Kind { // MT_PODGOO
+        number: -1, start: S_PODGOO1, health: 1000, reaction: 8, death: S_PODGOOX, radius: 2 * FRACUNIT, height: 4 * FRACUNIT,
+        mass: 100, flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF, flags2: MF2_NOTELEPORT | MF2_LOGRAV | MF2_CANNOTPUSH,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_PODGENERATOR
+        number: 43, start: S_PODGENERATOR, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOSECTOR, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SPLASH
+        number: -1, start: S_SPLASH1, health: 1000, reaction: 8, death: S_SPLASHX, radius: 2 * FRACUNIT, height: 4 * FRACUNIT,
+        mass: 100, flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF, flags2: MF2_NOTELEPORT | MF2_LOGRAV | MF2_CANNOTPUSH,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_SPLASHBASE
+        number: -1, start: S_SPLASHBASE1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP, ..doom.NOTHING
+    },
+    doom.Kind { // MT_LAVASPLASH
+        number: -1, start: S_LAVASPLASH1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP, ..doom.NOTHING
+    },
+    doom.Kind { // MT_LAVASMOKE
+        number: -1, start: S_LAVASMOKE1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY | MF_SHADOW, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SLUDGECHUNK
+        number: -1, start: S_SLUDGECHUNK1, health: 1000, reaction: 8, death: S_SLUDGECHUNKX, radius: 2 * FRACUNIT,
+        height: 4 * FRACUNIT, mass: 100, flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF,
+        flags2: MF2_NOTELEPORT | MF2_LOGRAV | MF2_CANNOTPUSH, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SLUDGESPLASH
+        number: -1, start: S_SLUDGESPLASH1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SKULLHANG70
+        number: 17, start: S_SKULLHANG70_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 70 * FRACUNIT, mass: 100,
+        flags: MF_SPAWNCEILING | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SKULLHANG60
+        number: 24, start: S_SKULLHANG60_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 60 * FRACUNIT, mass: 100,
+        flags: MF_SPAWNCEILING | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SKULLHANG45
+        number: 25, start: S_SKULLHANG45_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 45 * FRACUNIT, mass: 100,
+        flags: MF_SPAWNCEILING | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SKULLHANG35
+        number: 26, start: S_SKULLHANG35_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 35 * FRACUNIT, mass: 100,
+        flags: MF_SPAWNCEILING | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_CHANDELIER
+        number: 28, start: S_CHANDELIER1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 60 * FRACUNIT, mass: 100,
+        flags: MF_SPAWNCEILING | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SERPTORCH
+        number: 27, start: S_SERPTORCH1, health: 1000, reaction: 8, radius: 12 * FRACUNIT, height: 54 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SMALLPILLAR
+        number: 29, start: S_SMALLPILLAR, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 34 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..doom.NOTHING
+    },
+    doom.Kind { // MT_STALAGMITESMALL
+        number: 37, start: S_STALAGMITESMALL, health: 1000, reaction: 8, radius: 8 * FRACUNIT, height: 32 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..doom.NOTHING
+    },
+    doom.Kind { // MT_STALAGMITELARGE
+        number: 38, start: S_STALAGMITELARGE, health: 1000, reaction: 8, radius: 12 * FRACUNIT, height: 64 * FRACUNIT,
+        mass: 100, flags: MF_SOLID, ..doom.NOTHING
+    },
+    doom.Kind { // MT_STALACTITESMALL
+        number: 39, start: S_STALACTITESMALL, health: 1000, reaction: 8, radius: 8 * FRACUNIT, height: 36 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_STALACTITELARGE
+        number: 40, start: S_STALACTITELARGE, health: 1000, reaction: 8, radius: 12 * FRACUNIT, height: 68 * FRACUNIT,
+        mass: 100, flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC6
+        number: 76, start: S_FIREBRAZIER1, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 44 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BARREL
+        number: 44, start: S_BARREL, health: 1000, reaction: 8, radius: 12 * FRACUNIT, height: 32 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC7
+        number: 47, start: S_BRPILLAR, health: 1000, reaction: 8, radius: 14 * FRACUNIT, height: 128 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC8
+        number: 48, start: S_MOSS1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 23 * FRACUNIT, mass: 100,
+        flags: MF_SPAWNCEILING | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC9
+        number: 49, start: S_MOSS2, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 27 * FRACUNIT, mass: 100,
+        flags: MF_SPAWNCEILING | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC10
+        number: 50, start: S_WALLTORCH1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC11
+        number: 51, start: S_HANGINGCORPSE, health: 1000, reaction: 8, radius: 8 * FRACUNIT, height: 104 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_SPAWNCEILING | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_KEYGIZMOBLUE
+        number: 94, start: S_KEYGIZMO1, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 50 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..doom.NOTHING
+    },
+    doom.Kind { // MT_KEYGIZMOGREEN
+        number: 95, start: S_KEYGIZMO1, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 50 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..doom.NOTHING
+    },
+    doom.Kind { // MT_KEYGIZMOYELLOW
+        number: 96, start: S_KEYGIZMO1, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 50 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..doom.NOTHING
+    },
+    doom.Kind { // MT_KEYGIZMOFLOAT
+        number: -1, start: S_KGZ_START, health: 1000, reaction: 8, radius: 16 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SOLID | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC12
+        number: 87, start: S_VOLCANO1, health: 1000, reaction: 8, radius: 12 * FRACUNIT, height: 20 * FRACUNIT, mass: 100,
+        flags: MF_SOLID, ..doom.NOTHING
+    },
+    doom.Kind { // MT_VOLCANOBLAST
+        number: -1, start: S_VOLCANOBALL1, health: 1000, reaction: 8, death: S_VOLCANOBALLX1, death_sound: SFX_VOLHIT,
+        speed: 2 * FRACUNIT, radius: 8 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 2,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF, flags2: MF2_LOGRAV | MF2_NOTELEPORT | MF2_FIREDAMAGE, ..doom.NOTHING
+    },
+    doom.Kind { // MT_VOLCANOTBLAST
+        number: -1, start: S_VOLCANOTBALL1, health: 1000, reaction: 8, death: S_VOLCANOTBALLX1, speed: 2 * FRACUNIT,
+        radius: 8 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 1, flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF,
+        flags2: MF2_LOGRAV | MF2_NOTELEPORT | MF2_FIREDAMAGE, ..doom.NOTHING
+    },
+    doom.Kind { // MT_TELEGLITGEN
+        number: 74, start: S_TELEGLITGEN1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY | MF_NOSECTOR, ..doom.NOTHING
+    },
+    doom.Kind { // MT_TELEGLITGEN2
+        number: 52, start: S_TELEGLITGEN2, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY | MF_NOSECTOR, ..doom.NOTHING
+    },
+    doom.Kind { // MT_TELEGLITTER
+        number: -1, start: S_TELEGLITTER1_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY | MF_MISSILE, ..doom.NOTHING
+    },
+    doom.Kind { // MT_TELEGLITTER2
+        number: -1, start: S_TELEGLITTER2_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY | MF_MISSILE, ..doom.NOTHING
+    },
+    doom.Kind { // MT_TFOG
+        number: -1, start: S_TFOG1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_TELEPORTMAN
+        number: 14, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOSECTOR, ..doom.NOTHING
+    },
+    doom.Kind { // MT_STAFFPUFF
+        number: -1, start: S_STAFFPUFF1, health: 1000, reaction: 8, attack_sound: SFX_STFHIT, radius: 20 * FRACUNIT,
+        height: 16 * FRACUNIT, mass: 100, flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_STAFFPUFF2
+        number: -1, start: S_STAFFPUFF2_1, health: 1000, reaction: 8, attack_sound: SFX_STFPOW, radius: 20 * FRACUNIT,
+        height: 16 * FRACUNIT, mass: 100, flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BEAKPUFF
+        number: -1, start: S_STAFFPUFF1, health: 1000, reaction: 8, attack_sound: SFX_CHICATK, radius: 20 * FRACUNIT,
+        height: 16 * FRACUNIT, mass: 100, flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC13
+        number: 2005, start: S_WGNT, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_GAUNTLETPUFF1
+        number: -1, start: S_GAUNTLETPUFF1_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_NOBLOCKMAP | MF_NOGRAVITY | MF_SHADOW, ..doom.NOTHING
+    },
+    doom.Kind { // MT_GAUNTLETPUFF2
+        number: -1, start: S_GAUNTLETPUFF2_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_NOBLOCKMAP | MF_NOGRAVITY | MF_SHADOW, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC14
+        number: 53, start: S_BLSR, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BLASTERFX1
+        number: -1, start: S_BLASTERFX1_1, health: 1000, reaction: 8, death: S_BLASTERFXI1_1, death_sound: SFX_BLSHIT,
+        speed: 184 * FRACUNIT, radius: 12 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 2,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BLASTERSMOKE
+        number: -1, start: S_BLASTERSMOKE1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY | MF_SHADOW, flags2: MF2_NOTELEPORT | MF2_CANNOTPUSH, ..doom.NOTHING
+    },
+    doom.Kind { // MT_RIPPER
+        number: -1, start: S_RIPPER1, health: 1000, reaction: 8, death: S_RIPPERX1, death_sound: SFX_HRNHIT,
+        speed: 14 * FRACUNIT, radius: 8 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 1,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT | MF2_RIP, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BLASTERPUFF1
+        number: -1, start: S_BLASTERPUFF1_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BLASTERPUFF2
+        number: -1, start: S_BLASTERPUFF2_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_WMACE
+        number: 2002, start: S_WMCE, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MACEFX1
+        number: -1, start: S_MACEFX1_1, health: 1000, see_sound: SFX_LOBSHT, reaction: 8, death: S_MACEFXI1_1,
+        speed: 20 * FRACUNIT, radius: 8 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 2,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_FLOORBOUNCE | MF2_THRUGHOST | MF2_NOTELEPORT,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_MACEFX2
+        number: -1, start: S_MACEFX2_1, health: 1000, reaction: 8, death: S_MACEFXI2_1, speed: 10 * FRACUNIT,
+        radius: 8 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 6, flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF,
+        flags2: MF2_LOGRAV | MF2_FLOORBOUNCE | MF2_THRUGHOST | MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MACEFX3
+        number: -1, start: S_MACEFX3_1, health: 1000, reaction: 8, death: S_MACEFXI1_1, speed: 7 * FRACUNIT,
+        radius: 8 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 4, flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF,
+        flags2: MF2_LOGRAV | MF2_FLOORBOUNCE | MF2_THRUGHOST | MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MACEFX4
+        number: -1, start: S_MACEFX4_1, health: 1000, reaction: 8, death: S_MACEFXI4_1, speed: 7 * FRACUNIT,
+        radius: 8 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 18, flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF,
+        flags2: MF2_LOGRAV | MF2_FLOORBOUNCE | MF2_THRUGHOST | MF2_TELESTOMP, ..doom.NOTHING
+    },
+    doom.Kind { // MT_WSKULLROD
+        number: 2004, start: S_WSKL, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_HORNRODFX1
+        number: -1, start: S_HRODFX1_1, health: 1000, see_sound: SFX_HRNSHT, reaction: 8, death: S_HRODFXI1_1,
+        death_sound: SFX_HRNHIT, speed: 22 * FRACUNIT, radius: 12 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 3,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_WINDTHRUST | MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_HORNRODFX2
+        number: -1, start: S_HRODFX2_1, health: 4 * 35, see_sound: SFX_HRNSHT, reaction: 8, death: S_HRODFXI2_1,
+        death_sound: SFX_RAMPHIT, speed: 22 * FRACUNIT, radius: 12 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 10,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_RAINPLR1
+        number: -1, start: S_RAINPLR1_1, health: 1000, reaction: 8, death: S_RAINPLR1X_1, speed: 12 * FRACUNIT,
+        radius: 5 * FRACUNIT, height: 12 * FRACUNIT, mass: 100, damage: 5,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_RAINPLR2
+        number: -1, start: S_RAINPLR2_1, health: 1000, reaction: 8, death: S_RAINPLR2X_1, speed: 12 * FRACUNIT,
+        radius: 5 * FRACUNIT, height: 12 * FRACUNIT, mass: 100, damage: 5,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_RAINPLR3
+        number: -1, start: S_RAINPLR3_1, health: 1000, reaction: 8, death: S_RAINPLR3X_1, speed: 12 * FRACUNIT,
+        radius: 5 * FRACUNIT, height: 12 * FRACUNIT, mass: 100, damage: 5,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_RAINPLR4
+        number: -1, start: S_RAINPLR4_1, health: 1000, reaction: 8, death: S_RAINPLR4X_1, speed: 12 * FRACUNIT,
+        radius: 5 * FRACUNIT, height: 12 * FRACUNIT, mass: 100, damage: 5,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_GOLDWANDFX1
+        number: -1, start: S_GWANDFX1_1, health: 1000, reaction: 8, death: S_GWANDFXI1_1, death_sound: SFX_GLDHIT,
+        speed: 22 * FRACUNIT, radius: 10 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 2,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_GOLDWANDFX2
+        number: -1, start: S_GWANDFX2_1, health: 1000, reaction: 8, death: S_GWANDFXI1_1, speed: 18 * FRACUNIT,
+        radius: 10 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 1,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_GOLDWANDPUFF1
+        number: -1, start: S_GWANDPUFF1_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_GOLDWANDPUFF2
+        number: -1, start: S_GWANDFXI1_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_WPHOENIXROD
+        number: 2003, start: S_WPHX, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_PHOENIXFX1
+        number: -1, start: S_PHOENIXFX1_1, health: 1000, see_sound: SFX_PHOSHT, reaction: 8, death: S_PHOENIXFXI1_1,
+        death_sound: SFX_PHOHIT, speed: 20 * FRACUNIT, radius: 11 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 20,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_THRUGHOST | MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_PHOENIXFX_REMOVED
+        number: -1, start: S_PHOENIXFXIX_1, health: 1000, reaction: 8, death: S_PHOENIXFXIX_3, radius: 2 * FRACUNIT,
+        height: 4 * FRACUNIT, mass: 100, flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_PHOENIXPUFF
+        number: -1, start: S_PHOENIXPUFF1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY | MF_SHADOW, flags2: MF2_NOTELEPORT | MF2_CANNOTPUSH, ..doom.NOTHING
+    },
+    doom.Kind { // MT_PHOENIXFX2
+        number: -1, start: S_PHOENIXFX2_1, health: 1000, reaction: 8, death: S_PHOENIXFXI2_1, speed: 10 * FRACUNIT,
+        radius: 6 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 2,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT | MF2_FIREDAMAGE, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MISC15
+        number: 2001, start: S_WBOW, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_CRBOWFX1
+        number: -1, start: S_CRBOWFX1, health: 1000, see_sound: SFX_BOWSHT, reaction: 8, death: S_CRBOWFXI1_1,
+        death_sound: SFX_HRNHIT, speed: 30 * FRACUNIT, radius: 11 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 10,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_CRBOWFX2
+        number: -1, start: S_CRBOWFX2, health: 1000, see_sound: SFX_BOWSHT, reaction: 8, death: S_CRBOWFXI1_1,
+        death_sound: SFX_HRNHIT, speed: 32 * FRACUNIT, radius: 11 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 6,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_CRBOWFX3
+        number: -1, start: S_CRBOWFX3, health: 1000, reaction: 8, death: S_CRBOWFXI3_1, death_sound: SFX_HRNHIT,
+        speed: 20 * FRACUNIT, radius: 11 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 2,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_WINDTHRUST | MF2_THRUGHOST | MF2_NOTELEPORT,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_CRBOWFX4
+        number: -1, start: S_CRBOWFX4_1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP, flags2: MF2_LOGRAV, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BLOOD
+        number: -1, start: S_BLOOD1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BLOODSPLATTER
+        number: -1, start: S_BLOODSPLATTER1, health: 1000, reaction: 8, death: S_BLOODSPLATTERX, radius: 2 * FRACUNIT,
+        height: 4 * FRACUNIT, mass: 100, flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF,
+        flags2: MF2_NOTELEPORT | MF2_CANNOTPUSH, ..doom.NOTHING
+    },
+    doom.Kind { // MT_PLAYER
+        number: -1, start: S_PLAY, health: 100, see: S_PLAY_RUN1, pain: S_PLAY_PAIN, pain_chance: 255, pain_sound: SFX_PLRPAI,
+        missile: S_PLAY_ATK1, death: S_PLAY_DIE1, burst: S_PLAY_XDIE1, death_sound: SFX_PLRDTH, radius: 16 * FRACUNIT,
+        height: 56 * FRACUNIT, mass: 100, flags: MF_SOLID | MF_SHOOTABLE | MF_DROPOFF | MF_PICKUP | MF_NOTDMATCH,
+        flags2: MF2_WINDTHRUST | MF2_FOOTCLIP | MF2_SLIDE | MF2_PASSMOBJ | MF2_TELESTOMP, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BLOODYSKULL
+        number: -1, start: S_BLOODYSKULL1, health: 1000, reaction: 8, radius: 4 * FRACUNIT, height: 4 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_DROPOFF, flags2: MF2_LOGRAV | MF2_CANNOTPUSH, ..doom.NOTHING
+    },
+    doom.Kind { // MT_CHICPLAYER
+        number: -1, start: S_CHICPLAY, health: 100, see: S_CHICPLAY_RUN1, pain: S_CHICPLAY_PAIN, pain_chance: 255,
+        pain_sound: SFX_CHICPAI, missile: S_CHICPLAY_ATK1, death: S_CHICKEN_DIE1, death_sound: SFX_CHICDTH,
+        radius: 16 * FRACUNIT, height: 24 * FRACUNIT, mass: 100, flags: MF_SOLID | MF_SHOOTABLE | MF_DROPOFF | MF_NOTDMATCH,
+        flags2: MF2_WINDTHRUST | MF2_SLIDE | MF2_PASSMOBJ | MF2_FOOTCLIP | MF2_LOGRAV | MF2_TELESTOMP, ..doom.NOTHING
+    },
+    doom.Kind { // MT_CHICKEN
+        number: -1, start: S_CHICKEN_LOOK1, health: 10, see: S_CHICKEN_WALK1, see_sound: SFX_CHICPAI, reaction: 8,
+        attack_sound: SFX_CHICATK, pain: S_CHICKEN_PAIN1, pain_chance: 200, pain_sound: SFX_CHICPAI, melee: S_CHICKEN_ATK1,
+        death: S_CHICKEN_DIE1, death_sound: SFX_CHICDTH, speed: 4, radius: 9 * FRACUNIT, height: 22 * FRACUNIT, mass: 40,
+        active_sound: SFX_CHICACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL | MF_DROPOFF,
+        flags2: MF2_WINDTHRUST | MF2_FOOTCLIP | MF2_PASSMOBJ, ..doom.NOTHING
+    },
+    doom.Kind { // MT_FEATHER
+        number: -1, start: S_FEATHER1, health: 1000, reaction: 8, death: S_FEATHERX, radius: 2 * FRACUNIT, height: 4 * FRACUNIT,
+        mass: 100, flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF,
+        flags2: MF2_NOTELEPORT | MF2_LOGRAV | MF2_CANNOTPUSH | MF2_WINDTHRUST, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MUMMY
+        number: 68, start: S_MUMMY_LOOK1, health: 80, see: S_MUMMY_WALK1, see_sound: SFX_MUMSIT, reaction: 8,
+        attack_sound: SFX_MUMAT1, pain: S_MUMMY_PAIN1, pain_chance: 128, pain_sound: SFX_MUMPAI, melee: S_MUMMY_ATK1,
+        death: S_MUMMY_DIE1, death_sound: SFX_MUMDTH, speed: 12, radius: 22 * FRACUNIT, height: 62 * FRACUNIT, mass: 75,
+        active_sound: SFX_MUMACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, flags2: MF2_FOOTCLIP | MF2_PASSMOBJ,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_MUMMYLEADER
+        number: 45, start: S_MUMMY_LOOK1, health: 100, see: S_MUMMY_WALK1, see_sound: SFX_MUMSIT, reaction: 8,
+        attack_sound: SFX_MUMAT1, pain: S_MUMMY_PAIN1, pain_chance: 64, pain_sound: SFX_MUMPAI, melee: S_MUMMY_ATK1,
+        missile: S_MUMMYL_ATK1, death: S_MUMMY_DIE1, death_sound: SFX_MUMDTH, speed: 12, radius: 22 * FRACUNIT,
+        height: 62 * FRACUNIT, mass: 75, active_sound: SFX_MUMACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL,
+        flags2: MF2_FOOTCLIP | MF2_PASSMOBJ, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MUMMYGHOST
+        number: 69, start: S_MUMMY_LOOK1, health: 80, see: S_MUMMY_WALK1, see_sound: SFX_MUMSIT, reaction: 8,
+        attack_sound: SFX_MUMAT1, pain: S_MUMMY_PAIN1, pain_chance: 128, pain_sound: SFX_MUMPAI, melee: S_MUMMY_ATK1,
+        death: S_MUMMY_DIE1, death_sound: SFX_MUMDTH, speed: 12, radius: 22 * FRACUNIT, height: 62 * FRACUNIT, mass: 75,
+        active_sound: SFX_MUMACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL | MF_SHADOW,
+        flags2: MF2_FOOTCLIP | MF2_PASSMOBJ, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MUMMYLEADERGHOST
+        number: 46, start: S_MUMMY_LOOK1, health: 100, see: S_MUMMY_WALK1, see_sound: SFX_MUMSIT, reaction: 8,
+        attack_sound: SFX_MUMAT1, pain: S_MUMMY_PAIN1, pain_chance: 64, pain_sound: SFX_MUMPAI, melee: S_MUMMY_ATK1,
+        missile: S_MUMMYL_ATK1, death: S_MUMMY_DIE1, death_sound: SFX_MUMDTH, speed: 12, radius: 22 * FRACUNIT,
+        height: 62 * FRACUNIT, mass: 75, active_sound: SFX_MUMACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL | MF_SHADOW,
+        flags2: MF2_FOOTCLIP | MF2_PASSMOBJ, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MUMMYSOUL
+        number: -1, start: S_MUMMY_SOUL1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MUMMYFX1
+        number: -1, start: S_MUMMYFX1_1, health: 1000, reaction: 8, death: S_MUMMYFXI1_1, speed: 9 * FRACUNIT,
+        radius: 8 * FRACUNIT, height: 14 * FRACUNIT, mass: 100, damage: 4,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BEAST
+        number: 70, start: S_BEAST_LOOK1, health: 220, see: S_BEAST_WALK1, see_sound: SFX_BSTSIT, reaction: 8,
+        attack_sound: SFX_BSTATK, pain: S_BEAST_PAIN1, pain_chance: 100, pain_sound: SFX_BSTPAI, missile: S_BEAST_ATK1,
+        death: S_BEAST_DIE1, burst: S_BEAST_XDIE1, death_sound: SFX_BSTDTH, speed: 14, radius: 32 * FRACUNIT,
+        height: 74 * FRACUNIT, mass: 200, active_sound: SFX_BSTACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL,
+        flags2: MF2_FOOTCLIP | MF2_PASSMOBJ, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BEASTBALL
+        number: -1, start: S_BEASTBALL1, health: 1000, reaction: 8, death: S_BEASTBALLX1, speed: 12 * FRACUNIT,
+        radius: 9 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 4,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_WINDTHRUST | MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BURNBALL
+        number: -1, start: S_BURNBALL1, health: 1000, reaction: 8, death: S_BEASTBALLX1, speed: 10 * FRACUNIT,
+        radius: 6 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 2, flags: MF_NOBLOCKMAP | MF_NOGRAVITY | MF_MISSILE,
+        flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BURNBALLFB
+        number: -1, start: S_BURNBALLFB1, health: 1000, reaction: 8, death: S_BEASTBALLX1, speed: 10 * FRACUNIT,
+        radius: 6 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 2, flags: MF_NOBLOCKMAP | MF_NOGRAVITY | MF_MISSILE,
+        flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_PUFFY
+        number: -1, start: S_PUFFY1, health: 1000, reaction: 8, death: S_PUFFY1, speed: 10 * FRACUNIT, radius: 6 * FRACUNIT,
+        height: 8 * FRACUNIT, mass: 100, damage: 2, flags: MF_NOBLOCKMAP | MF_NOGRAVITY | MF_MISSILE, flags2: MF2_NOTELEPORT,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_SNAKE
+        number: 92, start: S_SNAKE_LOOK1, health: 280, see: S_SNAKE_WALK1, see_sound: SFX_SNKSIT, reaction: 8,
+        attack_sound: SFX_SNKATK, pain: S_SNAKE_PAIN1, pain_chance: 48, pain_sound: SFX_SNKPAI, missile: S_SNAKE_ATK1,
+        death: S_SNAKE_DIE1, death_sound: SFX_SNKDTH, speed: 10, radius: 22 * FRACUNIT, height: 70 * FRACUNIT, mass: 100,
+        active_sound: SFX_SNKACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, flags2: MF2_FOOTCLIP | MF2_PASSMOBJ,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_SNAKEPRO_A
+        number: -1, start: S_SNAKEPRO_A1, health: 1000, reaction: 8, death: S_SNAKEPRO_AX1, speed: 14 * FRACUNIT,
+        radius: 12 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 1,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_WINDTHRUST | MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SNAKEPRO_B
+        number: -1, start: S_SNAKEPRO_B1, health: 1000, reaction: 8, death: S_SNAKEPRO_BX1, speed: 14 * FRACUNIT,
+        radius: 12 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 3,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_HEAD
+        number: 6, start: S_HEAD_LOOK, health: 700, see: S_HEAD_FLOAT, see_sound: SFX_HEDSIT, reaction: 8,
+        attack_sound: SFX_HEDAT1, pain: S_HEAD_PAIN1, pain_chance: 32, pain_sound: SFX_HEDPAI, missile: S_HEAD_ATK1,
+        death: S_HEAD_DIE1, death_sound: SFX_HEDDTH, speed: 6, radius: 40 * FRACUNIT, height: 72 * FRACUNIT, mass: 325,
+        active_sound: SFX_HEDACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL | MF_NOBLOOD, flags2: MF2_PASSMOBJ,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_HEADFX1
+        number: -1, start: S_HEADFX1_1, health: 1000, reaction: 8, death: S_HEADFXI1_1, speed: 13 * FRACUNIT,
+        radius: 12 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 1,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT | MF2_THRUGHOST, ..doom.NOTHING
+    },
+    doom.Kind { // MT_HEADFX2
+        number: -1, start: S_HEADFX2_1, health: 1000, reaction: 8, death: S_HEADFXI2_1, speed: 8 * FRACUNIT,
+        radius: 12 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 3,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_HEADFX3
+        number: -1, start: S_HEADFX3_1, health: 1000, reaction: 8, death: S_HEADFXI3_1, speed: 10 * FRACUNIT,
+        radius: 14 * FRACUNIT, height: 12 * FRACUNIT, mass: 100, damage: 5,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_WINDTHRUST | MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_WHIRLWIND
+        number: -1, start: S_HEADFX4_1, health: 1000, reaction: 8, death: S_HEADFXI4_1, speed: 10 * FRACUNIT,
+        radius: 16 * FRACUNIT, height: 74 * FRACUNIT, mass: 100, damage: 1,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY | MF_SHADOW, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_CLINK
+        number: 90, start: S_CLINK_LOOK1, health: 150, see: S_CLINK_WALK1, see_sound: SFX_CLKSIT, reaction: 8,
+        attack_sound: SFX_CLKATK, pain: S_CLINK_PAIN1, pain_chance: 32, pain_sound: SFX_CLKPAI, melee: S_CLINK_ATK1,
+        death: S_CLINK_DIE1, death_sound: SFX_CLKDTH, speed: 14, radius: 20 * FRACUNIT, height: 64 * FRACUNIT, mass: 75,
+        active_sound: SFX_CLKACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL | MF_NOBLOOD,
+        flags2: MF2_FOOTCLIP | MF2_PASSMOBJ, ..doom.NOTHING
+    },
+    doom.Kind { // MT_WIZARD
+        number: 15, start: S_WIZARD_LOOK1, health: 180, see: S_WIZARD_WALK1, see_sound: SFX_WIZSIT, reaction: 8,
+        attack_sound: SFX_WIZATK, pain: S_WIZARD_PAIN1, pain_chance: 64, pain_sound: SFX_WIZPAI, missile: S_WIZARD_ATK1,
+        death: S_WIZARD_DIE1, death_sound: SFX_WIZDTH, speed: 12, radius: 16 * FRACUNIT, height: 68 * FRACUNIT, mass: 100,
+        active_sound: SFX_WIZACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL | MF_FLOAT | MF_NOGRAVITY, flags2: MF2_PASSMOBJ,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_WIZFX1
+        number: -1, start: S_WIZFX1_1, health: 1000, reaction: 8, death: S_WIZFXI1_1, speed: 18 * FRACUNIT,
+        radius: 10 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 3,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_IMP
+        number: 66, start: S_IMP_LOOK1, health: 40, see: S_IMP_FLY1, see_sound: SFX_IMPSIT, reaction: 8,
+        attack_sound: SFX_IMPAT1, pain: S_IMP_PAIN1, pain_chance: 200, pain_sound: SFX_IMPPAI, melee: S_IMP_MEATK1,
+        missile: S_IMP_MSATK1_1, crash: S_IMP_CRASH1, death: S_IMP_DIE1, burst: S_IMP_XDIE1, death_sound: SFX_IMPDTH, speed: 10,
+        radius: 16 * FRACUNIT, height: 36 * FRACUNIT, mass: 50, active_sound: SFX_IMPACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_FLOAT | MF_NOGRAVITY | MF_COUNTKILL, flags2: MF2_SPAWNFLOAT | MF2_PASSMOBJ,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_IMPLEADER
+        number: 5, start: S_IMP_LOOK1, health: 80, see: S_IMP_FLY1, see_sound: SFX_IMPSIT, reaction: 8,
+        attack_sound: SFX_IMPAT2, pain: S_IMP_PAIN1, pain_chance: 200, pain_sound: SFX_IMPPAI, missile: S_IMP_MSATK2_1,
+        crash: S_IMP_CRASH1, death: S_IMP_DIE1, burst: S_IMP_XDIE1, death_sound: SFX_IMPDTH, speed: 10, radius: 16 * FRACUNIT,
+        height: 36 * FRACUNIT, mass: 50, active_sound: SFX_IMPACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_FLOAT | MF_NOGRAVITY | MF_COUNTKILL, flags2: MF2_SPAWNFLOAT | MF2_PASSMOBJ,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_IMPCHUNK1
+        number: -1, start: S_IMP_CHUNKA1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP, ..doom.NOTHING
+    },
+    doom.Kind { // MT_IMPCHUNK2
+        number: -1, start: S_IMP_CHUNKB1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP, ..doom.NOTHING
+    },
+    doom.Kind { // MT_IMPBALL
+        number: -1, start: S_IMPFX1, health: 1000, reaction: 8, death: S_IMPFXI1, speed: 10 * FRACUNIT, radius: 8 * FRACUNIT,
+        height: 8 * FRACUNIT, mass: 100, damage: 1, flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY,
+        flags2: MF2_WINDTHRUST | MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_KNIGHT
+        number: 64, start: S_KNIGHT_STND1, health: 200, see: S_KNIGHT_WALK1, see_sound: SFX_KGTSIT, reaction: 8,
+        attack_sound: SFX_KGTATK, pain: S_KNIGHT_PAIN1, pain_chance: 100, pain_sound: SFX_KGTPAI, melee: S_KNIGHT_ATK1,
+        missile: S_KNIGHT_ATK1, death: S_KNIGHT_DIE1, death_sound: SFX_KGTDTH, speed: 12, radius: 24 * FRACUNIT,
+        height: 78 * FRACUNIT, mass: 150, active_sound: SFX_KGTACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL,
+        flags2: MF2_FOOTCLIP | MF2_PASSMOBJ, ..doom.NOTHING
+    },
+    doom.Kind { // MT_KNIGHTGHOST
+        number: 65, start: S_KNIGHT_STND1, health: 200, see: S_KNIGHT_WALK1, see_sound: SFX_KGTSIT, reaction: 8,
+        attack_sound: SFX_KGTATK, pain: S_KNIGHT_PAIN1, pain_chance: 100, pain_sound: SFX_KGTPAI, melee: S_KNIGHT_ATK1,
+        missile: S_KNIGHT_ATK1, death: S_KNIGHT_DIE1, death_sound: SFX_KGTDTH, speed: 12, radius: 24 * FRACUNIT,
+        height: 78 * FRACUNIT, mass: 150, active_sound: SFX_KGTACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL | MF_SHADOW,
+        flags2: MF2_FOOTCLIP | MF2_PASSMOBJ, ..doom.NOTHING
+    },
+    doom.Kind { // MT_KNIGHTAXE
+        number: -1, start: S_SPINAXE1, health: 1000, reaction: 8, death: S_SPINAXEX1, death_sound: SFX_HRNHIT,
+        speed: 9 * FRACUNIT, radius: 10 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 2,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_WINDTHRUST | MF2_NOTELEPORT | MF2_THRUGHOST,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_REDAXE
+        number: -1, start: S_REDAXE1, health: 1000, reaction: 8, death: S_REDAXEX1, death_sound: SFX_HRNHIT,
+        speed: 9 * FRACUNIT, radius: 10 * FRACUNIT, height: 8 * FRACUNIT, mass: 100, damage: 7,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT | MF2_THRUGHOST, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SORCERER1
+        number: 7, start: S_SRCR1_LOOK1, health: 2000, see: S_SRCR1_WALK1, see_sound: SFX_SBTSIT, reaction: 8,
+        attack_sound: SFX_SBTATK, pain: S_SRCR1_PAIN1, pain_chance: 56, pain_sound: SFX_SBTPAI, missile: S_SRCR1_ATK1,
+        death: S_SRCR1_DIE1, death_sound: SFX_SBTDTH, speed: 16, radius: 28 * FRACUNIT, height: 100 * FRACUNIT, mass: 800,
+        active_sound: SFX_SBTACT, flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL, flags2: MF2_FOOTCLIP | MF2_PASSMOBJ | MF2_BOSS,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_SRCRFX1
+        number: -1, start: S_SRCRFX1_1, health: 1000, reaction: 8, death: S_SRCRFXI1_1, speed: 20 * FRACUNIT,
+        radius: 10 * FRACUNIT, height: 10 * FRACUNIT, mass: 100, damage: 10,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT | MF2_FIREDAMAGE, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SORCERER2
+        number: -1, start: S_SOR2_LOOK1, health: 3500, see: S_SOR2_WALK1, see_sound: SFX_SORSIT, reaction: 8,
+        attack_sound: SFX_SORATK, pain: S_SOR2_PAIN1, pain_chance: 32, pain_sound: SFX_SORPAI, missile: S_SOR2_ATK1,
+        death: S_SOR2_DIE1, speed: 14, radius: 16 * FRACUNIT, height: 70 * FRACUNIT, mass: 300, active_sound: SFX_SORACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL | MF_DROPOFF, flags2: MF2_FOOTCLIP | MF2_PASSMOBJ | MF2_BOSS,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_SOR2FX1
+        number: -1, start: S_SOR2FX1_1, health: 1000, reaction: 8, death: S_SOR2FXI1_1, speed: 20 * FRACUNIT,
+        radius: 10 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 1,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SOR2FXSPARK
+        number: -1, start: S_SOR2FXSPARK1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOGRAVITY, flags2: MF2_NOTELEPORT | MF2_CANNOTPUSH, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SOR2FX2
+        number: -1, start: S_SOR2FX2_1, health: 1000, reaction: 8, death: S_SOR2FXI2_1, speed: 6 * FRACUNIT,
+        radius: 10 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 10,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SOR2TELEFADE
+        number: -1, start: S_SOR2TELEFADE1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MINOTAUR
+        number: 9, start: S_MNTR_LOOK1, health: 3000, see: S_MNTR_WALK1, see_sound: SFX_MINSIT, reaction: 8,
+        attack_sound: SFX_MINAT1, pain: S_MNTR_PAIN1, pain_chance: 25, pain_sound: SFX_MINPAI, melee: S_MNTR_ATK1_1,
+        missile: S_MNTR_ATK2_1, death: S_MNTR_DIE1, death_sound: SFX_MINDTH, speed: 16, radius: 28 * FRACUNIT,
+        height: 100 * FRACUNIT, mass: 800, damage: 7, active_sound: SFX_MINACT,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL | MF_DROPOFF, flags2: MF2_FOOTCLIP | MF2_PASSMOBJ | MF2_BOSS,
+        ..doom.NOTHING
+    },
+    doom.Kind { // MT_MNTRFX1
+        number: -1, start: S_MNTRFX1_1, health: 1000, reaction: 8, death: S_MNTRFXI1_1, speed: 20 * FRACUNIT,
+        radius: 10 * FRACUNIT, height: 6 * FRACUNIT, mass: 100, damage: 3,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT | MF2_FIREDAMAGE, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MNTRFX2
+        number: -1, start: S_MNTRFX2_1, health: 1000, reaction: 8, death: S_MNTRFXI2_1, death_sound: SFX_PHOHIT,
+        speed: 14 * FRACUNIT, radius: 5 * FRACUNIT, height: 12 * FRACUNIT, mass: 100, damage: 4,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT | MF2_FIREDAMAGE, ..doom.NOTHING
+    },
+    doom.Kind { // MT_MNTRFX3
+        number: -1, start: S_MNTRFX3_1, health: 1000, reaction: 8, death: S_MNTRFXI2_1, death_sound: SFX_PHOHIT,
+        radius: 8 * FRACUNIT, height: 16 * FRACUNIT, mass: 100, damage: 4,
+        flags: MF_NOBLOCKMAP | MF_MISSILE | MF_DROPOFF | MF_NOGRAVITY, flags2: MF2_NOTELEPORT | MF2_FIREDAMAGE, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AKYY
+        number: 73, start: S_AKYY1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_NOTDMATCH, ..doom.NOTHING
+    },
+    doom.Kind { // MT_BKYY
+        number: 79, start: S_BKYY1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_NOTDMATCH, ..doom.NOTHING
+    },
+    doom.Kind { // MT_CKEY
+        number: 80, start: S_CKYY1, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_SPECIAL | MF_NOTDMATCH, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AMGWNDWIMPY
+        number: 10, start: S_AMG1, health: AMMO_GWND_WIMPY, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AMGWNDHEFTY
+        number: 12, start: S_AMG2_1, health: AMMO_GWND_HEFTY, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AMMACEWIMPY
+        number: 13, start: S_AMM1, health: AMMO_MACE_WIMPY, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AMMACEHEFTY
+        number: 16, start: S_AMM2, health: AMMO_MACE_HEFTY, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AMCBOWWIMPY
+        number: 18, start: S_AMC1, health: AMMO_CBOW_WIMPY, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AMCBOWHEFTY
+        number: 19, start: S_AMC2_1, health: AMMO_CBOW_HEFTY, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AMSKRDWIMPY
+        number: 20, start: S_AMS1_1, health: AMMO_SKRD_WIMPY, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AMSKRDHEFTY
+        number: 21, start: S_AMS2_1, health: AMMO_SKRD_HEFTY, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AMPHRDWIMPY
+        number: 22, start: S_AMP1_1, health: AMMO_PHRD_WIMPY, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AMPHRDHEFTY
+        number: 23, start: S_AMP2_1, health: AMMO_PHRD_HEFTY, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AMBLSRWIMPY
+        number: 54, start: S_AMB1_1, health: AMMO_BLSR_WIMPY, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_AMBLSRHEFTY
+        number: 55, start: S_AMB2_1, health: AMMO_BLSR_HEFTY, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT,
+        mass: 100, flags: MF_SPECIAL, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SOUNDWIND
+        number: 42, start: S_SND_WIND, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOSECTOR, ..doom.NOTHING
+    },
+    doom.Kind { // MT_SOUNDWATERFALL
+        number: 41, start: S_SND_WATERFALL, health: 1000, reaction: 8, radius: 20 * FRACUNIT, height: 16 * FRACUNIT, mass: 100,
+        flags: MF_NOBLOCKMAP | MF_NOSECTOR, ..doom.NOTHING
+    },
+]
+
+/// Puts them where the game keeps them. A nightmare makes some faster.
+pub fn open_kinds() needs { doom.Vars, std.Unsafe } {
+    let i: i32 = 0
+    for kind in KINDS { doom.store<doom.Kind>(doom.info_at(i).at, kind); i += 1 }
+}

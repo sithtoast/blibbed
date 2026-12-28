@@ -180,6 +180,7 @@ priv fn take(p: Player, item: Mobj) -> Taken needs { Play } {
 /// A player touches an item, and takes it if it's any use.
 @overflow(wrap)
 pub fn touch_special(item: Mobj, m: Mobj) needs { Play } {
+    if is_heretic() { heretic.touch_special(item, m); return }
     let up: i32 = item.z() - m.z()
     if up > m.height() || up < -8 * FRACUNIT || m.health() <= 0 { return }
     let p: Player = m.player()
@@ -272,6 +273,7 @@ priv fn hurt_player(p: Player, m: Mobj, source: Mobj, amount: i32) -> i32 needs 
 /// be none.
 @overflow(wrap)
 pub fn damage_mobj(m: Mobj, inflictor: Mobj, source: Mobj, amount: i32) needs { Play } {
+    if is_heretic() { heretic.damage_mobj(m, inflictor, source, amount); return }
     if !m.has(MF_SHOOTABLE) || m.health() <= 0 { return }
     if m.has(MF_SKULLFLY) { m.stop() }
     let p: Player = m.player()

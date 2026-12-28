@@ -1,0 +1,104 @@
+/// Whether two things can see each other in Heretic, which still does it as the first versions of Doom did: along the blocks of the
+/// level, and not through its tree. Once its `p_sight.c`.
+namespace heretic
+
+/// How many blocks a look can go through.
+priv const MOST_BLOCKS: i32 = 64
+
+/// Notes the lines in a block that a look crosses. False when one is a wall.
+@overflow(wrap)
+priv fn cross_block(r: doom.Ray, x: i32, y: i32, mut count: i32) -> bool needs { doom.Vars, std.Unsafe } {
+    let list: u64 = doom.lines_in_block(x, y)
+    while true {
+        let line: doom.LineRef = doom.next_line(mut list)
+        if !line.some() { return true }
+        if doom.ray_side(line.v1().x(), line.v1().y(), r) == doom.ray_side(line.v2().x(), line.v2().y(), r) { continue }
+        let wall: doom.Ray = line.ray()
+        if doom.ray_side(r.x, r.y, wall) == doom.ray_side(r.x + r.dx, r.y + r.dy, wall) { continue }
+        if !line.backsector().some() { return false }
+        let at: doom.Intercept = doom.intercept_at(count)
+        at.set_line(line)
+        at.set_frac(doom.meet(r, wall))
+        count += 1
+    }
+    true
+}
+
+/// Whether a look from height `z` gets through the gaps at all the lines it crosses, the nearest first. `top` and `bottom` are the
+/// steepest slopes up and down that would still do.
+@overflow(wrap)
+priv fn through_gaps(count: i32, z: i32, first_top: i32, first_bottom: i32) -> bool needs { doom.Vars, std.Unsafe } {
+    let (top, bottom) = (first_top, first_bottom)
+    let nearest: doom.Intercept = doom.intercept_at(0)
+    for _ in 0i32..count {
+        let least: i32 = std.i32.MAX
+        for i in 0i32..count {
+            let at: doom.Intercept = doom.intercept_at(i)
+            if at.frac() < least { least = at.frac(); nearest = at }
+        }
+        let line: doom.LineRef = nearest.line()
+        doom.line_opening(line)
+        if doom.openbottom() >= doom.opentop() { return false }
+        let (front, back) = (line.frontsector(), line.backsector())
+        if front.floorheight() != back.floorheight() { bottom = std.num.max(bottom, doom.div(doom.openbottom() - z, nearest.frac())) }
+        if front.ceilingheight() != back.ceilingheight() { top = std.num.min(top, doom.div(doom.opentop() - z, nearest.frac())) }
+        if top <= bottom { return false }
+        nearest.set_frac(std.i32.MAX)
+    }
+    true
+}
+
+/// Whether a block is in the level.
+priv fn has_block(x: i32, y: i32) -> bool needs { doom.Vars, std.Unsafe } { x >= 0 && y >= 0 && x < doom.bmapwidth() && y < doom.bmapheight() }
+
+/// Which way a look goes through the columns or the rows of blocks from `from` to `to`, how far it is from `from` to the next, and how
+/// far it goes sideways for each.
+@overflow(wrap)
+priv fn stride(from: i32, to: i32, side: i32) -> (i32, i32, i32) {
+    let way: i32 = std.num.clamp((to >> doom.BLOCK_SHIFT) - (from >> doom.BLOCK_SHIFT), -1, 1)
+    let part: i32 = (from >> 7) & (FRACUNIT - 1)
+    if way == 0 { return (0, FRACUNIT, 256 * FRACUNIT) }
+    (way, if way > 0 { FRACUNIT - part } else { part }, doom.div(side, doom.abs(to - from)))
+}
+
+/// Whether nothing is in the way of a look from (`ax`, `ay`) to (`bx`, `by`). The rest is as in `through_gaps`.
+@overflow(wrap)
+priv fn sees_along(ax: i32, ay: i32, bx: i32, by: i32, z: i32, top: i32, bottom: i32) -> bool needs { doom.Vars, std.Unsafe } {
+    doom.set_validcount(doom.validcount() + 1)
+    let (x1, y1) = (ax, ay)
+    // Don't start right on the edge of a block.
+    if ((x1 - doom.bmaporgx()) & (128 * FRACUNIT - 1)) == 0 { x1 += FRACUNIT }
+    if ((y1 - doom.bmaporgy()) & (128 * FRACUNIT - 1)) == 0 { y1 += FRACUNIT }
+    let r: doom.Ray = doom.Ray { x: x1, y: y1, dx: bx - x1, dy: by - y1 }
+    x1 -= doom.bmaporgx()
+    y1 -= doom.bmaporgy()
+    let (x2, y2) = (bx - doom.bmaporgx(), by - doom.bmaporgy())
+    let (x, y) = (x1 >> doom.BLOCK_SHIFT, y1 >> doom.BLOCK_SHIFT)
+    let (end_x, end_y) = (x2 >> doom.BLOCK_SHIFT, y2 >> doom.BLOCK_SHIFT)
+    if !has_block(x, y) || !has_block(end_x, end_y) { return false }
+
+    let (step_x, part_x, row_step) = stride(x1, x2, y2 - y1)
+    let row: i32 = (y1 >> 7) + doom.mul(part_x, row_step)
+    let (step_y, part_y, column_step) = stride(y1, y2, x2 - x1)
+    let column: i32 = (x1 >> 7) + doom.mul(part_y, column_step)
+    let count: i32 = 0
+    for _ in 0i32..MOST_BLOCKS {
+        if !cross_block(r, x, y, mut count) { return false }
+        if x == end_x && y == end_y { break }
+        if (row >> 16) == y {
+            row += row_step
+            x += step_x
+        } else if (column >> 16) == x {
+            column += column_step
+            y += step_y
+        }
+    }
+    through_gaps(count, z, top, bottom)
+}
+
+/// Whether `from` has a clear line to any part of `to`.
+@overflow(wrap)
+pub fn can_see(from: doom.Mobj, to: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
+    let z: i32 = from.z() + from.height() - (from.height() >> 2)
+    sees_along(from.x(), from.y(), to.x(), to.y(), z, to.z() + to.height() - z, to.z() - z)
+}

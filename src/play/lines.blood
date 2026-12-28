@@ -3,7 +3,10 @@
 namespace doom
 
 /// Does what a line does when `m` crosses it, from the front (`side` 0) or the back (1).
-pub fn cross_line(n: i32, side: i32, m: Mobj) needs { Play } { cross(line_at(n), side, m, m.player().some()) }
+pub fn cross_line(n: i32, side: i32, m: Mobj) needs { Play } {
+    if is_heretic() { heretic.cross_line(line_at(n), side, m); return }
+    cross(line_at(n), side, m, m.player().some())
+}
 
 /// Does what a line with this special and tag would, for the last boss of its kind.
 pub fn do_deed(m: Mobj, special: i32, tag: i32) needs { Play } {
@@ -82,6 +85,7 @@ priv fn cross(line: LineRef, side: i32, m: Mobj, player: bool) needs { Play } {
 
 /// Does what a line does when `m` shoots it.
 pub fn shoot_line(m: Mobj, line: LineRef) needs { Play } {
+    if is_heretic() { heretic.shoot_line(m, line); return }
     let special: i32 = line.special()
     if !m.player().some() && special != 46 { return }
     match special {
@@ -93,7 +97,10 @@ pub fn shoot_line(m: Mobj, line: LineRef) needs { Play } {
 }
 
 /// Uses a door or a switch from the given side. False when there's nothing `m` can use.
-pub fn use_line(m: Mobj, line: LineRef, side: i32) -> bool needs { Play } { use_as(m, line, side, m.player().some()) }
+pub fn use_line(m: Mobj, line: LineRef, side: i32) -> bool needs { Play } {
+    if is_heretic() { return heretic.use_line(m, line) }
+    use_as(m, line, side, m.player().some())
+}
 
 /// The same, where `player` is whether `m` may use all that players may. Then false is also for what isn't for using.
 priv fn use_as(m: Mobj, line: LineRef, side: i32, player: bool) -> bool needs { Play } {
@@ -155,7 +162,7 @@ priv fn teleport(tag: i32, side: i32, m: Mobj) needs { Play } {
     if m.has(MF_MISSILE) || side == 1 { return }
     let n: i32 = next_tagged(tag, -1)
     while n >= 0 {
-        let marker: Mobj = find_marker(sector_at(n))
+        let marker: Mobj = find_marker(sector_at(n), MT_TELEPORTMAN)
         n = next_tagged(tag, n)
         if !marker.some() { continue }
         let x: i32 = m.x()
@@ -177,12 +184,13 @@ priv fn teleport(tag: i32, side: i32, m: Mobj) needs { Play } {
     }
 }
 
-priv fn find_marker(s: SectorRef) -> Mobj needs { Vars, std.Unsafe } {
+/// The first thing of a kind in a sector, or none. Teleports lead to such markers.
+pub fn find_marker(s: SectorRef, kind: i32) -> Mobj needs { Vars, std.Unsafe } {
     let cap: Thinker = thinkercap()
     let t: Thinker = cap.next()
     while t != cap {
         let m: Mobj = Mobj { at: t.at }
-        if t.run() == RUN_THING && m.kind() == MT_TELEPORTMAN && m.sector() == s { return m }
+        if t.run() == RUN_THING && m.kind() == kind && m.sector() == s { return m }
         t = t.next()
     }
     NO_MOBJ

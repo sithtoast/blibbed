@@ -12,6 +12,9 @@
 /// line for each sound that starts, changes or stops, after the frame's number. BLIBBED_WAV=FILE records it all.
 /// In a game with others it writes one for each tic, only of what must be the same on every computer.
 /// With BLIBBED_UNMAPPED, the state leaves out which walls have been seen, for the map: a finer picture shows more.
+/// Heretic can't be played yet, but it can be tested. BLIBBED_LEVELS=FILE writes a hash of each of its levels as it starts, and that's
+/// all. BLIBBED_HERETIC="-solo-net -deathmatch" plays it without a picture or a sound, for BLIBBED_HASHES, with those options
+/// of the original too. It can be empty.
 /// A replay or hashes replace the clock with one that only moves when the engine sleeps or draws, so two
 /// runs of the same input give the same frames however fast the machine is.
 namespace doom
@@ -35,11 +38,13 @@ priv struct Order { frame: i32, verb: str, rest: str }
 pub fn open_replay() needs { Engine, Libc, Vars, std.Unsafe } {
     set_replay_next(Libc.getenv(c"BLIBBED_REPLAY"))
     set_hash_file(open_named(Libc.getenv(c"BLIBBED_HASHES")))
+    set_level_file(open_named(Libc.getenv(c"BLIBBED_LEVELS")))
+    set_heretic_words(Libc.getenv(c"BLIBBED_HERETIC"))
     set_note_file(open_named(Libc.getenv(c"BLIBBED_SOUNDS")))
     set_wav_file(open_named(Libc.getenv(c"BLIBBED_WAV")))
     if wav_file() != 0 { write_wav_header(0) }
     set_hash_unmapped(Libc.getenv(c"BLIBBED_UNMAPPED") != 0)
-    set_in_replay(replay_next() != 0 || hash_file() != 0)
+    set_in_replay(replay_next() != 0 || hidden())
 }
 
 priv fn open_named(name: u64) -> u64 needs { Engine, Libc, std.Unsafe } {
@@ -56,7 +61,7 @@ pub fn replaying() -> bool needs { Vars, std.Unsafe } { in_replay() }
 
 /// Whether there's no window.
 @inline
-pub fn hidden() -> bool needs { Vars, std.Unsafe } { hash_file() != 0 }
+pub fn hidden() -> bool needs { Vars, std.Unsafe } { hash_file() != 0 || level_file() != 0 }
 
 @overflow(wrap)
 pub fn replay_ticks() -> u32 needs { Vars, std.Unsafe } {
@@ -74,7 +79,7 @@ pub fn replay_ticks() -> u32 needs { Vars, std.Unsafe } {
 pub fn replay_sleep(ms: i32) needs { Vars, std.Unsafe } { set_replay_ms(replay_ms() + ms.to_u32()) }
 
 /// Writes `text` to a file.
-priv fn put(file: u64, text: [u8]) needs { Libc, std.Unsafe } {
+pub fn put(file: u64, text: [u8]) needs { Libc, std.Unsafe } {
     for c in text { let _ = Libc.fputc(c.to_i32(), file) }
 }
 
@@ -208,7 +213,7 @@ priv fn picture_hash() -> u64 needs { Vars, std.Unsafe } {
 }
 
 /// Sixteen digits.
-priv fn hash_text(n: u64) -> str {
+pub fn hash_text(n: u64) -> str {
     let out = std.bytes.Bytes.new()
     for i in 0u64..16u64 {
         let digit: u8 = ((n >> (60 - i * 4)) & 15).to_u8()

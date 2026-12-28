@@ -1,0 +1,291 @@
+/// D'Sparil and his serpent, the Maulotaur and the Iron Lich, and what happens when they die. Once parts of Heretic's `p_enemy.c`.
+namespace heretic
+
+/// How fast the Maulotaur charges, and for how long.
+priv const CHARGE: i32 = 13 * FRACUNIT
+priv const CHARGE_LASTS: i32 = 35 / 2
+/// How likely D'Sparil is to go somewhere else, in 256, for each eighth of his health.
+priv const FLEES: [i32; 9] = [192, 120, 120, 120, 64, 64, 32, 16, 0]
+/// Nothing goes for a place that is nearer than this.
+priv const TOO_NEAR: i32 = 128 * FRACUNIT
+/// The tag of what opens when the last boss of an episode dies.
+priv const WAY_OUT: i32 = 666
+
+/// A boss attacks: everyone hears it.
+priv fn loud_attack(m: doom.Mobj) needs { doom.Parts, doom.Vars, std.Unsafe } { doom.start_sound(0, m.info().attacksound()) }
+
+/// D'Sparil on his serpent, who is quicker for a while after being hurt.
+@overflow(wrap)
+pub fn serpent_chase(m: doom.Mobj) needs { doom.Play } {
+    if number_1(m) != 0 {
+        set_number_1(m, number_1(m) - 1)
+        m.set_tics(m.tics() - 3)
+    }
+    chase(m)
+}
+
+/// The serpent spits fire: one ball, or three once it's hurt. Near death it does so twice.
+pub fn serpent_attack(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    m.sound(m.info().attacksound())
+    if hits(m, 8) { return }
+    let third: i32 = m.info().spawnhealth() / 3
+    if m.health() > third * 2 { let _ = fire_at(m, m.target(), MT_SRCRFX1); return }
+    fire_fan(m, MT_SRCRFX1, ANG1_X * 3, 1)
+    if m.health() >= third { return }
+    if number_1(m) != 0 { set_number_1(m, 0) }
+    else { set_number_1(m, 1); set_state(m, S_SRCR1_ATK4) }
+}
+
+/// D'Sparil gets off his dead serpent.
+pub fn dismount(m: doom.Mobj) needs { doom.Play } {
+    m.turn_off(MF_SOLID)
+    let rider: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_SORCERER2)
+    set_state(rider, S_SOR2_RISE1)
+    rider.set_angle(m.angle())
+    rider.set_target(m.target())
+}
+
+/// D'Sparil teleports to another of his places.
+@overflow(wrap)
+pub fn flee(m: doom.Mobj) needs { doom.Play } {
+    let places: i32 = doom.boss_spots()
+    if places == 0 { return }
+    let i: i32 = doom.random() + 1
+    // When he is near them all the original goes on looking for ever.
+    let tries: i32 = 0
+    while doom.distance(m.x() - doom.boss_spot(i % places).x(), m.y() - doom.boss_spot(i % places).y()) < TOO_NEAR {
+        i += 1
+        tries += 1
+        if tries > places { doom.stop_with("P_DSparilTeleport: D'Sparil has nowhere else to go") }
+    }
+    let to: doom.MapSpot = doom.boss_spot(i % places)
+    let (x, y, z) = (m.x(), m.y(), m.z())
+    if !doom.teleport_move(m, to.x(), to.y()) { return }
+    doom.spawn_mobj(x, y, z, MT_SOR2TELEFADE).sound(SFX_TELEPT)
+    set_state(m, S_SOR2_TELE1)
+    m.sound(SFX_TELEPT)
+    m.set_z(m.floorz())
+    m.set_angle(to.angle())
+    m.stop()
+}
+
+/// The worse he is hurt, the more he moves about.
+pub fn may_flee(m: doom.Mobj) needs { doom.Play } {
+    if doom.boss_spots() != 0 && doom.random() < FLEES[(m.health() / (m.info().spawnhealth() / 8)).to_u64()] { flee(m) }
+}
+
+/// D'Sparil throws lightning, or two balls that bring disciples.
+@overflow(wrap)
+pub fn sorcerer_attack(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    loud_attack(m)
+    if hits(m, 20) { return }
+    if doom.random() < (if m.health() < m.info().spawnhealth() / 2 { 96 } else { 48 }) {
+        let _ = fire_angled(m, MT_SOR2FX2, m.angle() - ANG45, FRACUNIT / 2)
+        let _ = fire_angled(m, MT_SOR2FX2, m.angle() + ANG45, FRACUNIT / 2)
+    } else {
+        let _ = fire_at(m, m.target(), MT_SOR2FX1)
+    }
+}
+
+@overflow(wrap)
+pub fn leave_blue_sparks(m: doom.Mobj) needs { doom.Play } {
+    for _ in 0i32..2 {
+        let spark: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_SOR2FXSPARK)
+        spark.set_momx(spread(9))
+        spark.set_momy(spread(9))
+        spark.set_momz(FRACUNIT + (doom.random() << 8))
+    }
+}
+
+/// One of his balls turns into a disciple, if there's room.
+@overflow(wrap)
+pub fn bring_disciple(m: doom.Mobj) needs { doom.Play } {
+    let new: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() - doom.info_at(MT_WIZARD).height() / 2, MT_WIZARD)
+    if !has_room(new) { doom.remove_mobj(new); return }
+    m.stop()
+    set_state(m, m.info().deathstate())
+    m.turn_off(MF_MISSILE)
+    doom.spawn_mobj(m.x(), m.y(), m.z(), MT_TFOG).sound(SFX_TELEPT)
+}
+
+/// Everyone dies with D'Sparil.
+pub fn sorcerer_dies(m: doom.Mobj) needs { doom.Play } {
+    set_number_1(m, 7)
+    kill_all()
+}
+
+@overflow(wrap)
+pub fn go_on_dying(m: doom.Mobj) needs { doom.Play } {
+    set_number_1(m, number_1(m) - 1)
+    if number_1(m) != 0 { set_state(m, S_SOR2_DIE4) }
+}
+
+/// Lets a player sink from a blow of the Maulotaur's hammer.
+@overflow(wrap)
+priv fn squash(m: doom.Mobj) needs { std.Unsafe } { if m.player().some() { m.player().set_deltaviewheight(-16 * FRACUNIT) } }
+
+pub fn hammer(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    m.sound(SFX_STFPOW)
+    if hits(m, 4) { squash(m.target()) }
+}
+
+/// The Maulotaur charges, throws fire along the floor, or goes on to swing its hammer.
+@overflow(wrap)
+pub fn decide(m: doom.Mobj) needs { doom.Play } {
+    let to: doom.Mobj = m.target()
+    if !to.some() { return }
+    m.sound(SFX_MINSIT)
+    let far: i32 = doom.distance(m.x() - to.x(), m.y() - to.y())
+    let top: i32 = to.z() + to.height()
+    if top > m.z() && top < m.z() + m.height() && far < 8 * 64 * FRACUNIT && far > 64 * FRACUNIT && doom.random() < 150 {
+        // Its first step comes with the next tic.
+        let state: doom.State = doom.state_at(S_MNTR_ATK4_1)
+        m.set_state(state)
+        m.set_tics(state.tics())
+        m.set_sprite(state.sprite())
+        m.set_frame(state.frame())
+        m.turn_on(MF_SKULLFLY)
+        doom.face_target(m)
+        launch(m, m.angle(), CHARGE)
+        set_number_1(m, CHARGE_LASTS)
+    } else if to.z() == to.floorz() && far < 9 * 64 * FRACUNIT && doom.random() < 220 {
+        set_state(m, S_MNTR_ATK3_1)
+        set_number_2(m, 0)
+    } else {
+        doom.face_target(m)
+    }
+}
+
+@overflow(wrap)
+pub fn go_on_charging(m: doom.Mobj) needs { doom.Play } {
+    if number_1(m) != 0 {
+        doom.spawn_mobj(m.x(), m.y(), m.z(), MT_PHOENIXPUFF).set_momz(2 * FRACUNIT)
+        set_number_1(m, number_1(m) - 1)
+    } else {
+        m.turn_off(MF_SKULLFLY)
+        set_state(m, m.info().seestate())
+    }
+}
+
+/// It throws five balls from its hammer.
+pub fn swing(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    m.sound(SFX_MINAT2)
+    if hits(m, 5) { return }
+    fire_fan(m, MT_MNTRFX1, ANG45 / 16, 2)
+}
+
+/// Or hits the floor with it, which burns all the way to its target.
+pub fn pound(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    if hits(m, 5) { squash(m.target()) }
+    else {
+        let fire: doom.Mobj = fire_at(m, m.target(), MT_MNTRFX2)
+        if fire.some() { fire.sound(SFX_MINAT1) }
+    }
+    if doom.random() < 192 && number_2(m) == 0 {
+        set_state(m, S_MNTR_ATK3_4)
+        set_number_2(m, 1)
+    }
+}
+
+@overflow(wrap)
+pub fn burn_floor(m: doom.Mobj) needs { doom.Play } {
+    let y: i32 = m.y() + spread(10)
+    let x: i32 = m.x() + spread(10)
+    m.set_z(m.floorz())
+    let fire: doom.Mobj = doom.spawn_mobj(x, y, doom.ON_FLOOR, MT_MNTRFX3)
+    fire.set_target(m.target())
+    // So that it hits something.
+    fire.set_momx(1)
+    let _ = check_missile(fire)
+}
+
+/// The Iron Lich throws ice or a wall of fire, or lets a whirlwind go.
+@overflow(wrap)
+pub fn lich_attack(m: doom.Mobj) needs { doom.Play } {
+    let to: doom.Mobj = m.target()
+    if !to.some() { return }
+    doom.face_target(m)
+    if hits(m, 6) { return }
+    let far: bool = doom.distance(m.x() - to.x(), m.y() - to.y()) > 8 * 64 * FRACUNIT
+    let (ice, fire) = if far { (150i32, 200i32) } else { (50i32, 150i32) }
+    let which: i32 = doom.random()
+    if which < ice {
+        let _ = fire_at(m, to, MT_HEADFX1)
+        m.sound(SFX_HEDAT2)
+    } else if which < fire {
+        let first: doom.Mobj = fire_at(m, to, MT_HEADFX3)
+        if !first.some() { return }
+        set_state(first, S_HEADFX3_4)
+        for i in 0i32..5 {
+            let next: doom.Mobj = doom.spawn_mobj(first.x(), first.y(), first.z(), MT_HEADFX3)
+            if i == 0 { m.sound(SFX_HEDAT1) }
+            next.set_target(first.target())
+            next.set_angle(first.angle())
+            next.set_momx(first.momx())
+            next.set_momy(first.momy())
+            next.set_momz(first.momz())
+            // It hurts once it has grown.
+            next.set_damage(0)
+            next.set_health((i + 1) * 2)
+            let _ = check_missile(next)
+        }
+    } else {
+        let wind: doom.Mobj = fire_at(m, to, MT_WHIRLWIND)
+        if !wind.some() { return }
+        wind.set_z(wind.z() - 32 * FRACUNIT)
+        wind.set_special1(to.at)
+        set_number_2(wind, 50)
+        wind.set_health(20 * doom.TICRATE)
+        m.sound(SFX_HEDAT3)
+    }
+}
+
+/// A whirlwind follows its target for a while, unless that is hard to see.
+@overflow(wrap)
+pub fn wander(m: doom.Mobj) needs { doom.Play } {
+    m.set_health(m.health() - 3)
+    if m.health() < 0 {
+        m.stop()
+        set_state(m, m.info().deathstate())
+        m.turn_off(MF_MISSILE)
+        return
+    }
+    set_number_2(m, number_2(m) - 3)
+    if number_2(m) < 0 {
+        set_number_2(m, 58 + (doom.random() & 31))
+        m.sound(SFX_HEDAT3)
+    }
+    let to: doom.Mobj = doom.Mobj { at: m.special1() }
+    if !to.some() || !to.has(MF_SHADOW) { follow_far(m) }
+}
+
+@overflow(wrap)
+pub fn grow_fire(m: doom.Mobj) needs { doom.Play } {
+    m.set_health(m.health() - 1)
+    m.set_z(m.z() + 9 * FRACUNIT)
+    if m.health() != 0 { return }
+    m.set_damage(m.info().damage())
+    set_state(m, S_HEADFX3_4)
+}
+
+/// Kills every monster.
+pub fn kill_all() needs { doom.Play } {
+    let m: doom.Mobj = doom.first_mobj()
+    while m.some() {
+        if m.has(MF_COUNTKILL) && m.health() > 0 { doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, DEADLY) }
+        m = doom.next_mobj(doom.Thinker { at: m.at })
+    }
+}
+
+/// When the last boss of an episode dies, the way out opens. After the first episode, all the others die too.
+pub fn boss_dies(m: doom.Mobj) needs { doom.Play } {
+    let boss: i32 = match doom.gameepisode() { 1 | 4 => MT_HEAD, 2 | 5 => MT_MINOTAUR, 3 => MT_SORCERER2, _ => -1 }
+    if doom.gamemap() != 8 || m.kind() != boss || !doom.last_of_kind(m) { return }
+    if doom.gameepisode() > 1 { kill_all() }
+    let _ = doom.move_tagged_floors(WAY_OUT, doom.FLOOR_LOWER, doom.NO_SECTORREF)
+}

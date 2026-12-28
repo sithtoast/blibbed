@@ -38,9 +38,9 @@ pub const FLASH: i32 = 1
 pub const NO_CHANGE: i32 = 10
 
 /// How fast weapons go up and down, and where they stop.
-priv const RAISE_SPEED: i32 = 6 * FRACUNIT
-priv const LOW: i32 = 128 * FRACUNIT
-priv const HIGH: i32 = 32 * FRACUNIT
+pub const RAISE_SPEED: i32 = 6 * FRACUNIT
+pub const LOW: i32 = 128 * FRACUNIT
+pub const HIGH: i32 = 32 * FRACUNIT
 
 /// How far players can aim missiles and bullets by themselves.
 priv const AIM_RANGE: i32 = 1024 * FRACUNIT
@@ -76,6 +76,7 @@ priv fn info_of(p: Player) -> Weapon needs { Vars, std.Unsafe } { weapon_at(p.re
 
 /// Starts raising the weapon the player is changing to.
 priv fn bring_up(p: Player) needs { Play } {
+    if is_heretic() { heretic.bring_up(p); return }
     if p.pendingweapon() == NO_CHANGE { p.set_pendingweapon(p.readyweapon()) }
     if p.pendingweapon() == WP_CHAINSAW { p.mo().sound(SFX_SAWUP) }
     let up: i32 = weapon_at(p.pendingweapon()).up()
@@ -133,6 +134,12 @@ pub fn weapon_ready(p: Player, w: Psp) needs { Play } {
     } else {
         p.set_attackdown(0)
     }
+    sway(p, w)
+}
+
+/// Moves the weapon from side to side with the player's steps.
+@overflow(wrap)
+pub fn sway(p: Player, w: Psp) needs { Vars, std.Unsafe } {
     let angle: i32 = (128 * leveltime()) & 8191
     w.set_sx(FRACUNIT + mul(p.bob(), cos_at(angle)))
     w.set_sy(HIGH + mul(p.bob(), sin_at(angle & 4095)))
@@ -194,8 +201,13 @@ pub fn saw(p: Player) needs { Play } {
     shoot(m, angle, MELEE_RANGE + 1, slope, damage)
     if !linetarget().some() { m.sound(SFX_SAWFUL); return }
     m.sound(SFX_SAWHIT)
-    // Pull towards what's being cut, with a wobble.
-    let to: u32 = face(m, linetarget())
+    pull_towards(m, linetarget())
+}
+
+/// Turns a player towards what's being cut, with a wobble, and pulls them there.
+@overflow(wrap)
+pub fn pull_towards(m: Mobj, target: Mobj) needs { Vars, std.Unsafe } {
+    let to: u32 = face(m, target)
     let turn: u32 = to - m.angle()
     if turn > ANG180 {
         m.set_angle(if turn.to_i32() < -((ANG90 / 20).to_i32()) { to + ANG90 / 21 } else { m.angle() - ANG90 / 20 })

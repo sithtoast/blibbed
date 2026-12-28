@@ -1,0 +1,301 @@
+/// What each state of a thing does as it starts, in Heretic. The table of states is in `states.blood`. There each action is one of
+/// these numbers, which `tools/layout` gives out. Once `p_enemy.c` and parts of others.
+namespace heretic
+
+/// How many pods one place can have made at once.
+priv const MOST_PODS: u64 = 16
+/// How many bodies of players stay in the level.
+priv const BODY_ROOM: i32 = 32
+
+/// Does a thing's action.
+@overflow(wrap)
+pub fn act(n: i32, m: doom.Mobj) needs { doom.Play } {
+    match n {
+        ACT_FREETARGMOBJ => leave_body(m),
+        ACT_RESTORESPECIALTHING1 => {
+            if m.kind() == MT_WMACE { move_mace(m) }
+            m.set_flags2(m.flags2() & (MF2_DONTDRAW ^ -1))
+            m.sound(SFX_RESPAWN)
+        },
+        ACT_RESTORESPECIALTHING2 => { m.turn_on(MF_SPECIAL); let _ = doom.start_state(m, m.info().spawnstate()) },
+        ACT_RESTOREARTIFACT => { m.turn_on(MF_SPECIAL); let _ = doom.start_state(m, m.info().spawnstate()); m.sound(SFX_RESPAWN) },
+        ACT_HIDETHING => m.set_flags2(m.flags2() | MF2_DONTDRAW),
+        ACT_UNHIDETHING => m.set_flags2(m.flags2() & (MF2_DONTDRAW ^ -1)),
+        ACT_SCREAM => scream(m),
+        ACT_PAIN => if m.info().painsound() != 0 { m.sound(m.info().painsound()) },
+        ACT_NOBLOCKING => fall(m),
+        ACT_EXPLODE => explode(m),
+        ACT_PODPAIN => pod_pain(m),
+        ACT_REMOVEPOD => forget_pod(m),
+        ACT_MAKEPOD => make_pod(m),
+        ACT_INITKEYGIZMO => float_key(m),
+        ACT_VOLCANOSET => m.set_tics(105 + (doom.random() & 127)),
+        ACT_VOLCANOBLAST => erupt(m),
+        ACT_VOLCBALLIMPACT => burst(m),
+        ACT_BEASTPUFF => leave_smoke(m),
+        ACT_SPAWNTELEGLITTER => glitter(m, MT_TELEGLITTER),
+        ACT_SPAWNTELEGLITTER2 => glitter(m, MT_TELEGLITTER2),
+        ACT_ACCTELEGLITTER => rise_faster(m),
+        ACT_ESOUND => m.sound(match m.kind() { MT_SOUNDWATERFALL => SFX_WATERFL, MT_SOUNDWIND => SFX_WIND, _ => 0 }),
+        ACT_ADDPLAYERCORPSE => keep_body(m),
+        ACT_SKULLPOP => lose_head(m),
+        ACT_FLAMESND => m.sound(SFX_HEDAT1),
+        ACT_CHECKBURNGONE => if is_left(m) { let _ = doom.start_state(m, S_PLAY_FDTH20) },
+        ACT_CHECKSKULLFLOOR => if m.z() <= m.floorz() { let _ = doom.start_state(m, S_BLOODYSKULLX1) },
+        ACT_CHECKSKULLDONE => if is_left(m) { let _ = doom.start_state(m, S_BLOODYSKULLX2) },
+        // What flies, and what it leaves.
+        ACT_MACEPL1CHECK => drop_ball(m),
+        ACT_MACEBALLIMPACT => bounce_ball(m),
+        ACT_MACEBALLIMPACT2 => split_ball(m),
+        ACT_DEATHBALLIMPACT => bounce_great_ball(m),
+        ACT_SPAWNRIPPERS => send_rippers(m),
+        ACT_BOLTSPARK => leave_spark(m),
+        ACT_SKULLRODPL2SEEK => follow_far(m),
+        ACT_ADDPLAYERRAIN => start_storm(m),
+        ACT_SKULLRODSTORM => rain(m),
+        ACT_RAINIMPACT => splash_rain(m),
+        ACT_HIDEINCEILING => hide_in_ceiling(m),
+        ACT_PHOENIXPUFF => leave_puffs(m),
+        ACT_FLAMEEND => m.set_momz(m.momz() + 98304),
+        ACT_FLOATPUFF => m.set_momz(m.momz() + 117964),
+        ACT_CONTMOBJSOUND => hum(m),
+        ACT_MUMMYFX1SEEK => follow_near(m),
+        ACT_DRIPBLOOD => drip(m),
+        // Monsters.
+        ACT_LOOK => watch(m),
+        ACT_CHASE => chase(m),
+        ACT_FACETARGET => doom.face_target(m),
+        ACT_KNIGHTATTACK => knight_attack(m),
+        ACT_IMPMEATTACK => imp_attack(m, false),
+        ACT_IMPMSATTACK => imp_charge(m),
+        ACT_IMPMSATTACK2 => imp_attack(m, true),
+        ACT_IMPDEATH => imp_dies(m, false),
+        ACT_IMPXDEATH1 => imp_dies(m, true),
+        ACT_IMPXDEATH2 => imp_falls(m),
+        ACT_IMPEXPLODE => imp_breaks(m),
+        ACT_MUMMYATTACK => golem_attack(m),
+        ACT_MUMMYATTACK2 => leader_attack(m),
+        ACT_MUMMYSOUL => free_soul(m),
+        ACT_BEASTATTACK => weredragon_attack(m),
+        ACT_SNAKEATTACK => ophidian_attack(m, MT_SNAKEPRO_A),
+        ACT_SNAKEATTACK2 => ophidian_attack(m, MT_SNAKEPRO_B),
+        ACT_CLINKATTACK => sabreclaw_attack(m),
+        ACT_GHOSTOFF => m.turn_off(MF_SHADOW),
+        ACT_WIZATK1 => { doom.face_target(m); m.turn_off(MF_SHADOW) },
+        ACT_WIZATK2 => { doom.face_target(m); m.turn_on(MF_SHADOW) },
+        ACT_WIZATK3 => disciple_attack(m),
+        ACT_CHICLOOK => chicken_looks(m),
+        ACT_CHICCHASE => chicken_chases(m),
+        ACT_CHICPAIN => chicken_pain(m),
+        ACT_CHICATTACK => chicken_attack(m),
+        ACT_FEATHERS => lose_feathers(m),
+        // Bosses.
+        ACT_HEADATTACK => lich_attack(m),
+        ACT_WHIRLWINDSEEK => wander(m),
+        ACT_HEADICEIMPACT => send_shards(m),
+        ACT_HEADFIREGROW => grow_fire(m),
+        ACT_MINOTAURATK1 => hammer(m),
+        ACT_MINOTAURDECIDE => decide(m),
+        ACT_MINOTAURATK2 => swing(m),
+        ACT_MINOTAURATK3 => pound(m),
+        ACT_MINOTAURCHARGE => go_on_charging(m),
+        ACT_MNTRFLOORFIRE => burn_floor(m),
+        ACT_SOR1PAIN => { set_number_1(m, 20); if m.info().painsound() != 0 { m.sound(m.info().painsound()) } },
+        ACT_SOR1CHASE => serpent_chase(m),
+        ACT_SRCR1ATTACK => serpent_attack(m),
+        ACT_SORCERERRISE => dismount(m),
+        ACT_SRCR2DECIDE => may_flee(m),
+        ACT_SRCR2ATTACK => sorcerer_attack(m),
+        ACT_BLUESPARK => leave_blue_sparks(m),
+        ACT_GENWIZARD => bring_disciple(m),
+        ACT_SOR2DTHINIT => sorcerer_dies(m),
+        ACT_SOR2DTHLOOP => go_on_dying(m),
+        ACT_SORZAP => doom.start_sound(0, SFX_SORZAP),
+        ACT_SORRISE => doom.start_sound(0, SFX_SORRISE),
+        ACT_SORDSPH => doom.start_sound(0, SFX_SORDSPH),
+        ACT_SORDEXP => doom.start_sound(0, SFX_SORDEXP),
+        ACT_SORDBON => doom.start_sound(0, SFX_SORDBON),
+        ACT_SORSIGHTSND => doom.start_sound(0, SFX_SORSIT),
+        ACT_BOSSDEATH => boss_dies(m),
+        _ => doom.stop_with("Heretic's action $n isn't known."),
+    }
+}
+
+/// The cry of something that dies.
+priv fn scream(m: doom.Mobj) needs { doom.Play } {
+    match m.kind() {
+        // As loud as can be.
+        MT_CHICPLAYER | MT_SORCERER1 | MT_MINOTAUR => doom.start_sound(0, m.info().deathsound()),
+        MT_PLAYER => m.sound(if m.special1().to_u32().to_i32() < 10 { SFX_PLRWDTH }
+            else if m.health() > -50 { m.info().deathsound() }
+            else if m.health() > -100 { SFX_PLRCDTH }
+            else { SFX_GIBDTH }),
+        _ => m.sound(m.info().deathsound()),
+    }
+}
+
+/// Takes the player out of a body that isn't theirs any more, and that out of the way.
+@overflow(wrap)
+priv fn leave_body(m: doom.Mobj) needs { std.Unsafe } {
+    m.stop()
+    m.set_z(m.ceilingz() + 4 * FRACUNIT)
+    m.turn_off(MF_SHOOTABLE | MF_FLOAT | MF_SKULLFLY | MF_SOLID)
+    m.turn_on(MF_CORPSE | MF_DROPOFF | MF_NOGRAVITY)
+    m.set_flags2(m.flags2() & ((MF2_PASSMOBJ | MF2_LOGRAV) ^ -1))
+    m.set_player(doom.NO_PLAYER)
+}
+
+/// Puts the mace at one of the places the level has for it.
+priv fn move_mace(m: doom.Mobj) needs { doom.Play } {
+    doom.unplace(m)
+    let s: doom.MapSpot = doom.mace_spot(doom.random() % doom.mace_spots())
+    m.set_x(s.x())
+    m.set_y(s.y())
+    let to: doom.SectorRef = doom.subsector_of(m.x(), m.y()).sector()
+    m.set_floorz(to.floorheight())
+    m.set_z(m.floorz())
+    m.set_ceilingz(to.ceilingheight())
+    doom.place(m)
+}
+
+@overflow(wrap)
+priv fn explode(m: doom.Mobj) needs { doom.Play } {
+    let damage: i32 = match m.kind() {
+        MT_FIREBOMB => {
+            m.set_z(m.z() + 32 * FRACUNIT)
+            m.turn_off(MF_SHADOW)
+            128
+        },
+        MT_MNTRFX2 => 24,
+        MT_SOR2FX1 => 80 + (doom.random() & 31),
+        _ => 128,
+    }
+    doom.explode(m, m.target(), damage)
+    let _ = hit_floor(m)
+}
+
+/// A pod that is hit loses some of what's in it.
+@overflow(wrap)
+priv fn pod_pain(m: doom.Mobj) needs { doom.Play } {
+    let chance: i32 = doom.random()
+    if chance < 128 { return }
+    for _ in 0i32..(if chance > 240 { 2 } else { 1 }) {
+        let goo: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + 48 * FRACUNIT, MT_PODGOO)
+        goo.set_target(m)
+        goo.set_momx(spread(9))
+        goo.set_momy(spread(9))
+        goo.set_momz(FRACUNIT / 2 + (doom.random() << 9))
+    }
+}
+
+/// Lets the place that made a pod make another.
+@overflow(wrap)
+priv fn forget_pod(m: doom.Mobj) needs { std.Unsafe } {
+    let maker: doom.Mobj = doom.Mobj { at: m.special2() }
+    if maker.some() && maker.special1().to_u32().to_i32() > 0 { maker.set_special1(maker.special1() - 1) }
+}
+
+@overflow(wrap)
+priv fn make_pod(m: doom.Mobj) needs { doom.Play } {
+    if m.special1() == MOST_PODS { return }
+    let pod: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), doom.ON_FLOOR, MT_POD)
+    if !doom.check_position(pod, m.x(), m.y()) { doom.remove_mobj(pod); return }
+    let _ = doom.start_state(pod, S_POD_GROW1)
+    thrust(pod, doom.random().to_u32() << 24, 9 * FRACUNIT / 2)
+    pod.sound(SFX_NEWPOD)
+    m.set_special1(m.special1() + 1)
+    pod.set_special2(m.at)
+}
+
+/// Puts the floating key over a stand that says which key opens a door.
+@overflow(wrap)
+priv fn float_key(m: doom.Mobj) needs { doom.Play } {
+    let key: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + 60 * FRACUNIT, MT_KEYGIZMOFLOAT)
+    let _ = doom.start_state(key, match m.kind() { MT_KEYGIZMOBLUE => S_KGZ_BLUEFLOAT1, MT_KEYGIZMOGREEN => S_KGZ_GREENFLOAT1, _ => S_KGZ_YELLOWFLOAT1 })
+}
+
+/// A volcano throws one to three balls of fire.
+@overflow(wrap)
+priv fn erupt(m: doom.Mobj) needs { doom.Play } {
+    for _ in 0i32..1 + doom.random() % 3 {
+        let ball: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + 44 * FRACUNIT, MT_VOLCANOBLAST)
+        ball.set_target(m)
+        ball.set_angle(doom.random().to_u32() << 24)
+        launch(ball, ball.angle(), FRACUNIT)
+        ball.set_momz(5 * FRACUNIT / 2 + (doom.random() << 10))
+        ball.sound(SFX_VOLSHT)
+        let _ = check_missile(ball)
+    }
+}
+
+/// What a ball of fire leaves behind as it flies.
+@overflow(wrap)
+priv fn leave_smoke(m: doom.Mobj) needs { doom.Play } {
+    if doom.random() <= 64 { return }
+    let up: i32 = spread(10)
+    let y: i32 = m.y() + spread(10)
+    let _ = doom.spawn_mobj(m.x() + spread(10), y, m.z() + up, MT_PUFFY)
+}
+
+/// And each bursts into four small ones.
+@overflow(wrap)
+priv fn burst(m: doom.Mobj) needs { doom.Play } {
+    if m.z() <= m.floorz() {
+        m.turn_on(MF_NOGRAVITY)
+        m.set_flags2(m.flags2() & (MF2_LOGRAV ^ -1))
+        m.set_z(m.z() + 28 * FRACUNIT)
+    }
+    doom.explode(m, m.target(), 25)
+    for i in 0u32..4 {
+        let tiny: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_VOLCANOTBLAST)
+        tiny.set_target(m)
+        tiny.set_angle(i * ANG90)
+        launch(tiny, tiny.angle(), 7 * FRACUNIT / 10)
+        tiny.set_momz(FRACUNIT + (doom.random() << 9))
+        let _ = check_missile(tiny)
+    }
+}
+
+/// What rises where something can teleport.
+@overflow(wrap)
+priv fn glitter(m: doom.Mobj, kind: i32) needs { doom.Play } {
+    let first: i32 = doom.random()
+    let second: i32 = doom.random()
+    let x: i32 = m.x() + ((second & 31) - 16) * FRACUNIT
+    let y: i32 = m.y() + ((first & 31) - 16) * FRACUNIT
+    doom.spawn_mobj(x, y, m.sector().floorheight(), kind).set_momz(FRACUNIT / 4)
+}
+
+@overflow(wrap)
+priv fn rise_faster(m: doom.Mobj) needs { std.Unsafe } {
+    m.set_health(m.health() + 1)
+    if m.health() > 35 { m.set_momz(m.momz() + m.momz() / 2) }
+}
+
+/// Lists a player's body, and takes the oldest away when there are many.
+@overflow(wrap)
+priv fn keep_body(m: doom.Mobj) needs { doom.Play } {
+    let slot: i32 = doom.bodyqueslot() % BODY_ROOM
+    if doom.bodyqueslot() >= BODY_ROOM { doom.remove_mobj(doom.body_at(slot)) }
+    doom.set_body_at(slot, m)
+    doom.set_bodyqueslot(doom.bodyqueslot() + 1)
+}
+
+/// A player's head flies off, and they see by that.
+@overflow(wrap)
+priv fn lose_head(m: doom.Mobj) needs { doom.Play } {
+    m.turn_off(MF_SOLID)
+    let head: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + 48 * FRACUNIT, MT_BLOODYSKULL)
+    head.set_momx(spread(9))
+    head.set_momy(spread(9))
+    head.set_momz(2 * FRACUNIT + (doom.random() << 6))
+    let p: doom.Player = m.player()
+    m.set_player(doom.NO_PLAYER)
+    head.set_player(p)
+    head.set_health(m.health())
+    head.set_angle(m.angle())
+    if !p.some() { return }
+    p.set_mo(head)
+    p.set_lookdir(0)
+    p.set_damagecount(32)
+}

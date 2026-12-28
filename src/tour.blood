@@ -39,7 +39,7 @@ pub fn start_tour(what: i32) needs { Vars, std.Unsafe } {
 
 /// A number from 0 up to `n`.
 @overflow(wrap)
-priv fn pick(n: i32) -> i32 needs { Vars, std.Unsafe } {
+pub fn pick(n: i32) -> i32 needs { Vars, std.Unsafe } {
     set_tour_seed(((tour_seed().to_u32() * 1103515245 + 12345) & 0x7fffffff).to_i32())
     (tour_seed() >> 8) % n
 }
@@ -108,6 +108,7 @@ pub fn tour_do(verb: str, text: str) -> bool needs { Play } {
     let a: i32 = number_in(text, 0)
     let b: i32 = number_in(text, 1)
     if verb == "load" { plan_load(a); return true }
+    if is_heretic() { return heretic.tour_do(verb, a, b) }
     if verb != "die" && verb != "stand" && verb != "block" && verb != "aim" && verb != "spots" && verb != "crowd" { return false }
     if gamestate() != GS_LEVEL { return true }
     let who: Mobj = player_at(a & 3).mo()
@@ -135,24 +136,25 @@ priv fn start_at(n: i32) -> MapThing needs { Vars, std.Unsafe } { if n < 10 { pl
 
 /// Adds a number to the hash.
 @overflow(wrap)
-priv fn mix(v: i64) needs { Vars, std.Unsafe } {
+pub fn mix(v: i64) needs { Vars, std.Unsafe } {
     let h: u64 = (state_hash() ^ v.to_u64()) * 0x100000001b3
     set_state_hash(h ^ (h >> 29))
 }
 
-priv fn mix_all(all: [i32]) needs { Vars, std.Unsafe } { for v in all { mix(v.to_i64()) } }
+pub fn mix_all(all: [i32]) needs { Vars, std.Unsafe } { for v in all { mix(v.to_i64()) } }
 
-priv fn bit(yes: bool) -> i32 { if yes { 1 } else { 0 } }
+pub fn bit(yes: bool) -> i32 { if yes { 1 } else { 0 } }
 
 /// Where a thing is and what, so that it doesn't matter where it is in memory.
 @overflow(wrap)
-priv fn trace_of(m: Mobj) -> i32 needs { std.Unsafe } { if m.some() { m.x() ^ m.y() ^ (m.kind() << 8) } else { 1 } }
+pub fn trace_of(m: Mobj) -> i32 needs { std.Unsafe } { if m.some() { m.x() ^ m.y() ^ (m.kind() << 8) } else { 1 } }
 
 priv fn number_of(s: SectorRef) -> i32 needs { Vars, std.Unsafe } { if s.some() { s.index() } else { -1 } }
 
 /// A hash of the state of the game. In a game with others it leaves out what differs from one player's computer to the next.
 pub fn tour_hash() -> u64 needs { Vars, std.Unsafe } {
     if gametic() == hashed_tic() { return state_hash() }
+    if is_heretic() { return heretic.hash_state() }
     set_hashed_tic(gametic())
     set_state_hash(0xcbf29ce484222325)
     mix_all([
@@ -169,27 +171,31 @@ pub fn tour_hash() -> u64 needs { Vars, std.Unsafe } {
     if level_infos() != 0 { mix_all([outcome().next_episode(), bit(outcome().ends())]) }
     if gamestate() != GS_LEVEL || !thinkercap().next().some() { return state_hash() }
     for i in 0i32..MAX_PLAYERS { if playing(i) { mix_player(player_at(i)) } }
-    for i in 0i32..numsectors() {
-        let s: SectorRef = sector_at(i)
-        mix_all([
-            s.floorheight(), s.ceilingheight(), s.floorpic(), s.ceilingpic(), s.lightlevel(),
-            s.special(), s.tag(), s.soundtraversed(), trace_of(s.soundtarget()), bit(s.specialdata() != 0),
-        ])
-        let m: Mobj = s.thinglist()
-        while m.some() { mix(trace_of(m).to_i64()); m = m.snext() }
-    }
-    let seen: i32 = if hash_unmapped() || net_on() { ML_MAPPED ^ -1 } else { -1 }
-    for i in 0i32..numlines() { mix_all([line_at(i).special(), line_at(i).flags() & seen, line_at(i).tag()]) }
-    for i in 0i32..numsides() {
-        let s: SideRef = side_at(i)
-        mix_all([s.toptexture(), s.midtexture(), s.bottomtexture(), s.textureoffset(), s.rowoffset()])
-    }
+    mix_level(if hash_unmapped() || net_on() { ML_MAPPED ^ -1 } else { -1 })
     let t: Thinker = thinkercap().next()
     while t != thinkercap() {
         mix_thinker(t)
         t = t.next()
     }
     state_hash()
+}
+
+/// Adds the sectors, lines and sides, with what each sector has in it. `seen` is which of the lines' flags count.
+pub fn mix_level(seen: i32) needs { Vars, std.Unsafe } {
+    for i in 0i32..numsectors() {
+        let s: SectorRef = sector_at(i)
+        mix_all([
+            s.floorheight(), s.ceilingheight(), s.floorpic(), s.ceilingpic(), s.lightlevel(),
+            s.special(), s.tag(), s.soundtraversed(), if is_heretic() { heretic.trace_of(s.soundtarget()) } else { trace_of(s.soundtarget()) }, bit(s.specialdata() != 0),
+        ])
+        let m: Mobj = s.thinglist()
+        while m.some() { mix(trace_of(m).to_i64()); m = m.snext() }
+    }
+    for i in 0i32..numlines() { mix_all([line_at(i).special(), line_at(i).flags() & seen, line_at(i).tag()]) }
+    for i in 0i32..numsides() {
+        let s: SideRef = side_at(i)
+        mix_all([s.toptexture(), s.midtexture(), s.bottomtexture(), s.textureoffset(), s.rowoffset()])
+    }
 }
 
 priv fn mix_player(p: Player) needs { Vars, std.Unsafe } {
@@ -221,14 +227,14 @@ priv fn mix_player(p: Player) needs { Vars, std.Unsafe } {
     mix_weapons(p)
 }
 
-priv fn mix_weapons(p: Player) needs { Vars, std.Unsafe } {
+pub fn mix_weapons(p: Player) needs { Vars, std.Unsafe } {
     for j in 0i32..2 {
         let s: Psp = p.psprite(j)
         if s.state().some() { mix_all([s.state().index(), s.tics(), s.sx(), s.sy()]) } else { mix(-1) }
     }
 }
 
-priv fn mix_thinker(t: Thinker) needs { Vars, std.Unsafe } {
+pub fn mix_thinker(t: Thinker) needs { Vars, std.Unsafe } {
     let run: u64 = t.run()
     mix(if run == GONE { -1 } else { run.to_i64() })
     match run {
@@ -336,7 +342,7 @@ priv fn try_line(n: i32, player: Mobj) needs { Play } {
 
 /// A new thing somewhere `far` units from the player, in sight if there's room.
 @overflow(wrap)
-priv fn bring(player: Mobj, kind: i32, far: i32) -> Mobj needs { Play } {
+pub fn bring(player: Mobj, kind: i32, far: i32) -> Mobj needs { Play } {
     let tries: i32 = 0
     while true {
         let a: i32 = pick(8192)
@@ -447,6 +453,7 @@ priv fn does(modes: i32, one: i32) -> bool { (modes & one) != 0 }
 /// Does what the tour has for this tic.
 pub fn tour_step() needs { Play } {
     speak()
+    if is_heretic() { heretic.tour_step(); return }
     let modes: i32 = tour_modes()
     if modes == 0 || gametic() == tour_last() || paused() != 0 { return }
     set_tour_last(gametic())

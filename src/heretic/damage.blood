@@ -1,0 +1,187 @@
+/// Hurting and killing in Heretic. Once the second half of its `p_inter.c`.
+namespace heretic
+
+/// More than any monster has.
+pub const DEADLY: i32 = 10000
+/// How long a monster goes on after whoever hurt it.
+priv const GRUDGE: i32 = 100
+
+@overflow(wrap)
+priv fn count_frag(p: doom.Player, victim: doom.Player, by: i32) needs { doom.Vars, std.Unsafe } {
+    let n: i32 = victim.index()
+    p.set_frags(n, p.frags(n) + by)
+}
+
+@overflow(wrap)
+priv fn kill(source: doom.Mobj, m: doom.Mobj) needs { doom.Play } {
+    m.turn_off(MF_SHOOTABLE | MF_FLOAT | MF_SKULLFLY | MF_NOGRAVITY)
+    m.turn_on(MF_CORPSE | MF_DROPOFF)
+    m.set_flags2(m.flags2() & (MF2_PASSMOBJ ^ -1))
+    m.set_height(m.height() >> 2)
+    let victim: doom.Player = m.player()
+    if source.some() && source.player().some() {
+        let killer: doom.Player = source.player()
+        if m.has(MF_COUNTKILL) { killer.set_killcount(killer.killcount() + 1) }
+        if victim.some() {
+            if m == source {
+                count_frag(victim, victim, -1)
+            } else {
+                count_frag(killer, victim, 1)
+                if is_me(killer) { doom.start_sound(0, SFX_GFRAG) }
+                // A chicken that manages this gets better at it.
+                if killer.chickentics() != 0 { let _ = give_power(killer, PW_WEAPONLEVEL2) }
+            }
+        }
+    } else if !doom.netgame() && m.has(MF_COUNTKILL) {
+        doom.player_at(0).set_killcount(doom.player_at(0).killcount() + 1)
+    }
+    if victim.some() {
+        if !source.some() { count_frag(victim, victim, -1) }
+        m.turn_off(MF_SOLID)
+        m.set_flags2(m.flags2() & (MF2_FLY ^ -1))
+        victim.set_h_power(PW_FLIGHT, 0)
+        victim.set_h_power(PW_WEAPONLEVEL2, 0)
+        victim.set_playerstate(doom.PST_DEAD)
+        drop_weapon(victim)
+        if (m.flags2() & MF2_FIREDAMAGE) != 0 { let _ = doom.start_state(m, S_PLAY_FDTH1); return }
+    }
+    let info: doom.MobjInfo = m.info()
+    let gibs: bool = m.health() < -(info.spawnhealth() >> 1) && info.xdeathstate() != 0
+    let _ = doom.start_state(m, if gibs { info.xdeathstate() } else { info.deathstate() })
+    m.set_tics(m.tics() - (doom.random() & 3))
+}
+
+/// The Maulotaur runs into something.
+@overflow(wrap)
+priv fn slam(source: doom.Mobj, m: doom.Mobj) needs { doom.Play } {
+    let angle: u32 = doom.angle_to(source.x(), source.y(), m.x(), m.y())
+    thrust(m, angle, 16 * FRACUNIT + (doom.random() << 10))
+    doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, (1 + (doom.random() & 7)) * 6)
+    if m.player().some() { m.set_reactiontime(14 + (doom.random() & 7)) }
+}
+
+/// A whirlwind throws something about.
+@overflow(wrap)
+priv fn whirl(m: doom.Mobj) needs { doom.Play } {
+    m.set_angle(m.angle() + spread(20).to_u32())
+    m.set_momx(m.momx() + spread(10))
+    m.set_momy(m.momy() + spread(10))
+    if (doom.leveltime() & 16) != 0 && (m.flags2() & MF2_BOSS) == 0 {
+        m.set_momz(std.num.min(m.momz() + (std.num.min(doom.random(), 160) << 10), 12 * FRACUNIT))
+    }
+    if (doom.leveltime() & 7) == 0 { doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, 3) }
+}
+
+/// How much a thing hurts in the end, after what some do besides, or -1 when that was all.
+@overflow(wrap)
+priv fn special_damage(m: doom.Mobj, by: doom.Mobj, amount: i32) -> i32 needs { doom.Play } {
+    let boss: bool = (m.flags2() & MF2_BOSS) != 0
+    let p: doom.Player = m.player()
+    match by.kind() {
+        MT_EGGFX => { if p.some() { turn_player(p) } else { turn_monster(m) }; -1 },
+        MT_WHIRLWIND => { whirl(m); -1 },
+        MT_MINOTAUR => if by.has(MF_SKULLFLY) { slam(by, m); -1 } else { amount },
+        // The mace's great ball kills almost anything.
+        MT_MACEFX4 => if boss || m.kind() == MT_HEAD { amount }
+            else if p.some() && p.h_power(PW_INVULNERABILITY) != 0 { amount }
+            else if p.some() && escape(p) { -1 }
+            else { DEADLY },
+        MT_PHOENIXFX2 => {
+            if p.some() && doom.random() < 128 { m.set_reactiontime(m.reactiontime() + 4) }
+            amount
+        },
+        MT_RAINPLR1 | MT_RAINPLR2 | MT_RAINPLR3 | MT_RAINPLR4 => if boss { (doom.random() & 7) + 1 } else { amount },
+        MT_HORNRODFX2 | MT_PHOENIXFX1 => {
+            // D'Sparil gets out of the way of these.
+            if m.kind() == MT_SORCERER2 && doom.random() < 96 { flee(m); -1 } else { amount }
+        },
+        MT_BLASTERFX1 | MT_RIPPER => if m.kind() != MT_HEAD { amount } else if (doom.random() & 1) != 0 { 1 } else { -1 },
+        _ => amount,
+    }
+}
+
+/// Pushes `m` away from what hit it.
+@overflow(wrap)
+priv fn push(m: doom.Mobj, by: doom.Mobj, source: doom.Mobj, damage: i32) needs { doom.Play } {
+    let owner: doom.Player = if source.some() { source.player() } else { doom.NO_PLAYER }
+    if (owner.some() && owner.readyweapon() == WP_GAUNTLETS) || (by.flags2() & MF2_NODMGTHRUST) != 0 { return }
+    let angle: u32 = doom.angle_to(by.x(), by.y(), m.x(), m.y())
+    let hard: i32 = damage * (FRACUNIT >> 3) * 150 / m.info().mass()
+    // Sometimes what is shot from below falls forwards.
+    if damage < 40 && damage > m.health() && m.z() - by.z() > 64 * FRACUNIT && (doom.random() & 1) != 0 {
+        angle += ANG180
+        hard *= 4
+    }
+    if owner.some() && source == by && owner.h_power(PW_WEAPONLEVEL2) != 0 && owner.readyweapon() == WP_STAFF {
+        thrust(m, angle, 10 * FRACUNIT)
+        if !m.has(MF_NOGRAVITY) { m.set_momz(m.momz() + 5 * FRACUNIT) }
+    } else {
+        thrust(m, angle, hard)
+    }
+}
+
+/// What a player's shield and artifacts leave of the damage, or -1 when nothing hurts them.
+@overflow(wrap)
+priv fn hurt_player(p: doom.Player, source: doom.Mobj, amount: i32) -> i32 needs { doom.Play } {
+    if amount < 1000 && ((p.cheats() & doom.CF_GODMODE) != 0 || p.h_power(PW_INVULNERABILITY) != 0) { return -1 }
+    let damage: i32 = amount
+    if p.armortype() != 0 {
+        let saved: i32 = if p.armortype() == 1 { damage >> 1 } else { (damage >> 1) + (damage >> 2) }
+        if p.armorpoints() <= saved {
+            saved = p.armorpoints()
+            p.set_armortype(0)
+        }
+        p.set_armorpoints(p.armorpoints() - saved)
+        damage -= saved
+    }
+    if damage >= p.health() && (doom.gameskill() == doom.SK_BABY || doom.deathmatch() != 0) && p.chickentics() == 0 {
+        heal_in_time(p, damage - p.health() + 1)
+    }
+    p.set_health(std.num.max(p.health() - damage, 0))
+    p.set_attacker(source)
+    p.set_damagecount(std.num.min(p.damagecount() + damage, 100))
+    damage
+}
+
+/// Hurts a thing. `by` is what hit it, if anything did, and `source` is whose fault it is, if anyone's.
+@overflow(wrap)
+pub fn damage_mobj(m: doom.Mobj, by: doom.Mobj, source: doom.Mobj, amount: i32) needs { doom.Play } {
+    if !m.has(MF_SHOOTABLE) || m.health() <= 0 { return }
+    if m.has(MF_SKULLFLY) {
+        // Nothing stops the Maulotaur.
+        if m.kind() == MT_MINOTAUR { return }
+        m.stop()
+    }
+    let p: doom.Player = m.player()
+    let damage: i32 = if p.some() && doom.gameskill() == doom.SK_BABY { amount >> 1 } else { amount }
+    if by.some() {
+        damage = special_damage(m, by, damage)
+        if damage == -1 { return }
+        push(m, by, source, damage)
+    }
+    if p.some() {
+        damage = hurt_player(p, source, damage)
+        if damage == -1 { return }
+    }
+    m.set_health(m.health() - damage)
+    if m.health() <= 0 {
+        m.set_special1(damage.to_u32().to_u64())
+        // Whoever shoots a pod gets the credit for what others do that it sets off.
+        if m.kind() == MT_POD && source.some() && source.kind() != MT_POD { m.set_target(source) }
+        if p.some() && by.some() && p.chickentics() == 0
+            && ((by.flags2() & MF2_FIREDAMAGE) != 0 || (by.kind() == MT_PHOENIXFX1 && m.health() > -50 && damage > 25)) {
+            m.set_flags2(m.flags2() | MF2_FIREDAMAGE)
+        }
+        kill(source, m)
+        return
+    }
+    if doom.random() < m.info().painchance() && !m.has(MF_SKULLFLY) {
+        m.turn_on(MF_JUSTHIT)
+        let _ = doom.start_state(m, m.info().painstate())
+    }
+    m.set_reactiontime(0)
+    if m.threshold() != 0 || !source.some() || (source.flags2() & MF2_BOSS) != 0 || (m.kind() == MT_SORCERER2 && source.kind() == MT_WIZARD) { return }
+    m.set_target(source)
+    m.set_threshold(GRUDGE)
+    if m.state() == doom.state_at(m.info().spawnstate()) && m.info().seestate() != S_NULL { let _ = doom.start_state(m, m.info().seestate()) }
+}

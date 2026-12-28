@@ -24,23 +24,26 @@ priv fn set_view_height(p: Player) needs { Vars, std.Unsafe } {
         return
     }
     let step: i32 = mul(p.bob() / 2, sin_at((8192 / 20 * leveltime()) & 8191))
-    if p.playerstate() == PST_LIVE {
-        // Come back up after a landing or a step.
-        p.set_viewheight(p.viewheight() + p.deltaviewheight())
-        if p.viewheight() > VIEW_HEIGHT {
-            p.set_viewheight(VIEW_HEIGHT)
-            p.set_deltaviewheight(0)
-        }
-        if p.viewheight() < VIEW_HEIGHT / 2 {
-            p.set_viewheight(VIEW_HEIGHT / 2)
-            if p.deltaviewheight() <= 0 { p.set_deltaviewheight(1) }
-        }
-        if p.deltaviewheight() != 0 {
-            p.set_deltaviewheight(p.deltaviewheight() + FRACUNIT / 4)
-            if p.deltaviewheight() == 0 { p.set_deltaviewheight(1) }
-        }
-    }
+    if p.playerstate() == PST_LIVE { recover_height(p) }
     p.set_viewz(std.num.min(m.z() + p.viewheight() + step, m.ceilingz() - 4 * FRACUNIT))
+}
+
+/// Lets the player's eyes come back up after a landing or a step.
+@overflow(wrap)
+pub fn recover_height(p: Player) needs { std.Unsafe } {
+    p.set_viewheight(p.viewheight() + p.deltaviewheight())
+    if p.viewheight() > VIEW_HEIGHT {
+        p.set_viewheight(VIEW_HEIGHT)
+        p.set_deltaviewheight(0)
+    }
+    if p.viewheight() < VIEW_HEIGHT / 2 {
+        p.set_viewheight(VIEW_HEIGHT / 2)
+        if p.deltaviewheight() <= 0 { p.set_deltaviewheight(1) }
+    }
+    if p.deltaviewheight() != 0 {
+        p.set_deltaviewheight(p.deltaviewheight() + FRACUNIT / 4)
+        if p.deltaviewheight() == 0 { p.set_deltaviewheight(1) }
+    }
 }
 
 /// Turns and moves a player as the keys say.
@@ -110,6 +113,7 @@ priv fn shows(tics: i32) -> bool { tics > 4 * 32 || (tics & 8) != 0 }
 /// A player's turn.
 @overflow(wrap)
 pub fn player_think(p: Player) needs { Play } {
+    if is_heretic() { heretic.player_think(p); return }
     let m: Mobj = p.mo()
     if (p.cheats() & CF_NOCLIP) != 0 { m.turn_on(MF_NOCLIP) } else { m.turn_off(MF_NOCLIP) }
     if m.has(MF_JUSTATTACKED) {

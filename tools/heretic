@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""Compares Heretic in Blibbed with a reference: Chocolate Doom's C, without a window. So far that's the tables, how levels start, and all that happens in them.
+
+    tools/heretic levels [PROGRAM]      compares the tables, and every level as it starts, in PROGRAM (default: ./blibbed) and the reference
+    tools/heretic states [PROGRAM] [NAME...]   compares the state of the game after every tic, in all scripts that stay in a level
+    tools/heretic repeat [NAME...]      plays every script in both builds of the reference, and says what isn't the same
+    tools/heretic save FILE [NAME...]   plays them once, and writes the hashes of what came out to FILE
+    tools/heretic cover [NAME...]       says how much of the C the scripts reach, and lists what they never do
+    tools/heretic list [NAME...]        names the scripts, and with a whole NAME also writes the orders, to play it by hand
+
+A NAME can be the start of several, such as tour. The two builds differ in what memory holds before anything is put there. What
+isn't the same in both comes from such memory, and is no rule of the game.
+The reference is C, so it isn't here: HERETIC_REFERENCE is its folder (default: heretic-reference, next to this repository), and
+its README says how to build it. HERETIC_WAD is version 1.3 of the game's WAD (default: the one for DOS in Steam's Heretic + Hexen).
+FILE has nothing of the game itself. Nothing is played aloud, and each game has a scratch HOME."""
+import concurrent.futures, gzip, hashlib, json, os, random, shutil, subprocess, sys, tempfile
+
+here = os.path.dirname(os.path.abspath(__file__))
+reference = os.environ.get("HERETIC_REFERENCE", os.path.join(here, "../../heretic-reference"))
+steam = "~/Library/Application Support/Steam" if sys.platform == "darwin" else "/mnt/c/Program Files (x86)/Steam"
+wad = os.environ.get("HERETIC_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/heretic/HERETIC.WAD"))
+WAD_HASH = "66d686b1ed6d35ff103f15dbd30e0341"
+
+UP, DOWN, LEFT, RIGHT = 0x40000052, 0x40000051, 0x40000050, 0x4000004f
+CTRL, SHIFT, ALT, PAUSE, ENTER, ESC, TAB, BACK, USE = 0x400000e0, 0x400000e1, 0x400000e6, 0x40000048, 13, 27, 9, 8, 32
+F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12 = range(0x4000003a, 0x40000046)
+FLY_UP, FLY_DOWN, FLY_STOP, LOOK_UP, LOOK_DOWN, LOOK_AHEAD = 0x4000004b, 0x40000049, 0x4000004a, 0x4000004e, 127, 0x4000004d
+KINDS = dict(lines=1, monsters=2, items=4, weapons=8, pain=16, death=32, saving=64, rare=128, exits=256, artifacts=512, chickens=1024)
+LEVELS = [(e, m) for e in range(1, 6) for m in range(1, 10)] + [(6, 1), (6, 2), (6, 3)]
+
+
+class Script:
+    """Orders for src/replay.blood, and for the reference, at frame `t`."""
+    def __init__(s, t=60): s.t, s.orders = t, []
+    def do(s, order, after=0): s.orders.append((s.t + after, order)); return s
+    def wait(s, frames): s.t += frames; return s
+    def hold(s, key, frames=2, then=4): return s.do(f"down {key}").do(f"up {key}", frames).wait(frames + then)
+    def tap(s, *keys, then=4):
+        for k in keys: s.hold(k, 2, then)
+        return s
+    def spell(s, word): return s.tap(*map(ord, word), then=2)
+    def text(s): return ", ".join(f"{t} {o}" for t, o in [*sorted(s.orders, key=lambda x: x[0]), (s.t, "quit")])
+
+
+def tour(what, length, seed=0, shoots=True):
+    """A tour, with keys held meanwhile: a player who walks, shoots, looks and flies meets more of the rules."""
+    r = random.Random(f"tour {what} {length} {seed}")
+    s = Script().do(f"tour {what}")
+    held = [UP] * 6 + [DOWN, LEFT, LEFT, RIGHT, RIGHT, CTRL, CTRL, CTRL, SHIFT, ALT, USE, LOOK_UP, LOOK_DOWN, LOOK_AHEAD, FLY_UP, FLY_DOWN, FLY_STOP, 44, 46]
+    if what & KINDS["weapons"]: held += [CTRL] * 6 + [49, 50, 51, 52, 53, 54, 55, 56]
+    if not shoots: held = [k for k in held if k != CTRL] + [49, 50, 51, 52, 53, 54, 55]
+    while s.t < length:
+        key, frames = r.choice(held), r.choice([2, 5, 10, 25, 60])
+        s.do(f"down {key}").do(f"up {key}", frames).wait(r.choice([3, 8, 20]))
+    s.t = length
+    return s
+
+
+def demo(folder, name, players, level, tics, seed, skill=2, use=True):
+    """Writes a demo of `players` who walk, shoot, look, fly and use artifacts at random, which the tours give them. Any demo of
+    Heretic ends when a dead player wants to go on, so with someone sure to die nobody may `use` anything."""
+    r, at = random.Random(f"demo {name} {seed}"), [[0, 0, 0, 0, 0, 0] for _ in range(players)]
+    data = bytes([skill, *level]) + bytes(int(i < players) for i in range(4))
+    for n in range(tics):
+        for i in range(players):
+            c = at[i]
+            if r.random() < .08: c[0] = r.choice([50, 50, 25, 0, 206])
+            if r.random() < .06: c[1] = r.choice([0, 0, 40, 216])
+            if r.random() < .08: c[2] = r.choice([0, 0, 0, 2, 5, 251, 254, 128])
+            buttons = (1 if (n + i * 17) % 70 < 30 else 0) | (2 if use and r.random() < .1 else 0)
+            if r.random() < .02: buttons |= 4 | r.randrange(8) << 3
+            look = r.choice([1, 2, 14, 15, 8]) if r.random() < .15 else 0
+            fly = r.choice([5, 5, 11, 8]) if r.random() < .15 else 0
+            data += bytes([c[0], c[1], c[2], buttons, look | fly << 4, r.choice([*range(1, 11), 255]) if r.random() < .03 else 0])
+    path = f"{folder}/{name}.lmp"
+    with open(path, "wb") as f: f.write(data + b"\x80")
+    return path
+
+
+def fresh_keys():
+    """Every key of the menus, the map, the inventory and the view."""
+    return [ESC] * 3 + [UP, DOWN, DOWN, LEFT, RIGHT, ENTER, ENTER, ENTER, BACK, ord("y"), ord("n"), USE, F1, F2, F3, F4, F5, F6, F7, F8, F9, F11, TAB, TAB, PAUSE, 45, 61,
+        ord("["), ord("]"), ord("f"), ord("m"), ord("c"), ord("0"), CTRL, SHIFT, LOOK_UP, LOOK_DOWN, 127]
+
+
+def mash(seed, count, keys):
+    r, s = random.Random(f"mash {seed}"), Script()
+    for _ in range(count):
+        k = r.choice(keys)
+        if isinstance(k, str): s.spell(k)
+        else: s.hold(k, r.choice([1, 2, 6]), r.choice([1, 3, 9]))
+    return s.wait(60)
+
+
+CHEATS = ["quicken", "kitty", "rambo", "shazam", "ponce", "skel", "gimmea3", "gimmeb3", "gimmec9", "gimmed1", "gimmee1", "gimmef2", "gimmeg4", "gimmeh3", "gimmei2", "gimmej3",
+    "gimmek1", "gimmez0", "gimmea0", "gimmezz", "noise", "ticker", "cockadoodledoo", "cockadoodledoo", "massacre", "iddqd", "idkfa"]
+
+
+def worlds():
+    """Scripts for the rules of the world itself: without monsters, and nobody shoots. Each has a name, options and orders."""
+    out = []
+    def add(name, script, level, skill, options=()):
+        out.append((f"world-{name}", ["-warp", *map(str, level), "-skill", str(skill), "-nomonsters", *options], script.text()))
+    kinds = [[], ["-solo-net"], ["-deathmatch"]]
+    for i, (e, m) in enumerate(LEVELS):
+        add(f"walk-{e}{m}", tour(0, 1200, i, False), (e, m), i % 5 + 1, kinds[i % 3])
+        # Every kind of line, item and floor, and flying among them.
+        s = tour([1, 5, 129, 16, 149, 133][i % 6], 3000, i, False)
+        for n in range(6):
+            s.t = 100 + n * 450 + i
+            s.do(f"give {[9, 2, 3, 5, 1, 7][(n + i) % 6]} 2").do(f"use {[9, 2, 3, 5, 1, 7][(n + i) % 6]}", 9).do(f"give {[10, 4, 7][n % 3]} {n + 1}").do(f"use {[10, 4, 7][n % 3]}", 40)
+            if n % 2: s.do(f"power 6 {[1500, 130, 1][(n // 2 + i) % 3]}", 60).do(f"power {[1, 2, 5][i % 3]} {[1, 90, 700][n // 2]}", 80)
+        s.t = 3000
+        add(f"all-{e}{m}", s, (e, m), (i + 2) % 5 + 1, kinds[(i + 1) % 3])
+    for i in range(6):
+        s = tour([16, 128, 4][i % 3], 3000, f"die {i}", False)
+        for n in range(9): s.t = 200 + n * 300; s.do(f"die 0").do(f"down {USE}", [30, 90, 200][n % 3]).do(f"up {USE}", [34, 94, 204][n % 3])
+        s.t = 3000
+        add(f"die-{i}", s, (i % 5 + 1, i + 1), i % 5 + 1, kinds[i % 3])
+    # Too many of everything, flasks that are used by themselves on the easiest level and in a deathmatch, and the ghost of a cheat.
+    for i in range(6):
+        s = tour([0, 1, 129][i % 3], 2600, f"bag {i}", False)
+        for n, kind in enumerate([1, 2, 3, 4, 5, 7, 9, 10]):
+            s.t = 100 + n * 50 + i
+            s.do(f"give {kind} {[17, 2, 5][(n + i) % 3]}").do(f"use {kind}", 5).do(f"use {kind}", 12)
+        for n in range(24): s.t = 550 + n * 60; s.do(f"cheat 2", -1).do(f"harm 0 {[30, 70, 95, 130][(n + i) % 4]}").do(f"harm 0 {[90, 60][n % 2]}", 21).do(f"give {[3, 4, 3, 1][n % 4]} {n % 3 + 1}", 30)
+        for n in range(8): s.t = 2000 + n * 60; s.do(f"cheat {[1, 4][n // 2 % 2]}")
+        s.t = 2600
+        add(f"bag-{i}", s, (i % 5 + 1, i + 3), [1, 3][i % 2], kinds[i % 2 * 2])
+    return out
+
+
+def games(folder):
+    """The scripts: a name, the options of the game, and the orders."""
+    out = []
+    def add(name, script, level=None, skill=None, demo=None, options=()):
+        args = (["-playdemo", demo] if demo else []) + (["-warp", *map(str, level)] if level else []) + (["-skill", str(skill)] if skill else []) + list(options)
+        assert name not in [n for n, _, _ in out]
+        out.append((name, args, script.text() if script else ""))
+    for n in 1, 2, 3: add(f"demo{n}", None, demo=f"demo{n}")
+    # Every level: first as it is, then with everything going on.
+    for i, (e, m) in enumerate(LEVELS):
+        add(f"level-{e}{m}", tour(0, 700, i), (e, m), i % 5 + 1)
+        add(f"level-{e}{m}-all", tour(1727 if i % 3 else 1727 & ~KINDS["pain"], 1500, i), (e, m), (i + 2) % 5 + 1)
+    for i, (name, what) in enumerate(KINDS.items()):
+        for j in range(4):
+            what2 = what | (KINDS["monsters"] if name in ("weapons", "pain", "death", "chickens", "saving") else 0) | (KINDS["artifacts"] if j % 2 and name in ("weapons", "pain", "saving") else 0)
+            if name == "saving" and j > 1: what2 |= KINDS["lines"]
+            e, m = LEVELS[(i * 7 + j * 11) % 45]
+            s = tour(what2, 4500, j)
+            if name == "exits":
+                s = Script().do(f"tour {what}")
+                while s.t < 6000: s.wait(35).tap(USE)
+            add(f"tour-{name}-{j}", s, (e, m), [3, 5, 4, 2][j])
+    for what in "respawn", "nomonsters", "deathmatch":
+        add(f"tour-{what}", tour(1727 if what != "respawn" else 58, 5000), (1, 3), 4, options=["-" + what])
+    add("tour-timer", tour(4, 9000), (1, 1), 3, options=["-deathmatch", "-timer", "1"])
+    # Flying and looking about, by every key there is for it.
+    for i, (e, m) in enumerate([(1, 1), (2, 4), (3, 3), (4, 1), (5, 3)]):
+        s = Script().do("power 6 2100").do("give 9 2").do("give 6 2").do("give 1 1").do("give 2 1")
+        for size in 45, 45, 61, 45, 61, 61, 61, 61, 61:
+            s.do(f"down {UP}").hold(FLY_UP, 25).hold(LOOK_UP, 30).hold(RIGHT, 20).hold(LOOK_DOWN, 60).hold(FLY_DOWN, 20).tap(LOOK_AHEAD).hold(CTRL, 20).tap(FLY_STOP).do(f"up {UP}")
+            s.tap(size, ord("["), ord("]"), ord("]"), ENTER).wait(20).tap(ENTER).wait(30)
+        add(f"fly-{e}{m}", s.do("power 6 1").wait(80), (e, m), 2)
+    s = Script()
+    for n in range(1, 11): s.do(f"give {n} {n}")
+    s.wait(10)
+    for n in range(24): s.tap(*[ord("]")] * (n % 5), *[ord("[")] * (n % 3), ENTER, ENTER).wait(n * 7 % 50).do(f"down {SHIFT}").tap(ENTER).do(f"up {SHIFT}").tap(127, ord("\\"), ENTER)
+    add("inventory", s.wait(300), (1, 2), 2)
+    s = Script()
+    for light in 0, 1, 4, 7, 2:
+        if light: s.do(f"power {light} {900 if light != 7 else 1}")
+        for key in [45] * 9 + [F5] + [61] * 10 + [F5, 45, 45]: s.tap(key).hold(UP, 9).hold(LOOK_UP if light % 2 else LOOK_DOWN, 6)
+    add("views", s, (1, 1), 3)
+    add("gamma", Script().tap(*[F11] * 7).tap(ESC, F11, F11, ESC).tap(PAUSE, F11, PAUSE), (1, 1))
+    s = Script(120).tap(ESC, *[DOWN] * 6, *[UP] * 6, ESC)
+    for page in range(5): s.tap(ESC, *[DOWN] * page, ENTER, DOWN, DOWN, UP, ENTER, LEFT, LEFT, RIGHT, RIGHT, DOWN, LEFT, RIGHT, RIGHT, ESC, ESC, ESC)
+    s.tap(F1, USE, USE, USE, USE, F1, ESC, F4, LEFT, LEFT, LEFT, DOWN, RIGHT, ESC, F5, F5, F8, F8, F7, ord("n"), F10, ord("n"))
+    s.tap(F2, ENTER).spell("first one").tap(BACK, BACK, ENTER).wait(60).tap(F6).wait(20).tap(ENTER, ord("q"), ENTER).wait(60).hold(UP, 40).tap(F9).wait(20).tap(ord("y")).wait(80)
+    s.tap(F3, ENTER).wait(80).tap(F2, DOWN, DOWN, ENTER).spell("a name that is much too long to fit in it").tap(ENTER).wait(60).tap(F3, DOWN, DOWN, ENTER).wait(80).tap(F6, ord("y")).wait(60)
+    add("menus", s.tap(F7, ord("y")).wait(200).tap(F3, ENTER).wait(100).tap(F10, ord("y")).wait(60), (1, 1), 2)
+    for episode in range(5):
+        for skill in range(5):
+            if (episode + skill) % 2: continue
+            add(f"new-{episode + 1}{skill + 1}", Script(100).tap(ESC, ENTER, ENTER, *[DOWN] * episode, ENTER, *[UP] * 2, *[DOWN] * skill, ENTER).wait(150).tap(ord("y")).wait(90))
+    for i in range(6): add(f"mash-{i}", mash(i, 500, fresh_keys()), None if i % 3 == 0 else LEVELS[i * 5], None if i % 3 == 0 else 3)
+    add("mash-demo", mash("demo", 300, fresh_keys()), demo="demo2")
+    s = Script()
+    for c in CHEATS: s.spell(c).wait(25).hold(CTRL, 9)
+    for level in "12", "45", "61", "63", "99", "19", "00", "58": s.spell("engage" + level).wait(70)
+    add("cheats", s, (1, 1), 3)
+    add("cheats-hard", Script().spell("quicken").wait(20).spell("rambo").wait(40), (1, 1), 5)
+    for i in range(3): add(f"cheats-{i}", mash(f"cheats {i}", 160, CHEATS + ["engage34", "engage21", "idd", 49, 52, 55, CTRL, UP, LEFT, ENTER]), (i + 1, 5), 3)
+    s = Script().tap(TAB)
+    for c in "", "ravmap", "ravmap", "ravmap": s.spell(c).hold(61, 30).hold(45, 70).tap(48, 48, ord("f")).hold(UP, 40).hold(LEFT, 60).tap(109, 109).hold(DOWN, 90).tap(109, 99, 102).hold(UP, 30).hold(RIGHT, 20).tap(103)
+    add("map-easy", s, (1, 1), 1)
+    add("map", s.do("give 3 1").do("power 3 1").wait(20).tap(TAB, TAB, 45, 45, TAB, TAB), (1, 1), 3)
+    for i in range(3): add(f"map-{i}", mash(f"map {i}", 260, [TAB, 61, 45, 48, 102, 109, 99, 103, UP, DOWN, LEFT, RIGHT, CTRL, "ravmap", "engage2" + str(i + 2), PAUSE, 45]), (i + 2, 2), 3)
+    # The scores after each level and the pictures of the way, hurried and not, and the ends of the episodes.
+    for e in range(1, 6):
+        s = Script()
+        for n in range(1, 9):
+            s.do(f"finish {int(n == [6, 4, 4, 4, 3][e - 1])} {e * 10 + n if n % 3 else 0}").wait([400, 40, 1000][n % 3])
+            for _ in range(5): s.tap(USE).wait(30)
+        add(f"scores-{e}", s, (e, 1), 3)
+        s = Script().do("finish 0 0").wait(40)
+        for _ in range(3): s.tap(USE).wait(30)
+        add(f"ending-{e}", s.wait([5200, 6800, 9000, 5200, 6800][e - 1]).tap(USE).wait(200).tap(USE, ESC, ESC).wait(1500), (e, 8), 2)
+        add(f"ending-{e}-hurried", Script().do("finish 0 0").wait(500).tap(USE).wait(60).tap(ENTER).wait(200).tap(ENTER).wait(400).tap(USE, F1, ESC, ESC).wait(200), (e, 8), 4)
+    add("title", Script(17000))
+    add("dying", Script().do("give 10 2").do("ball 0").wait(60).do("ball 0").wait(60).do("ball 0").wait(100).tap(USE).wait(60).do("die 0").wait(150).tap(USE).wait(80).do("turn 200").wait(30).do("die 0").wait(200).tap(USE).wait(60).do("give 9 1").do("power 6 900").hold(FLY_UP, 40).do("die 0").wait(150).tap(USE).wait(80), (2, 1), 3)
+    s = Script()
+    for i in range(5): s.do(f"turn {[300, 90, 40, 200, 60][i]}").hold(UP, 40).hold(CTRL, 60).hold(LOOK_UP, 10).tap(TAB, TAB).wait(60).do("turn 0").wait(50)
+    for i in range(3): s.do("turn 700").do("power 5 600").wait(5).do(f"tour {KINDS['weapons'] | KINDS['monsters']}").hold(CTRL, 300).do("power 5 1").wait(40).hold(CTRL, 100).do("turn 0").wait(60)
+    add("chicken", s, (1, 4), 3)
+    s = Script()
+    for _ in range(4): s.tap(PAUSE).wait(40).tap(TAB, 45, F1, ESC, 61, PAUSE).wait(30)
+    add("pause", s, (1, 1))
+    # D'Sparil: his serpent, and then he himself, who moves about more the worse he is hurt.
+    for i in range(3):
+        s = Script().do("tour 4").do("hurt 2100").wait(100).do("meet 135")
+        for n in range(16): s.do(f"hurt {[200, 240, 330][i]}").hold([UP, LEFT, RIGHT, DOWN][n % 4], 30).hold(CTRL, 60).wait(130)
+        add(f"dsparil-{i}", s, (3, 8), [3, 5, 2][i])
+    r = random.Random("mouse")
+    s = Script()
+    for _ in range(300):
+        s.do(r.choice([f"move {r.randint(-90, 90)} {r.randint(-60, 60)}", "press 1", "release 1", "press 2", "release 2", "press 3", "release 3", "wheel 1", "wheel -1"])).wait(r.choice([1, 2, 5, 9]))
+    add("mouse", s, (1, 1), 3)
+    # Several players, from demos made here. Each of the others needs the tour's help to have anything to use.
+    for name, players, level, options in ("coop", 4, (1, 2), []), ("coop-two", 2, (3, 5), []), ("death", 4, (1, 1), ["-deathmatch"]), ("death-two", 2, (4, 2), ["-deathmatch"]), ("coop-late", 3, (5, 8), []):
+        path = demo(folder, name, players, level, 3600, 1, 3, use=False)
+        what = KINDS["artifacts"] | KINDS["rare"] | KINDS["pain"] | KINDS["items"]
+        s = Script().do(f"tour {what}").do("aim 90")
+        for i in range(20): s.do(f"stand {i % players} {(i * 3 + 1) % 4 + (10 if options and i % 2 else 0)}").do(f"block {i % 4}" if i % 7 == 0 else f"die {i % players}" if i % 5 == 4 and i % players else "aim 45").wait(60).tap(F12)
+        s.do("say 1 5 " + " ".join(str(ord(c)) for c in "HELLO ALL") + " 13").wait(700)
+        add(f"{name}", s, demo=path, options=options)
+        add(f"{name}-plain", None, demo=demo(folder, name + "-plain", players, level, 2400, 2, 3), options=options)
+    s = Script().tap(ord("t")).spell("hello, everyone").tap(BACK, BACK, ENTER).wait(30).tap(ord("g")).spell("to one").tap(ENTER).wait(20).tap(ord("t"), ESC, ord("t")).spell("9 0").do(f"down {ALT}").tap(49, 48).do(f"up {ALT}").tap(ENTER)
+    for who in 1, 2, 3: s.do(f"say {who} {5 if who != 2 else 1} " + " ".join(str(ord(c)) for c in "I AM " + "ABC"[who - 1]) + " 13").wait(40)
+    add("chat", s.wait(500), demo=demo(folder, "talk", 4, (1, 3), 1500, 2), options=[])
+    add("chat-net", s, (1, 3), 3, options=["-solo-net"])
+    # Coming back to life where others play too: things stay as they are, and in a deathmatch each comes back at some start.
+    for name, options in ("back", []), ("back-death", ["-deathmatch"]), ("back-altdeath", ["-altdeath"]):
+        s = Script().do("tour 6")
+        for i in range(40): s.do("stand 0 1" if i % 3 else "block 0").hold(UP, 20).do("die 0").wait(60 if i % 4 else 130).hold([USE, CTRL][i % 2 and i % 5 > 0], 4).tap(USE).wait(20)
+        # The scores of two, three and four.
+        for n in 1, 2, 3, 3: s.do(f"join {n}").wait(60).do(f"say {n} 5 72 73 13").do(f"die {n}").wait(60).do(f"finish 0 {n + 2}").wait(900).tap(USE).wait(200).tap(USE).wait(150)
+        add(name, s.do("join 1").wait(150), (1, 2), 3, options=["-solo-net", *options])
+    # What the rest leaves out. The serpent spits more the worse it is hurt.
+    for i in range(2):
+        s = Script().do("cheat 2").do("hurt 700")
+        for n in range(12): s.do("meet 133").do(f"hurt {[640, 60, 5][n % 3]}", 4).hold([LEFT, RIGHT, UP][n % 3], 60).wait(200)
+        add(f"rule-serpent-{i}", s, (3, 8), [3, 5][i])
+    # Every great weapon among many targets all round, with one player and as if there were more, who dies in between.
+    for i, options in enumerate(([], ["-solo-net"], [], ["-solo-net", "-deathmatch"])):
+        s = Script().do("tour 8").wait(4).do("tour 0").do("cheat 2").do(f"down {LEFT}")
+        for n in range(20):
+            s.do(f"meet {[108, 102, 129, 124, 140, 116][(n + i) % 6]}").do(f"meet {[102, 124, 108][n % 3]}")
+            s.do("power 5 1400").hold([55, 53, 54, 55, 53, 53, 52, 50][(n + i) % 8], 6).hold(CTRL, 170).do("give 10 1").do("use 10", 3).wait(20)
+            if n % 6 == 5: s.do("die 0").wait(70).hold(USE, 6).wait(20).do("cheat 2").do("tour 8").wait(4).do("tour 0")
+        add(f"rule-great-{i}", s.do(f"up {LEFT}"), [(1, 8), (2, 3), (4, 4), (1, 4)][i], 3, options=options)
+    # A flame that burns out while the button stays down.
+    s = Script().do("tour 8").wait(4).do("tour 0").do("cheat 2").do("power 5 9000").hold(54, 6).wait(60)
+    for size in 900, 200, 1500: s.hold(CTRL, size).wait(40)
+    add("rule-flame", s, (1, 1), 3)
+    # Flasks and urns that save a player by themselves, or don't suffice.
+    for i, options in enumerate(([], ["-solo-net", "-deathmatch"])):
+        s = Script()
+        for n in range(24):
+            s.do(f"give 3 {[5, 0, 1, 2, 7][n % 5]}").do(f"give 4 {[0, 2, 1][n % 3]}").do(f"harm 0 {[240, 300, 420, 210, 460, 120][n % 6] // (1 + i % 2)}", 4).wait(24)
+            s.do(f"harm 0 {[150, 260][n % 2]}").wait(30).hold(USE, 6).wait(30)
+        add(f"rule-flask-{i}", s, (1, 1), [1, 3][i], options=options)
+    # An egg on a chicken, and a chicken without the room to turn back, by itself and with a tome.
+    s = Script().do("power 4 200").do("turn 90").do("give 5 1").wait(20).do("use 5").wait(90).do("turn 1300").do("turn -1").wait(200).do("turn -1").hold(CTRL, 60).do("turn 0").wait(60)
+    for n in range(6): s.do("give 5 1").do("turn 60").do("block 0").wait([20, 200][n % 2]).do("use 5").wait(100).hold(USE, 6).wait(80)
+    add("rule-chicken", s, (1, 1), 3)
+    # Who burns, and comes back to life while that goes on, or later.
+    s = Script()
+    s.do("meet 140").do("meet 140").do("meet 140")
+    for n in range(12): s.do("harm 0 95").wait([500, 700, 1000][n % 3]).hold(USE, 6).wait(40)
+    add("rule-burn", s, (1, 8), 3, options=["-solo-net"])
+    # The way out opens only once the last boss is dead.
+    for i, (e, kind, health) in enumerate(((1, 116, 700), (2, 140, 3000), (3, 135, 3500), (4, 116, 700), (5, 140, 3000))):
+        s = Script().do("cheat 2").do(f"hurt {health - 20}").do(f"meet {kind}").wait(30).do("hurt 30").wait(500).do(f"hurt {health}").wait(900)
+        add(f"rule-boss-{e}", s, (e, 8), 3)
+    for i, options in enumerate(([], ["-longtics"], ["-nomonsters"], ["-respawn"])):
+        add(f"record-{i}", tour(0, 900, f"record {i}"), (i + 1, 1), 3, options=["-record", "made", *options])
+    return out + worlds()
+
+
+def play(program, game, folder, profile=None, ours=False, fewer=False):
+    """Plays a script, in a build of the reference or in Blibbed (`ours`). With `fewer`, the C's states leave out what only sounds, the
+    torch and the view decide, as Blibbed doesn't have those yet."""
+    name, args, script = game
+    home = f"{folder}/{os.path.basename(program)}/{name}"
+    os.makedirs(home)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED_", "DOOM", "REF_"))}
+    env.update(HOME=home, REF_HOME=home, BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds")
+    if script: env["BLIBBED_REPLAY"] = script
+    command = [program, "-iwad", wad, *args]
+    if ours:
+        # Blibbed has some of the options itself, and passes the others on.
+        command, rest = [program, "--wad", wad], list(args)
+        for word, ours_too, count in ("-warp", "--warp", 2), ("-skill", "--skill", 1), ("-nomonsters", "--no-monsters", 0), ("-respawn", "--respawn", 0):
+            if word not in rest: continue
+            at = rest.index(word)
+            command += [ours_too] + ([" ".join(rest[at + 1:at + 1 + count])] if count else [])
+            del rest[at:at + 1 + count]
+        env.update(BLIBBED_HERETIC=" ".join(rest))
+    if fewer: env["REF_NO_OTHERS"] = "1"
+    if profile: env["LLVM_PROFILE_FILE"] = f"{profile}/{name}.profraw"
+    try:
+        r = subprocess.run(command, env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
+        end, words = f"exit {r.returncode}", r.stdout.decode(errors="replace").replace(folder, "")
+    except subprocess.TimeoutExpired: end, words = "never ended", ""
+    def text(path): return open(path).read() if os.path.exists(path) else ""
+    files = {}
+    for d, _, names in os.walk(home):
+        for n in names:
+            if n.endswith((".hsg", ".lmp")): files[os.path.relpath(f"{d}/{n}", home)] = hashlib.sha256(open(f"{d}/{n}", "rb").read()).hexdigest()
+    parts = [[a.replace(folder, "") for a in args], script]
+    result = dict(game=name, input=hashlib.sha256(json.dumps(parts).encode()).hexdigest(), frames=text(f"{home}/hashes"), sounds=text(f"{home}/sounds"), end=end, words=words, files=files)
+    shutil.rmtree(home)
+    return result
+
+
+def trouble(result, ours=False):
+    """What went wrong in a game by itself, or nothing. An error the C meant to give is no trouble if the demo was recorded."""
+    if result["end"] == "exit 0" and result["frames"]: return None
+    if "made.lmp recorded" in result["words"] and result["frames"]: return None
+    # The C's last words come first, as only the others wait to be written.
+    return f"{result['end']}: {(result['words'].strip().splitlines() or ['(said nothing)'])[-1 if ours else 0][:150]}"
+
+
+def difference(a, b):
+    for part in "frames", "sounds":
+        if a[part] == b[part]: continue
+        x, y = a[part].split("\n"), b[part].split("\n")
+        at = [i for i in range(min(len(x), len(y))) if x[i] != y[i]]
+        if not at: return f"has {len(x)} and {len(y)} {part}"
+        return f"in {len(at)} of its {part}, first {x[at[0]]!r} and {y[at[0]]!r}"
+    return next((f"in its {part}: {a[part]!r} and {b[part]!r}"[:300] for part in ("end", "files") if a[part] != b[part]), None)
+
+
+def cover(profiles, names):
+    """Tells how much of Heretic's own C was run, and which functions never were."""
+    tool = ["xcrun"] if sys.platform == "darwin" else []
+    raw = [f"{profiles}/{n}.profraw" for n in names]
+    subprocess.run([*tool, "llvm-profdata", "merge", "-sparse", *raw, "-o", f"{profiles}/all"], check=True)
+    r = subprocess.run([*tool, "llvm-cov", "export", f"{reference}/reference-cover", f"-instr-profile={profiles}/all"], stdout=subprocess.PIPE, check=True)
+    data = json.loads(r.stdout)["data"][0]
+    total = done = 0
+    for f in sorted(data["files"], key=lambda f: f["filename"]):
+        # The reference's build puts the files it changes in a folder of its own, as heretic-p_inter.c.
+        folder, name = os.path.split(f["filename"])
+        if os.path.basename(folder) != "heretic" and not name.startswith("heretic-"): continue
+        name = name.removeprefix("heretic-")
+        if not name.endswith(".c") or name.startswith("deh_"): continue
+        lines = f["summary"]["lines"]
+        total += lines["count"]; done += lines["covered"]
+        # Each segment is a line, a column, a count, and whether it has one and starts something.
+        missed, on = [], None
+        for line, _, count, has, *_ in f["segments"]:
+            if has and count == 0: on = on or line
+            elif on: missed.append((on, line)); on = None
+        never = sorted({g["name"].split(":")[-1] for g in data["functions"] if f["filename"] in g["filenames"] and g["count"] == 0})
+        print(f"{name:12} {lines['covered']:5} of {lines['count']:5} lines {100 * lines['covered'] / max(lines['count'], 1):5.1f}%", "  never: " + " ".join(never) if never else "")
+        if os.environ.get("HERETIC_LINES"): print("             " + " ".join(f"{a}-{b}" for a, b in missed))
+    print(f"In all {done} of {total} lines, {100 * done / total:.1f}%")
+
+
+def levels(program, folder):
+    """Compares what src/heretic/trial.blood writes with what the reference does."""
+    found = []
+    for name, command, variable in (("reference", [f"{reference}/reference", "-iwad", wad], "REF_LEVELS"), ("blibbed", [os.path.abspath(program), "--wad", wad], "BLIBBED_LEVELS")):
+        home = f"{folder}/{name}"
+        os.makedirs(home)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED_", "DOOM", "REF_"))}
+        env.update({"HOME": home, "REF_HOME": home, variable: f"{home}/levels", "REF_NO_OTHERS": "1"})
+        r = subprocess.run(command, env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        if r.returncode or not os.path.exists(f"{home}/levels"): sys.exit(f"heretic: {name} stopped with {r.returncode}: {r.stdout.decode(errors='replace')[-300:]}")
+        found.append(dict(l.rsplit(" ", 1) for l in open(f"{home}/levels").read().splitlines()))
+    ours, theirs = found[1], found[0]
+    wrong = [k for k in {**theirs, **ours} if ours.get(k) != theirs.get(k)]
+    for k in wrong[:20]: print(f"{k}: {ours.get(k, 'missing')} and not {theirs.get(k, 'missing')}")
+    # A level's name comes with how hard it is, how many play, whether there are monsters, and whether it's a deathmatch.
+    games = [k for k in theirs if " " in k]
+    print(f"Compared {len(theirs) - len(games)} tables and {len({k.split()[0] for k in games})} levels, each started in {len(games) // len({k.split()[0] for k in games})} ways. {len(wrong)} differ.")
+    if wrong: sys.exit(1)
+
+
+def in_levels(game):
+    """What there is of a script to compare the states of so far, or nothing: all that happens in a level, but no menus, map, scores,
+    stories, typing, cheats, saving or recording. What comes before the first of them is still good."""
+    name, args, script = game
+    if not name.startswith(("world-", "demo", "level-", "tour-", "fly-", "dying", "chicken", "dsparil-", "mouse", "coop", "death", "back", "rule-")): return None
+    if name.startswith(("tour-exits", "tour-saving", "tour-timer")): return None
+    orders = [o.split(" ", 1) for o in script.split(", ")] if script else []
+    # Nor what the keys for the inventory and the size of the view do, nor what others type.
+    orders = [(t, o) for t, o in orders if not o.startswith("say") and not (o.startswith(("down", "up")) and int(o.split()[1]) in (91, 93, 13, 45, 61, TAB))]
+    # In a demo any key opens the menu.
+    if "-playdemo" in args: orders = [(t, o) for t, o in orders if not o.startswith(("down", "up"))]
+    end = next((int(t) for t, o in orders if o.startswith(("join", "finish"))), None)
+    if end is not None: orders = [(t, o) for t, o in orders if int(t) < end] + [(str(end), "quit")]
+    script = ", ".join(f"{t} {o}" for t, o in orders)
+    return name, args, script
+
+
+def states(program, wanted):
+    """Compares how every tic of the scripts ends that stay in a level."""
+    folder = os.path.realpath(tempfile.mkdtemp(prefix="heretic."))
+    try:
+        all_games = [g for g in map(in_levels, games(folder)) if g and (not wanted or g[0].startswith(tuple(wanted)))]
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+            jobs = [(pool.submit(play, os.path.abspath(f"{reference}/reference"), g, folder, fewer=True), pool.submit(play, os.path.abspath(program), g, folder, ours=True)) for g in all_games]
+            results = [(a.result(), b.result()) for a, b in jobs]
+    finally: shutil.rmtree(folder, ignore_errors=True)
+    bad = frames = 0
+    for theirs, ours in results:
+        a, b = ([l.split()[::2] for l in r["frames"].splitlines()] for r in (theirs, ours))
+        frames += len(a)
+        at = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), None)
+        why = trouble(theirs) and "the reference: " + trouble(theirs) or at is not None and f"differs from frame {a[at][0]} on" or trouble(ours, True) or len(a) != len(b) and f"has {len(b)} frames and not {len(a)}"
+        if why: bad += 1; print(f"{ours['game']}: {why}" + (f", then {trouble(ours, True)}" if at is not None and trouble(ours, True) else ""))
+    print(f"Compared the states of {len(results)} games, {frames} frames. {bad} differ.")
+    if bad: sys.exit(1)
+
+
+def main():
+    what = sys.argv[1] if len(sys.argv) > 1 else ""
+    if what not in ("levels", "states", "repeat", "save", "cover", "list") or (what == "save" and len(sys.argv) < 3): sys.exit(__doc__)
+    wanted = sys.argv[3 if what == "save" else 2:]
+    if what == "states":
+        names = [w for w in wanted if "/" not in w and not os.path.isfile(w)]
+        states(next((w for w in wanted if w not in names), os.path.join(here, "../blibbed")), names); return
+    folder = os.path.realpath(tempfile.mkdtemp(prefix="heretic."))
+    try:
+        if what == "levels":
+            if hashlib.md5(open(wad, "rb").read()).hexdigest() != WAD_HASH: sys.exit(f"heretic: {wad} isn't version 1.3 of the game")
+            levels(wanted[0] if wanted else os.path.join(here, "../blibbed"), folder); return
+        all_games = [g for g in games(folder) if not wanted or g[0].startswith(tuple(wanted))]
+        if what == "list": print("\n".join(g[0] if wanted != [g[0]] else f"{' '.join(g[1])}\n{g[2]}" for g in all_games)); return
+        if hashlib.md5(open(wad, "rb").read()).hexdigest() != WAD_HASH: sys.exit(f"heretic: {wad} isn't version 1.3 of the game")
+        builds = {"repeat": ["reference", "reference-odd"], "save": ["reference"], "cover": ["reference-cover"]}[what]
+        for b in builds:
+            if not os.path.exists(f"{reference}/{b}"): sys.exit(f"heretic: there is no {reference}/{b}. Its README says how to build it")
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+            jobs = [[pool.submit(play, os.path.abspath(f"{reference}/{b}"), g, folder, folder if what == "cover" else None) for b in builds] for g in all_games]
+            results = [[j.result() for j in js] for js in jobs]
+        bad = 0
+        for rs in results:
+            wrong = trouble(rs[0]) or (difference(*rs) if what == "repeat" else None)
+            if wrong: bad += 1; print(f"{rs[0]['game']}: {wrong}")
+        frames, sounds = (sum(rs[0][k].count("\n") for rs in results) for k in ("frames", "sounds"))
+        print(f"Played {len(results)} games, {frames} frames and {sounds} notes of sound. {bad} went wrong.")
+        if what == "save":
+            with gzip.open(sys.argv[2], "wt") as f:
+                for rs in results: print(json.dumps(rs[0]), file=f)
+            print("Wrote", sys.argv[2])
+        if what == "cover": cover(folder, [rs[0]["game"] for rs in results])
+        if bad: sys.exit(1)
+    finally: shutil.rmtree(folder, ignore_errors=True)
+
+
+main()

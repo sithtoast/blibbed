@@ -16,8 +16,8 @@ pub fn Player.finish_level(p: Player) needs { Vars, std.Unsafe } {
     p.set_bonuscount(0)
 }
 
-/// Sets a player up afresh after dying. Only what the scores count stays.
-pub fn Player.reborn(p: Player) needs { Vars, std.Unsafe } {
+/// Forgets all about a player but what the scores count.
+pub fn forget_player(p: Player) needs { Vars, std.Unsafe } {
     let frags: [i32; 4] = [p.frags(0), p.frags(1), p.frags(2), p.frags(3)]
     let kills: i32 = p.killcount()
     let items: i32 = p.itemcount()
@@ -31,6 +31,12 @@ pub fn Player.reborn(p: Player) needs { Vars, std.Unsafe } {
     p.set_usedown(1)
     p.set_attackdown(1)
     p.set_playerstate(PST_LIVE)
+}
+
+/// Sets a player up afresh after dying. Only what the scores count stays.
+pub fn Player.reborn(p: Player) needs { Vars, std.Unsafe } {
+    if is_heretic() { heretic.reborn(p); return }
+    forget_player(p)
     p.set_health(first_health())
     p.set_readyweapon(WP_PISTOL)
     p.set_pendingweapon(WP_PISTOL)
@@ -44,6 +50,7 @@ pub fn Player.reborn(p: Player) needs { Vars, std.Unsafe } {
 /// and a fog shows where they will be.
 @overflow(wrap)
 priv fn claim(n: i32, t: MapThing) -> bool needs { Play } {
+    if is_heretic() { return heretic.claim(player_at(n), t) }
     let body: Mobj = player_at(n).mo()
     let x: i32 = t.x() << 16
     let y: i32 = t.y() << 16
@@ -98,6 +105,7 @@ pub fn place_in_deathmatch(n: i32) needs { Play } {
 
 /// Brings player `n` back after dying: alone by starting the level again, else at a start that's free.
 pub fn revive(n: i32) needs { Play } {
+    if heretic_demo_ends() { return }
     if !netgame() { set_gameaction(GA_LOADLEVEL); return }
     player_at(n).mo().set_player(NO_PLAYER)
     if deathmatch() != 0 { place_in_deathmatch(n); return }

@@ -1,0 +1,250 @@
+/// How Heretic starts a game and a level, where that isn't as in Doom. Once parts of its `g_game.c`, `p_setup.c`, `p_mobj.c`,
+/// `p_enemy.c`, `p_pspr.c` and `p_spec.c`.
+namespace heretic
+
+/// How fast each monster's missiles are, and how fast in a nightmare.
+priv const MISSILES: [(i32, i32, i32); 14] = [
+    (MT_IMPBALL, 10, 20), (MT_MUMMYFX1, 9, 18), (MT_KNIGHTAXE, 9, 18), (MT_REDAXE, 9, 18), (MT_BEASTBALL, 12, 20), (MT_WIZFX1, 18, 24),
+    (MT_SNAKEPRO_A, 14, 20), (MT_SNAKEPRO_B, 14, 20), (MT_HEADFX1, 13, 20), (MT_HEADFX3, 10, 18), (MT_MNTRFX1, 20, 26),
+    (MT_MNTRFX2, 14, 20), (MT_SRCRFX1, 20, 28), (MT_SOR2FX1, 20, 28),
+]
+
+/// The flats that aren't solid ground, by the first of those they change into.
+priv const LIQUIDS: [(str, i32); 5] = [
+    ("FLTWAWA1", FLOOR_WATER), ("FLTFLWW1", FLOOR_WATER), ("FLTLAVA1", FLOOR_LAVA), ("FLATHUH1", FLOOR_LAVA), ("FLTSLUD1", FLOOR_SLUDGE),
+]
+
+/// How many places a level can have for the mace, and how many for D'Sparil.
+priv const MOST_SPOTS: i32 = 8
+
+/// A height for `doom.spawn_mobj` that means anywhere from the floor up.
+pub const ON_FLOAT: i32 = std.i32.MAX - 1
+
+/// The numbers of things in a level that aren't things: D'Sparil's places, and the sounds from nowhere.
+priv const BOSS_SPOT: i32 = 56
+priv const FIRST_SOUND: i32 = 1200
+priv const LAST_SOUND: i32 = 1299
+
+/// Puts Heretic's tables where the game keeps them.
+pub fn open_tables() needs { doom.Vars, std.Unsafe } {
+    open_states()
+    open_kinds()
+    open_weapons()
+}
+
+/// Works out what each flat is to stand in.
+pub fn open_terrain() needs { doom.Engine, doom.Vars, std.Unsafe } {
+    let count: i32 = doom.numflats() + 1
+    doom.set_terrain_array(doom.alloc(count * 4, doom.PU_STATIC, 0))
+    for i in 0i32..count { doom.set_terrain(i, FLOOR_SOLID) }
+    for (name, what) in LIQUIDS {
+        let lump: i32 = doom.find_lump(doom.key_of(name))
+        if lump >= 0 { doom.set_terrain(lump - doom.first_flat(), what) }
+    }
+}
+
+/// Finds the pictures of Heretic's two switches.
+pub fn add_switches() needs { doom.Play } {
+    doom.add_switch(0, "SW1OFF", "SW1ON")
+    doom.add_switch(1, "SW2OFF", "SW2ON")
+    doom.end_switches(2)
+}
+
+/// Whether what changes is on walls, its first picture and its last, and how many tics each shows.
+priv const ANIMATIONS: [(bool, str, str, i32); 8] = [
+    (false, "FLTWAWA1", "FLTWAWA3", 8), (false, "FLTSLUD1", "FLTSLUD3", 8), (false, "FLTTELE1", "FLTTELE4", 6),
+    (false, "FLTFLWW1", "FLTFLWW3", 9), (false, "FLTLAVA1", "FLTLAVA4", 8), (false, "FLATHUH1", "FLATHUH4", 8),
+    (true, "LAVAFL1", "LAVAFL3", 6), (true, "WATRWAL1", "WATRWAL3", 4),
+]
+
+pub fn add_animations() needs { doom.Play } {
+    let n: i32 = 0
+    for (on_walls, first, last, speed) in ANIMATIONS { if doom.add_animation(n, on_walls, first, last, speed) { n += 1 } }
+    doom.end_animations(n)
+}
+
+/// The sky of each episode.
+priv fn sky(episode: i32) -> str { match episode { 2 => "SKY2", 3 | 5 => "SKY3", _ => "SKY1" } }
+
+/// Starts a game at once.
+pub fn begin_game(skill: i32, episode: i32, map: i32) needs { doom.Play } {
+    if doom.paused() != 0 {
+        doom.set_paused(0)
+        doom.pause_sound(false)
+    }
+    let level: i32 = std.num.clamp(skill, doom.SK_BABY, doom.SK_NIGHTMARE)
+    let chapter: i32 = std.num.clamp(episode, 1, 9)
+    let number: i32 = std.num.clamp(map, 1, 9)
+    doom.clear_random()
+    // Unlike in Doom, a nightmare alone doesn't bring them back.
+    doom.set_respawnmonsters(doom.respawnparm())
+    for (kind, usual, fast) in MISSILES { doom.info_at(kind).set_speed((if level == doom.SK_NIGHTMARE { fast } else { usual }) * FRACUNIT) }
+    for i in 0i32..doom.MAX_PLAYERS {
+        doom.player_at(i).set_playerstate(doom.PST_REBORN)
+        doom.player_at(i).set_didsecret(false)
+    }
+    doom.set_usergame(true)
+    doom.set_demoplayback(false)
+    doom.set_netdemo(false)
+    doom.set_viewactive(true)
+    doom.set_gameepisode(chapter)
+    doom.set_gamemap(number)
+    doom.set_gameskill(level)
+    doom.set_skytexture(doom.texture_named(sky(chapter)))
+    doom.start_level()
+}
+
+/// Sets a player up afresh after dying. Only what the scores count stays, and whether they have been in a secret level.
+pub fn reborn(p: doom.Player) needs { doom.Vars, std.Unsafe } {
+    let secret: bool = p.didsecret()
+    doom.forget_player(p)
+    p.set_health(100)
+    p.set_readyweapon(WP_GOLDWAND)
+    p.set_pendingweapon(WP_GOLDWAND)
+    p.set_owns(WP_STAFF, true)
+    p.set_owns(WP_GOLDWAND, true)
+    p.set_h_ammo(AM_GOLDWAND, 50)
+    for i in 0i32..MOST_AMMO.len().to_i32() { p.set_h_maxammo(i, most_ammo(i)) }
+    p.set_didsecret(doom.gamemap() == 9 || secret)
+    if p.index() == doom.consoleplayer() {
+        doom.set_inventory_at(0)
+        doom.set_inventory_place(0)
+    }
+}
+
+/// What a player has lost when they appear in a level, besides what Doom's have.
+pub fn spawn_player(p: doom.Player) needs { std.Unsafe } {
+    p.set_chickentics(0)
+    p.set_rain(0, doom.NO_MOBJ)
+    p.set_rain(1, doom.NO_MOBJ)
+}
+
+/// Before a level's things are put there.
+pub fn before_things() needs { doom.Play } {
+    clear_ambient()
+    forget_dropped()
+    make_lava()
+    doom.set_boss_spots(0)
+    doom.set_mace_spots(0)
+    for i in 0i32..doom.MAX_PLAYERS { doom.set_has_start(i, false) }
+}
+
+/// And after: everyone needs a start, and one of the places for a mace may get one.
+pub fn after_things() needs { doom.Play } {
+    if doom.deathmatch() == 0 {
+        for i in 0i32..doom.MAX_PLAYERS {
+            if doom.playing(i) && !doom.has_start(i) { doom.stop_with("P_LoadThings: Player ${i + 1} start missing (vanilla crashes here)") }
+        }
+    }
+    let spots: i32 = doom.mace_spots()
+    // Without a deathmatch, there's one in three games out of four.
+    if spots == 0 || (doom.deathmatch() == 0 && doom.random() < 64) { return }
+    let s: doom.MapSpot = doom.mace_spot(doom.random() % spots)
+    let _ = doom.spawn_mobj(s.x(), s.y(), doom.ON_FLOOR, MT_WMACE)
+}
+
+priv fn add_mace_spot(t: doom.MapThing) needs { doom.Engine, doom.Vars, std.Unsafe } {
+    let n: i32 = doom.mace_spots()
+    if n == MOST_SPOTS { doom.stop_with("Too many mace spots.") }
+    doom.mace_spot(n).set_x(t.x() << 16)
+    doom.mace_spot(n).set_y(t.y() << 16)
+    doom.set_mace_spots(n + 1)
+}
+
+priv fn add_boss_spot(t: doom.MapThing) needs { doom.Engine, doom.Vars, std.Unsafe } {
+    if doom.boss_spots() == MOST_SPOTS { doom.stop_with("Too many boss spots.") }
+    add_spot(t.x() << 16, t.y() << 16, doom.facing(t))
+}
+
+/// Lets D'Sparil teleport to a place.
+@overflow(wrap)
+pub fn add_spot(x: i32, y: i32, angle: u32) needs { doom.Vars, std.Unsafe } {
+    let s: doom.MapSpot = doom.boss_spot(doom.boss_spots())
+    s.set_x(x)
+    s.set_y(y)
+    s.set_angle(angle)
+    doom.set_boss_spots(doom.boss_spots() + 1)
+}
+
+/// Whether a player can start at `t`. If so, a fog shows where they will be.
+@overflow(wrap)
+pub fn claim(p: doom.Player, t: doom.MapThing) -> bool needs { doom.Play } {
+    let body: doom.Mobj = p.mo()
+    let (x, y) = (t.x() << 16, t.y() << 16)
+    // Nobody starts above or below another.
+    body.set_flags2(body.flags2() & (MF2_PASSMOBJ ^ -1))
+    let fits: bool = doom.check_position(body, x, y)
+    body.set_flags2(body.flags2() | MF2_PASSMOBJ)
+    if !fits { return false }
+    let way: i32 = t.angle() / 45 * 1024
+    let floor: i32 = doom.subsector_of(x, y).sector().floorheight()
+    let fog: doom.Mobj = doom.spawn_mobj(x + 20 * doom.cos_at(way), y + 20 * doom.sin_at(way), floor + 32 * FRACUNIT, MT_TFOG)
+    // Not in the first frame.
+    if doom.player_at(doom.consoleplayer()).viewz() != 1 { fog.sound(SFX_TELEPT) }
+    true
+}
+
+/// Puts player `n` in a level that starts, in a deathmatch. A body that is only there for this tries the places.
+pub fn place_in_deathmatch(n: i32) needs { doom.Play } {
+    let t: doom.MapThing = doom.playerstart(n)
+    let body: doom.Mobj = doom.spawn_mobj(t.x() << 16, t.y() << 16, 0, MT_PLAYER)
+    doom.player_at(n).set_mo(body)
+    doom.place_in_deathmatch(n)
+    doom.remove_mobj(body)
+}
+
+/// Whether only the whole game has this kind of thing, and not its first episode alone.
+priv fn is_registered(kind: i32) -> bool {
+    match kind {
+        MT_WSKULLROD | MT_WPHOENIXROD | MT_AMSKRDWIMPY | MT_AMSKRDHEFTY | MT_AMPHRDWIMPY | MT_AMPHRDHEFTY | MT_AMMACEWIMPY | MT_AMMACEHEFTY
+            | MT_ARTISUPERHEAL | MT_ARTITELEPORT | MT_ITEMSHIELD2 | MT_WMACE => true,
+        _ => false,
+    }
+}
+
+/// Puts one of the level's things in it, if it belongs in this game.
+@overflow(wrap)
+pub fn spawn_map_thing(t: doom.MapThing) needs { doom.Play } {
+    let number: i32 = t.kind()
+    if number >= 1 && number <= 4 { doom.set_has_start(number - 1, true) }
+    if doom.is_start(t) { return }
+    if number >= FIRST_SOUND && number <= LAST_SOUND { add_ambient(number - FIRST_SOUND); return }
+    if number == BOSS_SPOT { add_boss_spot(t); return }
+    if !doom.is_for_this_game(t) { return }
+    let kind: i32 = doom.kind_numbered(number)
+    if kind == MOBJ_KINDS { doom.stop_with("P_SpawnMapThing: Unknown type $number at (${t.x()}, ${t.y()})") }
+    let info: doom.MobjInfo = doom.info_at(kind)
+    if doom.deathmatch() != 0 && (info.flags() & MF_NOTDMATCH) != 0 { return }
+    if doom.nomonsters() && (info.flags() & MF_COUNTKILL) != 0 { return }
+    if doom.gamemode() == doom.SHAREWARE && is_registered(kind) { return }
+    if kind == MT_WMACE { add_mace_spot(t); return }
+    let z: i32 = if (info.flags() & MF_SPAWNCEILING) != 0 { doom.ON_CEILING } else if (info.flags2() & MF2_SPAWNFLOAT) != 0 { ON_FLOAT } else { doom.ON_FLOOR }
+    let m: doom.Mobj = doom.spawn_mobj(t.x() << 16, t.y() << 16, z, kind)
+    // Those that bob don't do so in step.
+    if (m.flags2() & MF2_FLOATBOB) != 0 { m.set_health(doom.random()) }
+    if m.tics() > 0 { m.set_tics(1 + doom.random() % m.tics()) }
+    if m.has(MF_COUNTKILL) {
+        doom.set_totalkills(doom.totalkills() + 1)
+        m.spawnpoint().set_from(t)
+    }
+    if m.has(MF_COUNTITEM) { doom.set_totalitems(doom.totalitems() + 1) }
+    m.set_angle(doom.facing(t))
+    if (t.options() & doom.AMBUSH) != 0 { m.turn_on(MF_AMBUSH) }
+}
+
+/// What the flat below a thing is to stand in.
+pub fn terrain_below(m: doom.Mobj) -> i32 needs { doom.Vars, std.Unsafe } { doom.terrain(m.sector().floorpic()) }
+
+/// Finishes a thing that `doom.spawn_mobj` has made, where `z` is the height it was given.
+@overflow(wrap)
+pub fn finish_mobj(m: doom.Mobj, z: i32) needs { doom.Vars, std.Unsafe } {
+    let info: doom.MobjInfo = m.info()
+    m.set_flags2(info.flags2())
+    m.set_damage(info.damage())
+    if z == ON_FLOAT {
+        let space: i32 = m.ceilingz() - info.height() - m.floorz()
+        m.set_z(if space > 48 * FRACUNIT { (((space - 40 * FRACUNIT) * doom.random()) >> 8) + m.floorz() + 40 * FRACUNIT } else { m.floorz() })
+    }
+    let sinks: bool = (m.flags2() & MF2_FOOTCLIP) != 0 && terrain_below(m) != FLOOR_SOLID && m.floorz() == m.sector().floorheight()
+    m.set_flags2(if sinks { m.flags2() | MF2_FEETARECLIPPED } else { m.flags2() & (MF2_FEETARECLIPPED ^ -1) })
+}

@@ -1,0 +1,335 @@
+/// A tour of Heretic's rules, for tests: like Doom's in `tour.blood`, but with what Heretic has. A replay's order "60 tour 15" starts one
+/// in frame 60. The number adds up what to do:
+///   1  try every kind of line special, on the level's tagged lines
+///   2  bring in every kind of monster, angry with the player
+///   4  put every kind of item under the player
+///   8  give the player every weapon in turn, with the Tome of Power and without
+///   16 now and then hurt the player, who otherwise can't die
+///   32 now and then kill every monster of some kind
+///   128 rare things: every kind of floor, lights, sounds from nowhere, pods, volcanoes and places for D'Sparil
+///   512 give the player artifacts, and use every kind
+///   1024 turn the player into a chicken now and then, and monsters too
+/// The C that this is compared with has the same tour, so the order of the calls to `pick` matters.
+namespace heretic
+
+priv const DO_LINES: i32 = 1
+priv const DO_MONSTERS: i32 = 2
+priv const DO_ITEMS: i32 = 4
+priv const DO_WEAPONS: i32 = 8
+priv const DO_PAIN: i32 = 16
+priv const DO_DEATH: i32 = 32
+priv const DO_RARE: i32 = 128
+priv const DO_ARTIFACTS: i32 = 512
+priv const DO_CHICKENS: i32 = 1024
+
+/// How many kinds of line specials there are.
+priv const SPECIALS: i32 = 106
+/// How many places a level can have for D'Sparil, and how many sounds from nowhere.
+priv const ROOM: i32 = 8
+
+/// What the floor under the player does, one after the other, and how it looks.
+priv const FLOOR_KINDS: [i32; 38] = [
+    4, 5, 7, 16, 15, 9, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
+]
+priv const FLOOR_PICTURES: [str; 6] = ["FLTWAWA1", "FLTFLWW1", "FLTLAVA1", "FLATHUH1", "FLTSLUD1", "FLOOR04"]
+priv const RARE_THINGS: [i32; 16] = [
+    MT_POD, MT_PODGENERATOR, MT_MISC11, MT_MISC12, MT_TELEGLITGEN, MT_TELEGLITGEN2, MT_FIREBOMB, MT_BARREL, MT_KEYGIZMOBLUE, MT_KEYGIZMOGREEN,
+    MT_KEYGIZMOYELLOW, MT_SKULLHANG70, MT_CHANDELIER, MT_SERPTORCH, MT_SOUNDWIND, MT_SOUNDWATERFALL,
+]
+
+/// The first living monster from there on, or none.
+priv fn monster_from(from: doom.Thinker) -> doom.Mobj needs { doom.Vars, std.Unsafe } {
+    let t: doom.Thinker = from
+    while t != doom.thinkercap() {
+        let m: doom.Mobj = doom.Mobj { at: t.at }
+        if t.run() == doom.RUN_THING && m.has(MF_COUNTKILL) && m.health() > 0 { return m }
+        t = t.next()
+    }
+    doom.NO_MOBJ
+}
+
+priv fn after(m: doom.Mobj) -> doom.Thinker needs { std.Unsafe } { doom.Thinker { at: m.at }.next() }
+
+/// Some monster, or `other`.
+priv fn some_monster(other: doom.Mobj) -> doom.Mobj needs { doom.Vars, std.Unsafe } {
+    let left: i32 = doom.pick(8)
+    let m: doom.Mobj = monster_from(doom.thinkercap().next())
+    while m.some() && left > 0 {
+        m = monster_from(after(m))
+        left -= 1
+    }
+    if m.some() { m } else { other }
+}
+
+priv fn bring_monster(me: doom.Mobj, kind: i32) needs { doom.Play } {
+    let info: doom.MobjInfo = doom.info_at(kind)
+    if info.seestate() == 0 || (info.flags() & MF_COUNTKILL) == 0 { return }
+    let m: doom.Mobj = doom.bring(me, kind, 60 + doom.pick(400))
+    m.set_target(me)
+    set_state(m, info.seestate())
+}
+
+/// Lets go of the trigger, and puts something to hit with a staff or gauntlets in reach.
+@overflow(wrap)
+priv fn offer_target(p: doom.Player) needs { doom.Play } {
+    p.set_attackdown(0)
+    if p.readyweapon() != WP_STAFF && p.readyweapon() != WP_GAUNTLETS && p.chickentics() == 0 { return }
+    let me: doom.Mobj = p.mo()
+    let m: doom.Mobj = doom.bring(me, MT_MUMMY, 48)
+    m.set_target(me)
+    set_state(m, m.info().seestate())
+    me.set_angle(doom.angle_to(me.x(), me.y(), m.x(), m.y()) + ((doom.pick(400) - 200) * 1000000).to_u32())
+}
+
+/// Gives every weapon, and raises the next. All come as they are, and then all with the Tome of Power, which runs out while it's in use.
+priv fn try_weapon(p: doom.Player, n: i32) needs { doom.Play } {
+    if p.chickentics() != 0 { return }
+    for i in 0i32..WP_BEAK { p.set_owns(i, true) }
+    for i in 0i32..AMMO_KINDS { p.set_h_ammo(i, if doom.pick(5) != 0 { p.h_maxammo(i) } else { doom.pick(12) }) }
+    if doom.pick(3) == 0 { p.set_cheats(p.cheats() ^ doom.CF_NOCLIP) }
+    if n / WP_BEAK % 2 != 0 { if p.h_power(PW_WEAPONLEVEL2) == 0 { let _ = give_power(p, PW_WEAPONLEVEL2) } }
+    else if p.h_power(PW_WEAPONLEVEL2) != 0 { p.set_h_power(PW_WEAPONLEVEL2, 1) }
+    p.set_pendingweapon(n % WP_BEAK)
+}
+
+/// Kills every monster like some one.
+@overflow(wrap)
+priv fn kill_kind(me: doom.Mobj) needs { doom.Play } {
+    let first: doom.Mobj = some_monster(doom.NO_MOBJ)
+    let kind: i32 = if first.some() { first.kind() } else { -1 }
+    let m: doom.Mobj = monster_from(doom.thinkercap().next())
+    while m.some() {
+        let next: doom.Thinker = after(m)
+        if m.kind() == kind {
+            let by: doom.Mobj = if doom.pick(2) != 0 { me } else { doom.NO_MOBJ }
+            doom.damage_mobj(m, by, me, if doom.pick(2) != 0 { DEADLY } else { m.health() + 1 })
+        }
+        m = monster_from(next)
+    }
+}
+
+/// Gives some artifacts and uses one.
+priv fn try_artifact(p: doom.Player, n: i32) needs { doom.Play } {
+    let kind: i32 = n % ARTI_TELEPORT + 1
+    if kind == ARTI_TOMEOFPOWER && p.chickentics() != 0 && doom.pick(2) == 0 { return }
+    for _ in 0i32..1 + doom.pick(3) { let _ = give_artifact(p, 1 + doom.pick(ARTI_TELEPORT), doom.NO_MOBJ) }
+    let _ = give_artifact(p, kind, doom.NO_MOBJ)
+    // One that is still working can't be used again.
+    if doom.pick(3) != 0 {
+        for i in 1i32..POWER_KINDS {
+            if p.h_power(i) > 1 && i != PW_SHIELD && i != PW_HEALTH2 && i != PW_ALLMAP { p.set_h_power(i, 1) }
+        }
+    }
+    use_artifact(p, kind)
+}
+
+/// Turns the player into a chicken or back, or hits some monster with an egg.
+priv fn make_chicken(p: doom.Player, n: i32) needs { doom.Play } {
+    if n % 2 != 0 {
+        let m: doom.Mobj = some_monster(doom.NO_MOBJ)
+        if !m.some() { return }
+        let egg: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_EGGFX)
+        egg.set_target(p.mo())
+        doom.damage_mobj(m, egg, p.mo(), 1)
+        doom.remove_mobj(egg)
+        return
+    }
+    if p.chickentics() != 0 { let _ = turn_player_back(p); return }
+    turn_player(p)
+    if p.chickentics() != 0 { p.set_chickentics(20 + doom.pick(200)) }
+}
+
+/// Whether a ring can rise round a hole here. The original doesn't check, and stops the game where a line it comes to has one side.
+priv fn fits_donut(tag: i32) -> bool needs { doom.Vars, std.Unsafe } {
+    let n: i32 = doom.next_tagged(tag, -1)
+    while n >= 0 {
+        let hole: doom.SectorRef = doom.sector_at(n)
+        n = doom.next_tagged(tag, n)
+        if hole.specialdata() != 0 { continue }
+        let ring: doom.SectorRef = hole.line(0).beyond(hole)
+        if !ring.some() { return false }
+        for i in 0i32..ring.linecount() {
+            let outside: doom.SectorRef = ring.line(i).backsector()
+            if outside == hole { continue }
+            if !outside.some() { return false }
+            break
+        }
+    }
+    true
+}
+
+/// Gives a line another special, and crosses, shoots and uses it.
+priv fn try_line(n: i32, player: doom.Mobj) needs { doom.Play } {
+    let special: i32 = n % SPECIALS + 1
+    // Ones that end the level, and ones that never stop: a level only has room for 30.
+    if special == 11 || special == 51 || special == 52 || special == 105 { return }
+    if (special == 53 || special == 87) && n >= SPECIALS { return }
+    let from: i32 = doom.pick(doom.numlines())
+    for i in 0i32..doom.numlines() {
+        let l: doom.LineRef = doom.line_at((from + i) % doom.numlines())
+        if l.tag() == 0 || l.sidenum(1) == -1 || (special == 9 && !fits_donut(l.tag())) { continue }
+        let kept: i32 = l.special()
+        let who: doom.Mobj = if doom.pick(4) != 0 { player } else { some_monster(player) }
+        l.set_special(special)
+        doom.cross_line(l.index(), if doom.pick(6) == 0 { 1 } else { 0 }, who)
+        if l.special() != 0 { doom.shoot_line(who, l) }
+        if l.special() != 0 { let _ = doom.use_line(who, l, 0) }
+        l.set_special(kept)
+        return
+    }
+}
+
+@overflow(wrap)
+priv fn give_item(p: doom.Player, me: doom.Mobj) needs { doom.Play } {
+    let kind: i32 = doom.pick(MOBJ_KINDS)
+    // A mace that comes back needs a level with places for it.
+    if (doom.info_at(kind).flags() & MF_SPECIAL) == 0 || (kind == MT_WMACE && doom.mace_spots() == 0) { return }
+    if doom.pick(3) == 0 {
+        p.set_health(1 + doom.pick(120))
+        me.set_health(p.health())
+    }
+    if doom.pick(9) == 0 { for i in 0i32..3 { p.set_card(i, false) } }
+    if doom.pick(9) == 0 && p.chickentics() == 0 { for i in 2i32..WP_BEAK { p.set_owns(i, false) } }
+    if doom.pick(9) == 0 { for i in 0i32..AMMO_KINDS { p.set_h_ammo(i, 0) } }
+    let m: doom.Mobj = doom.bring(me, kind, 0)
+    if doom.pick(4) == 0 { m.turn_on(MF_DROPPED) }
+    let _ = doom.try_move(me, me.x() + 1, me.y())
+}
+
+priv fn change_lights(there: doom.SectorRef) needs { doom.Play } {
+    match doom.pick(5) {
+        0 => doom.spawn_flash(there),
+        1 => doom.spawn_glow(there),
+        2 => {
+            let dark: i32 = if doom.pick(2) != 0 { doom.SLOW_DARK } else { doom.FAST_DARK }
+            doom.spawn_strobe(there, dark, doom.pick(2) != 0)
+        },
+        3 => if there.specialdata() == 0 {
+            doom.spawn_closing_door(there)
+            let door: doom.Door = doom.Door { at: there.specialdata() }
+            door.set_topheight(there.ceilingheight())
+            door.set_topwait(150)
+            door.set_topcountdown(20)
+        },
+        _ => if there.specialdata() == 0 {
+            doom.spawn_late_door(there)
+            doom.Door { at: there.specialdata() }.set_topcountdown(20)
+        },
+    }
+}
+
+@overflow(wrap)
+priv fn do_rare(me: doom.Mobj, n: i32) needs { doom.Play } {
+    let here: doom.SectorRef = me.sector()
+    let there: doom.SectorRef = doom.sector_at(doom.pick(doom.numsectors()))
+    here.set_special(FLOOR_KINDS[(n % 38).to_u64()])
+    here.set_floorpic(doom.flat_named(FLOOR_PICTURES[(n % 6).to_u64()]))
+    if n % 5 != 0 { me.set_z(here.floorheight()) }
+    change_lights(there)
+    if doom.ambients() < ROOM { add_ambient(doom.pick(10)) }
+    if doom.boss_spots() < ROOM && n % 3 == 0 { add_spot(me.x(), me.y(), doom.pick(8).to_u32() * ANG45) }
+    let _ = doom.bring(me, RARE_THINGS[(n % 16).to_u64()], 60 + doom.pick(200))
+    doom.make_noise(me, me)
+    for i in 0i32..doom.MAX_PLAYERS {
+        if n % 9 != i || !doom.playing(i) || i == doom.consoleplayer() || !doom.player_at(i).mo().some() { continue }
+        let who: doom.Mobj = if doom.pick(3) != 0 { me } else { doom.NO_MOBJ }
+        doom.damage_mobj(doom.player_at(i).mo(), me, who, DEADLY)
+    }
+}
+
+priv fn does(modes: i32, one: i32) -> bool { (modes & one) != 0 }
+
+/// Whether the player can still do something. Each thing the tour does may have changed that.
+priv fn is_there(p: doom.Player) -> bool needs { doom.Vars, std.Unsafe } {
+    p.mo().some() && p.playerstate() == doom.PST_LIVE && doom.gameaction() == doom.GA_NOTHING
+}
+
+/// Does what the tour has for this tic.
+@overflow(wrap)
+pub fn tour_step() needs { doom.Play } {
+    let modes: i32 = doom.tour_modes()
+    if modes == 0 || doom.gametic() == doom.tour_last() || doom.paused() != 0 { return }
+    doom.set_tour_last(doom.gametic())
+    if doom.gamestate() != doom.GS_LEVEL { return }
+    let p: doom.Player = doom.player_at(doom.consoleplayer())
+    let t: i32 = doom.gametic() - doom.tour_started()
+    if !is_there(p) { return }
+    if !does(modes, DO_PAIN) || t % 40 > 2 { p.set_cheats(p.cheats() | doom.CF_GODMODE) }
+    for i in 0i32..doom.MAX_PLAYERS {
+        if doom.playing(i) && i != doom.consoleplayer() { doom.player_at(i).set_cheats(doom.player_at(i).cheats() | doom.CF_GODMODE) }
+    }
+    if does(modes, DO_LINES) && t % 3 == 0 { try_line(t / 3, p.mo()) }
+    if does(modes, DO_MONSTERS) && t % 12 == 0 { bring_monster(p.mo(), t / 12 % MOBJ_KINDS) }
+    if does(modes, DO_ITEMS) && t % 4 == 0 { give_item(p, p.mo()) }
+    if does(modes, DO_WEAPONS) && t % 60 == 0 { try_weapon(p, t / 60) }
+    if does(modes, DO_PAIN) && t % 40 < 3 {
+        p.set_cheats(p.cheats() & (doom.CF_GODMODE ^ -1))
+        if p.mo().health() < 60 && p.chickentics() == 0 { p.mo().set_health(100); p.set_health(100) }
+        let who: doom.Mobj = some_monster(doom.NO_MOBJ)
+        doom.damage_mobj(p.mo(), who, who, 1 + doom.pick(40))
+    }
+    if does(modes, DO_DEATH) && t % 60 == 59 { kill_kind(p.mo()) }
+    if does(modes, DO_WEAPONS) && t % 25 == 0 && is_there(p) { offer_target(p) }
+    if does(modes, DO_RARE) && t % 40 == 20 && is_there(p) { do_rare(p.mo(), t / 40) }
+    if does(modes, DO_ARTIFACTS) && t % 30 == 10 && is_there(p) { try_artifact(p, t / 30) }
+    if does(modes, DO_CHICKENS) && t % 70 == 35 && is_there(p) { make_chicken(p, t / 70) }
+}
+
+priv fn start_at(n: i32) -> doom.MapThing needs { doom.Vars, std.Unsafe } { if n < 10 { doom.playerstart(n & 3) } else { doom.deathmatchstart((n - 10) % 10) } }
+
+/// Does an order that a script has for a frame. False when there is no such thing. Players and starts count from 0, and deathmatch
+/// starts from 10.
+///   die PLAYER            stand PLAYER START     moves them there, if there's room
+///   block START           puts a pod there       aim ANGLE      turns every start that way
+///   crowd NUMBER          adds that many things
+///   give ARTIFACT COUNT   to the player          use ARTIFACT   if they have it
+///   power KIND TICS       sets it, so that 1 makes it run out
+///   harm PLAYER AMOUNT    cheat NUMBER       turns one on or off, by its number in `Player.cheats`
+///   turn TICS             into a chicken for so long, back with 0, or as if hit by an egg with -1
+///   hurt AMOUNT           takes so much from every monster
+///   meet KIND             brings in a monster of that kind, angry with the player
+///   ball PLAYER           hits them with the mace's great ball, which kills all but those with a Chaos Device
+pub fn tour_do(verb: str, a: i32, b: i32) -> bool needs { doom.Play } {
+    let me: doom.Player = doom.player_at(doom.consoleplayer())
+    let who: doom.Mobj = doom.player_at(a & 3).mo()
+    let there: bool = doom.gamestate() == doom.GS_LEVEL
+    let known: bool = there && who.some() && doom.playing(a & 3)
+    match verb {
+        "die" => if known { doom.damage_mobj(who, doom.NO_MOBJ, doom.NO_MOBJ, DEADLY) },
+        "harm" => if known { doom.damage_mobj(who, doom.NO_MOBJ, doom.NO_MOBJ, b) },
+        "cheat" => if there { me.set_cheats(me.cheats() ^ a) },
+        "stand" => if known { let _ = doom.try_move(who, start_at(b).x() * FRACUNIT, start_at(b).y() * FRACUNIT) },
+        "block" => if there { let _ = doom.spawn_mobj(start_at(a).x() * FRACUNIT, start_at(a).y() * FRACUNIT, doom.ON_FLOOR, MT_POD) },
+        "aim" => if there { for i in 0i32..10 { doom.deathmatchstart(i).set_angle(a); doom.playerstart(i & 3).set_angle(a) } },
+        "crowd" => if there { for _ in 0i32..a { let _ = doom.spawn_mobj(me.mo().x(), me.mo().y(), doom.ON_FLOOR, MT_MISC10) } },
+        "give" => if there { for _ in 0i32..b { let _ = give_artifact(me, a, doom.NO_MOBJ) } },
+        "use" => if there { use_artifact(me, a) },
+        "turn" => if there {
+            if a < 0 { turn_player(me) } else if a == 0 { if me.chickentics() != 0 { let _ = turn_player_back(me) } }
+            else {
+                if me.chickentics() == 0 { turn_player(me) }
+                if me.chickentics() != 0 { me.set_chickentics(a) }
+            }
+        },
+        "hurt" => if there {
+            let m: doom.Mobj = monster_from(doom.thinkercap().next())
+            while m.some() {
+                let next: doom.Thinker = after(m)
+                doom.damage_mobj(m, doom.NO_MOBJ, me.mo(), a)
+                m = monster_from(next)
+            }
+        },
+        "meet" => if there { bring_monster(me.mo(), a) },
+        "ball" => if known {
+            let ball: doom.Mobj = doom.spawn_mobj(who.x(), who.y(), who.z(), MT_MACEFX4)
+            doom.damage_mobj(who, ball, doom.NO_MOBJ, 100)
+            doom.remove_mobj(ball)
+        },
+        "power" => if there && a > 0 && a < POWER_KINDS {
+            if b > 1 { me.set_h_power(a, 0); let _ = give_power(me, a) }
+            me.set_h_power(a, b)
+        },
+        _ => return false,
+    }
+    true
+}

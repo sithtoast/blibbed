@@ -84,13 +84,16 @@ priv fn step_y(m: Mobj) -> i32 needs { std.Unsafe } { m.y() + m.info().speed() *
 
 /// Takes a step the way a monster is going, opening doors. False when it can't.
 @overflow(wrap)
-priv fn walk(m: Mobj) -> bool needs { Play } {
+pub fn walk(m: Mobj) -> bool needs { Play } {
     let way: i32 = m.movedir()
     if way == NOWHERE { return false }
     if way < 0 || way > 8 { stop_with("Weird actor->movedir!") }
     if try_move(m, step_x(m), step_y(m)) {
         m.turn_off(MF_INFLOAT)
-        if !m.has(MF_FLOAT) { m.set_z(m.floorz()) }
+        if m.has(MF_FLOAT) { return true }
+        // Those who step down into something make a splash.
+        if is_heretic() && m.z() > m.floorz() { let _ = heretic.hit_floor(m) }
+        m.set_z(m.floorz())
         return true
     }
     if m.has(MF_FLOAT) && floatok() {
@@ -120,7 +123,7 @@ priv fn try_way(m: Mobj, way: i32) -> bool needs { Play } {
 
 /// Finds a new way to walk: towards the target if it can, and not straight back if it can help it.
 @overflow(wrap)
-priv fn choose_way(m: Mobj) needs { Play } {
+pub fn choose_way(m: Mobj) needs { Play } {
     let target: Mobj = m.target()
     if !target.some() { stop_with("P_NewChaseDir: called with no target") }
     let old: i32 = m.movedir()
@@ -175,7 +178,7 @@ priv fn find_player(m: Mobj, around: bool) -> bool needs { Vars, std.Unsafe } {
 
 /// Whether `other` is in front of `m`, or near enough behind.
 @overflow(wrap)
-priv fn notices(m: Mobj, other: Mobj) -> bool needs { Vars, std.Unsafe } {
+pub fn notices(m: Mobj, other: Mobj) -> bool needs { Vars, std.Unsafe } {
     let turn: u32 = angle_to(m.x(), m.y(), other.x(), other.y()) - m.angle()
     if turn <= ANG90 || turn >= ANG270 { return true }
     distance(other.x() - m.x(), other.y() - m.y()) <= MELEE_RANGE
@@ -212,6 +215,17 @@ pub fn look(m: Mobj) needs { Play } {
     set_state(m, m.info().seestate())
 }
 
+/// Turns a monster an eighth of the way round, towards where it's going.
+@inline
+@overflow(wrap)
+pub fn turn_to_way(m: Mobj) needs { std.Unsafe } {
+    if m.movedir() >= 8 { return }
+    m.set_angle(m.angle() & 0xe0000000)
+    let turn: i32 = (m.angle() - (m.movedir().to_u32() << 29)).to_i32()
+    if turn > 0 { m.set_angle(m.angle() - ANG45) }
+    else if turn < 0 { m.set_angle(m.angle() + ANG45) }
+}
+
 /// Goes after its target, and attacks when it can.
 @overflow(wrap)
 pub fn chase(m: Mobj) needs { Play } {
@@ -221,13 +235,7 @@ pub fn chase(m: Mobj) needs { Play } {
         if !m.target().some() || m.target().health() <= 0 { m.set_threshold(0) }
         else { m.set_threshold(m.threshold() - 1) }
     }
-    // Turn towards the way it's going.
-    if m.movedir() < 8 {
-        m.set_angle(m.angle() & 0xe0000000)
-        let turn: i32 = (m.angle() - (m.movedir().to_u32() << 29)).to_i32()
-        if turn > 0 { m.set_angle(m.angle() - ANG45) }
-        else if turn < 0 { m.set_angle(m.angle() + ANG45) }
-    }
+    turn_to_way(m)
     if !m.target().some() || !m.target().has(MF_SHOOTABLE) {
         if !find_player(m, true) { set_state(m, info.spawnstate()) }
         return
@@ -507,7 +515,7 @@ pub fn skull_attack(m: Mobj) needs { Play } {
 }
 
 /// The next thing in the ring of thinkers after `t`, or none.
-priv fn next_mobj(t: Thinker) -> Mobj needs { Vars, std.Unsafe } {
+pub fn next_mobj(t: Thinker) -> Mobj needs { Vars, std.Unsafe } {
     let next: Thinker = t.next()
     while next != thinkercap() {
         if next.run() == RUN_THING { return Mobj { at: next.at } }
@@ -516,7 +524,7 @@ priv fn next_mobj(t: Thinker) -> Mobj needs { Vars, std.Unsafe } {
     NO_MOBJ
 }
 
-priv fn first_mobj() -> Mobj needs { Vars, std.Unsafe } { next_mobj(thinkercap()) }
+pub fn first_mobj() -> Mobj needs { Vars, std.Unsafe } { next_mobj(thinkercap()) }
 
 /// Sends out a skull, unless there are more than 20 already.
 @overflow(wrap)

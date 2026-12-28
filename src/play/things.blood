@@ -17,10 +17,10 @@ priv const FRICTION: i32 = 0xe800
 pub const FLOAT_SPEED: i32 = 4 * FRACUNIT
 priv const RESPAWN_ROOM: i32 = 128
 /// The colours of players 2 to 4 are in the flags from here.
-priv const COLOUR_SHIFT: i32 = 26
+pub const COLOUR_SHIFT: i32 = 26
 
 /// A thing's option for one that waits to be woken.
-priv const AMBUSH: i32 = 8
+pub const AMBUSH: i32 = 8
 /// A thing's option for one only in games for several players.
 priv const NOT_ALONE: i32 = 16
 
@@ -55,7 +55,8 @@ priv fn run_states(m: Mobj, first: i32) -> bool needs { Play } {
         m.set_frame(state.frame())
         if state.action() != 0 { act(state.action().to_i32(), m) }
         n = state.next()
-        if m.tics() != 0 { return true }
+        // In Heretic, a state with no time only ends in the thing's turn.
+        if m.tics() != 0 || is_heretic() { return true }
     }
     true
 }
@@ -187,11 +188,12 @@ priv fn rise_and_fall(m: Mobj) needs { Play } {
     }
 }
 
-priv fn gone(m: Mobj) -> bool needs { std.Unsafe } { Thinker { at: m.at }.run() == GONE }
+pub fn gone(m: Mobj) -> bool needs { std.Unsafe } { Thinker { at: m.at }.run() == GONE }
 
 /// A thing's turn.
 @overflow(wrap)
 pub fn mobj_think(m: Mobj) needs { Play } {
+    if is_heretic() { heretic.mobj_think(m); return }
     if m.momx() != 0 || m.momy() != 0 || m.has(MF_SKULLFLY) {
         slide_along(m)
         if gone(m) { return }
@@ -205,7 +207,12 @@ pub fn mobj_think(m: Mobj) needs { Play } {
         if m.tics() == 0 { let _ = start_state(m, m.state().next()) }
         return
     }
-    // On Nightmare the dead come back.
+    wait_to_come_back(m)
+}
+
+/// Counts the time a monster has been dead. On Nightmare they come back.
+@overflow(wrap)
+pub fn wait_to_come_back(m: Mobj) needs { Play } {
     if !m.has(MF_COUNTKILL) || !respawnmonsters() { return }
     m.set_movecount(m.movecount() + 1)
     if m.movecount() < 12 * TICRATE || (leveltime() & 31) != 0 || random() > 4 { return }
@@ -214,9 +221,9 @@ pub fn mobj_think(m: Mobj) needs { Play } {
 
 /// The angle a level's thing faces, to the nearest eighth of a turn.
 @overflow(wrap)
-priv fn facing(t: MapThing) -> u32 needs { std.Unsafe } { ANG45 * (t.angle() / 45).to_u32() }
+pub fn facing(t: MapThing) -> u32 needs { std.Unsafe } { ANG45 * (t.angle() / 45).to_u32() }
 
-priv fn MapThing.set_from(to: MapThing, from: MapThing) needs { std.Unsafe } {
+pub fn MapThing.set_from(to: MapThing, from: MapThing) needs { std.Unsafe } {
     to.set_x(from.x())
     to.set_y(from.y())
     to.set_angle(from.angle())
@@ -231,8 +238,9 @@ priv fn come_back(m: Mobj) needs { Play } {
     let x: i32 = start.x() << 16
     let y: i32 = start.y() << 16
     if !check_position(m, x, y) { return }
-    spawn_mobj(m.x(), m.y(), m.sector().floorheight(), MT_TFOG).sound(SFX_TELEPT)
-    spawn_mobj(x, y, subsector_of(x, y).sector().floorheight(), MT_TFOG).sound(SFX_TELEPT)
+    let (fog, sound, up) = if is_heretic() { (heretic.MT_TFOG, heretic.SFX_TELEPT, 32 * FRACUNIT) } else { (MT_TFOG, SFX_TELEPT, 0i32) }
+    spawn_mobj(m.x(), m.y(), m.sector().floorheight() + up, fog).sound(sound)
+    spawn_mobj(x, y, subsector_of(x, y).sector().floorheight() + up, fog).sound(sound)
     let z: i32 = if (m.info().flags() & MF_SPAWNCEILING) != 0 { ON_CEILING } else { ON_FLOOR }
     let new: Mobj = spawn_mobj(x, y, z, m.kind())
     new.spawnpoint().set_from(start)
@@ -268,6 +276,7 @@ pub fn spawn_mobj(x: i32, y: i32, z: i32, kind: i32) -> Mobj needs { Play } {
     m.set_floorz(m.sector().floorheight())
     m.set_ceilingz(m.sector().ceilingheight())
     m.set_z(if z == ON_FLOOR { m.floorz() } else if z == ON_CEILING { m.ceilingz() - info.height() } else { z })
+    if is_heretic() { heretic.finish_mobj(m, z) }
     let t: Thinker = Thinker { at: m.at }
     t.set_run(RUN_THING)
     add_thinker(t)
@@ -277,7 +286,7 @@ pub fn spawn_mobj(x: i32, y: i32, z: i32, kind: i32) -> Mobj needs { Play } {
 /// Takes a thing out of the level. Items are noted, to come back in some deathmatches.
 @overflow(wrap)
 pub fn remove_mobj(m: Mobj) needs { Play } {
-    if m.has(MF_SPECIAL) && !m.has(MF_DROPPED) && m.kind() != MT_INV && m.kind() != MT_INS {
+    if !is_heretic() && m.has(MF_SPECIAL) && !m.has(MF_DROPPED) && m.kind() != MT_INV && m.kind() != MT_INS {
         let head: i32 = iquehead()
         itemrespawn(head).set_from(m.spawnpoint())
         set_itemrespawntime(head, leveltime())
@@ -290,12 +299,15 @@ pub fn remove_mobj(m: Mobj) needs { Play } {
     remove_thinker(Thinker { at: m.at })
 }
 
-/// The kind of thing with a number in the level format, or `MOBJ_KINDS`.
-priv fn kind_numbered(n: i32) -> i32 needs { Vars, std.Unsafe } {
-    for i in 0i32..MOBJ_KINDS {
+/// How many kinds of things the game has.
+pub fn kind_count() -> i32 needs { Vars, std.Unsafe } { if is_heretic() { heretic.MOBJ_KINDS } else { MOBJ_KINDS } }
+
+/// The kind of thing with a number in the level format, or `kind_count()`.
+pub fn kind_numbered(n: i32) -> i32 needs { Vars, std.Unsafe } {
+    for i in 0i32..kind_count() {
         if info_at(i).doomednum() == n { return i }
     }
-    MOBJ_KINDS
+    kind_count()
 }
 
 priv fn start_height(kind: i32) -> i32 needs { Vars, std.Unsafe } {
@@ -325,7 +337,7 @@ pub fn spawn_player(t: MapThing) needs { Play } {
     if n == -1 || !playing(n) { return }
     let p: Player = player_at(n)
     if p.playerstate() == PST_REBORN { p.reborn() }
-    let m: Mobj = spawn_mobj(t.x() << 16, t.y() << 16, ON_FLOOR, MT_PLAYER)
+    let m: Mobj = spawn_mobj(t.x() << 16, t.y() << 16, ON_FLOOR, if is_heretic() { heretic.MT_PLAYER } else { MT_PLAYER })
     if n > 0 { m.turn_on(n << COLOUR_SHIFT) }
     m.set_angle(facing(t))
     m.set_player(p)
@@ -342,15 +354,18 @@ pub fn spawn_player(t: MapThing) needs { Play } {
     raise_first_weapon(p)
     // Everyone has every key in a deathmatch.
     if deathmatch() != 0 { for i in 0i32..6 { p.set_card(i, true) } }
-    if n == consoleplayer() {
+    if is_heretic() {
+        // Its bar and messages come later.
+        heretic.spawn_player(p)
+    } else if n == consoleplayer() {
         start_bar()
         start_messages()
     }
 }
 
-/// Puts one of the level's things in it, if it belongs in this game.
+/// Whether one of the level's things says where players start, or nothing. If a player starts there, this puts them in the level.
 @overflow(wrap)
-pub fn spawn_map_thing(t: MapThing) needs { Play } {
+pub fn is_start(t: MapThing) -> bool needs { Play } {
     let number: i32 = t.kind()
     if number == 11 {
         let end: u64 = deathmatchstart(10).at
@@ -358,18 +373,32 @@ pub fn spawn_map_thing(t: MapThing) needs { Play } {
             MapThing { at: deathmatch_p() }.set_from(t)
             set_deathmatch_p(deathmatch_p() + MAPTHING_SIZE.to_u64())
         }
-        return
+        return true
     }
-    if number <= 0 { return }
+    if number <= 0 { return true }
     if number <= 4 {
         playerstart(number - 1).set_from(t)
         if deathmatch() == 0 { spawn_player(t) }
-        return
+        return true
     }
-    if !netgame() && (t.options() & NOT_ALONE) != 0 { return }
+    false
+}
+
+/// Whether one of the level's things is there for this many players, and when it's this hard.
+@overflow(wrap)
+pub fn is_for_this_game(t: MapThing) -> bool needs { Vars, std.Unsafe } {
+    if !netgame() && (t.options() & NOT_ALONE) != 0 { return false }
     let skill: i32 = gameskill()
     let bit: i32 = if skill == SK_BABY { 1 } else if skill == SK_NIGHTMARE { 4 } else { 1 << (skill - 1) }
-    if (t.options() & bit) == 0 { return }
+    (t.options() & bit) != 0
+}
+
+/// Puts one of the level's things in it, if it belongs in this game.
+@overflow(wrap)
+pub fn spawn_map_thing(t: MapThing) needs { Play } {
+    if is_heretic() { heretic.spawn_map_thing(t); return }
+    if is_start(t) || !is_for_this_game(t) { return }
+    let number: i32 = t.kind()
     let kind: i32 = kind_numbered(number)
     if kind == MOBJ_KINDS { stop_with("P_SpawnMapThing: Unknown type $number at (${t.x()}, ${t.y()})") }
     let flags: i32 = info_at(kind).flags()

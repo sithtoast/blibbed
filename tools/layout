@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Writes the two files that say where the game keeps what its parts share:
+"""Writes the three files that say where the game keeps what its parts share:
 
-src/play/layout.blood   the game's memory: its structures and variables, and the numbers of its things
-src/links.blood         how one part of the game asks another to do something
+src/play/layout.blood      the game's memory: its structures and variables, and the numbers of its things
+src/heretic/layout.blood   the numbers of Heretic's things
+src/links.blood            how one part of the game asks another to do something
 
 Run it after changing the lists below, or after using a state, thing, picture, sound, song or action that
 the Blood code didn't use before. Blood has no variables outside functions, so `make_memory` in
@@ -15,6 +16,7 @@ os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 # Types: i32 u32 u64 bool, i16 and smaller (which Blood code sees as i32), a name from this list (a
 # pointer to one), @Name (one held inside), and TYPE*N for N of them. "name=other:type" is a field in the
 # same place as another, or inside one, as in "other.field", and "+N" is N bytes that nothing uses.
+# Doom and Heretic share them. What only Heretic has is at the end of each, after a |, so that Doom's stay where they were.
 STRUCTS = [
     ("Picture", "A picture in the WAD.",
      "width:i16 height:i16 leftoffset:i16 topoffset:i16"),
@@ -27,14 +29,17 @@ STRUCTS = [
     ("MobjInfo", "What every thing of one kind has in common.",
      "doomednum:i32 spawnstate:i32 spawnhealth:i32 seestate:i32 seesound:i32 reactiontime:i32 attacksound:i32 "
      "painstate:i32 painchance:i32 painsound:i32 meleestate:i32 missilestate:i32 deathstate:i32 xdeathstate:i32 "
-     "deathsound:i32 speed:i32 radius:i32 height:i32 mass:i32 damage:i32 activesound:i32 flags:i32 raisestate:i32"),
+     "deathsound:i32 speed:i32 radius:i32 height:i32 mass:i32 damage:i32 activesound:i32 flags:i32 raisestate:i32 "
+     "| crashstate:i32 flags2:i32"),
     ("Mobj", "A thing in the level: a monster, item, missile or player.",
      "thinker:@Thinker x:i32 y:i32 z:i32 snext:Mobj sprev:Mobj angle:u32 sprite:i32 frame:i32 bnext:Mobj bprev:Mobj "
      "subsector:SubsectorRef floorz:i32 ceilingz:i32 radius:i32 height:i32 momx:i32 momy:i32 momz:i32 validcount:i32 "
      "kind:i32 info:MobjInfo tics:i32 state:State flags:i32 health:i32 movedir:i32 movecount:i32 target:Mobj "
-     "reactiontime:i32 threshold:i32 player:Player lastlook:i32 spawnpoint:@MapThing tracer:Mobj"),
+     "reactiontime:i32 threshold:i32 player:Player lastlook:i32 spawnpoint:@MapThing tracer:Mobj "
+     # What the last two are depends on the kind of thing: a number, or another thing.
+     "| flags2:i32 damage:i32 special1:u64 special2:u64"),
     ("Command", "What a player does in a tic.",
-     "forward:i8 side:i8 turn:i16 letter:u8 buttons:u8 consistancy:u8 +8"),
+     "forward:i8 side:i8 turn:i16 letter:u8 buttons:u8 consistancy:u8 | lookfly:u8 artifact:u8 +6"),
     ("Psp", "The weapon in a player's hands, or its flash.",
      "state:State tics:i32 sx:i32 sy:i32"),
     ("Player", "A player.",
@@ -44,9 +49,14 @@ STRUCTS = [
      "armortype:i32 power:i32*6 card:bool*6 backpack:bool frags:i32*4 readyweapon:i32 pendingweapon:i32 owns:bool*9 "
      "ammo:i32*4 maxammo:i32*4 attackdown:i32 usedown:i32 cheats:i32 refire:i32 killcount:i32 itemcount:i32 "
      "secretcount:i32 message:u64 damagecount:i32 bonuscount:i32 attacker:Mobj extralight:i32 fixedcolormap:i32 "
-     "colormap:i32 psprite:@Psp*2 didsecret:bool"),
-    ("Weapon", "A kind of weapon: what it shoots, and the states in which it comes up, goes down, waits, shoots and flashes.",
-     "ammo:i32 up:i32 down:i32 ready:i32 attack:i32 flash:i32"),
+     "colormap:i32 psprite:@Psp*2 didsecret:bool "
+     # Heretic has more powers and kinds of ammunition, so it has lists of its own for them, which start with h_.
+     "| h_power:i32*9 h_ammo:i32*6 h_maxammo:i32*6 flyheight:i32 lookdir:i32 centering:bool artifact_kind:i32*14 "
+     "artifact_count:i32*14 artifact_kinds:i32 artifacts:i32 ready_artifact:i32 messagetics:i32 flamecount:i32 "
+     "chickentics:i32 chickenpeck:i32 rain:Mobj*2"),
+    ("Weapon", "A kind of weapon: what it shoots, and the states in which it comes up, goes down, waits, shoots and flashes. "
+     "Then, for Heretic, the state for when it goes on shooting.",
+     "ammo:i32 up:i32 down:i32 ready:i32 attack:i32 flash:i32 | hold:i32"),
     ("Event", "Something a key or the mouse did.",
      "kind:i32 a:i32 b:i32 c:i32"),
     ("Plans", "What `gameaction()` is about, and what else waits for the next tic.",
@@ -107,6 +117,8 @@ STRUCTS = [
      "here:bool kills:i32 items:i32 secrets:i32 tics:i32 frags:i32*4 +4"),
     ("Glow", "A light that fades up and down.",
      "thinker:@Thinker sector:SectorRef minlight:i32 maxlight:i32 direction:i32"),
+    ("MapSpot", "A place in a level of Heretic where something may appear later.",
+     "x:i32 y:i32 angle:u32"),
 ]
 
 # The game's variables, as "name:type". TYPE[N] is an array and TYPE^ a pointer to the first of many; both
@@ -140,9 +152,10 @@ player_at:Player[4] playing:bool[4] consoleplayer:i32 displayplayer:i32 body_at:
 playerstart:MapThing[4] deathmatchstart:MapThing[10] deathmatch_p:u64
 maxammo:i32[4] clipammo:i32[4] bulletslope:i32 onground:bool
 
-# What a DeHackEd patch can change besides the tables of things, states and ammunition (src/dehacked.blood). Then whether
+# The weapons: in Heretic there are nine, and then the same nine with the Tome of Power. Then what else a DeHackEd patch can
+# change besides the tables of things, states and ammunition (src/dehacked.blood), whether
 # there is one, and how many states are starting each other. The last three are 0 where nothing is changed: levels' par times, how little sounds matter, plus 1, and the list of texts.
-weapon_at:Weapon[9] first_health:i32 first_bullets:i32 most_health:i32 most_armor:i32 green_armor:i32 blue_armor:i32
+weapon_at:Weapon[18] first_health:i32 first_bullets:i32 most_health:i32 most_armor:i32 green_armor:i32 blue_armor:i32
 most_soulsphere:i32 soulsphere_health:i32 megasphere_health:i32 god_health:i32 idfa_armor:i32 idfa_armor_kind:i32
 idkfa_armor:i32 idkfa_armor_kind:i32 bfg_cells:i32 all_infight:bool
 patched:bool states_deep:i32 patched_par:i32[200] patched_least:i32[109] patched_words:u64
@@ -156,8 +169,8 @@ numvertexes:i32 numsegs:i32 numsectors:i32 numsubsectors:i32 numnodes:i32 numlin
 bmapwidth:i32 bmapheight:i32 bmaporgx:i32 bmaporgy:i32 blockmap:i32^ blockmaplump:i32^ blocklink:Mobj^@ rejectmatrix:u8^
 null_sector:@SectorRef
 
-# The things in it, and what moves.
-state_at:State[967] info_at:MobjInfo[137] thinkercap:@Thinker nobody:@Mobj
+# The things in it, and what moves. Heretic has the most states and kinds of things.
+state_at:State[1208] info_at:MobjInfo[161] thinkercap:@Thinker nobody:@Mobj
 itemrespawn:MapThing[128] itemrespawntime:i32[128] iquehead:i32 iquetail:i32
 active_plat:Plat[1024]@ active_ceiling:Ceiling[30]@ button_at:Button[256] switchlist:i32[2050] numswitches:i32
 anim_at:Anim[1025] lastanim:u64 numlinespecials:i16 linespecial:LineRef[8192]@ level_timer:bool level_time_count:i32 donut_told:bool
@@ -206,6 +219,18 @@ sound_room:i16[4096]
 replay_ms:u32 replay_late:i32 replay_late_reads:i32 wav_played:u64
 tour_modes:i32 tour_started:i32 tour_seed:i32 tour_last:i32 said:i32[8192] said_in:i32 said_out:i32 said_last:i32
 state_hash:u64 hashed_tic:i32
+
+# Only for Heretic (src/heretic/). Where the mace can be, and where D'Sparil can go; which players' starts the level has, and what
+# each flat is to stand in. Then the sounds from nowhere: which the level has, which one plays, how far it has got, how loud it
+# is and how many tics it waits.
+mace_spot:MapSpot[8] mace_spots:i32 boss_spot:MapSpot[8] boss_spots:i32 has_start:bool[4] terrain:i32^
+ambient:i32[8] ambients:i32 ambient_now:i32 ambient_step:i32 ambient_volume:i32 ambient_tics:i32
+# What you carry: whether the list shows, which artifact is chosen, where it is on the bar, and how long the list still shows. And the torch.
+inventory_open:bool inventory_at:i32 inventory_place:i32 inventory_tics:i32 torch:i32 torch_change:i32
+# What a player who stands in lava seems to be hit by.
+lava:Mobj
+# What has left the level but may still be pointed to: the last of a chain, how many, and how many make it look for some to free.
+dropped:Thinker drops:i32 drop_limit:i32 puff_kind:i32
 """
 
 # What stays when the program goes from one game to another: a second list like that.
@@ -220,7 +245,7 @@ chip_shows:bool chip_asked:bool chip_old:i32
 bound_key:u8[24]
 
 # The replay that is running, if one is, and whether the game follows the pointer (src/events.blood).
-replay_next:u64 replay_frame:i32 in_replay:bool hash_file:u64 note_file:u64 wav_file:u64 follows:bool hash_unmapped:bool
+replay_next:u64 replay_frame:i32 in_replay:bool hash_file:u64 level_file:u64 heretic_words:u64 note_file:u64 wav_file:u64 follows:bool hash_unmapped:bool
 
 # The window (src/host/window.blood): its number, size and state, what happened there, the keys that are down, and the pointer.
 clock_started:bool clock_start:u32 no_console:bool
@@ -347,14 +372,15 @@ SMALL = {"i8": "to_i8", "u8": "to_u8", "i16": "to_i16", "u16": "to_u16"}
 SIZES = {"i8": 1, "u8": 1, "i16": 2, "u16": 2, "i32": 4, "u32": 4, "bool": 4, "u64": 8, "i64": 8}
 names = {s[0] for s in STRUCTS}
 
-# All the Blood code but what this writes, to see what it uses.
-WRITTEN = ("src/play/layout.blood", "src/links.blood")
+# All the Blood code but what this writes, to see what it uses. What is in src/heretic/ has a namespace of its own.
+WRITTEN = ("src/play/layout.blood", "src/links.blood", "src/heretic/layout.blood")
 code = {}
 for folder, _, files in sorted(os.walk("src")):
     for f in sorted(files):
         path = os.path.join(folder, f)
         if f.endswith(".blood") and path not in WRITTEN: code[path] = open(path).read()
-plain = "\n".join(re.sub(r"//.*|\"[^\"]*\"", "", text) for text in code.values())
+bare = {path: re.sub(r"//.*|\"[^\"]*\"", "", text) for path, text in code.items()}
+plain = "\n".join(bare.values())
 
 
 def up(n, size):
@@ -394,6 +420,7 @@ def lay_out(name):
     spec = next(s[2] for s in STRUCTS if s[0] == name)
     end, most, found = 0, 1, []
     for f in spec.split():
+        if f == "|": continue
         if f[0] == "+": end += int(f[1:]); continue
         field, same, kind, count = parse(f)
         inside = kind.startswith("@")
@@ -478,20 +505,42 @@ def table(path, start, name):
 
 
 numbers = {
-    "S": table("src/play/states.blood", "priv const STATES", r"// S_(\w+)$"),
-    "SPR": table("src/play/states.blood", "pub const SPRITE_NAMES", r'"(\w{4})"'),
-    "MT": table("src/play/kinds.blood", "priv const KINDS", r"// MT_(\w+)$"),
-    "SFX": [n.upper() for n in table("src/sound/names.blood", "priv const SOUNDS", r'\("(\w+)", \d+\)')],
-    "MUS": [n.upper() for n in table("src/sound/names.blood", "pub const SONGS", r'"(\w*)"')],
+    "doom": {
+        "S": table("src/play/states.blood", "priv const STATES", r"// S_(\w+)$"),
+        "SPR": table("src/play/states.blood", "pub const SPRITE_NAMES", r'"(\w{4})"'),
+        "MT": table("src/play/kinds.blood", "priv const KINDS", r"// MT_(\w+)$"),
+        "SFX": [n.upper() for n in table("src/sound/names.blood", "priv const SOUNDS", r'\("(\w+)", \d+\)')],
+        "MUS": [n.upper() for n in table("src/sound/names.blood", "pub const SONGS", r'"(\w*)"')],
+    },
+    "heretic": {
+        "S": table("src/heretic/states.blood", "pub const STATES", r"// S_(\w+)$"),
+        "SPR": table("src/heretic/states.blood", "pub const SPRITE_NAMES", r'"(\w{4})"'),
+        "MT": table("src/heretic/kinds.blood", "priv const KINDS", r"// MT_(\w+)$"),
+        "SFX": table("src/heretic/names.blood", "pub const SOUNDS", r"// SFX_(\w+)$"),
+        "MUS": table("src/heretic/names.blood", "pub const SONGS", r"// MUS_(\w+)$"),
+    },
 }
 # What states do. The numbers go by the order in that table, so nothing should save them.
-numbers["ACT"] = [None] + list(dict.fromkeys(re.findall(r"\bACT_([A-Z0-9_]+)", code["src/play/states.blood"])))
-used = sorted(set(re.findall(r"\b(?:%s)_[A-Z0-9_]+\b" % "|".join(numbers), plain)) - set(re.findall(r"const (\w+)", plain)))
-constants = []
-for n in used:
-    kind, _, rest = n.partition("_")
-    if rest not in numbers[kind]: sys.exit(f"layout: there is no {n}")
-    constants.append(f"pub const {n}: i32 = {numbers[kind].index(rest)}")
+for game, path in ("doom", "src/play/states.blood"), ("heretic", "src/heretic/states.blood"):
+    numbers[game]["ACT"] = [None] + list(dict.fromkeys(re.findall(r"\bACT_([A-Z0-9_]+)", code[path])))
+    for name, kind in ("state_at", "S"), ("info_at", "MT"):
+        if len(numbers[game][kind]) > int(re.search(rf"\b{name}:\w+\[(\d+)\]", GLOBALS)[1]): sys.exit(f"layout: {name} has too little room for {game}")
+
+
+def constants(game):
+    """The numbers that a game's code uses, or the other's with its name before them."""
+    used, own = set(), set()
+    for path, text in bare.items():
+        here = "heretic" if path.startswith("src/heretic/") else "doom"
+        if here == game: own |= set(re.findall(r"const (\w+)", text))
+        used |= {n for of, n in re.findall(r"(?:\b(doom|heretic)\.)?\b((?:%s)_[A-Z0-9_]+)\b" % "|".join(numbers[game]), text) if (of or here) == game}
+    out = [f"pub const {what}: i32 = {len(numbers[game][kind])}" for what, kind in (("MOBJ_KINDS", "MT"), ("SOUND_COUNT", "SFX"), ("SONG_COUNT", "MUS"))]
+    for n in sorted(used - own):
+        kind, _, rest = n.partition("_")
+        if rest not in numbers[game][kind]: sys.exit(f"layout: there is no {n} in {game}")
+        out.append(f"pub const {n}: i32 = {numbers[game][kind].index(rest)}")
+    return "\n".join(out) + "\n"
+
 
 with open(WRITTEN[0], "w") as f:
     f.write("""/// The game's memory. Written by tools/layout; don't edit.
@@ -509,8 +558,12 @@ pub const MEMORY_AT: u64 = 0x3000_0000_0000
         for field, _, _, at in fields[name]:
             n = f"{name.upper()}_AT_{field.upper()}"
             if re.search(rf"\b{n}\b", plain): f.write(f"pub const {n}: u64 = {at}\n")
-    f.write(f"pub const MOBJ_KINDS: i32 = {len(numbers['MT'])}\npub const SOUND_COUNT: i32 = {len(numbers['SFX'])}\npub const SONG_COUNT: i32 = {len(numbers['MUS'])}\n")
-    f.write("\n".join(constants) + "\n")
+    f.write(constants("doom"))
+with open(WRITTEN[2], "w") as f:
+    f.write("""/// The numbers of Heretic's states, things, pictures, sounds, songs and actions. Written by tools/layout; don't edit.
+namespace heretic
+
+""" + constants("heretic"))
 
 ALL = "Engine, Host, Libc, Parts, Vars, std.Unsafe"
 # Sockets and the names of computers, only for the part that plays with others.

@@ -49,6 +49,8 @@ pub struct Input {
     pausing: bool,
     /// What `lowres_turn()` has rounded off so far.
     rest: i32,
+    /// For how many tics a key has been moving the view up or down, in Heretic.
+    looking: i32,
 }
 
 /// Lets go of everything, as a level starts.
@@ -119,6 +121,7 @@ priv fn can_take(p: Player, weapon: i32) -> bool needs { Vars, std.Unsafe } {
 
 /// The number of the key for the weapon after the player's, or before it if `by` is -1.
 priv fn other_weapon(p: Player, by: i32) -> i32 needs { Vars, std.Unsafe } {
+    if is_heretic() { return heretic.other_weapon(p, by) }
     let now: i32 = if p.pendingweapon() == WP_NOCHANGE { p.readyweapon() } else { p.pendingweapon() }
     let start: i32 = 0
     while start < 8 && WEAPON_ORDER[start.to_u64()].0 != now { start += 1 }
@@ -156,10 +159,11 @@ pub fn Input.command(mut i: Input, c: Command, typed: u8) needs { Vars, std.Unsa
         buttons |= BT_USE
         i.walk_clicks.count = 0
     }
-    if gamestate() == GS_LEVEL && i.weapon != 0 {
+    if gamestate() == GS_LEVEL && i.weapon != 0 && !(is_heretic() && player_at(consoleplayer()).chickentics() != 0) {
         buttons |= BT_CHANGE | (other_weapon(player_at(consoleplayer()), i.weapon) << BT_WEAPONSHIFT)
     } else {
-        for w in 0i32..8 {
+        // Heretic has no key for the gauntlets: the staff's takes them.
+        for w in 0i32..(if is_heretic() { 7i32 } else { 8i32 }) {
             if i.holds(KEY_FIRST_WEAPON + w) { buttons |= BT_CHANGE | (w << BT_WEAPONSHIFT); break }
         }
     }
@@ -196,6 +200,35 @@ pub fn Input.command(mut i: Input, c: Command, typed: u8) needs { Vars, std.Unsa
     c.set_turn(turn)
     c.set_letter(typed.to_i32())
     c.set_buttons(buttons)
+    if is_heretic() {
+        c.set_lookfly(i.look_and_fly())
+        c.set_artifact(0)
+    }
+}
+
+/// Heretic's keys for looking up, down and ahead, and for flying up, down and not at all.
+priv const KEY_LOOK_UP: i32 = 0xd1
+priv const KEY_LOOK_DOWN: i32 = 0xd3
+priv const KEY_LOOK_AHEAD: i32 = 0xcf
+priv const KEY_FLY_UP: i32 = 0xc9
+priv const KEY_FLY_DOWN: i32 = 0xd2
+priv const KEY_LAND: i32 = 0xc7
+
+/// `Command.lookfly` for the keys that are down: how fast to look up, and how fast to rise, each a number from -8 to 7 in 4 bits.
+@overflow(wrap)
+priv fn Input.look_and_fly(mut i: Input) -> i32 needs { Vars, std.Unsafe } {
+    let (up, down) = (i.holds(KEY_LOOK_UP), i.holds(KEY_LOOK_DOWN))
+    i.looking = if up || down { i.looking + 1 } else { 0 }
+    let speed: i32 = if i.looking < SLOW_TICS { 1 } else { 2 }
+    let look: i32 = if down { -speed } else if up { speed } else { 0 }
+    let fly: i32 = if i.holds(KEY_FLY_DOWN) { -5 } else if i.holds(KEY_FLY_UP) { 5 } else { 0 }
+    if i.holds(KEY_LOOK_AHEAD) { look = heretic.TO_CENTRE }
+    if i.holds(KEY_LAND) {
+        fly = heretic.TO_CENTRE
+        look = heretic.TO_CENTRE
+    }
+    if player_at(consoleplayer()).playerstate() != PST_LIVE { look = 0 }
+    (look & 15) | ((fly & 15) << 4)
 }
 
 test "double clicks" {
@@ -216,7 +249,7 @@ test "keys of your own" {
         let _ = make_memory()
         let still: Clicks = Clicks { tics: 0, held: false, count: 0 }
         let i: Input = Input {
-            keys: [false; 256], buttons: 0, right: 0, forward: 0, walk_clicks: still, strafe_clicks: still, turning: 0, weapon: 0, pausing: false, rest: 0,
+            keys: [false; 256], buttons: 0, right: 0, forward: 0, walk_clicks: still, strafe_clicks: still, turning: 0, weapon: 0, pausing: false, rest: 0, looking: 0,
         }
         first_keys().apply()
         i.key('w', true)

@@ -1,0 +1,113 @@
+/// The sounds that Heretic's levels play from nowhere, one now and then. Once part of its `p_spec.c`.
+namespace heretic
+
+/// How many of them a level can have.
+priv const MOST_SOUNDS: i32 = 8
+
+/// What the steps of one do: play a sound as loud as the number after it says or that much louder, wait that many tics, wait up to that many, and stop.
+priv const PLAY: i32 = 0
+priv const PLAY_AT: i32 = 1
+priv const PLAY_MORE: i32 = 2
+priv const WAIT: i32 = 3
+priv const WAIT_UP_TO: i32 = 4
+priv const STOP: i32 = 5
+
+/// All of them, one after the other, each up to its `STOP`. The first is silence, and then come those that a level can ask for by
+/// things with the numbers 1200 to 1209.
+pub const STEPS: [i32; 187] = [
+    // Nothing.
+    STOP,
+    // A scream.
+    PLAY, SFX_AMB1, STOP,
+    // Something wet.
+    PLAY, SFX_AMB2, STOP,
+    // Drops.
+    PLAY, SFX_AMB3, WAIT, 16, WAIT_UP_TO, 31, PLAY, SFX_AMB7, WAIT, 16, WAIT_UP_TO, 31, PLAY, SFX_AMB3, WAIT, 16,
+    WAIT_UP_TO, 31, PLAY, SFX_AMB7, WAIT, 16, WAIT_UP_TO, 31, PLAY, SFX_AMB3, WAIT, 16, WAIT_UP_TO, 31, PLAY, SFX_AMB7,
+    WAIT, 16, WAIT_UP_TO, 31, STOP,
+    // Slow steps.
+    PLAY, SFX_AMB4, WAIT, 15, PLAY_MORE, SFX_AMB11, -3, WAIT, 15, PLAY_MORE, SFX_AMB4, -3, WAIT, 15, PLAY_MORE, SFX_AMB11, -3,
+    WAIT, 15, PLAY_MORE, SFX_AMB4, -3, WAIT, 15, PLAY_MORE, SFX_AMB11, -3, WAIT, 15, PLAY_MORE, SFX_AMB4, -3, WAIT, 15,
+    PLAY_MORE, SFX_AMB11, -3, STOP,
+    // A heart.
+    PLAY, SFX_AMB5, WAIT, 35, PLAY, SFX_AMB5, WAIT, 35, PLAY, SFX_AMB5, WAIT, 35, PLAY, SFX_AMB5, STOP,
+    // Bells.
+    PLAY, SFX_AMB6, WAIT, 17, PLAY_MORE, SFX_AMB6, -8, WAIT, 17, PLAY_MORE, SFX_AMB6, -8, WAIT, 17, PLAY_MORE, SFX_AMB6, -8,
+    STOP,
+    // A growl.
+    PLAY, SFX_BSTSIT, STOP,
+    // Magic.
+    PLAY, SFX_AMB8, STOP,
+    // Laughter.
+    PLAY, SFX_AMB9, WAIT, 16, PLAY_MORE, SFX_AMB9, -4, WAIT, 16, PLAY_MORE, SFX_AMB9, -4, WAIT, 16, PLAY_MORE, SFX_AMB10, -4,
+    WAIT, 16, PLAY_MORE, SFX_AMB10, -4, WAIT, 16, PLAY_MORE, SFX_AMB10, -4, STOP,
+    // Fast steps.
+    PLAY, SFX_AMB4, WAIT, 8, PLAY_MORE, SFX_AMB11, -3, WAIT, 8, PLAY_MORE, SFX_AMB4, -3, WAIT, 8, PLAY_MORE, SFX_AMB11, -3,
+    WAIT, 8, PLAY_MORE, SFX_AMB4, -3, WAIT, 8, PLAY_MORE, SFX_AMB11, -3, WAIT, 8, PLAY_MORE, SFX_AMB4, -3, WAIT, 8,
+    PLAY_MORE, SFX_AMB11, -3, STOP,
+]
+
+/// Where each starts in `STEPS`.
+pub const STARTS: [i32; 11] = [0, 1, 4, 7, 44, 82, 97, 115, 118, 121, 149]
+
+/// Forgets the sounds of the level before. The first of the next waits ten seconds.
+pub fn clear_ambient() needs { doom.Vars, std.Unsafe } {
+    doom.set_ambients(0)
+    doom.set_ambient_volume(0)
+    doom.set_ambient_tics(10 * doom.TICRATE)
+    doom.set_ambient_now(0)
+    doom.set_ambient_step(STARTS[0])
+}
+
+/// Plays those sounds: runs the steps that are due, up to one that waits.
+@overflow(wrap)
+pub fn ambient_tic() needs { doom.Play } {
+    if doom.ambients() == 0 { return }
+    doom.set_ambient_tics(doom.ambient_tics() - 1)
+    if doom.ambient_tics() != 0 { return }
+    while true {
+        match next_ambient() {
+            PLAY => {
+                doom.set_ambient_volume(doom.random() >> 2)
+                play_ambient(next_ambient())
+            },
+            PLAY_AT => {
+                let sound: i32 = next_ambient()
+                doom.set_ambient_volume(next_ambient())
+                play_ambient(sound)
+            },
+            PLAY_MORE => {
+                let sound: i32 = next_ambient()
+                doom.set_ambient_volume(std.num.clamp(doom.ambient_volume() + next_ambient(), 0, 127))
+                play_ambient(sound)
+            },
+            WAIT => { doom.set_ambient_tics(next_ambient()); return },
+            WAIT_UP_TO => { doom.set_ambient_tics(doom.random() & next_ambient()); return },
+            _ => {
+                doom.set_ambient_tics(6 * doom.TICRATE + doom.random())
+                doom.set_ambient_now(doom.ambient(doom.random() % doom.ambients()))
+                doom.set_ambient_step(STARTS[doom.ambient_now().to_u64()])
+                return
+            },
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn next_ambient() -> i32 needs { doom.Vars, std.Unsafe } {
+    let i: i32 = doom.ambient_step()
+    doom.set_ambient_step(i + 1)
+    STEPS[i.to_u64()]
+}
+
+/// They have their own loudness, which comes with the sound itself.
+priv fn play_ambient(sound: i32) needs { doom.Parts, doom.Vars, std.Unsafe } { doom.start_sound(0, sound) }
+
+/// Adds sound `n` to those of this level.
+pub fn add_ambient(n: i32) needs { doom.Engine, doom.Vars, std.Unsafe } {
+    let have: i32 = doom.ambients()
+    if have == MOST_SOUNDS { doom.stop_with("Too many ambient sound sequences") }
+    if n < 0 || n + 1 >= STARTS.len().to_i32() { doom.stop_with("There is no ambient sound $n.") }
+    doom.set_ambient(have, n + 1)
+    doom.set_ambients(have + 1)
+}

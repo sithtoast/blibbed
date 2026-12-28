@@ -1,0 +1,90 @@
+/// Sums of Heretic's tables, to check that they are still those of the C they came from.
+namespace heretic
+
+/// Each table's name, and a hash of all that is in it as the game starts. The C has the same numbers.
+pub fn table_sums() -> Vec<(str, u64)> needs { doom.Vars, std.Unsafe } {
+    let all: Vec<(str, u64)> = []
+    doom.set_state_hash(FIRST)
+    for name in SPRITE_NAMES { mix_name(name) }
+    all.push(("sprites", doom.state_hash()))
+    doom.set_state_hash(FIRST)
+    for i in 0i32..STATES.len().to_i32() {
+        let s: doom.State = doom.state_at(i)
+        doom.mix_all([s.sprite(), s.frame(), s.tics(), s.action().to_i32(), s.next()])
+    }
+    all.push(("states", doom.state_hash()))
+    doom.set_state_hash(FIRST)
+    for i in 0i32..MOBJ_KINDS {
+        let k: doom.MobjInfo = doom.info_at(i)
+        doom.mix_all([
+            k.doomednum(), k.spawnstate(), k.spawnhealth(), k.seestate(), k.seesound(), k.reactiontime(), k.attacksound(), k.painstate(), k.painchance(),
+            k.painsound(), k.meleestate(), k.missilestate(), k.crashstate(), k.deathstate(), k.xdeathstate(), k.deathsound(), k.speed(), k.radius(),
+            k.height(), k.mass(), k.damage(), k.activesound(), k.flags(), k.flags2(),
+        ])
+    }
+    all.push(("kinds", doom.state_hash()))
+    doom.set_state_hash(FIRST)
+    for i in 0i32..WEAPONS_OF_EACH * 2 {
+        let w: doom.Weapon = doom.weapon_at(i)
+        doom.mix_all([w.ammo(), w.up(), w.down(), w.ready(), w.attack(), w.hold(), w.flash()])
+    }
+    for i in 0i32..AMMO_KINDS { doom.mix(most_ammo(i).to_i64()) }
+    all.push(("weapons", doom.state_hash()))
+    doom.set_state_hash(FIRST)
+    for (name, priority, most, link) in SOUNDS { mix_name(name); doom.mix_all([priority, most, link]) }
+    all.push(("sounds", doom.state_hash()))
+    doom.set_state_hash(FIRST)
+    for name in SONGS { mix_name(name) }
+    all.push(("songs", doom.state_hash()))
+    doom.set_state_hash(FIRST)
+    for step in STEPS { doom.mix(step.to_i64()) }
+    for start in STARTS { doom.mix(start.to_i64()) }
+    all.push(("ambient", doom.state_hash()))
+    all
+}
+
+priv const FIRST: u64 = 0xcbf29ce484222325
+
+/// The letters of a name and how many there are.
+priv fn mix_name(name: str) needs { doom.Vars, std.Unsafe } {
+    for i in 0u64..name.len() { doom.mix(name.byte(i).to_i64()) }
+    doom.mix(name.len().to_i64())
+}
+
+/// And one of what the game finds in the WAD with them: what each flat is to stand in, the switches and what changes.
+pub fn picture_sum() -> u64 needs { doom.Vars, std.Unsafe } {
+    doom.set_state_hash(FIRST)
+    doom.mix(doom.numflats().to_i64())
+    for i in 0i32..doom.numflats() { doom.mix(doom.terrain(i).to_i64()) }
+    doom.mix(doom.numswitches().to_i64())
+    for i in 0i32..doom.numswitches() * 2 { doom.mix(doom.switchlist(i).to_i64()) }
+    let i: i32 = 0
+    while doom.anim_at(i).at != doom.lastanim() {
+        let a: doom.Anim = doom.anim_at(i)
+        doom.mix_all([doom.bit(a.istexture()), a.picnum(), a.basepic(), a.numpics(), a.speed()])
+        i += 1
+    }
+    doom.state_hash()
+}
+
+test "Heretic's tables are those of the C" {
+    provide { doom.Engine, doom.Libc, doom.Vars, std.Unsafe } {
+        let _ = doom.make_memory()
+        open_tables()
+        // From the reference: see `tools/heretic levels`.
+        let wanted: [(str, u64); 7] = [
+            ("sprites", 0x4dc60ffc846443d6),
+            ("states", 0x4d3db91cde7e6226),
+            ("kinds", 0xcf47720a55e621f9),
+            ("weapons", 0x550473ccd2fb1c5d),
+            ("sounds", 0x7585486019280be0),
+            ("songs", 0x6a165cc454a94f00),
+            ("ambient", 0xfcaa3426daddb52b),
+        ]
+        let found: Vec<(str, u64)> = table_sums()
+        for i in 0u64..wanted.len() { assert found[i].0 == wanted[i].0 && found[i].1 == wanted[i].1 }
+        doom.open_states()
+        doom.open_kinds()
+        doom.open_weapons()
+    }
+}

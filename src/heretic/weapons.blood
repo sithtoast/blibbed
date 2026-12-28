@@ -1,0 +1,458 @@
+/// Heretic's weapons. Once its `p_pspr.c`.
+namespace heretic
+
+/// What each weapon shoots, and the states in which it comes up, goes down, waits, shoots, goes on shooting and flashes, by the
+/// numbers that start with `WP_`. Then the same with the Tome of Power.
+priv const WEAPONS: [(i32, i32, i32, i32, i32, i32, i32); 18] = [
+    (AM_NOAMMO, S_STAFFUP, S_STAFFDOWN, S_STAFFREADY, S_STAFFATK1_1, S_STAFFATK1_1, S_NULL),
+    (AM_GOLDWAND, S_GOLDWANDUP, S_GOLDWANDDOWN, S_GOLDWANDREADY, S_GOLDWANDATK1_1, S_GOLDWANDATK1_1, S_NULL),
+    (AM_CROSSBOW, S_CRBOWUP, S_CRBOWDOWN, S_CRBOW1, S_CRBOWATK1_1, S_CRBOWATK1_1, S_NULL),
+    (AM_BLASTER, S_BLASTERUP, S_BLASTERDOWN, S_BLASTERREADY, S_BLASTERATK1_1, S_BLASTERATK1_3, S_NULL),
+    (AM_SKULLROD, S_HORNRODUP, S_HORNRODDOWN, S_HORNRODREADY, S_HORNRODATK1_1, S_HORNRODATK1_1, S_NULL),
+    (AM_PHOENIXROD, S_PHOENIXUP, S_PHOENIXDOWN, S_PHOENIXREADY, S_PHOENIXATK1_1, S_PHOENIXATK1_1, S_NULL),
+    (AM_MACE, S_MACEUP, S_MACEDOWN, S_MACEREADY, S_MACEATK1_1, S_MACEATK1_2, S_NULL),
+    (AM_NOAMMO, S_GAUNTLETUP, S_GAUNTLETDOWN, S_GAUNTLETREADY, S_GAUNTLETATK1_1, S_GAUNTLETATK1_3, S_NULL),
+    (AM_NOAMMO, S_BEAKUP, S_BEAKDOWN, S_BEAKREADY, S_BEAKATK1_1, S_BEAKATK1_1, S_NULL),
+    (AM_NOAMMO, S_STAFFUP2, S_STAFFDOWN2, S_STAFFREADY2_1, S_STAFFATK2_1, S_STAFFATK2_1, S_NULL),
+    (AM_GOLDWAND, S_GOLDWANDUP, S_GOLDWANDDOWN, S_GOLDWANDREADY, S_GOLDWANDATK2_1, S_GOLDWANDATK2_1, S_NULL),
+    (AM_CROSSBOW, S_CRBOWUP, S_CRBOWDOWN, S_CRBOW1, S_CRBOWATK2_1, S_CRBOWATK2_1, S_NULL),
+    (AM_BLASTER, S_BLASTERUP, S_BLASTERDOWN, S_BLASTERREADY, S_BLASTERATK2_1, S_BLASTERATK2_3, S_NULL),
+    (AM_SKULLROD, S_HORNRODUP, S_HORNRODDOWN, S_HORNRODREADY, S_HORNRODATK2_1, S_HORNRODATK2_1, S_NULL),
+    (AM_PHOENIXROD, S_PHOENIXUP, S_PHOENIXDOWN, S_PHOENIXREADY, S_PHOENIXATK2_1, S_PHOENIXATK2_2, S_NULL),
+    (AM_MACE, S_MACEUP, S_MACEDOWN, S_MACEREADY, S_MACEATK2_1, S_MACEATK2_1, S_NULL),
+    (AM_NOAMMO, S_GAUNTLETUP2, S_GAUNTLETDOWN2, S_GAUNTLETREADY2_1, S_GAUNTLETATK2_1, S_GAUNTLETATK2_3, S_NULL),
+    (AM_NOAMMO, S_BEAKUP, S_BEAKDOWN, S_BEAKREADY, S_BEAKATK2_1, S_BEAKATK2_1, S_NULL),
+]
+
+/// How much of each kind of ammunition a player can carry without a bag, by the numbers that start with `AM_`.
+priv const MOST_AMMO: [i32; 6] = [100, 50, 200, 200, 20, 150]
+
+/// Puts the weapons where the game keeps them.
+pub fn open_weapons() needs { doom.Vars, std.Unsafe } {
+    let i: i32 = 0
+    for (ammo, up, down, ready, attack, hold, flash) in WEAPONS {
+        let w: doom.Weapon = doom.weapon_at(i)
+        w.set_ammo(ammo)
+        w.set_up(up)
+        w.set_down(down)
+        w.set_ready(ready)
+        w.set_attack(attack)
+        w.set_hold(hold)
+        w.set_flash(flash)
+        i += 1
+    }
+}
+
+pub fn most_ammo(kind: i32) -> i32 { MOST_AMMO[kind.to_u64()] }
+
+/// A weapon as this player has it: with the Tome of Power, each is another.
+priv fn weapon_of(p: doom.Player, kind: i32) -> doom.Weapon needs { doom.Vars, std.Unsafe } {
+    doom.weapon_at(if p.h_power(PW_WEAPONLEVEL2) != 0 { kind + WEAPONS_OF_EACH } else { kind })
+}
+
+/// Starts raising the weapon the player is changing to.
+pub fn bring_up(p: doom.Player) needs { doom.Play } {
+    if p.pendingweapon() == doom.NO_CHANGE { p.set_pendingweapon(p.readyweapon()) }
+    if p.pendingweapon() == WP_GAUNTLETS { p.mo().sound(SFX_GNTACT) }
+    let up: i32 = weapon_of(p, p.pendingweapon()).up()
+    p.set_pendingweapon(doom.NO_CHANGE)
+    p.psprite(doom.WEAPON).set_sy(doom.LOW)
+    doom.set_sprite_state(p, doom.WEAPON, up)
+}
+
+/// Raises the weapon a little, until it's up.
+@overflow(wrap)
+priv fn raise_weapon(p: doom.Player, w: doom.Psp) needs { doom.Play } {
+    w.set_sy(w.sy() - doom.RAISE_SPEED)
+    if w.sy() > doom.HIGH { return }
+    w.set_sy(doom.HIGH)
+    doom.set_sprite_state(p, doom.WEAPON, weapon_of(p, p.readyweapon()).ready())
+}
+
+/// Starts lowering the weapon, to change it or because the player died.
+pub fn drop_weapon(p: doom.Player) needs { doom.Play } { doom.set_sprite_state(p, doom.WEAPON, weapon_of(p, p.readyweapon()).down()) }
+
+/// Lowers the weapon a little, until it's down and the next can come up.
+@overflow(wrap)
+priv fn lower_weapon(p: doom.Player, w: doom.Psp) needs { doom.Play } {
+    w.set_sy(if p.chickentics() != 0 { doom.LOW } else { w.sy() + doom.RAISE_SPEED })
+    if w.sy() < doom.LOW { return }
+    if p.playerstate() == doom.PST_DEAD { w.set_sy(doom.LOW); return }
+    if p.health() == 0 { doom.set_sprite_state(p, doom.WEAPON, S_NULL); return }
+    p.set_readyweapon(p.pendingweapon())
+    bring_up(p)
+}
+
+/// How much of its ammunition each weapon uses, by the numbers that start with `WP_`, and with the Tome of Power.
+priv const USES: [i32; 9] = [0, 1, 1, 1, 1, 1, 1, 0, 0]
+priv const TOME_USES: [i32; 9] = [0, 1, 1, 5, 5, 1, 5, 0, 0]
+/// The weapons to change to when one has nothing left, the best first. The staff is after them all.
+priv const BEST: [i32; 7] = [WP_SKULLROD, WP_BLASTER, WP_CROSSBOW, WP_MACE, WP_GOLDWAND, WP_GAUNTLETS, WP_PHOENIXROD]
+/// How long the phoenix rod spits flames.
+priv const FLAMES_LAST: i32 = 10 * 35
+/// How far a chicken's beak comes forwards.
+priv const PECK: i32 = 12
+
+/// The number of the key for the weapon that the mouse wheel takes after the player's, or before it if `by` is -1. The gauntlets
+/// share the staff's, and are next to it.
+pub fn other_weapon(p: doom.Player, by: i32) -> i32 needs { doom.Vars, std.Unsafe } {
+    let order: [i32; 8] = [WP_STAFF, WP_GAUNTLETS, WP_GOLDWAND, WP_CROSSBOW, WP_BLASTER, WP_SKULLROD, WP_PHOENIXROD, WP_MACE]
+    let now: i32 = if p.pendingweapon() == doom.NO_CHANGE { p.readyweapon() } else { p.pendingweapon() }
+    let start: i32 = 0
+    while start < 7 && order[start.to_u64()] != now { start += 1 }
+    let i: i32 = (start + by + 8) % 8
+    while i != start && !p.owns(order[i.to_u64()]) { i = (i + by + 8) % 8 }
+    if order[i.to_u64()] == WP_GAUNTLETS { WP_STAFF } else { order[i.to_u64()] }
+}
+
+/// How much a shot of a weapon uses for this player. Nobody uses more in a deathmatch.
+priv fn use_of(p: doom.Player, weapon: i32) -> i32 needs { doom.Vars, std.Unsafe } {
+    (if p.h_power(PW_WEAPONLEVEL2) != 0 && doom.deathmatch() == 0 { TOME_USES } else { USES })[weapon.to_u64()]
+}
+
+/// Whether there's enough ammunition for a shot. If not, starts changing to the best weapon that has some.
+priv fn check_ammo(p: doom.Player) -> bool needs { doom.Play } {
+    let ready: i32 = p.readyweapon()
+    let kind: i32 = doom.weapon_at(ready).ammo()
+    if kind == AM_NOAMMO || p.h_ammo(kind) >= use_of(p, ready) { return true }
+    let best: i32 = WP_STAFF
+    for w in BEST {
+        // Everyone has a wand, and the gauntlets need nothing.
+        if w != WP_GOLDWAND && !p.owns(w) { continue }
+        if w == WP_GAUNTLETS || p.h_ammo(doom.weapon_at(w).ammo()) > use_of(p, w) { best = w; break }
+    }
+    p.set_pendingweapon(best)
+    drop_weapon(p)
+    false
+}
+
+/// Fires the weapon in hand, if there's enough ammunition.
+priv fn fire(p: doom.Player) needs { doom.Play } {
+    if !check_ammo(p) { return }
+    let m: doom.Mobj = p.mo()
+    set_state(m, S_PLAY_ATK2)
+    let w: doom.Weapon = weapon_of(p, p.readyweapon())
+    doom.set_sprite_state(p, doom.WEAPON, if p.refire() != 0 { w.hold() } else { w.attack() })
+    doom.make_noise(p.mo(), p.mo())
+    if p.readyweapon() == WP_GAUNTLETS && p.refire() == 0 { p.mo().sound(SFX_GNTUSE) }
+}
+
+/// The weapon is up: it can fire, change, or sway with the player's steps.
+@overflow(wrap)
+priv fn weapon_ready(p: doom.Player, w: doom.Psp) needs { doom.Play } {
+    if p.chickentics() != 0 { ready_beak(p); return }
+    let m: doom.Mobj = p.mo()
+    if m.state() == doom.state_at(S_PLAY_ATK1) || m.state() == doom.state_at(S_PLAY_ATK2) { set_state(m, S_PLAY) }
+    // The staff crackles with the Tome of Power.
+    if p.readyweapon() == WP_STAFF && w.state() == doom.state_at(S_STAFFREADY2_1) && doom.random() < 128 { m.sound(SFX_STFCRK) }
+    if p.pendingweapon() != doom.NO_CHANGE || p.health() == 0 { drop_weapon(p); return }
+    if (p.buttons() & doom.BT_ATTACK) == 0 { p.set_attackdown(0) }
+    // The phoenix rod needs a new press for each shot.
+    else if p.attackdown() == 0 || p.readyweapon() != WP_PHOENIXROD { p.set_attackdown(1); fire(p); return }
+    doom.sway(p, w)
+}
+
+/// Fires again if the button is still down.
+@overflow(wrap)
+priv fn refire(p: doom.Player) needs { doom.Play } {
+    if (p.buttons() & doom.BT_ATTACK) != 0 && p.pendingweapon() == doom.NO_CHANGE && p.health() != 0 {
+        p.set_refire(p.refire() + 1)
+        fire(p)
+    } else {
+        p.set_refire(0)
+        let _ = check_ammo(p)
+    }
+}
+
+/// A chicken's beak is there at once.
+pub fn ready_beak(p: doom.Player) needs { doom.Play } {
+    p.set_pendingweapon(doom.NO_CHANGE)
+    p.set_readyweapon(WP_BEAK)
+    p.psprite(doom.WEAPON).set_sy(doom.HIGH)
+    doom.set_sprite_state(p, doom.WEAPON, S_BEAKREADY)
+}
+
+/// Raises the weapon again that a player had before they were a chicken.
+pub fn take_weapon_back(p: doom.Player, weapon: i32) needs { doom.Play } {
+    let new: i32 = if weapon == WP_BEAK { WP_STAFF } else { weapon }
+    p.set_pendingweapon(doom.NO_CHANGE)
+    p.set_readyweapon(new)
+    p.psprite(doom.WEAPON).set_sy(doom.LOW)
+    doom.set_sprite_state(p, doom.WEAPON, doom.weapon_at(new).up())
+}
+
+@overflow(wrap)
+pub fn move_beak(p: doom.Player) needs { std.Unsafe } { p.psprite(doom.WEAPON).set_sy(doom.HIGH + (p.chickenpeck() << 15)) }
+
+/// A chicken waits to peck.
+priv fn beak_ready(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    if (p.buttons() & doom.BT_ATTACK) == 0 {
+        if m.state() == doom.state_at(S_CHICPLAY_ATK1) { set_state(m, S_CHICPLAY) }
+        p.set_attackdown(0)
+        return
+    }
+    p.set_attackdown(1)
+    set_state(m, S_CHICPLAY_ATK1)
+    doom.set_sprite_state(p, doom.WEAPON, if p.h_power(PW_WEAPONLEVEL2) != 0 { S_BEAKATK2_1 } else { S_BEAKATK1_1 })
+    doom.make_noise(p.mo(), p.mo())
+}
+
+/// How much an attack hurts: from 1 to 8, times `times`.
+@overflow(wrap)
+pub fn dice(times: i32) -> i32 needs { doom.Vars, std.Unsafe } { (1 + (doom.random() & 7)) * times }
+
+/// Turns `m` to what was just aimed at, if there was something.
+priv fn turn_to_target(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    let to: doom.Mobj = doom.linetarget()
+    if to.some() { m.set_angle(doom.angle_to(m.x(), m.y(), to.x(), to.y())) }
+}
+
+/// Hits what's in reach.
+priv fn hit_near(m: doom.Mobj, angle: u32, damage: i32, puff: i32) needs { doom.Play } {
+    let slope: i32 = doom.aim(m, angle, doom.MELEE_RANGE)
+    shoot(m, angle, doom.MELEE_RANGE, slope, damage, puff)
+    turn_to_target(m)
+}
+
+@overflow(wrap)
+priv fn peck(p: doom.Player, w: doom.Psp, damage: i32, sooner: i32) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    hit_near(m, m.angle(), damage, MT_BEAKPUFF)
+    m.sound(SFX_CHICPK1 + doom.random() % 3)
+    p.set_chickenpeck(PECK)
+    w.set_tics(w.tics() - (doom.random() & sooner))
+}
+
+@overflow(wrap)
+priv fn hit_with_staff(m: doom.Mobj, damage: i32, puff: i32) needs { doom.Play } { hit_near(m, m.angle() + spread(18).to_u32(), damage, puff) }
+
+/// Shakes the weapon a little.
+@overflow(wrap)
+priv fn shake(w: doom.Psp) needs { doom.Vars, std.Unsafe } {
+    w.set_sx(((doom.random() & 3) - 2) * FRACUNIT)
+    w.set_sy(doom.HIGH + (doom.random() & 3) * FRACUNIT)
+}
+
+/// Hits with the gauntlets, which pull a player towards what they hit. With the Tome of Power they reach farther, and heal.
+@overflow(wrap)
+priv fn claw(p: doom.Player, w: doom.Psp) needs { doom.Play } {
+    shake(w)
+    let m: doom.Mobj = p.mo()
+    let tome: bool = p.h_power(PW_WEAPONLEVEL2) != 0
+    let damage: i32 = dice(2)
+    let angle: u32 = m.angle() + spread(if tome { 17 } else { 18 }).to_u32()
+    let range: i32 = if tome { 4 * doom.MELEE_RANGE } else { doom.MELEE_RANGE + 1 }
+    let slope: i32 = doom.aim(m, angle, range)
+    shoot(m, angle, range, slope, damage, if tome { MT_GAUNTLETPUFF2 } else { MT_GAUNTLETPUFF1 })
+    let to: doom.Mobj = doom.linetarget()
+    if !to.some() {
+        if doom.random() > 64 { p.set_extralight(if p.extralight() == 0 { 1 } else { 0 }) }
+        m.sound(SFX_GNTFUL)
+        return
+    }
+    let light: i32 = doom.random()
+    p.set_extralight(if light < 64 { 0 } else if light < 160 { 1 } else { 2 })
+    if tome {
+        let _ = give_body(p, damage >> 1)
+        m.sound(SFX_GNTPOW)
+    } else {
+        m.sound(SFX_GNTHIT)
+    }
+    doom.pull_towards(m, to)
+}
+
+/// Uses ammunition for a shot with the Tome of Power, which in a deathmatch takes no more than one without.
+@overflow(wrap)
+priv fn use_ammo(p: doom.Player, weapon: i32, tome: bool) needs { doom.Vars, std.Unsafe } {
+    let kind: i32 = doom.weapon_at(weapon).ammo()
+    let count: i32 = (if tome && doom.deathmatch() == 0 { TOME_USES } else { USES })[weapon.to_u64()]
+    p.set_h_ammo(kind, p.h_ammo(kind) - count)
+}
+
+/// One bullet, which goes less straight when the button stays down.
+@overflow(wrap)
+priv fn bullet(p: doom.Player, slope: i32, damage: i32, puff: i32) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    let angle: u32 = m.angle()
+    if p.refire() != 0 { angle += spread(18).to_u32() }
+    shoot(m, angle, doom.MISSILE_RANGE, slope, damage, puff)
+}
+
+priv fn fire_wand(p: doom.Player) needs { doom.Play } {
+    use_ammo(p, WP_GOLDWAND, false)
+    let (slope, _) = aim_ahead(p.mo(), p.mo().angle())
+    bullet(p, slope, 7 + (doom.random() & 7), MT_GOLDWANDPUFF1)
+    p.mo().sound(SFX_GLDHIT)
+}
+
+/// Two missiles and five bullets, side by side.
+@overflow(wrap)
+priv fn fire_great_wand(p: doom.Player) needs { doom.Play } {
+    use_ammo(p, WP_GOLDWAND, true)
+    let m: doom.Mobj = p.mo()
+    let (slope, _) = aim_ahead(m, m.angle())
+    let momz: i32 = doom.mul(doom.info_at(MT_GOLDWANDFX2).speed(), slope)
+    let _ = fire_angled(m, MT_GOLDWANDFX2, m.angle() - ANG45 / 8, momz)
+    let _ = fire_angled(m, MT_GOLDWANDFX2, m.angle() + ANG45 / 8, momz)
+    let angle: u32 = m.angle() - ANG45 / 8
+    for _ in 0i32..5 {
+        shoot(m, angle, doom.MISSILE_RANGE, slope, 1 + (doom.random() & 7), MT_GOLDWANDPUFF2)
+        angle += ANG45 / 8 * 2 / 4
+    }
+    m.sound(SFX_GLDHIT)
+}
+
+priv fn fire_claw(p: doom.Player) needs { doom.Play } {
+    p.mo().sound(SFX_GLDHIT)
+    use_ammo(p, WP_BLASTER, false)
+    let (slope, _) = aim_ahead(p.mo(), p.mo().angle())
+    bullet(p, slope, dice(4), MT_BLASTERPUFF1)
+    p.mo().sound(SFX_BLSSHT)
+}
+
+/// Fires a bolt ahead, and smaller ones or more like it to the sides.
+@overflow(wrap)
+priv fn fire_crossbow(p: doom.Player, tome: bool) needs { doom.Play } {
+    use_ammo(p, WP_CROSSBOW, tome)
+    let m: doom.Mobj = p.mo()
+    let _ = fire_mine(m, if tome { MT_CRBOWFX2 } else { MT_CRBOWFX1 })
+    let beside: i32 = if tome { MT_CRBOWFX2 } else { MT_CRBOWFX3 }
+    let _ = fire_beside(m, beside, m.angle() - ANG45 / 10)
+    let _ = fire_beside(m, beside, m.angle() + ANG45 / 10)
+    if !tome { return }
+    let _ = fire_beside(m, MT_CRBOWFX3, m.angle() - ANG45 / 5)
+    let _ = fire_beside(m, MT_CRBOWFX3, m.angle() + ANG45 / 5)
+}
+
+/// Throws one of the mace's balls. Now and then it's a heavy one.
+@overflow(wrap)
+priv fn fire_mace(p: doom.Player, w: doom.Psp) needs { doom.Play } {
+    let heavy: bool = doom.random() < 28
+    if p.h_ammo(AM_MACE) < USES[WP_MACE.to_u64()] { return }
+    use_ammo(p, WP_MACE, false)
+    let m: doom.Mobj = p.mo()
+    if !heavy {
+        shake(w)
+        let ball: doom.Mobj = fire_beside(m, MT_MACEFX1, m.angle() + ((doom.random() & 7) - 4).to_u32() * ANG1_X)
+        if ball.some() { set_number_1(ball, 16) }
+        return
+    }
+    // The original meant to start lower in water, but asked for the wrong thing.
+    let ball: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + 28 * FRACUNIT - 10 * FRACUNIT * (m.flags2() & 1), MT_MACEFX2)
+    ball.set_momz(2 * FRACUNIT + (p.lookdir() << 11))
+    ball.set_target(m)
+    ball.set_angle(m.angle())
+    ball.set_z(ball.z() + (p.lookdir() << 12))
+    ball.set_momx(m.momx() >> 1)
+    ball.set_momy(m.momy() >> 1)
+    thrust(ball, m.angle(), ball.info().speed())
+    ball.sound(SFX_LOBSHT)
+    let _ = check_missile(ball)
+}
+
+@overflow(wrap)
+priv fn fire_great_mace(p: doom.Player) needs { doom.Play } {
+    use_ammo(p, WP_MACE, true)
+    let m: doom.Mobj = p.mo()
+    let (ball, lives) = fire_mine(m, MT_MACEFX4)
+    if lives {
+        ball.set_momx(ball.momx() + m.momx())
+        ball.set_momy(ball.momy() + m.momy())
+        ball.set_momz(2 * FRACUNIT + (p.lookdir() << 11))
+        if doom.linetarget().some() { ball.set_special1(doom.linetarget().at) }
+    }
+    m.sound(SFX_LOBSHT)
+}
+
+priv fn fire_skull_rod(p: doom.Player) needs { doom.Play } {
+    if p.h_ammo(AM_SKULLROD) < USES[WP_SKULLROD.to_u64()] { return }
+    use_ammo(p, WP_SKULLROD, false)
+    let (m, lives) = fire_mine(p.mo(), MT_HORNRODFX1)
+    if lives && doom.random() > 128 { set_state(m, S_HRODFX1_2) }
+}
+
+/// Fires what follows something and then rains on it, in the player's colour.
+priv fn fire_storm(p: doom.Player) needs { doom.Play } {
+    use_ammo(p, WP_SKULLROD, true)
+    let (m, _) = fire_mine(p.mo(), MT_HORNRODFX2)
+    set_number_2(m, if doom.netgame() { p.index() } else { 2 })
+    if doom.linetarget().some() { m.set_special1(doom.linetarget().at) }
+    m.sound(SFX_HRNPOW)
+}
+
+/// Fires the phoenix rod, which pushes back.
+@overflow(wrap)
+priv fn fire_phoenix(p: doom.Player) needs { doom.Play } {
+    use_ammo(p, WP_PHOENIXROD, false)
+    let _ = fire_mine(p.mo(), MT_PHOENIXFX1)
+    thrust(p.mo(), p.mo().angle() + ANG180, 4 * FRACUNIT)
+}
+
+/// Spits a flame.
+@overflow(wrap)
+priv fn spit_flame(p: doom.Player) needs { doom.Play } {
+    p.set_flamecount(p.flamecount() - 1)
+    if p.flamecount() == 0 {
+        doom.set_sprite_state(p, doom.WEAPON, S_PHOENIXATK2_4)
+        p.set_refire(0)
+        return
+    }
+    let m: doom.Mobj = p.mo()
+    let slope: i32 = (p.lookdir() << 16) / 173
+    let x: i32 = m.x() + spread(9)
+    let y: i32 = m.y() + spread(9)
+    let z: i32 = m.z() + 26 * FRACUNIT + slope
+    if stands_deep(m) { z -= 10 * FRACUNIT }
+    let flame: doom.Mobj = doom.spawn_mobj(x, y, z, MT_PHOENIXFX2)
+    let speed: i32 = flame.info().speed()
+    flame.set_target(m)
+    flame.set_angle(m.angle())
+    flame.set_momx(m.momx())
+    flame.set_momy(m.momy())
+    thrust(flame, m.angle(), speed)
+    flame.set_momz(doom.mul(speed, slope + FRACUNIT / 10))
+    if p.refire() == 0 || doom.leveltime() % 38 == 0 { m.sound(SFX_PHOPOW) }
+    let _ = check_missile(flame)
+}
+
+/// Does a weapon's action.
+@overflow(wrap)
+pub fn act_weapon(n: i32, p: doom.Player, w: doom.Psp) needs { doom.Play } {
+    match n {
+        ACT_WEAPONREADY => weapon_ready(p, w),
+        ACT_LOWER => lower_weapon(p, w),
+        ACT_RAISE => raise_weapon(p, w),
+        ACT_REFIRE => refire(p),
+        ACT_LIGHT0 => p.set_extralight(0),
+        ACT_BEAKREADY => beak_ready(p),
+        ACT_BEAKRAISE => {
+            w.set_sy(doom.HIGH)
+            doom.set_sprite_state(p, doom.WEAPON, doom.weapon_at(p.readyweapon()).ready())
+        },
+        ACT_BEAKATTACKPL1 => peck(p, w, 1 + (doom.random() & 3), 7),
+        ACT_BEAKATTACKPL2 => peck(p, w, dice(4), 3),
+        ACT_STAFFATTACKPL1 => hit_with_staff(p.mo(), 5 + (doom.random() & 15), MT_STAFFPUFF),
+        ACT_STAFFATTACKPL2 => hit_with_staff(p.mo(), 18 + (doom.random() & 63), MT_STAFFPUFF2),
+        ACT_GAUNTLETATTACK => claw(p, w),
+        ACT_FIREGOLDWANDPL1 => fire_wand(p),
+        ACT_FIREGOLDWANDPL2 => fire_great_wand(p),
+        ACT_FIRECROSSBOWPL1 => fire_crossbow(p, false),
+        ACT_FIRECROSSBOWPL2 => fire_crossbow(p, true),
+        ACT_FIREBLASTERPL1 => fire_claw(p),
+        ACT_FIREBLASTERPL2 => {
+            use_ammo(p, WP_BLASTER, true)
+            fire_blaster(p.mo())
+            p.mo().sound(SFX_BLSSHT)
+        },
+        ACT_FIRESKULLRODPL1 => fire_skull_rod(p),
+        ACT_FIRESKULLRODPL2 => fire_storm(p),
+        ACT_FIREPHOENIXPL1 => fire_phoenix(p),
+        ACT_INITPHOENIXPL2 => p.set_flamecount(FLAMES_LAST),
+        ACT_FIREPHOENIXPL2 => spit_flame(p),
+        ACT_SHUTDOWNPHOENIXPL2 => use_ammo(p, WP_PHOENIXROD, true),
+        ACT_FIREMACEPL1 => fire_mace(p, w),
+        ACT_FIREMACEPL2 => fire_great_mace(p),
+        _ => doom.stop_with("Heretic's weapon action $n isn't known."),
+    }
+}

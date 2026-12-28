@@ -1,0 +1,180 @@
+/// Chickens: the monsters and players that Heretic's Morph Ovum turns into them, and back. Once parts of its `p_enemy.c`, `p_inter.c`,
+/// `p_user.c` and `p_map.c`.
+namespace heretic
+
+/// How long it lasts, at the least.
+priv const LASTS: i32 = 40 * 35
+/// How long a chicken waits to turn back where there is no room: a monster and a player.
+priv const WAITS: i32 = 5 * 35
+priv const PLAYER_WAITS: i32 = 2 * 35
+/// How far above the floor a teleport's fog is.
+priv const FOG_HEIGHT: i32 = 32 * FRACUNIT
+
+/// Whether a thing fits where it is. It doesn't pick anything up.
+@overflow(wrap)
+pub fn has_room(m: doom.Mobj) -> bool needs { doom.Play } {
+    let flags: i32 = m.flags()
+    m.turn_off(MF_PICKUP)
+    let fits: bool = doom.check_position(m, m.x(), m.y())
+    m.set_flags(flags)
+    fits && m.z() >= m.floorz() && m.z() + m.height() <= m.ceilingz()
+}
+
+@overflow(wrap)
+priv fn leave_fog(x: i32, y: i32, z: i32) needs { doom.Play } { doom.spawn_mobj(x, y, z + FOG_HEIGHT, MT_TFOG).sound(SFX_TELEPT) }
+
+/// Turns a monster into a chicken. Pods, bosses and chickens stay as they are.
+@overflow(wrap)
+pub fn turn_monster(m: doom.Mobj) needs { doom.Play } {
+    let kind: i32 = m.kind()
+    match kind { MT_POD | MT_CHICKEN | MT_HEAD | MT_MINOTAUR | MT_SORCERER1 | MT_SORCERER2 => return, _ => {} }
+    let (x, y, z) = (m.x(), m.y(), m.z())
+    let (angle, ghost, target) = (m.angle(), m.flags() & MF_SHADOW, m.target())
+    set_state(m, S_FREETARGMOBJ)
+    leave_fog(x, y, z)
+    let new: doom.Mobj = doom.spawn_mobj(x, y, z, MT_CHICKEN)
+    set_number_2(new, kind)
+    set_number_1(new, LASTS + doom.random())
+    new.turn_on(ghost)
+    new.set_target(target)
+    new.set_angle(angle)
+}
+
+/// Turns one back once it has been a chicken for long enough. `tics` have gone by. True when it isn't a chicken any more.
+@overflow(wrap)
+priv fn turns_back(m: doom.Mobj, tics: i32) -> bool needs { doom.Play } {
+    set_number_1(m, number_1(m) - tics)
+    if number_1(m) > 0 { return false }
+    let kind: i32 = number_2(m)
+    let (x, y, z) = (m.x(), m.y(), m.z())
+    let (angle, target, flags, health) = (m.angle(), m.target(), m.flags(), m.health())
+    set_state(m, S_FREETARGMOBJ)
+    let new: doom.Mobj = doom.spawn_mobj(x, y, z, kind)
+    let fits: bool = has_room(new)
+    if !fits {
+        doom.remove_mobj(new)
+        new = doom.spawn_mobj(x, y, z, MT_CHICKEN)
+        new.set_flags(flags)
+        new.set_health(health)
+        set_number_1(new, WAITS)
+        set_number_2(new, kind)
+    }
+    new.set_angle(angle)
+    new.set_target(target)
+    if fits { leave_fog(x, y, z) }
+    fits
+}
+
+pub fn chicken_looks(m: doom.Mobj) needs { doom.Play } { if !turns_back(m, 10) { watch(m) } }
+pub fn chicken_chases(m: doom.Mobj) needs { doom.Play } { if !turns_back(m, 3) { chase(m) } }
+pub fn chicken_pain(m: doom.Mobj) needs { doom.Play } { if !turns_back(m, 10) { m.sound(m.info().painsound()) } }
+pub fn chicken_attack(m: doom.Mobj) needs { doom.Play } {
+    if turns_back(m, 18) || !m.target().some() || !in_reach(m) { return }
+    doom.damage_mobj(m.target(), m, m, 1 + (doom.random() & 1))
+}
+
+/// Feathers fly off a chicken that is hurt, and more off a dead one.
+@overflow(wrap)
+pub fn lose_feathers(m: doom.Mobj) needs { doom.Play } {
+    let count: i32 = if m.health() <= 0 { 5 + (doom.random() & 3) } else if doom.random() < 32 { 2 } else { 1 }
+    for _ in 0i32..count {
+        let feather: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + 20 * FRACUNIT, MT_FEATHER)
+        feather.set_target(m)
+        feather.set_momx(spread(8))
+        feather.set_momy(spread(8))
+        feather.set_momz(FRACUNIT + (doom.random() << 9))
+        set_state(feather, S_FEATHER1 + (doom.random() & 7))
+    }
+}
+
+/// Turns a player into a chicken. One that is a chicken already becomes a better one.
+pub fn turn_player(p: doom.Player) needs { doom.Play } {
+    if p.chickentics() != 0 {
+        if p.chickentics() < LASTS - doom.TICRATE && p.h_power(PW_WEAPONLEVEL2) == 0 { let _ = give_power(p, PW_WEAPONLEVEL2) }
+        return
+    }
+    if p.h_power(PW_INVULNERABILITY) != 0 { return }
+    let m: doom.Mobj = p.mo()
+    let (x, y, z) = (m.x(), m.y(), m.z())
+    let (angle, in_flight) = (m.angle(), flies(m))
+    set_state(m, S_FREETARGMOBJ)
+    leave_fog(x, y, z)
+    let new: doom.Mobj = doom.spawn_mobj(x, y, z, MT_CHICPLAYER)
+    set_number_1(new, p.readyweapon())
+    new.set_angle(angle)
+    new.set_player(p)
+    new.set_health(MOST_CHICKEN_HEALTH)
+    if in_flight { new.set_flags2(new.flags2() | MF2_FLY) }
+    p.set_health(MOST_CHICKEN_HEALTH)
+    p.set_mo(new)
+    p.set_armorpoints(0)
+    p.set_armortype(0)
+    p.set_h_power(PW_INVISIBILITY, 0)
+    p.set_h_power(PW_WEAPONLEVEL2, 0)
+    p.set_chickentics(LASTS)
+    ready_beak(p)
+}
+
+/// Turns a player back. False when there is no room, and then they stay a chicken for a while.
+@overflow(wrap)
+pub fn turn_player_back(p: doom.Player) -> bool needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    let (x, y, z) = (m.x(), m.y(), m.z())
+    let (angle, weapon, flags, flags2) = (m.angle(), number_1(m), m.flags(), m.flags2())
+    set_state(m, S_FREETARGMOBJ)
+    let new: doom.Mobj = doom.spawn_mobj(x, y, z, MT_PLAYER)
+    if !has_room(new) {
+        doom.remove_mobj(new)
+        new = doom.spawn_mobj(x, y, z, MT_CHICPLAYER)
+        new.set_angle(angle)
+        new.set_health(p.health())
+        set_number_1(new, weapon)
+        new.set_player(p)
+        new.set_flags(flags)
+        new.set_flags2(flags2)
+        p.set_mo(new)
+        p.set_chickentics(PLAYER_WAITS)
+        return false
+    }
+    new.turn_on(p.index() << doom.COLOUR_SHIFT)
+    new.set_angle(angle)
+    new.set_player(p)
+    new.set_reactiontime(18)
+    if (flags2 & MF2_FLY) != 0 {
+        new.set_flags2(new.flags2() | MF2_FLY)
+        new.turn_on(MF_NOGRAVITY)
+    }
+    p.set_chickentics(0)
+    p.set_h_power(PW_WEAPONLEVEL2, 0)
+    p.set_health(MOST_HEALTH)
+    new.set_health(MOST_HEALTH)
+    p.set_mo(new)
+    let a: i32 = doom.fine(angle)
+    leave_fog(x + 20 * doom.cos_at(a), y + 20 * doom.sin_at(a), z)
+    take_weapon_back(p, weapon)
+    true
+}
+
+/// What a player does as a chicken without being asked: it turns, hops and clucks.
+@overflow(wrap)
+pub fn chicken_think(p: doom.Player) needs { doom.Play } {
+    if p.health() > 0 { move_beak(p) }
+    if (p.chickentics() & 15) != 0 { return }
+    let m: doom.Mobj = p.mo()
+    if m.momx() + m.momy() == 0 && doom.random() < 160 { m.set_angle(m.angle() + spread(19).to_u32()) }
+    if m.z() <= m.floorz() && doom.random() < 32 {
+        m.set_momz(m.momz() + FRACUNIT)
+        set_state(m, S_CHICPLAY_PAIN)
+        return
+    }
+    if doom.random() < 48 { m.sound(SFX_CHICACT) }
+}
+
+/// Counts down until a player turns back.
+@overflow(wrap)
+pub fn wait_to_turn_back(p: doom.Player) needs { doom.Play } {
+    if p.chickentics() == 0 { return }
+    if p.chickenpeck() != 0 { p.set_chickenpeck(p.chickenpeck() - 3) }
+    p.set_chickentics(p.chickentics() - 1)
+    if p.chickentics() == 0 { let _ = turn_player_back(p) }
+}

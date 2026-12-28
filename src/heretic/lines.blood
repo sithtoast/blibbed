@@ -1,0 +1,153 @@
+/// What crossing, shooting and using the special parts of Heretic's levels does, and teleports. Once parts of its `p_spec.c`,
+/// `p_switch.c` and `p_telept.c`. The numbers are the level format's own.
+namespace heretic
+
+/// Does what a line does when `m` crosses it, from the front (`side` 0) or the back (1).
+pub fn cross_line(line: doom.LineRef, side: i32, m: doom.Mobj) needs { doom.Play } {
+    let special: i32 = line.special()
+    let tag: i32 = line.tag()
+    if !m.player().some() && special != 39 && special != 97 && special != 4 { return }
+    match special {
+        2 | 86 => { let _ = doom.move_doors(tag, doom.DOOR_OPEN) },
+        3 | 75 => { let _ = doom.move_doors(tag, doom.DOOR_CLOSE) },
+        4 | 90 => { let _ = doom.move_doors(tag, doom.DOOR_NORMAL) },
+        100 => { let _ = doom.move_doors_at(tag, doom.DOOR_NORMAL, 3) },
+        16 | 76 => { let _ = doom.move_doors(tag, doom.DOOR_CLOSE_THEN_OPEN) },
+        5 | 91 => { let _ = doom.move_floors(line, doom.FLOOR_RAISE) },
+        19 | 83 => { let _ = doom.move_floors(line, doom.FLOOR_LOWER) },
+        30 | 96 => { let _ = doom.move_floors(line, doom.FLOOR_TO_TEXTURE) },
+        36 | 98 => { let _ = doom.move_floors(line, doom.FLOOR_LOWER_FAST) },
+        37 | 84 => { let _ = doom.move_floors(line, doom.FLOOR_LOWER_AND_CHANGE) },
+        38 | 82 => { let _ = doom.move_floors(line, doom.FLOOR_TO_LOWEST) },
+        56 | 94 => { let _ = doom.move_floors(line, doom.FLOOR_CRUSH) },
+        58 | 92 => { let _ = doom.move_floors(line, doom.FLOOR_RAISE_24) },
+        59 | 93 => { let _ = doom.move_floors(line, doom.FLOOR_RAISE_24_AND_CHANGE) },
+        8 => { let _ = build_stairs(line, 8) },
+        106 => { let _ = build_stairs(line, 16) },
+        6 | 77 => { let _ = doom.move_ceilings(tag, doom.CEILING_FAST_CRUSH) },
+        25 | 73 => { let _ = doom.move_ceilings(tag, doom.CEILING_CRUSH) },
+        44 | 72 => { let _ = doom.move_ceilings(tag, doom.CEILING_LOWER) },
+        40 => { let _ = doom.move_ceilings(tag, doom.CEILING_RAISE); let _ = doom.move_floors(line, doom.FLOOR_TO_LOWEST) },
+        57 | 74 => doom.stop_crushers(tag),
+        10 | 88 => { let _ = doom.move_lifts(line, doom.LIFT_DOWN_AND_UP, 0) },
+        22 | 95 => { let _ = doom.move_lifts(line, doom.LIFT_RAISE_TO_NEAREST, 0) },
+        53 | 87 => { let _ = doom.move_lifts(line, doom.LIFT_FOREVER, 0) },
+        54 | 89 => doom.stop_lifts(tag),
+        12 | 80 => doom.lights_on(tag, 0),
+        13 | 81 => doom.lights_on(tag, 255),
+        35 | 79 => doom.lights_on(tag, 35),
+        17 => doom.start_strobes(tag),
+        104 => doom.lights_off(tag),
+        39 | 97 => teleport(tag, side, m),
+        52 => doom.exit_level(),
+        105 => doom.exit_secret(),
+        _ => {},
+    }
+    match special {
+        2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 13 | 16 | 17 | 19 | 22 | 25 | 30 | 35 | 36 | 37 | 38 | 39 | 40 | 44 | 53 | 54 | 56 | 57 | 58 | 59
+            | 104 | 106 => line.set_special(0),
+        _ => {},
+    }
+}
+
+/// Does what a line does when `m` shoots it.
+pub fn shoot_line(m: doom.Mobj, line: doom.LineRef) needs { doom.Play } {
+    let special: i32 = line.special()
+    if !m.player().some() && special != 46 { return }
+    match special {
+        24 => { let _ = doom.move_floors(line, doom.FLOOR_RAISE); doom.flip_switch(line, false) },
+        46 => { let _ = doom.move_doors(line.tag(), doom.DOOR_OPEN); doom.flip_switch(line, true) },
+        47 => { let _ = doom.move_lifts(line, doom.LIFT_RAISE_TO_NEAREST, 0); doom.flip_switch(line, false) },
+        _ => {},
+    }
+}
+
+/// Uses a door or a switch. False when it isn't for monsters.
+pub fn use_line(m: doom.Mobj, line: doom.LineRef) -> bool needs { doom.Play } {
+    let special: i32 = line.special()
+    let tag: i32 = line.tag()
+    if !m.player().some() {
+        if (line.flags() & doom.ML_SECRET) != 0 { return false }
+        if special != 1 && special != 32 && special != 33 && special != 34 { return false }
+    }
+    let worked: bool = match special {
+        1 | 26 | 27 | 28 | 31 | 32 | 33 | 34 => { doom.use_door(line, m); false },
+        7 => build_stairs(line, 8),
+        107 => build_stairs(line, 16),
+        9 => doom.move_donut(tag),
+        11 => { doom.exit_level(); true },
+        51 => { doom.exit_secret(); true },
+        14 | 67 => doom.move_lifts(line, doom.LIFT_RAISE, 32),
+        15 | 66 => doom.move_lifts(line, doom.LIFT_RAISE, 24),
+        20 | 68 => doom.move_lifts(line, doom.LIFT_RAISE_TO_NEAREST, 0),
+        21 | 62 => doom.move_lifts(line, doom.LIFT_DOWN_AND_UP, 0),
+        18 | 69 => doom.move_floors(line, doom.FLOOR_TO_NEAREST),
+        23 | 60 => doom.move_floors(line, doom.FLOOR_TO_LOWEST),
+        71 | 70 => doom.move_floors(line, doom.FLOOR_LOWER_FAST),
+        55 | 65 => doom.move_floors(line, doom.FLOOR_CRUSH),
+        101 | 64 => doom.move_floors(line, doom.FLOOR_RAISE),
+        102 | 45 => doom.move_floors(line, doom.FLOOR_LOWER),
+        41 | 43 => doom.move_ceilings(tag, doom.CEILING_TO_FLOOR),
+        49 => doom.move_ceilings(tag, doom.CEILING_LOWER),
+        29 | 63 => doom.move_doors(tag, doom.DOOR_NORMAL),
+        50 | 42 => doom.move_doors(tag, doom.DOOR_CLOSE),
+        103 | 61 => doom.move_doors(tag, doom.DOOR_OPEN),
+        _ => false,
+    }
+    if worked {
+        doom.flip_switch(line, match special { 42 | 43 | 45 | 60 | 61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 => true, _ => false })
+    }
+    true
+}
+
+/// Whether the player has the key for a door with this special. If not, says so.
+pub fn has_key(p: doom.Player, special: i32) -> bool needs { doom.Parts, doom.Vars, std.Unsafe } {
+    let (key, refusal) = match special {
+        26 | 32 => (KEY_BLUE, c"YOU NEED A BLUE KEY TO OPEN THIS DOOR"),
+        27 | 34 => (KEY_YELLOW, c"YOU NEED A YELLOW KEY TO OPEN THIS DOOR"),
+        _ => (KEY_GREEN, c"YOU NEED A GREEN KEY TO OPEN THIS DOOR"),
+    }
+    if p.card(key) { return true }
+    show_message(p, refusal)
+    doom.start_sound(0, SFX_PLROOF)
+    false
+}
+
+/// Sends `m` to the marker in the first sector with a tag that has one. Only works from the front.
+priv fn teleport(tag: i32, side: i32, m: doom.Mobj) needs { doom.Play } {
+    if (m.flags2() & MF2_NOTELEPORT) != 0 || side == 1 { return }
+    let n: i32 = doom.next_tagged(tag, -1)
+    while n >= 0 {
+        let marker: doom.Mobj = doom.find_marker(doom.sector_at(n), MT_TELEPORTMAN)
+        if marker.some() { let _ = teleport_to(m, marker.x(), marker.y(), marker.angle()); return }
+        n = doom.next_tagged(tag, n)
+    }
+}
+
+/// Sends `m` somewhere, facing a way. Players who fly stay as high above the floor, and missiles fly on. False when something is there.
+@overflow(wrap)
+pub fn teleport_to(m: doom.Mobj, x: i32, y: i32, angle: u32) -> bool needs { doom.Play } {
+    let (old_x, old_y, old_z) = (m.x(), m.y(), m.z())
+    let above: i32 = m.z() - m.floorz()
+    if !doom.teleport_move(m, x, y) { return false }
+    let p: doom.Player = m.player()
+    let shot: bool = m.has(MF_MISSILE)
+    let in_flight: bool = p.some() && p.h_power(PW_FLIGHT) != 0 && above != 0
+    if in_flight || (shot && !p.some()) {
+        m.set_z(std.num.min(m.floorz() + above, m.ceilingz() - m.height()))
+    } else {
+        m.set_z(m.floorz())
+        if p.some() { p.set_lookdir(0) }
+    }
+    if p.some() { p.set_viewz(m.z() + p.viewheight()) }
+    let up: i32 = if shot { 0 } else { 32 * FRACUNIT }
+    let a: i32 = doom.fine(angle)
+    doom.spawn_mobj(old_x, old_y, old_z + up, MT_TFOG).sound(SFX_TELEPT)
+    doom.spawn_mobj(x + 20 * doom.cos_at(a), y + 20 * doom.sin_at(a), m.z() + up, MT_TFOG).sound(SFX_TELEPT)
+    // Don't move for a bit, unless a Tome of Power is at work.
+    if p.some() && p.h_power(PW_WEAPONLEVEL2) == 0 { m.set_reactiontime(18) }
+    m.set_angle(angle)
+    wet_feet(m)
+    if shot { launch(m, angle, m.info().speed()) } else { m.stop() }
+    true
+}

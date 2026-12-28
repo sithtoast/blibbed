@@ -17,6 +17,10 @@ priv const DOOR_WAIT: i32 = 150
 
 // `Door.direction`: 1 is up, -1 is down, 0 is waiting at the top, and 2 is waiting to start.
 
+/// The sounds of a door as it starts to open or close. In Heretic they're the same, and there is another when it has closed.
+priv fn opening() -> i32 needs { Vars, std.Unsafe } { if is_heretic() { heretic.SFX_DOROPN } else { SFX_DOROPN } }
+priv fn closing() -> i32 needs { Vars, std.Unsafe } { if is_heretic() { heretic.SFX_DOROPN } else { SFX_DORCLS } }
+
 priv fn finish_door(door: Door) needs { std.Unsafe } {
     door.sector().set_specialdata(0)
     remove_thinker(Thinker { at: door.at })
@@ -34,14 +38,14 @@ pub fn door_think(door: Door) needs { Play } {
             if kind == DOOR_RAISE_LATER {
                 door.set_direction(1)
                 door.set_kind(DOOR_NORMAL)
-                s.sound(SFX_DOROPN)
+                s.sound(opening())
             }
             return
         }
         match kind {
             DOOR_FAST => { door.set_direction(-1); s.sound(SFX_BDCLS) },
-            DOOR_NORMAL => { door.set_direction(-1); s.sound(SFX_DORCLS) },
-            DOOR_CLOSE_THEN_OPEN => { door.set_direction(1); s.sound(SFX_DOROPN) },
+            DOOR_NORMAL => { door.set_direction(-1); s.sound(closing()) },
+            DOOR_CLOSE_THEN_OPEN => { door.set_direction(1); s.sound(opening()) },
             _ => {},
         }
     } else if direction == -1 {
@@ -49,19 +53,19 @@ pub fn door_think(door: Door) needs { Play } {
             .Fine => {},
             .Arrived => match kind {
                 DOOR_FAST | DOOR_FAST_CLOSE => { finish_door(door); s.sound(SFX_BDCLS) },
-                DOOR_NORMAL | DOOR_CLOSE => finish_door(door),
+                DOOR_NORMAL | DOOR_CLOSE => { finish_door(door); if is_heretic() { s.sound(heretic.SFX_DORCLS) } },
                 DOOR_CLOSE_THEN_OPEN => { door.set_direction(0); door.set_topcountdown(TICRATE * 30) },
                 _ => {},
             },
             // Something's in the way: open again.
-            .Stopped => if kind != DOOR_FAST_CLOSE && kind != DOOR_CLOSE { door.set_direction(1); s.sound(SFX_DOROPN) },
+            .Stopped => if kind != DOOR_FAST_CLOSE && kind != DOOR_CLOSE { door.set_direction(1); s.sound(opening()) },
         }
     } else if direction == 1 {
         let arrived: bool = match move_ceiling_plane(s, door.speed(), door.topheight(), false, 1) { .Arrived => true, _ => false }
         if !arrived { return }
         match kind {
             DOOR_FAST | DOOR_NORMAL => { door.set_direction(0); door.set_topcountdown(door.topwait()) },
-            DOOR_CLOSE_THEN_OPEN | DOOR_FAST_OPEN | DOOR_OPEN => finish_door(door),
+            DOOR_CLOSE_THEN_OPEN | DOOR_FAST_OPEN | DOOR_OPEN => { finish_door(door); if is_heretic() { stop_sound(s.soundorg().at) } },
             _ => {},
         }
     }
@@ -105,7 +109,11 @@ priv fn door_top(s: SectorRef) -> i32 needs { std.Unsafe } { lowest_ceiling(s) -
 
 /// Works all the doors with a tag. True when any moved.
 @overflow(wrap)
-pub fn move_doors(tag: i32, kind: i32) -> bool needs { Play } {
+pub fn move_doors(tag: i32, kind: i32) -> bool needs { Play } { move_doors_at(tag, kind, 1) }
+
+/// The same, so many times as fast.
+@overflow(wrap)
+pub fn move_doors_at(tag: i32, kind: i32, times: i32) -> bool needs { Play } {
     let moved: bool = false
     let n: i32 = next_tagged(tag, -1)
     while n >= 0 {
@@ -116,10 +124,10 @@ pub fn move_doors(tag: i32, kind: i32) -> bool needs { Play } {
         let closes: bool = kind == DOOR_FAST_CLOSE || kind == DOOR_CLOSE || kind == DOOR_CLOSE_THEN_OPEN
         let fast: bool = kind == DOOR_FAST_CLOSE || kind == DOOR_FAST || kind == DOOR_FAST_OPEN
         let door: Door = new_door(s, kind, if closes { -1 } else { 1 })
-        if fast { door.set_speed(DOOR_SPEED * 4) }
+        door.set_speed(DOOR_SPEED * (if fast { 4 } else { times }))
         door.set_topheight(if kind == DOOR_CLOSE_THEN_OPEN { s.ceilingheight() } else { door_top(s) })
-        if closes { s.sound(if fast { SFX_BDCLS } else { SFX_DORCLS }) }
-        else if door.topheight() != s.ceilingheight() { s.sound(if fast { SFX_BDOPN } else { SFX_DOROPN }) }
+        if closes { s.sound(if fast { SFX_BDCLS } else { closing() }) }
+        else if door.topheight() != s.ceilingheight() { s.sound(if fast { SFX_BDOPN } else { opening() }) }
     }
     moved
 }
@@ -132,16 +140,17 @@ pub fn use_door(line: LineRef, m: Mobj) needs { Play } {
     let locked: bool = match special { 26 | 32 | 27 | 34 | 28 | 33 => true, _ => false }
     if locked {
         if !p.some() { return }
-        let opened: bool = match special {
+        let opened: bool = if is_heretic() { heretic.has_key(p, special) } else { match special {
             26 | 32 => has_key(p, IT_BLUECARD, IT_BLUESKULL, c"You need a blue key to open this door"),
             27 | 34 => has_key(p, IT_YELLOWCARD, IT_YELLOWSKULL, c"You need a yellow key to open this door"),
             _ => has_key(p, IT_REDCARD, IT_REDSKULL, c"You need a red key to open this door"),
-        }
+        } }
         if !opened { return }
     }
     let s: SectorRef = line.side(1).sector()
     let again: bool = match special { 1 | 26 | 27 | 28 | 117 => true, _ => false }
     if s.specialdata() != 0 && again {
+        if is_heretic() { heretic.turn_door(s.specialdata(), p.some()); return }
         // It's moving already. It may be a lift, whose memory has other things in the same places.
         let door: Door = Door { at: s.specialdata() }
         if door.direction() == -1 { door.set_direction(1); return }
@@ -154,7 +163,7 @@ pub fn use_door(line: LineRef, m: Mobj) needs { Play } {
         return
     }
     let fast: bool = special == 117 || special == 118
-    s.sound(if fast { SFX_BDOPN } else { SFX_DOROPN })
+    s.sound(if fast { SFX_BDOPN } else { opening() })
     let kind: i32 = match special { 31 | 32 | 33 | 34 => DOOR_OPEN, 117 => DOOR_FAST, 118 => DOOR_FAST_OPEN, _ => DOOR_NORMAL }
     let door: Door = new_door(s, kind, 1)
     if fast { door.set_speed(DOOR_SPEED * 4) }

@@ -62,17 +62,18 @@ priv fn add_frame(mut frames: [Frame; 29], w: World, name: str, lump: i32, frame
     frames[f].mirrored[side] = flip
 }
 
-/// Finds the lumps for each sprite in `SPRITE_NAMES`.
+/// Finds the lumps for each of the game's sprites.
 ///
 /// A sprite lump is named for the sprite, a frame letter and a side, such as `TROOA1`. Two more
 /// characters mean it's also that frame and side, mirrored.
 priv fn init_sprites(mut w: World, modified: bool) needs { Raw } {
-    let count: i32 = SPRITE_NAMES.len().to_i32()
+    let names: [str] = if is_heretic() { heretic.SPRITE_NAMES } else { SPRITE_NAMES }
+    let count: i32 = names.len().to_i32()
     let merging: bool = option("-merge", 1) != 0
     w.sprite_count = count
     w.sprites = alloc(count * std.mem.size_of<SpriteDef>().to_i32(), PU_STATIC, 0)
     for i in 0i32..count {
-        let name: str = worded(SPRITE_NAMES[i.to_u64()])
+        let name: str = worded(names[i.to_u64()])
         let key: u64 = key_of(name)
         let frames: [Frame; 29] = [Frame { turns: -1, lumps: [-1; 8], mirrored: [0xff; 8] }; 29]
         let used: i32 = 0

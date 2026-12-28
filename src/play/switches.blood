@@ -146,15 +146,24 @@ pub fn init_switches() needs { Play } {
     let newest: i32 = match mode { 2 => 3, 1 | 3 => 2, _ => 1 }
     let brought: i32 = find_lump(key_of("SWITCHES"))
     if brought >= 0 { read_switches(brought, newest); return }
+    if is_heretic() { heretic.add_switches(); return }
     let n: i32 = 0
-    for (off, on, since) in SWITCHES {
-        if since > newest { continue }
-        set_switchlist(n, texture_named(worded(off)))
-        set_switchlist(n + 1, texture_named(worded(on)))
-        n += 2
-    }
-    set_numswitches(n / 2)
-    set_switchlist(n, -1)
+    for (off, on, since) in SWITCHES { if since <= newest { add_switch(n, off, on); n += 1 } }
+    end_switches(n)
+}
+
+/// Makes these the pictures of switch `n`, as it was and pressed.
+@overflow(wrap)
+pub fn add_switch(n: i32, off: str, on: str) needs { Play } {
+    set_switchlist(n * 2, texture_named(worded(off)))
+    set_switchlist(n * 2 + 1, texture_named(worded(on)))
+}
+
+/// Says that there are `n` switches.
+@overflow(wrap)
+pub fn end_switches(n: i32) needs { Vars, std.Unsafe } {
+    set_numswitches(n)
+    set_switchlist(n * 2, -1)
 }
 
 /// Finds the pictures of the animations this game has.
@@ -162,28 +171,36 @@ pub fn init_switches() needs { Play } {
 pub fn init_animations() needs { Play } {
     let brought: i32 = find_lump(key_of("ANIMATED"))
     if brought >= 0 { read_animations(brought); return }
+    if is_heretic() { heretic.add_animations(); return }
     let n: i32 = 0
-    for (on_walls, usual_first, usual_last) in ANIMATIONS {
-        let first: str = worded(usual_first)
-        let last: str = worded(usual_last)
-        let known: bool = if on_walls { find_texture(key_of(first)) != -1 } else { find_lump(key_of(first)) != -1 }
-        if !known { continue }
-        let a: Anim = anim_at(n)
-        a.set_picnum(if on_walls { texture_named(last) } else { flat_named(last) })
-        a.set_basepic(if on_walls { texture_named(first) } else { flat_named(first) })
-        a.set_istexture(on_walls)
-        a.set_numpics(a.picnum() - a.basepic() + 1)
-        if a.numpics() < 2 { stop_with("P_InitPicAnims: bad cycle from ${a.basepic()} to ${a.picnum()}") }
-        a.set_speed(ANIMATION_SPEED)
-        n += 1
-    }
-    set_lastanim(anim_at(n).at)
+    for (on_walls, first, last) in ANIMATIONS { if add_animation(n, on_walls, first, last, ANIMATION_SPEED) { n += 1 } }
+    end_animations(n)
 }
+
+/// Makes the pictures from `usual_first` to `usual_last` animation `n`, unless the game doesn't have them.
+@overflow(wrap)
+pub fn add_animation(n: i32, on_walls: bool, usual_first: str, usual_last: str, speed: i32) -> bool needs { Play } {
+    let first: str = worded(usual_first)
+    let last: str = worded(usual_last)
+    let known: bool = if on_walls { find_texture(key_of(first)) != -1 } else { find_lump(key_of(first)) != -1 }
+    if !known { return false }
+    let a: Anim = anim_at(n)
+    a.set_picnum(if on_walls { texture_named(last) } else { flat_named(last) })
+    a.set_basepic(if on_walls { texture_named(first) } else { flat_named(first) })
+    a.set_istexture(on_walls)
+    a.set_numpics(a.picnum() - a.basepic() + 1)
+    if a.numpics() < 2 { stop_with("P_InitPicAnims: bad cycle from ${a.basepic()} to ${a.picnum()}") }
+    a.set_speed(speed)
+    true
+}
+
+/// Says that there are `n` animations.
+pub fn end_animations(n: i32) needs { Vars, std.Unsafe } { set_lastanim(anim_at(n).at) }
 
 /// Pops a switch back in a while, unless it's going to already.
 priv fn start_button(line: LineRef, part: i32, texture: i32) needs { Play } {
     for i in 0i32..MAX_BUTTONS {
-        if button_at(i).timer() != 0 && button_at(i).line() == line { return }
+        if !is_heretic() && button_at(i).timer() != 0 && button_at(i).line() == line { return }
     }
     for i in 0i32..MAX_BUTTONS {
         let b: Button = button_at(i)
@@ -216,7 +233,7 @@ pub fn flip_switch(line: LineRef, again: bool) needs { Play } {
         let n: i32 = switchlist(i)
         let part: i32 = if n == side.toptexture() { TOP } else if n == side.midtexture() { MIDDLE } else if n == side.bottomtexture() { BOTTOM } else { continue }
         // The original plays it where the first button is, not this one.
-        start_sound(button_at(0).soundorg(), SFX_SWTCHN)
+        start_sound(button_at(0).soundorg(), if is_heretic() { heretic.SFX_SWITCH } else { SFX_SWTCHN })
         set_part(side, part, switchlist(i ^ 1))
         if again { start_button(line, part, n) }
         return
@@ -251,7 +268,8 @@ pub fn update_specials() needs { Play } {
     }
     for i in 0i32..numlinespecials() {
         let line: LineRef = linespecial(i)
-        if line.special() == 48 { line.side(0).set_textureoffset(line.side(0).textureoffset() + FRACUNIT) }
+        let way: i32 = match line.special() { 48 => FRACUNIT, 99 => if is_heretic() { -FRACUNIT } else { 0 }, _ => 0 }
+        if way != 0 { line.side(0).set_textureoffset(line.side(0).textureoffset() + way) }
     }
     for i in 0i32..MAX_BUTTONS {
         let b: Button = button_at(i)
@@ -259,8 +277,8 @@ pub fn update_specials() needs { Play } {
         b.set_timer(b.timer() - 1)
         if b.timer() != 0 { continue }
         set_part(b.line().side(0), b.part(), b.texture())
-        // The original gives the address of the button's own memory as the place.
-        start_sound(b.at + BUTTON_AT_SOUNDORG, SFX_SWTCHN)
+        // Doom gives the address of the button's own memory as the place.
+        if is_heretic() { start_sound(b.soundorg(), heretic.SFX_SWITCH) } else { start_sound(b.at + BUTTON_AT_SOUNDORG, SFX_SWTCHN) }
         clear_button(b)
     }
 }
@@ -283,13 +301,15 @@ pub fn spawn_specials() needs { Play } {
             12 => spawn_strobe(s, SLOW_DARK, true),
             13 => spawn_strobe(s, FAST_DARK, true),
             14 => spawn_late_door(s),
-            17 => spawn_flicker(s),
+            17 => if !is_heretic() { spawn_flicker(s) },
             _ => {},
         }
     }
     set_numlinespecials(0)
     for i in 0i32..numlines() {
-        if line_at(i).special() != 48 { continue }
+        let special: i32 = line_at(i).special()
+        // Heretic has one that goes the other way too.
+        if special != 48 && !(special == 99 && is_heretic()) { continue }
         let n: i32 = numlinespecials()
         if n >= MAX_SCROLLERS { stop_with("Too many scrolling wall linedefs! (more than $MAX_SCROLLERS)") }
         set_linespecial(n, line_at(i))

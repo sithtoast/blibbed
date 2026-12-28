@@ -6,6 +6,7 @@ namespace doom
 pub const ANY_GAME: i32 = 0
 pub const FIRST_GAME: i32 = 1
 pub const SECOND_GAME: i32 = 2
+pub const HERETIC_GAME: i32 = 3
 
 /// A WAD that was found, or a patch.
 @derive(std.Eq, std.Show)
@@ -17,7 +18,7 @@ pub struct Found {
     file: str,
     /// Whether it's a whole game rather than an add-on.
     whole: bool = false,
-    /// `FIRST_GAME` for Doom and what's made from it, `SECOND_GAME` for Doom II, or `ANY_GAME`.
+    /// `FIRST_GAME` for Doom and what's made from it, `SECOND_GAME` for Doom II, `HERETIC_GAME`, or `ANY_GAME`.
     goes_with: i32 = ANY_GAME,
     /// The levels it has, such as "MAP01-09", or nothing.
     levels: str = "",
@@ -319,6 +320,8 @@ priv fn describe(path: str, whole: bool, list: [u8]) -> Found {
     let first: Vec<i32> = []
     let palette: bool = false
     let newer: bool = false
+    let heretic: bool = false
+    let extended: bool = false
     for i in 0u64..list.len() / 16 {
         let key: u64 = entry_key(list, i)
         let map: i32 = map_number(key)
@@ -327,7 +330,9 @@ priv fn describe(path: str, whole: bool, list: [u8]) -> Found {
         if place != 0 { first.push(place) }
         if key == key_of("playpal") { palette = true }
         // Other id games are known by a lump that only they have.
-        for other in ["IMPXA1", "ETTNA1", "AGRDA1"] { if whole && key == key_of(other) { w.trouble = "not a Doom game" } }
+        for other in ["ETTNA1", "AGRDA1"] { if whole && key == key_of(other) { w.trouble = "not a Doom game" } }
+        if whole && key == key_of(HERETIC_LUMP) { heretic = true }
+        if key == key_of("extended") { extended = true }
         for name in NEWER { if key == key_of(name) { newer = true } }
     }
     if whole && !(palette && (second.len() > 0 || first.len() > 0)) { w.whole = false }
@@ -335,6 +340,14 @@ priv fn describe(path: str, whole: bool, list: [u8]) -> Found {
     second.sort()
     first.sort()
     w.levels = if second.len() > 0 { span("MAP", second) } else if first.len() > 0 { span("E", first) } else { "" }
+    if w.whole && heretic {
+        // Its levels are called as Doom's are, but no add-on for Doom goes with it.
+        w.goes_with = HERETIC_GAME
+        w.shareware = !first.any { p => p > 20 }
+        w.title = if w.shareware { "Heretic (first episode)" } else if extended { "Heretic: Shadow of the Serpent Riders" } else { "Heretic" }
+        w.trouble = "can't be played yet"
+        return w
+    }
     if w.whole {
         w.shareware = second.is_empty() && !first.any { p => p > 20 }
         for (name, title) in TITLES { if file == name { w.title = title.clone() } }
@@ -432,7 +445,11 @@ test "what a WAD is" {
     let .Some(half) = look_at_made("IWAD", ["MAP01"]) else { assert false; return }
     assert !half.whole
     let .Some(heretic) = look_at_made("IWAD", ["PLAYPAL", "E1M1", "IMPXA1"]) else { assert false; return }
-    assert heretic.trouble == "not a Doom game"
+    assert heretic.whole && heretic.goes_with == HERETIC_GAME && heretic.title == "Heretic (first episode)" && heretic.trouble == "can't be played yet"
+    let .Some(whole_heretic) = look_at_made("IWAD", ["PLAYPAL", "E1M1", "E2M1", "E6M3", "IMPXA1", "EXTENDED"]) else { assert false; return }
+    assert whole_heretic.title == "Heretic: Shadow of the Serpent Riders" && !whole_heretic.shareware && whole_heretic.levels == "E1M1-E6M3"
+    let .Some(hexen) = look_at_made("IWAD", ["PLAYPAL", "MAP01", "ETTNA1"]) else { assert false; return }
+    assert hexen.trouble == "not a Doom game"
     assert look_at_made("ZWAD", ["MAP01"]) is .None
 }
 

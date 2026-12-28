@@ -1,0 +1,295 @@
+/// How Heretic's monsters look, chase and attack, where that isn't as in Doom's `play/monsters.blood`. Once most of its `p_enemy.c`.
+/// D'Sparil, the Maulotaur and the Iron Lich are in `bosses.blood`, and chickens in `chickens.blood`.
+namespace heretic
+
+/// How far monsters look for each other once the player is dead, and at how many.
+priv const LOOKS: i32 = 20 * 64 * FRACUNIT
+priv const LOOKS_AT: i32 = 64
+/// How fast a gargoyle that charges is.
+priv const IMP_CHARGE: i32 = 12 * FRACUNIT
+/// Tells a gargoyle's body that it was blown up.
+priv const BLOWN_UP: i32 = 666
+
+/// Whether the target is close enough to hit, and not above or below.
+@overflow(wrap)
+pub fn in_reach(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
+    let to: doom.Mobj = m.target()
+    if !to.some() || doom.distance(to.x() - m.x(), to.y() - m.y()) >= doom.MELEE_RANGE || !doom.can_see(m, to) { return false }
+    to.z() <= m.z() + m.height() && m.z() <= to.z() + to.height()
+}
+
+/// Whether to fire now: always when just hurt, otherwise more likely when near.
+@overflow(wrap)
+priv fn wants_to_fire(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
+    let to: doom.Mobj = m.target()
+    if !doom.can_see(m, to) { return false }
+    if m.has(MF_JUSTHIT) { m.turn_off(MF_JUSTHIT); return true }
+    if m.reactiontime() != 0 { return false }
+    let far: i32 = (doom.distance(m.x() - to.x(), m.y() - to.y()) >> 16) - 64
+    // Those who can't fight close up fire more.
+    if m.info().meleestate() == 0 { far -= 128 }
+    if m.kind() == MT_IMP { far = far >> 1 }
+    doom.random() >= std.num.min(far, 200)
+}
+
+/// Finds another monster to go after, when there is no player left.
+@overflow(wrap)
+priv fn find_monster(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
+    if !doom.can_see(doom.player_at(0).mo(), m) { return false }
+    let looked: i32 = 0
+    let other: doom.Mobj = doom.first_mobj()
+    while other.some() {
+        let near: bool = other.has(MF_COUNTKILL) && other != m && other.health() > 0 && doom.distance(m.x() - other.x(), m.y() - other.y()) <= LOOKS
+        if near && doom.random() >= 16 {
+            if looked > LOOKS_AT { return false }
+            looked += 1
+            if doom.can_see(m, other) { m.set_target(other); return true }
+        }
+        other = doom.next_mobj(doom.Thinker { at: other.at })
+    }
+    false
+}
+
+/// Finds a player to go after, looking in front or `around`. Checks at most two each time. Who can hardly be seen often isn't.
+@overflow(wrap)
+priv fn find_player(m: doom.Mobj, around: bool) -> bool needs { doom.Vars, std.Unsafe } {
+    if !doom.netgame() && doom.player_at(0).health() <= 0 { return find_monster(m) }
+    let stop: i32 = (m.lastlook() - 1) & 3
+    let looked: i32 = 0
+    while true {
+        let n: i32 = m.lastlook()
+        if doom.playing(n) {
+            if looked == 2 || n == stop { return false }
+            looked += 1
+            let who: doom.Mobj = doom.player_at(n).mo()
+            if doom.player_at(n).health() > 0 && doom.can_see(m, who) && (around || doom.notices(m, who)) {
+                if who.has(MF_SHADOW) {
+                    let still: bool = doom.distance(who.momx(), who.momy()) < 5 * FRACUNIT
+                    if still && doom.distance(who.x() - m.x(), who.y() - m.y()) > 2 * doom.MELEE_RANGE { return false }
+                    if doom.random() < 225 { return false }
+                }
+                m.set_target(who)
+                return true
+            }
+        }
+        m.set_lastlook((n + 1) & 3)
+    }
+    false
+}
+
+/// Waits until it sees or hears a player.
+pub fn watch(m: doom.Mobj) needs { doom.Play } {
+    m.set_threshold(0)
+    let heard: doom.Mobj = m.sector().soundtarget()
+    let found: bool = false
+    if heard.some() && heard.has(MF_SHOOTABLE) {
+        m.set_target(heard)
+        // Those in ambush wait until they see it.
+        found = !m.has(MF_AMBUSH) || doom.can_see(m, heard)
+    }
+    if !found && !find_player(m, false) { return }
+    let sound: i32 = m.info().seesound()
+    // Bosses are heard everywhere.
+    if sound != 0 { doom.start_sound(if (m.flags2() & MF2_BOSS) != 0 { 0 } else { m.at }, sound) }
+    set_state(m, m.info().seestate())
+}
+
+/// Goes after its target, and attacks when it can.
+@overflow(wrap)
+pub fn chase(m: doom.Mobj) needs { doom.Play } {
+    let info: doom.MobjInfo = m.info()
+    let nightmare: bool = doom.gameskill() == doom.SK_NIGHTMARE
+    if m.reactiontime() != 0 { m.set_reactiontime(m.reactiontime() - 1) }
+    if m.threshold() != 0 { m.set_threshold(m.threshold() - 1) }
+    if nightmare { m.set_tics(std.num.max(m.tics() - m.tics() / 2, 3)) }
+    doom.turn_to_way(m)
+    if !m.target().some() || !m.target().has(MF_SHOOTABLE) {
+        if !find_player(m, true) { set_state(m, info.spawnstate()) }
+        return
+    }
+    // Don't attack twice in a row.
+    if m.has(MF_JUSTATTACKED) {
+        m.turn_off(MF_JUSTATTACKED)
+        if !nightmare { doom.choose_way(m) }
+        return
+    }
+    if info.meleestate() != 0 && in_reach(m) {
+        if info.attacksound() != 0 { m.sound(info.attacksound()) }
+        set_state(m, info.meleestate())
+        return
+    }
+    if info.missilestate() != 0 && (nightmare || m.movecount() == 0) && wants_to_fire(m) {
+        set_state(m, info.missilestate())
+        m.turn_on(MF_JUSTATTACKED)
+        return
+    }
+    // With several players, one of the others may be in sight.
+    if doom.netgame() && m.threshold() == 0 && !doom.can_see(m, m.target()) && find_player(m, true) { return }
+    m.set_movecount(m.movecount() - 1)
+    if m.movecount() < 0 || !doom.walk(m) { doom.choose_way(m) }
+    if info.activesound() == 0 || doom.random() >= 3 { return }
+    if m.kind() == MT_WIZARD && doom.random() < 128 { m.sound(info.seesound()) }
+    else { doom.start_sound(if m.kind() == MT_SORCERER2 { 0 } else { m.at }, info.activesound()) }
+}
+
+/// Hits the target if it's in reach.
+pub fn hits(m: doom.Mobj, times: i32) -> bool needs { doom.Play } {
+    if !in_reach(m) { return false }
+    doom.damage_mobj(m.target(), m, m, dice(times))
+    true
+}
+
+/// Fires a missile, and as many to each side as `sides` says.
+@overflow(wrap)
+pub fn fire_fan(m: doom.Mobj, kind: i32, between: u32, sides: u32) needs { doom.Play } {
+    let first: doom.Mobj = fire_at(m, m.target(), kind)
+    if !first.some() { return }
+    if kind == MT_MNTRFX1 { first.sound(SFX_MINAT2) }
+    let (angle, momz) = (first.angle(), first.momz())
+    for i in 0u32..sides {
+        // The outer ones go first.
+        let turn: u32 = between * (sides - i)
+        let _ = fire_angled(m, kind, angle - turn, momz)
+        let _ = fire_angled(m, kind, angle + turn, momz)
+    }
+}
+
+priv fn attack_sound(m: doom.Mobj) needs { doom.Parts, doom.Vars, std.Unsafe } { m.sound(m.info().attacksound()) }
+
+/// The undead warrior, who throws axes. Those of ghosts are red, and now and then others.
+pub fn knight_attack(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    if hits(m, 3) { m.sound(SFX_KGTAT2); return }
+    attack_sound(m)
+    let _ = fire_at(m, m.target(), if m.kind() == MT_KNIGHTGHOST || doom.random() < 40 { MT_REDAXE } else { MT_KNIGHTAXE })
+}
+
+/// The blood that drips from a red axe.
+@overflow(wrap)
+pub fn drip(m: doom.Mobj) needs { doom.Play } {
+    let y: i32 = m.y() + spread(11)
+    let blood: doom.Mobj = doom.spawn_mobj(m.x() + spread(11), y, m.z(), MT_BLOOD)
+    blood.set_momx(spread(10))
+    blood.set_momy(spread(10))
+    blood.set_flags2(blood.flags2() | MF2_LOGRAV)
+}
+
+/// A gargoyle scratches, or, as `fires`, throws fire from afar.
+@overflow(wrap)
+pub fn imp_attack(m: doom.Mobj, fires: bool) needs { doom.Play } {
+    if !m.target().some() { return }
+    attack_sound(m)
+    if in_reach(m) { doom.damage_mobj(m.target(), m, m, 5 + (doom.random() & 7)) }
+    else if fires { let _ = fire_at(m, m.target(), MT_IMPBALL) }
+}
+
+/// Or flies at its target.
+@overflow(wrap)
+pub fn imp_charge(m: doom.Mobj) needs { doom.Play } {
+    let to: doom.Mobj = m.target()
+    if !to.some() || doom.random() > 64 { set_state(m, m.info().seestate()); return }
+    m.turn_on(MF_SKULLFLY)
+    attack_sound(m)
+    doom.face_target(m)
+    launch(m, m.angle(), IMP_CHARGE)
+    let tics: i32 = std.num.max(doom.distance(to.x() - m.x(), to.y() - m.y()) / IMP_CHARGE, 1)
+    m.set_momz((to.z() + (to.height() >> 1) - m.z()) / tics)
+}
+
+/// A dead gargoyle falls, and breaks up when it lands. One that was blown up stays in the air for a bit.
+pub fn imp_dies(m: doom.Mobj, blown_up: bool) needs { doom.Play } {
+    m.turn_off(MF_SOLID)
+    m.set_flags2(m.flags2() | MF2_FOOTCLIP)
+    if blown_up {
+        m.turn_on(MF_NOGRAVITY)
+        set_number_1(m, BLOWN_UP)
+    } else if m.z() <= m.floorz() { set_state(m, S_IMP_CRASH1) }
+}
+
+pub fn imp_falls(m: doom.Mobj) needs { doom.Play } {
+    m.turn_off(MF_NOGRAVITY)
+    if m.z() <= m.floorz() { set_state(m, S_IMP_CRASH1) }
+}
+
+@overflow(wrap)
+pub fn imp_breaks(m: doom.Mobj) needs { doom.Play } {
+    for kind in [MT_IMPCHUNK1, MT_IMPCHUNK2] {
+        let part: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), kind)
+        part.set_momx(spread(10))
+        part.set_momy(spread(10))
+        part.set_momz(9 * FRACUNIT)
+    }
+    if number_1(m) == BLOWN_UP { set_state(m, S_IMP_XCRASH1) }
+}
+
+pub fn golem_attack(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    attack_sound(m)
+    m.sound(if hits(m, 2) { SFX_MUMAT2 } else { SFX_MUMAT1 })
+}
+
+/// The golems' leader throws a skull, which follows its target.
+pub fn leader_attack(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() || hits(m, 2) { return }
+    let skull: doom.Mobj = fire_at(m, m.target(), MT_MUMMYFX1)
+    if skull.some() { skull.set_special1(m.target().at) }
+}
+
+@overflow(wrap)
+pub fn free_soul(m: doom.Mobj) needs { doom.Play } { doom.spawn_mobj(m.x(), m.y(), m.z() + 10 * FRACUNIT, MT_MUMMYSOUL).set_momz(FRACUNIT) }
+
+pub fn weredragon_attack(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    attack_sound(m)
+    if !hits(m, 3) { let _ = fire_at(m, m.target(), MT_BEASTBALL) }
+}
+
+pub fn ophidian_attack(m: doom.Mobj, kind: i32) needs { doom.Play } {
+    if !m.target().some() { set_state(m, S_SNAKE_WALK1); return }
+    attack_sound(m)
+    doom.face_target(m)
+    let _ = fire_at(m, m.target(), kind)
+}
+
+@overflow(wrap)
+pub fn sabreclaw_attack(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    attack_sound(m)
+    if in_reach(m) { doom.damage_mobj(m.target(), m, m, doom.random() % 7 + 3) }
+}
+
+/// A disciple is hard to see until it attacks.
+pub fn disciple_attack(m: doom.Mobj) needs { doom.Play } {
+    m.turn_off(MF_SHADOW)
+    if !m.target().some() { return }
+    attack_sound(m)
+    if !hits(m, 4) { fire_fan(m, MT_WIZFX1, ANG45 / 8, 1) }
+}
+
+/// Leaves something for the players, `chance` in 256 of the time or a little more. `count` is how much is in it.
+@overflow(wrap)
+priv fn leave(m: doom.Mobj, kind: i32, count: i32, chance: i32) needs { doom.Play } {
+    if doom.random() > chance { return }
+    let item: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + (m.height() >> 1), kind)
+    item.set_momx(spread(8))
+    item.set_momy(spread(8))
+    item.set_momz(5 * FRACUNIT + (doom.random() << 10))
+    item.turn_on(MF_DROPPED)
+    item.set_health(count)
+}
+
+/// Something that dies isn't in the way any more, and may leave something.
+pub fn fall(m: doom.Mobj) needs { doom.Play } {
+    m.turn_off(MF_SOLID)
+    match m.kind() {
+        MT_MUMMY | MT_MUMMYLEADER | MT_MUMMYGHOST | MT_MUMMYLEADERGHOST => leave(m, MT_AMGWNDWIMPY, 3, 84),
+        MT_KNIGHT | MT_KNIGHTGHOST => leave(m, MT_AMCBOWWIMPY, 5, 84),
+        MT_WIZARD => { leave(m, MT_AMBLSRWIMPY, 10, 84); leave(m, MT_ARTITOMEOFPOWER, 0, 4) },
+        MT_HEAD => { leave(m, MT_AMBLSRWIMPY, 10, 84); leave(m, MT_ARTIEGG, 0, 51) },
+        MT_BEAST => leave(m, MT_AMCBOWWIMPY, 10, 84),
+        MT_CLINK => leave(m, MT_AMSKRDWIMPY, 20, 84),
+        MT_SNAKE => leave(m, MT_AMPHRDWIMPY, 5, 84),
+        MT_MINOTAUR => { leave(m, MT_ARTISUPERHEAL, 0, 51); leave(m, MT_AMPHRDWIMPY, 10, 84) },
+        _ => {},
+    }
+}

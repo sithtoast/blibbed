@@ -19,25 +19,33 @@ priv const LIFT_SPEED: i32 = FRACUNIT
 priv const LIFT_WAIT: i32 = 3 * TICRATE
 priv const MAX_LIFTS: i32 = 1024
 
+/// The sounds of a lift as it moves, starts and stops.
+priv fn lift_sounds() -> (i32, i32, i32) needs { Vars, std.Unsafe } {
+    if is_heretic() { (heretic.SFX_STNMOV, heretic.SFX_PSTART, heretic.SFX_PSTOP) } else { (SFX_STNMOV, SFX_PSTART, SFX_PSTOP) }
+}
+
 @overflow(wrap)
 pub fn lift_think(lift: Plat) needs { Play } {
     let s: SectorRef = lift.sector()
+    let (moving, starting, stopping) = lift_sounds()
     let raises: bool = lift.kind() == LIFT_RAISE || lift.kind() == LIFT_RAISE_TO_NEAREST
     if lift.status() == UP {
         let went: Moved = move_floor_plane(s, lift.speed(), lift.high(), lift.crush(), 1)
-        if raises && (leveltime() & 7) == 0 { s.sound(SFX_STNMOV) }
+        if is_heretic() && (leveltime() & 31) == 0 { s.sound(heretic.SFX_STNMOV) }
+        if raises && (leveltime() & 7) == 0 { s.sound(moving) }
         match went {
             .Fine => {},
             .Stopped => if !lift.crush() {
                 lift.set_count(lift.wait())
                 lift.set_status(DOWN)
-                s.sound(SFX_PSTART)
+                s.sound(starting)
             },
             .Arrived => {
                 lift.set_count(lift.wait())
                 lift.set_status(WAITING)
-                s.sound(SFX_PSTOP)
-                if lift.kind() != LIFT_FOREVER { remove_lift(lift) }
+                s.sound(stopping)
+                // Heretic forgot one kind, so nothing can move those floors again.
+                if lift.kind() != LIFT_FOREVER && !(lift.kind() == LIFT_RAISE_TO_NEAREST && is_heretic()) { remove_lift(lift) }
             },
         }
     } else if lift.status() == DOWN {
@@ -45,13 +53,13 @@ pub fn lift_think(lift: Plat) needs { Play } {
         if arrived {
             lift.set_count(lift.wait())
             lift.set_status(WAITING)
-            s.sound(SFX_PSTOP)
-        }
+            s.sound(stopping)
+        } else if is_heretic() && (leveltime() & 31) == 0 { s.sound(heretic.SFX_STNMOV) }
     } else if lift.status() == WAITING {
         lift.set_count(lift.count() - 1)
         if lift.count() == 0 {
             lift.set_status(if s.floorheight() == lift.low() { UP } else { DOWN })
-            s.sound(SFX_PSTART)
+            s.sound(starting)
         }
     }
 }
@@ -62,6 +70,7 @@ pub fn move_lifts(line: LineRef, kind: i32, rise: i32) -> bool needs { Play } {
     let tag: i32 = line.tag()
     let moved: bool = false
     if kind == LIFT_FOREVER { restart_lifts(tag) }
+    let (moving, starting, _) = lift_sounds()
     let n: i32 = next_tagged(tag, -1)
     while n >= 0 {
         let s: SectorRef = sector_at(n)
@@ -85,7 +94,7 @@ pub fn move_lifts(line: LineRef, kind: i32, rise: i32) -> bool needs { Play } {
                 lift.set_high(next_floor(s))
                 s.set_special(0)
             }
-            s.sound(SFX_STNMOV)
+            s.sound(moving)
         } else {
             let own: i32 = s.floorheight()
             lift.set_low(std.num.min(lowest_floor(s), own))
@@ -97,7 +106,7 @@ pub fn move_lifts(line: LineRef, kind: i32, rise: i32) -> bool needs { Play } {
                 lift.set_high(std.num.max(highest_floor(s), own))
                 lift.set_status(random() & 1)
             }
-            s.sound(SFX_PSTART)
+            s.sound(starting)
         }
         add_lift(lift)
     }

@@ -1,0 +1,192 @@
+/// How things move and meet in Heretic, where that isn't as in Doom's `play/move.blood`, which works out where they fit. Once its
+/// `p_map.c`.
+namespace heretic
+
+/// A line that the moving thing touches, found by `doom.check_position`. False when it can't cross it.
+pub fn check_line(line: doom.LineRef) -> bool needs { doom.Play } {
+    let m: doom.Mobj = doom.tmthing()
+    let flies: bool = m.has(MF_MISSILE)
+    if !line.backsector().some() {
+        // A missile can work a switch, though it goes no farther.
+        if flies { note_touched(line) }
+        return false
+    }
+    if !flies {
+        if (line.flags() & doom.ML_BLOCKING) != 0 { return false }
+        if !m.player().some() && (line.flags() & doom.ML_BLOCKMONSTERS) != 0 && m.kind() != MT_POD { return false }
+    }
+    doom.line_opening(line)
+    if doom.opentop() < doom.tmceilingz() {
+        doom.set_tmceilingz(doom.opentop())
+        doom.set_ceilingline(line)
+    }
+    if doom.openbottom() > doom.tmfloorz() { doom.set_tmfloorz(doom.openbottom()) }
+    if doom.lowfloor() < doom.tmdropoffz() { doom.set_tmdropoffz(doom.lowfloor()) }
+    note_touched(line)
+    true
+}
+
+/// Lists a line, if it's special. The original had room for 8.
+@overflow(wrap)
+priv fn note_touched(line: doom.LineRef) needs { doom.Vars, std.Unsafe } {
+    let n: i32 = doom.numspechit()
+    if line.special() == 0 || n >= doom.MANY_TOUCHED { return }
+    doom.set_spechit(n, line)
+    doom.set_numspechit(n + 1)
+}
+
+priv fn is_gargoyle_or_wizard(m: doom.Mobj) -> bool needs { std.Unsafe } { m.kind() == MT_IMP || m.kind() == MT_WIZARD }
+
+/// Gives something that can be pushed a quarter of the moving thing's speed.
+@overflow(wrap)
+priv fn push_along(m: doom.Mobj, by: doom.Mobj) needs { std.Unsafe } {
+    if (m.flags2() & MF2_PUSHABLE) == 0 || (by.flags2() & MF2_CANNOTPUSH) != 0 { return }
+    m.set_momx(m.momx() + (by.momx() >> 2))
+    m.set_momy(m.momy() + (by.momy() >> 2))
+}
+
+/// Whether one thing is wholly above or below another.
+@overflow(wrap)
+pub fn passes_over(m: doom.Mobj, other: doom.Mobj) -> bool needs { std.Unsafe } {
+    m.z() > other.z() + other.height() || m.z() + m.height() < other.z()
+}
+
+/// Something that the moving thing would overlap at its new place, found by `doom.check_position`. False when it's in the way.
+@overflow(wrap)
+pub fn check_thing(m: doom.Mobj) -> bool needs { doom.Play } {
+    let mover: doom.Mobj = doom.tmthing()
+    if (mover.flags2() & MF2_PASSMOBJ) != 0 {
+        if is_gargoyle_or_wizard(mover) && is_gargoyle_or_wizard(m) { return false }
+        if !m.has(MF_SPECIAL) && passes_over(mover, m) { return true }
+    }
+    if mover.has(MF_SKULLFLY) {
+        // Something that charged hits.
+        doom.damage_mobj(m, mover, mover, (doom.random() % 8 + 1) * mover.damage())
+        mover.turn_off(MF_SKULLFLY)
+        mover.stop()
+        let _ = doom.start_state(mover, mover.info().seestate())
+        return false
+    }
+    if mover.has(MF_MISSILE) { return missile_passes(mover, m) }
+    push_along(m, mover)
+    if m.has(MF_SPECIAL) {
+        let solid: bool = m.has(MF_SOLID)
+        if (doom.tmflags() & MF_PICKUP) != 0 { touch_special(m, mover) }
+        return !solid
+    }
+    !m.has(MF_SOLID)
+}
+
+/// Whether a missile goes on past what it touches. If not, it hits it.
+@overflow(wrap)
+priv fn missile_passes(mover: doom.Mobj, m: doom.Mobj) -> bool needs { doom.Play } {
+    if m.has(MF_SHADOW) && (mover.flags2() & MF2_THRUGHOST) != 0 { return true }
+    if passes_over(mover, m) { return true }
+    let shooter: doom.Mobj = mover.target()
+    if shooter.some() && shooter.kind() == m.kind() {
+        if m == shooter { return true }
+        // Monsters aren't hurt by those of their own kind.
+        if m.kind() != MT_PLAYER { return false }
+    }
+    if !m.has(MF_SHOOTABLE) { return !m.has(MF_SOLID) }
+    if (mover.flags2() & MF2_RIP) != 0 {
+        if !m.has(MF_NOBLOOD) { bleed_through(mover) }
+        mover.sound(SFX_RIPSLOP)
+        let damage: i32 = ((doom.random() & 3) + 2) * mover.damage()
+        doom.damage_mobj(m, mover, mover.target(), damage)
+        push_along(m, mover)
+        doom.set_numspechit(0)
+        return true
+    }
+    let damage: i32 = (doom.random() % 8 + 1) * mover.damage()
+    if damage != 0 {
+        if !m.has(MF_NOBLOOD) && doom.random() < 192 { splatter(mover.x(), mover.y(), mover.z(), m) }
+        doom.damage_mobj(m, mover, mover.target(), damage)
+    }
+    false
+}
+
+/// Works the switches that a player's missile hits, the last touched first.
+priv fn hit_switches(m: doom.Mobj) needs { doom.Play } {
+    if !m.has(MF_MISSILE) || !m.target().some() || !m.target().player().some() { return }
+    let i: i32 = doom.numspechit() - 1
+    while i >= 0 {
+        doom.shoot_line(m.target(), doom.spechit(i))
+        i -= 1
+    }
+}
+
+/// Whether the thing's feet sink in, where it is now.
+pub fn wet_feet(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    let sinks: bool = (m.flags2() & MF2_FOOTCLIP) != 0 && terrain_below(m) != FLOOR_SOLID
+    m.set_flags2(if sinks { m.flags2() | MF2_FEETARECLIPPED } else { m.flags2() & (MF2_FEETARECLIPPED ^ -1) })
+}
+
+/// Whether they do.
+pub fn stands_deep(m: doom.Mobj) -> bool needs { std.Unsafe } { (m.flags2() & MF2_FEETARECLIPPED) != 0 }
+
+/// Whether a thing can go where `doom.check_position` has just found room for it. What stops a missile here may be a switch.
+@overflow(wrap)
+priv fn may_go(m: doom.Mobj) -> bool needs { doom.Play } {
+    let (floor, ceiling) = (doom.tmfloorz(), doom.tmceilingz())
+    let flies: bool = (m.flags2() & MF2_FLY) != 0
+    if ceiling - floor < m.height() { hit_switches(m); return false }
+    // It could go there by rising or sinking.
+    doom.set_floatok(true)
+    if !m.has(MF_TELEPORT) && ceiling - m.z() < m.height() && !flies { hit_switches(m); return false }
+    if flies {
+        if m.z() + m.height() > ceiling { m.set_momz(-8 * FRACUNIT); return false }
+        if m.z() < floor && floor - doom.tmdropoffz() > doom.STEP { m.set_momz(8 * FRACUNIT); return false }
+    }
+    // The Maulotaur's fire on the floor climbs anything.
+    if !m.has(MF_TELEPORT) && m.kind() != MT_MNTRFX2 && floor - m.z() > doom.STEP { hit_switches(m); return false }
+    if floor > m.z() { hit_switches(m) }
+    m.has(MF_DROPOFF | MF_FLOAT) || floor - doom.tmdropoffz() <= doom.STEP
+}
+
+/// Moves a thing to (`x`, `y`) if it can go there, setting off the lines it crosses.
+@overflow(wrap)
+pub fn try_move(m: doom.Mobj, x: i32, y: i32) -> bool needs { doom.Play } {
+    doom.set_floatok(false)
+    if !doom.check_position(m, x, y) { hit_switches(m); return false }
+    if !m.has(MF_NOCLIP) && !may_go(m) { return false }
+    let (old_x, old_y) = (m.x(), m.y())
+    doom.move_to(m, x, y)
+    wet_feet(m)
+    if m.has(MF_TELEPORT | MF_NOCLIP) { return true }
+    let line: doom.LineRef = doom.next_touched()
+    while line.some() {
+        let was: i32 = doom.line_side(old_x, old_y, line)
+        if doom.line_side(m.x(), m.y(), line) != was && line.special() != 0 { doom.cross_line(line.index(), was, m) }
+        line = doom.next_touched()
+    }
+    true
+}
+
+/// What a thing would land on if it moved up or down now, or nothing. The thing itself stays as it is, unless it goes through
+/// everything: the original forgot to put that back.
+@overflow(wrap)
+pub fn lands_on(m: doom.Mobj) -> doom.Mobj needs { doom.Play } {
+    let (z, momz) = (m.z(), m.momz())
+    try_falling(m)
+    doom.begin_move(m, m.x(), m.y())
+    if m.has(MF_NOCLIP) { return doom.NO_MOBJ }
+    let b: doom.Blocks = doom.blocks_around(doom.MAX_RADIUS)
+    let found: doom.Mobj = doom.NO_MOBJ
+    for x in b.x1..b.x2 + 1 {
+        for y in b.y1..b.y2 + 1 {
+            let seen: i32 = 0
+            let other: doom.Mobj = doom.first_in_block(x, y)
+            while other.some() && !found.some() {
+                if other.has(MF_SOLID) && doom.overlaps(other) && !passes_over(m, other) { found = other }
+                other = doom.next_in_block(other, mut seen)
+            }
+        }
+    }
+    m.set_z(z)
+    m.set_momz(momz)
+    found
+}
+
+/// Whether explosions don't hurt this kind: the bosses of the second episode and the third.
+pub fn stands_blasts(kind: i32) -> bool { kind == MT_MINOTAUR || kind == MT_SORCERER1 || kind == MT_SORCERER2 }

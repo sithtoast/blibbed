@@ -1,0 +1,88 @@
+/// Things that are gone from the level while others still point to them: a missile to who fired it, a monster to whom it was after.
+/// The original gives their memory back at once, and then reads whatever has taken its place. Here they stay as they were for as
+/// long as something points to them.
+namespace heretic
+
+/// After this many more, look for those that can go.
+priv const SOME: i32 = 512
+/// `Thinker.run` of these, and for a moment of one that something points to. (With `doom.GONE` it's still in the ring.)
+priv const DROPPED: u64 = 0xfffffffffffffffe
+priv const KEPT: u64 = 0xfffffffffffffffd
+
+/// Whether a thing's first or second special value is another thing. The rest are numbers.
+pub fn links_first(kind: i32) -> bool {
+    match kind { MT_MACEFX4 | MT_WHIRLWIND | MT_MUMMYFX1 | MT_HORNRODFX2 | MT_PHOENIXFX1 => true, _ => false }
+}
+pub fn links_second(kind: i32) -> bool { kind == MT_POD }
+
+/// Whether it's a thing that is in the level.
+pub fn is_thing(t: doom.Thinker) -> bool needs { std.Unsafe } { t.run() == doom.RUN_THING || t.run() == doom.RUN_BLASTER }
+
+/// None are left when a level starts.
+pub fn forget_dropped() needs { doom.Vars, std.Unsafe } {
+    doom.set_dropped(doom.Thinker { at: 0 })
+    doom.set_drops(0)
+    doom.set_drop_limit(SOME)
+}
+
+/// Takes what has left the ring of thinkers. It's chained to the others by its `prev`.
+@overflow(wrap)
+pub fn drop_thinker(t: doom.Thinker) needs { doom.Play } {
+    t.set_run(DROPPED)
+    t.set_prev(doom.dropped())
+    doom.set_dropped(t)
+    doom.set_drops(doom.drops() + 1)
+    if doom.drops() >= doom.drop_limit() { free_dropped() }
+}
+
+priv fn keep(at: u64) needs { std.Unsafe } {
+    let t: doom.Thinker = doom.Thinker { at: at }
+    if at != 0 && t.run() == DROPPED { t.set_run(KEPT) }
+}
+
+priv fn keep_linked(m: doom.Mobj) needs { std.Unsafe } {
+    keep(m.target().at)
+    if links_first(m.kind()) && (m.special1() & COUNTS) == 0 { keep(m.special1()) }
+    if links_second(m.kind()) { keep(m.special2()) }
+}
+
+/// Gives back the memory of all that nothing points to.
+@overflow(wrap)
+priv fn free_dropped() needs { doom.Play } {
+    for i in 0i32..doom.MAX_PLAYERS {
+        let p: doom.Player = doom.player_at(i)
+        keep(p.mo().at)
+        keep(p.attacker().at)
+        keep(p.rain(0).at)
+        keep(p.rain(1).at)
+    }
+    for i in 0i32..std.num.min(doom.bodyqueslot(), BODY_ROOM) { keep(doom.body_at(i).at) }
+    for i in 0i32..doom.numsectors() {
+        keep(doom.sector_at(i).soundtarget().at)
+        keep(doom.sector_at(i).specialdata())
+    }
+    let t: doom.Thinker = doom.thinkercap().next()
+    while t != doom.thinkercap() {
+        if is_thing(t) { keep_linked(doom.Mobj { at: t.at }) }
+        t = t.next()
+    }
+    // What they were is lost, but only things are as big as a thing.
+    t = doom.dropped()
+    while t.some() {
+        if doom.block_size(t.at) >= doom.MOBJ_SIZE { keep_linked(doom.Mobj { at: t.at }) }
+        t = t.prev()
+    }
+    t = doom.dropped()
+    forget_dropped()
+    while t.some() {
+        let next: doom.Thinker = t.prev()
+        if t.run() == KEPT {
+            t.set_run(DROPPED)
+            t.set_prev(doom.dropped())
+            doom.set_dropped(t)
+            doom.set_drops(doom.drops() + 1)
+        } else { doom.free_block(t.at) }
+        t = next
+    }
+    doom.set_drop_limit(doom.drops() + SOME)
+}

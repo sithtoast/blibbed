@@ -343,7 +343,7 @@ priv fn load_things(lump: i32) needs { Play } {
     for i in 0i32..t.count {
         let thing: MapThing = MapThing { at: t.entry(i) }
         // The original stops here rather than passing over it.
-        if gamemode() != 2 && is_new(thing.kind()) { break }
+        if gamemode() != COMMERCIAL && !is_heretic() && is_new(thing.kind()) { break }
         spawn_map_thing(thing)
     }
     release_lump(lump)
@@ -395,10 +395,13 @@ pub fn load_level(episode: i32, map: i32) needs { Play } {
     load_reject(lump + ML_REJECT, group_lines())
     set_bodyqueslot(0)
     set_deathmatch_p(deathmatchstart(0).at)
+    if is_heretic() { heretic.before_things() }
     load_things(lump + ML_THINGS)
+    if is_heretic() { heretic.after_things() }
     if deathmatch() != 0 {
         for i in 0i32..MAX_PLAYERS {
             if !playing(i) { continue }
+            if is_heretic() { heretic.place_in_deathmatch(i); continue }
             player_at(i).set_mo(NO_MOBJ)
             place_in_deathmatch(i)
         }

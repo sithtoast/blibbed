@@ -1,0 +1,113 @@
+/// For tests: a hash of the state of a game of Heretic, and a try at loading each of its levels, for `tools/heretic levels`.
+namespace heretic
+
+/// How each level is tried: with how many players, whether there are monsters, and whether it's a deathmatch.
+priv const WAYS: [(i32, bool, i32); 4] = [(1, true, 0), (4, true, 0), (1, false, 0), (4, true, 1)]
+
+/// What `doom.tour_hash` is for Doom, with what Heretic has besides. The C it's compared with mixes in the same numbers.
+pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
+    doom.set_hashed_tic(doom.gametic())
+    doom.set_state_hash(0xcbf29ce484222325)
+    // The 0s are for the random numbers that sounds draw and for the torch, which come with the sounds.
+    doom.mix_all([
+        doom.gamestate(), doom.gamemap(), 0, doom.prndindex(), doom.leveltime(), doom.totalkills(), doom.totalitems(), doom.totalsecret(),
+        doom.gameepisode(), doom.gameskill(), doom.bit(doom.respawnmonsters()), doom.paused(), doom.bit(doom.usergame()), doom.bit(doom.viewactive()),
+        doom.bit(doom.netgame()), doom.deathmatch(), doom.bit(doom.demoplayback()), doom.consoleplayer(), doom.displayplayer(),
+        doom.bit(doom.inventory_open()), doom.inventory_at(), doom.inventory_place(), doom.inventory_tics(), 0, 0,
+        doom.ambients(), doom.ambient_tics(), doom.ambient_volume(), if doom.level_timer() { doom.level_time_count() } else { 0 },
+    ])
+    if doom.gamestate() != doom.GS_LEVEL || !doom.thinkercap().next().some() { return doom.state_hash() }
+    for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { mix_player(doom.player_at(i)) } }
+    // Nothing is drawn yet, so nor what the player has seen.
+    doom.mix_level(doom.ML_MAPPED ^ -1)
+    let t: doom.Thinker = doom.thinkercap().next()
+    while t != doom.thinkercap() {
+        if is_thing(t) { mix_thing(doom.Mobj { at: t.at }) } else { doom.mix_thinker(t) }
+        t = t.next()
+    }
+    doom.state_hash()
+}
+
+/// Whether chance decides how a torch lights a player's view now. That isn't drawn yet either.
+priv fn flickers(p: doom.Player) -> bool needs { std.Unsafe } { p.h_power(PW_INFRARED) > BLINKS_BELOW && p.h_power(PW_INVULNERABILITY) == 0 }
+
+priv fn mix_player(p: doom.Player) needs { doom.Vars, std.Unsafe } {
+    let c: doom.Command = p.command()
+    doom.mix_all([
+        c.forward(), c.side(), c.turn(), c.buttons(), c.letter(), c.consistancy(), trace_of(p.mo()), p.playerstate(), p.viewz(), p.viewheight(),
+        p.deltaviewheight(), p.bob(), p.health(), p.armorpoints(), p.armortype(), doom.bit(p.backpack()),
+    ])
+    for i in 0i32..9 { doom.mix(p.h_power(i).to_i64()) }
+    for i in 0i32..3 { doom.mix(doom.bit(p.card(i)).to_i64()) }
+    for i in 0i32..doom.MAX_PLAYERS { doom.mix(p.frags(i).to_i64()) }
+    for i in 0i32..WEAPONS_OF_EACH { doom.mix(doom.bit(p.owns(i)).to_i64()) }
+    for i in 0i32..6 { doom.mix(p.h_ammo(i).to_i64()); doom.mix(p.h_maxammo(i).to_i64()) }
+    doom.mix_all([
+        p.readyweapon(), p.pendingweapon(), p.attackdown(), p.usedown(), p.cheats(), p.refire(), p.killcount(), p.itemcount(), p.secretcount(),
+        p.damagecount(), p.bonuscount(), p.extralight(), if flickers(p) { 0 } else { p.fixedcolormap() }, if p.damagecount() != 0 { trace_of(p.attacker()) } else { 1 },
+    ])
+    if p.message() != 0 {
+        let i: i32 = 0
+        while doom.load_at<u8>(p.message(), i) != 0 { doom.mix(doom.load_at<i8>(p.message(), i).to_i64()); i += 1 }
+    }
+    doom.mix_weapons(p)
+    doom.mix_all([
+        c.lookfly(), c.artifact(), p.flyheight(), p.lookdir(), doom.bit(p.centering()), p.ready_artifact(), p.artifacts(), p.artifact_kinds(),
+        p.messagetics(), p.flamecount(), p.colormap(), p.chickentics(), p.chickenpeck(), trace_of(p.rain(0)), trace_of(p.rain(1)),
+    ])
+    for i in 0i32..p.artifact_kinds() { doom.mix_all([p.artifact_kind(i), p.artifact_count(i)]) }
+}
+
+/// `doom.trace_of`, but 2 for what is gone from the level.
+pub fn trace_of(m: doom.Mobj) -> i32 needs { std.Unsafe } {
+    let t: doom.Thinker = doom.Thinker { at: m.at }
+    if t.some() && !is_thing(t) { 2 } else { doom.trace_of(m) }
+}
+
+priv fn special(value: u64, links: bool) -> i32 needs { std.Unsafe } {
+    if !links { value.to_u32().to_i32() } else if (value & COUNTS) != 0 { 2 } else { trace_of(doom.Mobj { at: value }) }
+}
+
+priv fn mix_thing(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    doom.mix(doom.Thinker { at: m.at }.run().to_i64())
+    doom.mix_all([m.x(), m.y(), m.z()])
+    doom.mix(m.angle().to_i64())
+    doom.mix_all([
+        m.sprite(), m.frame(), m.floorz(), m.ceilingz(), m.radius(), m.height(), m.momx(), m.momy(), m.momz(), m.kind(), m.tics(), m.state().index(),
+        m.flags(), m.health(), m.movedir(), m.movecount(), m.reactiontime(), m.threshold(), m.lastlook(), trace_of(m.target()),
+        m.spawnpoint().x(), m.spawnpoint().y(), m.spawnpoint().kind(), m.spawnpoint().options(),
+        m.flags2(), m.damage(), special(m.special1(), links_first(m.kind())), special(m.special2(), links_second(m.kind())),
+        if m.player().some() { m.player().index() } else { -1 },
+    ])
+}
+
+/// Writes a line of what the trial finds.
+priv fn tell(what: str, hash: u64) needs { doom.Libc, doom.Vars, std.Unsafe } { doom.put(doom.level_file(), "$what ${doom.hash_text(hash)}\n") }
+
+/// Writes sums of the tables, and then loads every level that the WAD has in each of `WAYS`, however hard, and writes a hash of each
+/// game as it starts.
+pub fn try_levels() needs { doom.Play } {
+    for (name, sum) in table_sums() { tell(name, sum) }
+    tell("pictures", picture_sum())
+    doom.set_precaching(false)
+    for episode in 1i32..10 {
+        for map in 1i32..10 {
+            if doom.find_lump(doom.key_of("E${episode}M$map")) < 0 { continue }
+            for skill in doom.SK_BABY..doom.SK_NIGHTMARE + 1 {
+                for (players, monsters, death) in WAYS {
+                    for i in 0i32..doom.MAX_PLAYERS { doom.set_playing(i, i < players) }
+                    doom.set_netgame(players > 1)
+                    doom.set_nomonsters(!monsters)
+                    doom.set_deathmatch(death)
+                    doom.begin_game(skill, episode, map)
+                    // The C draws two of these for the pitch of each sound that starts, and Heretic's sounds aren't here yet.
+                    doom.set_rndindex(0)
+                    let _ = hash_state()
+                    doom.mix(doom.skytexture().to_i64())
+                    for i in 0i32..MOBJ_KINDS { doom.mix(doom.info_at(i).speed().to_i64()) }
+                    tell("E${episode}M$map $skill $players ${doom.bit(monsters)} $death", doom.state_hash())
+                }
+            }
+        }
+    }
+}

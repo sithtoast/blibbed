@@ -19,17 +19,24 @@ pub const FLOOR_RAISE_512: i32 = 12
 priv const FLOOR_SPEED: i32 = FRACUNIT
 
 pub fn floor_think(f: Floor) needs { Play } {
+    if is_heretic() { heretic.floor_think(f); return }
     let s: SectorRef = f.sector()
     let arrived: bool = match move_floor_plane(s, f.speed(), f.floordestheight(), f.crush(), f.direction()) { .Arrived => true, _ => false }
     if (leveltime() & 7) == 0 { s.sound(SFX_STNMOV) }
     if !arrived { return }
     s.set_specialdata(0)
-    if (f.direction() == 1 && f.kind() == FLOOR_DONUT) || (f.direction() == -1 && f.kind() == FLOOR_LOWER_AND_CHANGE) {
+    finish_floor(f, FLOOR_DONUT)
+    s.sound(SFX_PSTOP)
+}
+
+/// Ends a floor's move, and changes what some look like and do. `donut` is the kind that a donut's outer part is.
+pub fn finish_floor(f: Floor, donut: i32) needs { std.Unsafe } {
+    let s: SectorRef = f.sector()
+    if (f.direction() == 1 && f.kind() == donut) || (f.direction() == -1 && f.kind() == FLOOR_LOWER_AND_CHANGE) {
         s.set_special(f.newspecial())
         s.set_floorpic(f.texture())
     }
     remove_thinker(Thinker { at: f.at })
-    s.sound(SFX_PSTOP)
 }
 
 priv fn new_floor(s: SectorRef, kind: i32, direction: i32, speed: i32) -> Floor needs { Play } {
@@ -69,7 +76,8 @@ priv fn match_neighbour(f: Floor, home: SectorRef) needs { Vars, std.Unsafe } {
         if !line.two_sided() { continue }
         let front: SectorRef = line.side(0).sector()
         s = if front == home { line.side(1).sector() } else { front }
-        if s.floorheight() == f.floordestheight() {
+        // Heretic takes the first.
+        if s.floorheight() == f.floordestheight() || is_heretic() {
             f.set_texture(s.floorpic())
             f.set_newspecial(s.special())
             return
@@ -97,7 +105,7 @@ pub fn move_tagged_floors(tag: i32, kind: i32, like: SectorRef) -> bool needs { 
         let dest: i32 = match kind {
             FLOOR_LOWER => highest_floor(s),
             FLOOR_TO_LOWEST | FLOOR_LOWER_AND_CHANGE => lowest_floor(s),
-            FLOOR_LOWER_FAST => { let h: i32 = highest_floor(s); if h != own { h + 8 * FRACUNIT } else { h } },
+            FLOOR_LOWER_FAST => { let h: i32 = highest_floor(s); if h != own || is_heretic() { h + 8 * FRACUNIT } else { h } },
             FLOOR_RAISE => std.num.min(lowest_ceiling(s), s.ceilingheight()),
             FLOOR_CRUSH => std.num.min(lowest_ceiling(s), s.ceilingheight()) - 8 * FRACUNIT,
             FLOOR_RAISE_FAST | FLOOR_TO_NEAREST => next_floor(s),
@@ -120,9 +128,12 @@ pub fn move_tagged_floors(tag: i32, kind: i32, like: SectorRef) -> bool needs { 
 /// floor. True when any moved.
 @overflow(wrap)
 pub fn build_stairs(line: LineRef, fast: bool) -> bool needs { Play } {
-    let tag: i32 = line.tag()
-    let speed: i32 = if fast { FLOOR_SPEED * 4 } else { FLOOR_SPEED / 4 }
-    let step: i32 = if fast { 16 * FRACUNIT } else { 8 * FRACUNIT }
+    raise_stairs(line.tag(), 0, if fast { FLOOR_SPEED * 4 } else { FLOOR_SPEED / 4 }, if fast { 16 * FRACUNIT } else { 8 * FRACUNIT })
+}
+
+/// The same for the sectors with a tag. `kind` is what their `Floor`s are.
+@overflow(wrap)
+pub fn raise_stairs(tag: i32, kind: i32, speed: i32, step: i32) -> bool needs { Play } {
     let moved: bool = false
     let n: i32 = next_tagged(tag, -1)
     while n >= 0 {
@@ -132,7 +143,7 @@ pub fn build_stairs(line: LineRef, fast: bool) -> bool needs { Play } {
             let height: i32 = s.floorheight() + step
             let pic: i32 = s.floorpic()
             while s.some() {
-                new_floor(s, 0, 1, speed).set_floordestheight(height)
+                new_floor(s, kind, 1, speed).set_floordestheight(height)
                 // The search for tags goes on from the last step, as in the original.
                 n = s.index()
                 s = next_step(s, pic, step, mut height)
@@ -196,7 +207,7 @@ pub fn move_donut(tag: i32) -> bool needs { Play } {
             if !outside.some() { warn("EV_DoDonut: WARNING: emulating buffer overrun due to NULL back sector. Unexpected behavior may occur in Vanilla Doom.\n") }
             let height: i32 = if outside.some() { outside.floorheight() } else { beyond_memory().0 }
             let pic: i32 = if outside.some() { outside.floorpic() } else { beyond_memory().1 }
-            let up: Floor = new_floor(pool, FLOOR_DONUT, 1, FLOOR_SPEED / 2)
+            let up: Floor = new_floor(pool, if is_heretic() { heretic.FLOOR_DONUT } else { FLOOR_DONUT }, 1, FLOOR_SPEED / 2)
             up.set_texture(pic)
             up.set_floordestheight(height)
             new_floor(pillar, FLOOR_LOWER, -1, FLOOR_SPEED / 2).set_floordestheight(height)

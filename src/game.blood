@@ -140,6 +140,7 @@ priv fn are_hurried() -> bool needs { Vars, std.Unsafe } { info_at(MT_TROOPSHOT)
 
 /// Starts a game at once.
 pub fn begin_game(skill: i32, episode: i32, map: i32) needs { Play } {
+    if is_heretic() { heretic.begin_game(skill, episode, map); return }
     if paused() != 0 {
         set_paused(0)
         pause_sound(false)
@@ -190,6 +191,7 @@ priv fn new_game() needs { Play } {
 /// Ends the level, and shows how everyone did.
 priv fn finish_map() needs { Play } {
     set_gameaction(GA_NOTHING)
+    if heretic_demo_ends() { return }
     for i in 0i32..MAX_PLAYERS { if playing(i) { player_at(i).finish_level() } }
     if automapactive() { close_map() }
     let doom_2: bool = gamemode() == COMMERCIAL
@@ -339,7 +341,8 @@ pub fn take_event(mut i: Input, e: Event) needs { Parts, Vars, std.Unsafe } {
     if kind == EV_KEYDOWN || kind == EV_KEYUP {
         let down: bool = kind == EV_KEYDOWN
         let typed: u8 = (e.b() & 255).to_u8()
-        if level {
+        // Heretic has none of these yet.
+        if level && !is_heretic() {
             if messages_take(e.a(), typed, down) { return }
             // The cheats only listen.
             if down { bar_key(typed) }
@@ -435,7 +438,7 @@ pub fn game_tic(mut t: Loop) needs { Play } {
     }
 
     match gamestate() {
-        GS_LEVEL => { play_tic(); bar_tic(); map_tic(); messages_tic() }
+        GS_LEVEL => if is_heretic() { play_tic(); heretic.bar_tic() } else { play_tic(); bar_tic(); map_tic(); messages_tic() },
         GS_INTERMISSION => scores_tic(),
         GS_FINALE => ending_tic(),
         GS_DEMOSCREEN => title_tic(),
