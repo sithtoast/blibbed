@@ -15,9 +15,9 @@ tools/build
 ./blibbed
 ```
 
-That needs the version of [Blood](https://github.com/anomalyco/blood) that `package.blood` names under `toolchain`. If you have another, it says how to get that one beside it. The first build fetches [Ferritin](https://github.com/sithtoast/ferritin), the version that `package.lock` names, from GitHub. The program uses no libraries but the C library, and on a Mac those of the system.
+That needs the version of [Blood](https://github.com/anomalyco/blood) that `package.blood` names under `toolchain`. If you have another, it says how to get that one beside it. The first build fetches [Ferritin](https://github.com/sithtoast/ferritin), the version that `package.lock` names, from GitHub. The program uses no libraries but the C library, and on a Mac those of the system. On Windows it asks the system for Vulkan only when the graphics chip has to draw.
 
-For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\blibbed\app` in your Windows home, with `blibbed.exe`, which needs no other files. The top of the script says what has to be installed.
+For Windows, run `tools/build-windows` in WSL. It fetches Ferritin too, and makes a folder, `src\blibbed\app` in your Windows home, with `blibbed.exe`, which needs no other files. The top of the script says what has to be installed.
 
 For a Mac, run `tools/build-mac` there. It makes `Blibbed.app`, to double-click or put in Applications. It needs Apple silicon, macOS 15 or later, [Blood](https://github.com/anomalyco/blood) and Apple's Command Line Tools. The app isn't signed by a known developer. On the Mac that made it, it just opens. On another, macOS refuses at first: try to open it once, then open System Settings, then Privacy & Security, and choose Open Anyway.
 
@@ -87,12 +87,13 @@ The FM chip and the music player were also checked against their C originals, ou
 - `src/levels.blood` reads what add-ons say about their levels. `src/play/nodes.blood` has what bigger levels need.
 - `src/bindings.blood`: which keys do what, and `src/controls.blood`, the picker's page to choose them.
 - `src/crispy.blood`: Crispy mode, which draws the level on a finer picture of its own, and works out where things are between the steps. `src/wide.blood` has what a wide window shows beside the screen, `src/extras.blood` the extras, `src/lights.blood` the two of them about light, with the lists of what shines, and `src/choices.blood` the picker's page for all that.
-- `src/chip.blood`: a trial that draws the level with the graphics chip, through Ferritin, on a Mac. Alt+G switches it on and off in Crispy mode, and `BLIBBED_CHIP=1` starts with it on, for tests. With `BLIBBED_CHIP=both` the processor goes on drawing, and in a replay with `BLIBBED_HASHES` set, `shot FILE` saves its picture and `chipshot FILE` the chip's, to compare them.
+- `src/chip.blood`: a trial that draws the level with the graphics chip, through Ferritin: with Metal on a Mac, and with Vulkan on Windows. Its shaders are written in Metal's language. `src/chip_spirv.blood` has the same for Vulkan, as numbers that `tools/shaders` makes from them. Alt+G switches it on and off in Crispy mode, and `BLIBBED_CHIP=1` starts with it on, for tests. With `BLIBBED_CHIP=both` the processor goes on drawing, and in a replay with `BLIBBED_HASHES` set, `shot FILE` saves its picture and `chipshot FILE` the chip's, to compare them.
 - `src/overlay.blood`: the page of Crispy mode's options while you play.
 - `src/others.blood`: the picker's page for playing with others.
 - `src/net/`: playing with others. `messages.blood` has what goes over the network, `link.blood` one connection, `client.blood` and `server.blood` a player's end and the host's. They don't touch the network, only `net.blood` does, so `trial.blood` can test them in memory. `src/sums.blood` tells whether players have the same WADs.
 - `src/host/`: what it asks of the system. `window.blood` is the window, with `x11.blood` for Linux, `windows.blood` for Windows and `mac.blood` for macOS; `speakers.blood` is the sound for all three; `system.blood` has the clock, printing, and the one block of memory that holds the game's variables, as Blood has none outside functions; `calls.blood` lists the system's functions.
 - `tools/build`: builds the game
+- `tools/shaders`: makes the shaders for Vulkan from those in `src/chip.blood`. Run it after a change to them. It needs only Python, and stops at anything in Metal's language that it doesn't know. If SPIRV-Tools is installed, that checks the result
 - `tools/build-windows`: tests and builds the Windows version, from WSL
 - `tools/build-mac`: tests and builds the Mac app, draws its icon and signs it without a name, on a Mac
 - `tools/layout`: writes `src/play/layout.blood`, which says where each variable and each part of a structure is in that memory, and `src/links.blood`, through which one part of the game asks another to do something. Its lists say what there is.

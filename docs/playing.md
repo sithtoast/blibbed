@@ -62,7 +62,7 @@ These are the keys at first, those of 1994. You can [choose others](#your-own-ke
 | Alt+Enter | full screen |
 | Alt+C | Crispy mode, or back |
 | Alt+X | [what Crispy mode does](#crispy-mode), and its extras |
-| Alt+G | on a Mac, in Crispy mode: draw the level with the graphics chip, or back |
+| Alt+G | on a Mac or Windows, in Crispy mode: draw the level with the graphics chip, or back |
 
 | Mouse | Does |
 |---|---|
@@ -115,7 +115,7 @@ Blibbed looks and moves as Doom did in 1994, unless you turn Crispy mode on, wit
 
 The window starts at 16:9 if Crispy mode was on when you last played, and at 4:3 if not. Make it wider, or press Alt+Enter, to see more.
 
-On a Mac, the graphics chip can draw the level, with Alt+G. Then it's as fine as the window has pixels, instead of 640 by 400. The menus, the status bar, the messages and the map stay as they are. This is a trial, so it's off until you turn it on. If the chip can't draw, the processor goes on doing it.
+On a Mac and on Windows, the graphics chip can draw the level, with Alt+G. Then it's as fine as the window has pixels, instead of 640 by 400. The menus, the status bar, the messages and the map stay as they are. This is a trial, so it's off until you turn it on. If the chip can't draw, as on a PC whose driver has no Vulkan 1.1, the processor goes on doing it.
 
 It also has extras, which are all off until you turn them on:
 

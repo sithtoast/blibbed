@@ -3,6 +3,10 @@ namespace doom
 
 /// A window with a title and edges to drag, and one that is neither.
 priv const FRAMED: i64 = 0x00cf_0000
+/// A window inside another, that leaves keys and the mouse to that.
+priv const INSIDE: u32 = 0x4800_0000
+/// Of a window that can be seen.
+priv const SEEN: i64 = 0x1000_0000
 priv const SCREEN_ARROW: u64 = 32512
 /// The number for how to fill with black, and to copy.
 priv const FILL_BLACK: u32 = 0x42
@@ -59,7 +63,43 @@ priv fn measure_window() needs { Host, Vars, std.Unsafe } {
     let r: [i32; 4] = [0; 4]
     let _ = Host.inner(window_id(), mut r)
     // It has no size while it's minimized.
-    if r[2] > 0 && r[3] > 0 { set_window_wide(r[2]); set_window_high(r[3]) }
+    if r[2] > 0 && r[3] > 0 && (r[2] != window_wide() || r[3] != window_high()) { set_window_wide(r[2]); set_window_high(r[3]); set_x_stale(true) }
+}
+
+/// The window that the graphics chip draws in: a part of the game's, where the picture goes. What Vulkan has drawn in once may
+/// never again show what the processor draws, so it's hidden when the chip doesn't draw. 0 if there is none.
+pub fn chip_window() -> u64 needs { Engine, Host, Libc, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) || chip_layer() != 0 { return chip_layer() }
+    // The chip wants one in any case. If the game has none, this is one of a kind that Windows knows, and nobody sees it.
+    let alone: bool = window_id() == 0
+    let name: u64 = make_room(16)
+    let i: i32 = 0
+    for c in wide(if alone { "Static" } else { "Blibbed" }) { store_at<u16>(name, i, c); i += 1 }
+    set_chip_layer(Host.create(0, name, wide(""), if alone { 0 } else { INSIDE }, 0, 0, 16, 16, window_id(), 0, Host.program(0), 0))
+    set_x_stale(true)
+    chip_layer()
+}
+
+/// Puts that window where the picture goes, and says how big it is.
+pub fn place_chip_windows() -> (u32, u32) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return (0, 0) }
+    let (x, y, across, down) = picture_place(window_wide(), window_high())
+    // Intel's driver loses memory with each picture that is exactly as large as the screen, so there it is a row higher.
+    let (all, _) = screen_of(window_id())
+    if across == all.2 - all.0 && down == all.3 - all.1 { down += 1 }
+    if x_stale() { let _ = Host.place(chip_layer(), 0, x, y, across, down, 0x14); set_x_stale(false) }
+    (across.to_u32(), down.to_u32())
+}
+
+priv fn chip_seen() -> bool needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return false }
+    chip_layer() != 0 && (Host.get_long(chip_layer(), -16) & SEEN) != 0
+}
+
+/// Shows it once it has a picture, or hides it.
+pub fn show_chip_windows(on: bool) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    if chip_layer() != 0 && on != chip_seen() { let _ = Host.show(chip_layer(), if on { 8 } else { 0 }) }
 }
 
 pub fn name_windows(text: str) needs { Host, Vars, std.Unsafe } {
@@ -67,18 +107,20 @@ pub fn name_windows(text: str) needs { Host, Vars, std.Unsafe } {
     let _ = Host.set_title(window_id(), wide(text))
 }
 
-/// Draws the picture as big as fits in the window.
-pub fn draw_windows() needs { Host, Vars, std.Unsafe } {
+/// Draws the picture as big as fits in the window. If it's only `painting` again what was there, and that is the chip's, then the
+/// chip's window goes where the picture belongs now.
+pub fn draw_windows(painting: bool) needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .Windows) { return }
     let (w, h) = (window_wide(), window_high())
     let (x, y, across, down) = picture_place(w, h)
+    if painting && chip_seen() { let _ = place_chip_windows() }
     let canvas: u64 = Host.canvas(window_id())
     // Each pixel becomes a block, with nothing mixed.
     let _ = Host.stretching(canvas, 3)
     let wide: u32 = picture_wide().to_u32()
     // The size of this, how wide it is, 400 high from the top down, and 32 bits a pixel.
     let info: [u32; 10] = [40, wide, 0xffff_fe70, 1 | 32 << 16, 0, 0, 0, 0, 0, 0]
-    let _ = Host.stretch(canvas, x, y, across, down, 0, 0, picture_wide(), 400, pixel_at_address(), info, 0, COPY)
+    if !painting || !chip_seen() { let _ = Host.stretch(canvas, x, y, across, down, 0, 0, picture_wide(), 400, pixel_at_address(), info, 0, COPY) }
     for (bx, by, bw, bh) in bars(w, h) { if bw > 0 && bh > 0 { let _ = Host.fill(canvas, bx, by, bw, bh, FILL_BLACK) } }
     let _ = Host.end_canvas(window_id(), canvas)
 }
@@ -123,7 +165,7 @@ priv fn take_told(kind: u32, w: u64, l: i64) -> bool needs { Host, Vars, std.Uns
         0x03 | 0x232 => { hold_pointer(); return false },
         0x07 => { see_front(); return false },
         0x08 => { focus_changed(false); keep_windows(); return false },
-        0x0f => { let _ = Host.valid(window_id(), 0); draw_windows() },
+        0x0f => { let _ = Host.valid(window_id(), 0); draw_windows(true) },
         0x10 => happen(CLOSED, 0, 0),
         // It needs no other background.
         0x14 => (),

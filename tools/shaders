@@ -1,0 +1,1001 @@
+#!/usr/bin/env python3
+"""Writes src/chip_spirv.blood: the shaders for Vulkan, as numbers, made from Metal's in src/chip.blood.
+
+Usage: tools/shaders          writes the file
+       tools/shaders check    only says whether it goes with src/chip.blood
+
+So there is one source for both. Run it after a change to the shaders. It knows only as much of Metal's language as they use,
+and stops at a line that it doesn't know. If the library SPIRV-Tools is there, it also has that check what it made.
+"""
+import ctypes, ctypes.util, os, re, struct, sys
+
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+SOURCE, OUT = "src/chip.blood", "src/chip_spirv.blood"
+
+# Where ferritin.any has what a frame hands a shader: the set and the binding.
+TEXTURES = {i: (i, 0) if i < 4 else (11 - i, 1) for i in range(8)}
+BUFFERS = {i: (4 + i, 0) for i in range(4)}
+FLOATS = 4  # The buffer that is the push constants instead.
+
+
+class Wrong(Exception):
+    pass
+
+
+# The text, in pieces.
+PIECE = re.compile(r"\s+|//[^\n]*|#[^\n]*|(?P<number>0[xX][0-9a-fA-F]+|(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?f?)|(?P<name>[A-Za-z_]\w*)"
+                   r"|(?P<sign>\[\[|\]\]|<<=|>>=|<<|>>|<=|>=|==|!=|&&|\|\||\+\+|--|[-+*/%&|^]=|[-+*/%&|^!~<>=?:;,.(){}\[\]])")
+
+
+def pieces(text):
+    out, at = [], 0
+    while at < len(text):
+        m = PIECE.match(text, at)
+        if not m:
+            raise Wrong(f"line {text.count(chr(10), 0, at) + 1}: {text[at:at + 20]!r}")
+        if m.lastgroup:
+            out.append((m.lastgroup, m.group(), text.count("\n", 0, at) + 1))
+        at = m.end()
+    return out + [("end", "", text.count("\n") + 1)]
+
+
+VECTORS = {f"{b}{n}": (b, n) for b in ("float", "int", "uint") for n in (2, 3, 4)}
+PLAIN = {"float", "int", "uint", "bool", "ushort"} | set(VECTORS)
+LEVELS = [["||"], ["&&"], ["|"], ["^"], ["&"], ["==", "!="], ["<", ">", "<=", ">="], ["<<", ">>"], ["+", "-"], ["*", "/", "%"]]
+
+
+class Reader:
+    """Reads the shaders into structures, constants and functions. Expressions and statements are tuples, the kind first."""
+
+    def __init__(self, text):
+        self.all, self.at = pieces(text), 0
+        self.structs, self.constants, self.functions = {}, {}, {}
+        self.textures = set()
+        while self.all[self.at][0] != "end":
+            self.outside()
+
+    def wrong(self, why):
+        raise Wrong(f"line {self.all[self.at][2]}: {why}, at {self.all[self.at][1]!r}")
+
+    def sees(self, *what):
+        return self.all[self.at][1] in what and self.all[self.at][0] != "end"
+
+    def ahead(self, n):
+        return self.all[min(self.at + n, len(self.all) - 1)][1]
+
+    def take(self, what=None):
+        kind, text, _ = self.all[self.at]
+        if what is not None and text != what:
+            self.wrong(f"expected {what!r}")
+        self.at += 1
+        return text
+
+    def skips(self, what):
+        if self.sees(what):
+            self.at += 1
+            return True
+        return False
+
+    def name(self):
+        if self.all[self.at][0] != "name":
+            self.wrong("expected a name")
+        return self.take()
+
+    def mark(self):
+        """What is in [[...]], if that comes next, as its name and its number."""
+        if not self.skips("[["):
+            return None
+        name, number = self.name(), None
+        if self.skips("("):
+            number = self.take()
+            self.take(")")
+        self.take("]]")
+        return name, number
+
+    def is_type(self):
+        return self.sees("const", "constant", "device", *PLAIN) or self.all[self.at][1] in self.structs or self.all[self.at][1] in self.textures
+
+    def type(self):
+        """A type, and whether it is a pointer or a reference."""
+        while self.skips("const") or self.skips("constant") or self.skips("device"):
+            pass
+        t = self.name()
+        if t not in PLAIN and t != "void" and t not in self.structs and t not in self.textures:
+            self.wrong(f"{t} is no type")
+        return t, "*" if self.skips("*") else "&" if self.skips("&") else ""
+
+    def outside(self):
+        if self.skips("using"):
+            while self.take() != ";":
+                pass
+        elif self.skips("typedef"):
+            # Only for textures.
+            while not self.sees(";"):
+                last = self.take()
+            self.textures.add(last)
+            self.take(";")
+        elif self.skips("struct"):
+            name, fields = self.name(), []
+            self.take("{")
+            while not self.skips("}"):
+                t, _ = self.type()
+                while True:
+                    field = self.name()
+                    marks = []
+                    while self.sees("[["):
+                        marks.append(self.mark())
+                    fields.append((field, t, dict(marks)))
+                    if not self.skips(","):
+                        break
+                self.take(";")
+            self.take(";")
+            self.structs[name] = fields
+        elif self.sees("constant"):
+            t, _ = self.type()
+            while True:
+                name, size = self.name(), None
+                if self.skips("["):
+                    size = int(self.take())
+                    self.take("]")
+                self.take("=")
+                self.constants[name] = (t, size, self.value())
+                if not self.skips(","):
+                    break
+            self.take(";")
+        else:
+            stage = self.take() if self.sees("vertex", "fragment", "static") else self.wrong("nothing I know")
+            line = self.all[self.at][2]
+            result, _ = self.type()
+            name, inputs = self.name(), []
+            self.take("(")
+            while not self.skips(")"):
+                t, how = self.type()
+                inputs.append((self.name(), t, how, self.mark()))
+                self.skips(",")
+            self.functions[name] = (stage, result, inputs, self.block(), line)
+
+    def block(self):
+        self.take("{")
+        out = []
+        while not self.skips("}"):
+            out.append(self.statement())
+        return ("block", out)
+
+    def statement(self):
+        line = self.all[self.at][2]
+        return self.statement_here() + (line,)
+
+    def statement_here(self):
+        if self.sees("{"):
+            return self.block()
+        if self.skips("if"):
+            self.take("(")
+            when = self.expression()
+            self.take(")")
+            yes = self.statement()
+            return ("if", when, yes, self.statement() if self.skips("else") else None)
+        if self.skips("for"):
+            self.take("(")
+            first = self.statement()
+            when = self.expression()
+            self.take(";")
+            then = self.expression()
+            self.take(")")
+            return ("for", first, when, then, self.statement())
+        if self.skips("continue"):
+            self.take(";")
+            return ("continue",)
+        if self.skips("return"):
+            value = None if self.sees(";") else self.value()
+            self.take(";")
+            return ("return", value)
+        if self.is_type() and self.ahead(1) != "(":
+            t, how = self.type()
+            names = []
+            while True:
+                name = self.name()
+                names.append((name, self.value() if self.skips("=") else None))
+                if not self.skips(","):
+                    break
+            self.take(";")
+            return ("declare", t, how, names)
+        e = self.expression()
+        self.take(";")
+        return ("do", e)
+
+    def value(self):
+        """An expression, or a list of them in braces."""
+        if not self.skips("{"):
+            return self.expression()
+        out = []
+        while not self.skips("}"):
+            out.append(self.value())
+            self.skips(",")
+        return ("list", out)
+
+    def expression(self):
+        left = self.choice()
+        if self.sees("=", "+=", "-=", "*=", "/=", "|=", "&="):
+            sign = self.take()
+            right = self.expression()
+            return ("set", left, right if sign == "=" else ("two", sign[0], left, right))
+        return left
+
+    def choice(self):
+        when = self.level(0)
+        if not self.skips("?"):
+            return when
+        yes = self.expression()
+        self.take(":")
+        return ("choose", when, yes, self.choice())
+
+    def level(self, n):
+        if n == len(LEVELS):
+            return self.unary()
+        left = self.level(n + 1)
+        while self.sees(*LEVELS[n]):
+            sign = self.take()
+            left = ("two", sign, left, self.level(n + 1))
+        return left
+
+    def unary(self):
+        if self.sees("-", "!", "~", "+"):
+            return ("one", self.take(), self.unary())
+        if self.sees("("):
+            # A type in brackets makes a pointer of another kind.
+            at = self.at
+            self.take("(")
+            if self.is_type() and self.ahead(1) != "(":
+                t, how = self.type()
+                if how == "*" and self.skips(")"):
+                    return ("cast", t, self.unary())
+            self.at = at
+        return self.after(self.first())
+
+    def first(self):
+        kind, text, _ = self.all[self.at]
+        if kind == "number":
+            self.at += 1
+            if text[:2] in ("0x", "0X"):
+                return ("int", int(text, 16))
+            if re.fullmatch(r"\d+", text):
+                return ("int", int(text))
+            return ("float", float(text.rstrip("f")))
+        if self.skips("("):
+            e = self.expression()
+            self.take(")")
+            return e
+        name = self.name()
+        if name in ("true", "false"):
+            return ("bool", name == "true")
+        if self.skips("("):
+            return ("call", name, self.inputs())
+        return ("name", name)
+
+    def inputs(self):
+        out = []
+        while not self.skips(")"):
+            out.append(self.expression())
+            if not self.sees(")"):
+                self.take(",")
+        return out
+
+    def after(self, e):
+        while True:
+            if self.skips("."):
+                field = self.name()
+                if field == "read" and self.skips("("):
+                    e = ("read", e, self.inputs())
+                else:
+                    e = ("field", e, field)
+            elif self.skips("["):
+                e = ("at", e, self.expression())
+                self.take("]")
+            elif self.skips("++"):
+                e = ("set", e, ("two", "+", e, ("int", 1)))
+            else:
+                return e
+
+
+# SPIR-V's numbers for what is used here.
+OPS = dict(ImportSet=11, Extended=12, MemoryModel=14, EntryPoint=15, ExecutionMode=16, Capability=17, TypeVoid=19, TypeBool=20, TypeInt=21,
+           TypeFloat=22, TypeVector=23, TypeImage=25, TypeArray=28, TypeRuntimeArray=29, TypeStruct=30, TypePointer=32, TypeFunction=33,
+           ConstantTrue=41, ConstantFalse=42, Constant=43, ConstantComposite=44, Function=54, Parameter=55, FunctionEnd=56, Call=57,
+           Variable=59, Load=61, Store=62, AccessChain=65, Decorate=71, MemberDecorate=72, Shuffle=79, Construct=80, Extract=81, Fetch=95,
+           FToU=109, FToS=110, SToF=111, UToF=112, Bitcast=124, SNegate=126, FNegate=127, Dot=148, Not=168, Select=169, BitNot=200,
+           LoopMerge=246, SelectionMerge=247, Label=248, Branch=249, BranchIf=250, Kill=252, Return=253, ReturnValue=254, Unreachable=255)
+# For each sign, what it is for float, int and uint.
+SIGNS = {"+": (129, 128, 128), "-": (131, 130, 130), "*": (133, 132, 132), "/": (136, 135, 134), "%": (None, 138, 137),
+         "&": (None, 199, 199), "|": (None, 197, 197), "^": (None, 198, 198), "<<": (None, 196, 196), ">>": (None, 195, 194)}
+COMPARES = {"==": (180, 170, 170), "!=": (183, 171, 171), "<": (184, 177, 176), ">": (186, 173, 172), "<=": (188, 179, 178), ">=": (190, 175, 174)}
+KINDS = {"float": 0, "int": 1, "uint": 2}
+# The functions of its extended set, in the same way.
+CALLS = {"min": (37, 39, 38), "max": (40, 42, 41), "clamp": (43, 45, 44), "abs": (4, 5, None), "floor": (8, None, None),
+         "fract": (10, None, None), "sin": (13, None, None), "atan2": (25, None, None)}
+# Kinds of memory.
+UNIFORM, INPUT, OUTPUT, LOCAL, PUSHED, STORED = 0, 1, 3, 7, 9, 12
+
+
+class Pointer:
+    """Somewhere in a buffer: `word` is the number of its first word, or None for 0, and `t` is what is there."""
+
+    def __init__(self, buffer, word, t):
+        self.buffer, self.word, self.t = buffer, word, t
+
+
+class Handed:
+    """A texture, or the floats, which are known while this runs. `which` is the texture's number."""
+
+    def __init__(self, t, which=None):
+        self.t, self.which = t, which
+
+
+class Place:
+    """A variable, or a part of one."""
+
+    def __init__(self, t, pointer):
+        self.t, self.pointer = t, pointer
+
+
+class Writer:
+    def __init__(self, r):
+        self.r, self.last = r, 0
+        self.known, self.makers = {}, []  # Types and constants, once each.
+        self.heads, self.modes, self.marks, self.bodies = [], [], [], []
+        self.made, self.globals = {}, {}
+        self.extended = self.new()
+        for name, f in r.functions.items():
+            if f[0] != "static":
+                self.entry(name, f)
+
+    def new(self):
+        self.last += 1
+        return self.last
+
+    @staticmethod
+    def put(to, op, *words):
+        op = OPS.get(op, op)
+        to.append([len(words) + 1 << 16 | op, *words])
+
+    @staticmethod
+    def text(s):
+        b = s.encode() + b"\0"
+        b += b"\0" * (-len(b) % 4)
+        return struct.unpack(f"<{len(b) // 4}I", b)
+
+    def words(self):
+        first = []
+        self.put(first, "Capability", 1)
+        self.put(first, "ImportSet", self.extended, *self.text("GLSL.std.450"))
+        self.put(first, "MemoryModel", 0, 1)
+        out = [0x07230203, 0x00010300, 0, self.last + 1, 0]
+        for part in (first, self.heads, self.modes, self.marks, self.makers, self.bodies):
+            for one in part:
+                out += one
+        return out
+
+    # Types and constants.
+
+    def once(self, key, op, *words, typed=None):
+        if key not in self.known:
+            n = self.known[key] = self.new()
+            self.put(self.makers, op, *([typed] if typed else []), n, *words)
+        return self.known[key]
+
+    def type(self, t):
+        if t == "void":
+            return self.once(t, "TypeVoid")
+        if t == "bool":
+            return self.once(t, "TypeBool")
+        if t in ("int", "uint"):
+            return self.once(t, "TypeInt", 32, int(t == "int"))
+        if t == "float":
+            return self.once(t, "TypeFloat", 32)
+        if t in VECTORS:
+            b, n = VECTORS[t]
+            return self.once(t, "TypeVector", self.type(b), n)
+        if t in self.r.structs:
+            return self.once(t, "TypeStruct", *[self.type(self.kept(f)) for _, f, _ in self.r.structs[t]])
+        raise Wrong(f"no type for {t}")
+
+    @staticmethod
+    def kept(t):
+        """Halves of a word are whole ones once they're read."""
+        return "int" if t == "ushort" else t
+
+    def pointer(self, kind, t):
+        t = t if isinstance(t, int) else self.type(t)
+        return self.once(("pointer", kind, t), "TypePointer", kind, t)
+
+    def number(self, t, value):
+        if t == "bool":
+            return self.once((t, value), "ConstantTrue" if value else "ConstantFalse", typed=self.type(t))
+        word = struct.unpack("<I", struct.pack("<f", value))[0] if t == "float" else value & 0xffffffff
+        return self.once((t, word), "Constant", word, typed=self.type(t))
+
+    # What a frame hands over.
+
+    def texture(self, i):
+        if ("texture", i) not in self.globals:
+            image = self.once("image", "TypeImage", self.type("float"), 1, 0, 0, 0, 1, 0)
+            v = self.globals["texture", i] = self.new()
+            self.put(self.makers, "Variable", self.pointer(UNIFORM, image), v, UNIFORM)
+            self.place(v, *TEXTURES[i])
+        return self.globals["texture", i]
+
+    def buffer(self, i):
+        if ("buffer", i) not in self.globals:
+            if "words" not in self.known:
+                array = self.once("words of any number", "TypeRuntimeArray", self.type("uint"))
+                block = self.once("words", "TypeStruct", array)
+                self.put(self.marks, "Decorate", array, 6, 4)
+                self.put(self.marks, "Decorate", block, 2)
+                self.put(self.marks, "MemberDecorate", block, 0, 24)
+                self.put(self.marks, "MemberDecorate", block, 0, 35, 0)
+            v = self.globals["buffer", i] = self.new()
+            self.put(self.makers, "Variable", self.pointer(STORED, self.known["words"]), v, STORED)
+            self.place(v, *BUFFERS[i])
+        return self.globals["buffer", i]
+
+    def place(self, v, group, binding):
+        self.put(self.marks, "Decorate", v, 34, group)
+        self.put(self.marks, "Decorate", v, 33, binding)
+
+    def floats(self, t):
+        if "floats" not in self.globals:
+            fields = [self.type(f) for _, f, _ in self.r.structs[t]]
+            block = self.once("floats", "TypeStruct", *fields)
+            self.put(self.marks, "Decorate", block, 2)
+            at = 0
+            for i, (_, f, _) in enumerate(self.r.structs[t]):
+                size = 4 * VECTORS.get(f, (f, 1))[1]
+                at += -at % (16 if size == 12 else size)
+                self.put(self.marks, "MemberDecorate", block, i, 35, at)
+                at += size
+            v = self.globals["floats"] = self.new()
+            self.put(self.makers, "Variable", self.pointer(PUSHED, block), v, PUSHED)
+        return self.globals["floats"]
+
+    # Functions. What is known while this runs, such as which buffer, isn't handed over: there is one for each.
+
+    def function(self, name, handed):
+        key = name, tuple((type(h).__name__, getattr(h, "which", None), getattr(h, "buffer", None)) for h in handed if h)
+        if key not in self.made:
+            self.made[key] = Body(self, name, handed).number
+        return self.made[key]
+
+    def entry(self, name, f):
+        stage, result, inputs, _, _ = f
+        seen, handed, given, loads, stores = [], [], [], [], []
+        label, main = self.new(), self.new()
+
+        def outside(kind, t, marks):
+            v = self.new()
+            self.put(self.makers, "Variable", self.pointer(kind, t), v, kind)
+            for m in marks:
+                self.put(self.marks, "Decorate", v, *m)
+            seen.append(v)
+            return v
+
+        def join(t, into_fragment):
+            """How each field goes from one to the other."""
+            next_one, out = 0, []
+            for _, f, marks in self.r.structs[t]:
+                if "position" in marks:
+                    out.append([(11, 15 if into_fragment else 0)])
+                elif "color" in marks:
+                    out.append([(30, int(marks["color"]))])
+                elif "depth" in marks:
+                    out.append([(11, 22)])
+                    self.put(self.modes, "ExecutionMode", main, 12)
+                else:
+                    out.append([(30, next_one)] + ([(14,)] if "flat" in marks and into_fragment else []))
+                    next_one += 1
+            return out
+
+        def load(t, marks):
+            n = self.new()
+            self.put(loads, "Load", self.type(t), n, outside(INPUT, t, marks))
+            return n
+
+        for _, t, how, mark in inputs:
+            kind, i = mark
+            if kind == "texture":
+                handed.append(Handed(t, int(i)))
+            elif kind == "buffer" and int(i) == FLOATS:
+                handed.append(Handed(t))
+            elif kind == "buffer":
+                handed.append(Pointer(int(i), None, t))
+            else:
+                handed.append(None)
+                if kind == "vertex_id":
+                    given.append(load(t, [(11, 42)]))
+                elif kind == "position":
+                    given.append(load(t, [(11, 15)]))
+                elif kind == "stage_in":
+                    parts = [load(f, m) for (_, f, _), m in zip(self.r.structs[t], join(t, True))]
+                    n = self.new()
+                    self.put(loads, "Construct", self.type(t), n, *parts)
+                    given.append(n)
+                else:
+                    raise Wrong(f"{name}: what is {kind}?")
+        got = self.new()
+        if result in self.r.structs:
+            for i, ((_, f, _), m) in enumerate(zip(self.r.structs[result], join(result, False))):
+                n = self.new()
+                self.put(stores, "Extract", self.type(f), n, got, i)
+                self.put(stores, "Store", outside(OUTPUT, f, m), n)
+        else:
+            self.put(stores, "Store", outside(OUTPUT, result, [(11, 0) if stage == "vertex" else (30, 0)]), got)
+        does = self.function(name, handed)
+        b, void = self.bodies, self.type("void")
+        self.put(b, "Function", void, main, 0, self.once("nothing", "TypeFunction", void))
+        self.put(b, "Label", label)
+        b += loads
+        self.put(b, "Call", self.type(result), got, does, *given)
+        b += stores
+        self.put(b, "Return")
+        self.put(b, "FunctionEnd")
+        self.put(self.heads, "EntryPoint", 0 if stage == "vertex" else 4, main, *self.text(name), *seen)
+        if stage == "fragment":
+            self.put(self.modes, "ExecutionMode", main, 7)
+
+
+class Body:
+    """One function."""
+
+    def __init__(self, w, name, handed):
+        self.w, self.r = w, w.r
+        _, self.result, inputs, block, self.line = w.r.functions[name]
+        self.code, self.variables, self.scopes, self.loops, self.open = [], [], [{}], [], True
+        self.number = w.new()
+        given = []
+        for (n, t, _, _), h in zip(inputs, handed):
+            if h:
+                self.scopes[0][n] = h
+            else:
+                v = w.new()
+                given.append((t, v))
+                self.scopes[0][n] = self.variable(t, v)
+        try:
+            self.does(block)
+        except Wrong as e:
+            raise Wrong(f"{name}, line {self.line}: {e}") from None
+        if self.open:
+            self.put(*(["Return"] if self.result == "void" else ["Unreachable"]))
+        types = [w.type(self.result)] + [w.type(t) for t, _ in given]
+        out = []
+        w.put(out, "Function", types[0], self.number, 0, w.once(("function", *types), "TypeFunction", *types))
+        for t, v in given:
+            w.put(out, "Parameter", w.type(t), v)
+        w.put(out, "Label", w.new())
+        w.bodies += out + self.variables + self.code
+        w.put(w.bodies, "FunctionEnd")
+
+    def put(self, op, *words):
+        self.w.put(self.code, op, *words)
+
+    def make(self, op, t, *words):
+        n = self.w.new()
+        self.put(op, self.w.type(t), n, *words)
+        return n
+
+    def variable(self, t, first=None, always=None):
+        """Every variable is made at the start, as it has to be, and gets its value where the shader says."""
+        v = self.w.new()
+        kind = self.w.type(t) if always is None else self.w.known[t]
+        self.w.put(self.variables, "Variable", self.w.pointer(LOCAL, kind), v, LOCAL, *([always] if always else []))
+        if first is not None:
+            self.put("Store", v, first)
+        return Place(t, v)
+
+    def label(self, n):
+        self.put("Label", n)
+        self.open = True
+
+    def ends(self, op, *words):
+        if self.open:
+            self.put(op, *words)
+        self.open = False
+
+    # Statements.
+
+    def does(self, s):
+        self.line = s[-1] if isinstance(s[-1], int) else self.line
+        if not self.open:
+            self.label(self.w.new())  # Nothing gets here, but it has to be somewhere.
+        kind = s[0]
+        if kind == "block":
+            self.scopes.append({})
+            for one in s[1]:
+                self.does(one)
+            self.scopes.pop()
+        elif kind == "declare":
+            _, t, how, names = s[:4]
+            for name, first in names:
+                if how == "*":
+                    self.scopes[-1][name] = self.value(first)
+                else:
+                    self.scopes[-1][name] = self.variable(t, self.given(first, t) if first else None)
+        elif kind == "do":
+            self.value(s[1])
+        elif kind == "if":
+            self.branch(s[1], lambda: self.does(s[2]), s[3] and (lambda: self.does(s[3])))
+        elif kind == "for":
+            _, first, when, then, body = s[:5]
+            self.scopes.append({})
+            self.does(first)
+            head, test, inside, again, after = [self.w.new() for _ in range(5)]
+            self.ends("Branch", head)
+            self.label(head)
+            self.put("LoopMerge", after, again, 0)
+            self.ends("Branch", test)
+            self.label(test)
+            self.ends("BranchIf", self.given(when, "bool"), inside, after)
+            self.label(inside)
+            self.loops.append(again)
+            self.does(body)
+            self.loops.pop()
+            self.ends("Branch", again)
+            self.label(again)
+            self.value(then)
+            self.ends("Branch", head)
+            self.label(after)
+            self.scopes.pop()
+        elif kind == "continue":
+            self.ends("Branch", self.loops[-1])
+        elif kind == "return":
+            self.ends("ReturnValue", self.given(s[1], self.result))
+        else:
+            raise Wrong(f"I don't know {kind}")
+
+    def branch(self, when, yes, no):
+        a, b, after = self.w.new(), self.w.new() if no else 0, self.w.new()
+        test = self.given(when, "bool")
+        self.put("SelectionMerge", after, 0)
+        self.ends("BranchIf", test, a, b or after)
+        for n, does in ((a, yes), (b, no)):
+            if n:
+                self.label(n)
+                does()
+                self.ends("Branch", after)
+        self.label(after)
+
+    # Expressions. Each gives its type and its number, or one of the classes above.
+
+    def find(self, name):
+        for scope in reversed(self.scopes):
+            if name in scope:
+                return scope[name]
+        if name == "M_PI_F":
+            return "float", self.w.number("float", 3.14159265358979)
+        if name not in self.r.constants:
+            raise Wrong(f"I don't know {name}")
+        t, size, value = self.r.constants[name]
+        if size is None:
+            return t, self.given(value, t)
+        key = f"{t} {size} times"
+        self.w.once(key, "TypeArray", self.w.type(t), self.w.number("uint", size))
+        numbers = [self.w.number(t, v[1]) for v in value[1]]
+        whole = self.w.once(("array", name), "ConstantComposite", *numbers, typed=self.w.known[key])
+        self.scopes[0][name] = self.variable(key, always=whole)
+        return self.scopes[0][name]
+
+    def given(self, e, t):
+        """The number of an expression, as a `t`."""
+        if e[0] == "list":
+            parts = [self.given(v, self.w.kept(f)) for v, (_, f, _) in zip(e[1], self.r.structs[t], strict=True)]
+            return self.make("Construct", t, *parts)
+        return self.become(self.plain(e), t)
+
+    def plain(self, e):
+        """The type and number of an expression, loaded if it is somewhere."""
+        return self.loaded(self.value(e))
+
+    def loaded(self, v):
+        if isinstance(v, Place):
+            return v.t, self.make("Load", v.t, v.pointer)
+        if isinstance(v, Pointer):
+            return self.fetch(v)
+        if isinstance(v, Handed):
+            raise Wrong("this has to be read first")
+        return v
+
+    def size(self, t):
+        """In words. Two halves in a row share one."""
+        if t not in self.r.structs:
+            return VECTORS.get(t, (t, 1))[1]
+        halves = sum(f == "ushort" for _, f, _ in self.r.structs[t])
+        if halves % 2 or any(f in VECTORS for _, f, _ in self.r.structs[t]):
+            raise Wrong(f"I don't know how {t} lies in a buffer")
+        return len(self.r.structs[t]) - halves // 2
+
+    def add(self, a, b):
+        if a is None or b is None:
+            return a if b is None else b
+        return self.make(SIGNS["+"][2], "uint", a, b)
+
+    def word(self, p, more=0):
+        at = self.add(p.word, self.w.number("uint", more) if more else None)
+        uint = self.w.pointer(STORED, "uint")
+        n = self.w.new()
+        self.put("AccessChain", uint, n, self.w.buffer(p.buffer), self.w.number("uint", 0), self.w.number("uint", 0) if at is None else at)
+        return self.make("Load", "uint", n)
+
+    def fetch(self, p):
+        if p.t in self.r.structs:
+            parts = [self.loaded(self.field_of(p, f))[1] for f, _, _ in self.r.structs[p.t]]
+            return p.t, self.make("Construct", p.t, *parts)
+        return p.t, self.become(("uint", self.word(p)), p.t, bits=True)
+
+    def field_of(self, p, field):
+        """A field of what is in a buffer."""
+        at = 0  # In halves of a word.
+        for name, t, _ in self.r.structs[p.t]:
+            if t != "ushort":
+                at += at % 2
+            if name == field:
+                n = self.word(p, at // 2)
+                if t == "ushort":
+                    if at % 2:
+                        n = self.make(SIGNS[">>"][2], "uint", n, self.w.number("uint", 16))
+                    n = self.make(SIGNS["&"][2], "uint", n, self.w.number("uint", 0xffff))
+                return self.w.kept(t), self.become(("uint", n), self.w.kept(t), bits=True)
+            at += 1 if t == "ushort" else 2
+        raise Wrong(f"{p.t} has no {field}")
+
+    def become(self, v, t, bits=False):
+        """The number of `v` as a `t`: another kind of number, or one number for all parts."""
+        was, n = v
+        if was == t:
+            return n
+        (b, count), (to, many) = VECTORS.get(was, (was, 1)), VECTORS.get(t, (t, 1))
+        if many > 1 and count == 1:
+            one = self.become(v, to)
+            return self.make("Construct", t, *[one] * many)
+        if count != many or b not in (*KINDS, "bool") or to not in (*KINDS, "bool"):
+            raise Wrong(f"{was} can't become {t}")
+        if to == "bool":
+            return self.make(COMPARES["!="][KINDS[b]], t, n, self.w.number(b, 0))
+        if b == "bool":
+            return self.make("Select", t, n, self.w.number(to, 1), self.w.number(to, 0))
+        if {b, to} == {"int", "uint"} or bits:
+            return self.make("Bitcast", t, n)
+        return self.make({("float", "int"): "FToS", ("float", "uint"): "FToU", ("int", "float"): "SToF", ("uint", "float"): "UToF"}[b, to], t, n)
+
+    @staticmethod
+    def common(*types):
+        """What numbers of these types become before they're added or compared."""
+        kinds = [VECTORS.get(t, (t, 1)) for t in types]
+        b = next((k for k in ("float", "uint") if any(k == x for x, _ in kinds)), "int")
+        n = max(n for _, n in kinds)
+        return b if n == 1 else f"{b}{n}"
+
+    def value(self, e):
+        kind = e[0]
+        if kind in ("int", "float", "bool"):
+            return kind, self.w.number(kind, e[1])
+        if kind == "name":
+            return self.find(e[1])
+        if kind == "cast":
+            p = self.value(e[2])
+            if not isinstance(p, Pointer):
+                raise Wrong("only a pointer can become another")
+            return Pointer(p.buffer, p.word, e[1])
+        if kind == "one":
+            t, n = self.plain(e[2])
+            if e[1] == "!":
+                return "bool", self.make("Not", "bool", self.become((t, n), "bool"))
+            if t == "bool":
+                t, n = "int", self.become((t, n), "int")
+            if e[1] == "+":
+                return t, n
+            is_float = t.startswith("float")
+            return t, self.make("BitNot" if e[1] == "~" else "FNegate" if is_float else "SNegate", t, n)
+        if kind == "two":
+            return self.two(*e[1:])
+        if kind == "choose":
+            return self.choose(*e[1:])
+        if kind == "set":
+            to = self.value(e[1])
+            if not isinstance(to, Place):
+                raise Wrong("this can't be set")
+            self.put("Store", to.pointer, self.given(e[2], to.t))
+            return to
+        if kind == "field":
+            return self.field(self.value(e[1]), e[2])
+        if kind == "at":
+            return self.item(self.value(e[1]), e[2])
+        if kind == "read":
+            return self.read(self.value(e[1]), e[2])
+        if kind == "call":
+            return self.call(e[1], e[2])
+        raise Wrong(f"I don't know {kind}")
+
+    def two(self, sign, a, b):
+        if sign in ("&&", "||"):
+            # Nothing that is written here changes anything, so both sides can be worked out.
+            return "bool", self.make(166 if sign == "||" else 167, "bool", self.given(a, "bool"), self.given(b, "bool"))
+        left = self.value(a)
+        if isinstance(left, Pointer) and sign == "+":
+            return Pointer(left.buffer, self.add(left.word, self.steps(b, left.t)), left.t)
+        left, right = self.loaded(left), self.plain(b)
+        if left[0] == right[0] == "bool" and sign in ("==", "!="):
+            return "bool", self.make(164 if sign == "==" else 165, "bool", left[1], right[1])
+        # How far to shift doesn't change what is shifted.
+        t = self.common(left[0]) if sign in ("<<", ">>") else self.common(left[0], right[0])
+        signs = COMPARES if sign in COMPARES else SIGNS
+        op = signs[sign][KINDS[VECTORS.get(t, (t, 1))[0]]]
+        if op is None or sign in COMPARES and t in VECTORS:
+            raise Wrong(f"I don't know {sign} for {t}")
+        return ("bool" if sign in COMPARES else t), self.make(op, "bool" if sign in COMPARES else t, self.become(left, t), self.become(right, t))
+
+    def steps(self, e, t):
+        """So many of `t` further in a buffer, in words."""
+        size = self.size(t)
+        n = self.become(self.plain(e), "uint")
+        return n if size == 1 else self.make(SIGNS["*"][2], "uint", n, self.w.number("uint", size))
+
+    def simple(self, e):
+        """Whether working this out reads nothing."""
+        return not (isinstance(e, tuple) and e[0] in ("call", "at", "read") or isinstance(e, (tuple, list)) and any(not self.simple(x) for x in e))
+
+    def type_of(self, e):
+        """What type an expression has, without keeping what that takes."""
+        code, variables, was = self.code, self.variables, self.open
+        self.code, self.variables = [], []
+        t = self.loaded(self.value(e))[0]
+        self.code, self.variables, self.open = code, variables, was
+        return t
+
+    def choose(self, when, yes, no):
+        a, b = self.type_of(yes), self.type_of(no)
+        t = a if a == b else self.common(a, b)
+        if t in (*KINDS, "bool") and self.simple(yes) and self.simple(no):
+            return t, self.make("Select", t, self.given(when, "bool"), self.given(yes, t), self.given(no, t))
+        v = self.variable(t)
+        self.branch(when, lambda: self.put("Store", v.pointer, self.given(yes, t)), lambda: self.put("Store", v.pointer, self.given(no, t)))
+        return self.loaded(v)
+
+    def part(self, kind, base, t, n):
+        p = self.w.new()
+        self.put("AccessChain", self.w.pointer(kind, t), p, base, self.w.number("uint", n))
+        return p
+
+    def field(self, v, name):
+        if isinstance(v, Pointer):
+            return self.field_of(v, name)
+        t = v[0] if isinstance(v, tuple) else v.t
+        if t in self.r.structs:
+            i = [f for f, _, _ in self.r.structs[t]].index(name)
+            f = self.w.kept(self.r.structs[t][i][1])
+            if isinstance(v, Handed):
+                return f, self.make("Load", f, self.part(PUSHED, self.w.floats(t), f, i))
+            if isinstance(v, Place):
+                return Place(f, self.part(LOCAL, v.pointer, f, i))
+            return f, self.make("Extract", f, v[1], i)
+        if t not in VECTORS or not re.fullmatch("[xyzw]+|[rgba]+", name):
+            raise Wrong(f"{t} has no {name}")
+        b, which = VECTORS[t][0], ["xyzwrgba".index(c) % 4 for c in name]
+        if len(which) == 1 and isinstance(v, Place):
+            return Place(b, self.part(LOCAL, v.pointer, b, which[0]))
+        _, n = self.loaded(v)
+        if len(which) == 1:
+            return b, self.make("Extract", b, n, which[0])
+        return f"{b}{len(which)}", self.make("Shuffle", f"{b}{len(which)}", n, n, *which)
+
+    def item(self, v, i):
+        if isinstance(v, Pointer):
+            p = Pointer(v.buffer, self.add(v.word, self.steps(i, v.t)), v.t)
+            return p if v.t in self.r.structs else (v.t, self.become(("uint", self.word(p)), v.t, bits=True))
+        if isinstance(v, Place) and v.t.endswith("times"):
+            t, p = v.t.split()[0], self.w.new()
+            self.put("AccessChain", self.w.pointer(LOCAL, t), p, v.pointer, self.become(self.plain(i), "uint"))
+            return Place(t, p)
+        raise Wrong("this has no items")
+
+    def read(self, v, inputs):
+        if not isinstance(v, Handed) or v.which is None or len(inputs) != 1:
+            raise Wrong("only a texture can be read")
+        # Its size counts from the top left, as in Metal, and 0 is the whole picture.
+        at = self.given(inputs[0], "uint2")
+        image = self.w.new()
+        self.w.texture(v.which)
+        self.put("Load", self.w.known["image"], image, self.w.texture(v.which))
+        return "float4", self.make("Fetch", "float4", image, at, 2, self.w.number("int", 0))
+
+    def call(self, name, inputs):
+        if name in ("discard_fragment",):
+            self.ends("Kill")
+            return "void", 0
+        if name in PLAIN:
+            return name, self.construct(name, [self.plain(e) for e in inputs])
+        if name in self.r.functions:
+            _, result, wants, _, _ = self.r.functions[name]
+            handed, given = [], []
+            for e, (_, t, how, _) in zip(inputs, wants, strict=True):
+                if how or t in self.r.textures:
+                    v = self.value(e)
+                    if isinstance(v, Pointer) and v.word is not None:
+                        raise Wrong("a function gets a buffer from its start")
+                    handed.append(v)
+                else:
+                    handed.append(None)
+                    given.append(self.given(e, t))
+            return result, self.make("Call", result, self.w.function(name, handed), *given)
+        values = [self.plain(e) for e in inputs]
+        t = self.common(*[v[0] for v in values])
+        if name == "dot":
+            return "float", self.make("Dot", "float", *[self.become(v, t) for v in values])
+        if name not in CALLS:
+            raise Wrong(f"I don't know {name}")
+        which = CALLS[name][KINDS[VECTORS.get(t, (t, 1))[0]]]
+        if which is None:
+            raise Wrong(f"I don't know {name} for {t}")
+        return t, self.make("Extended", t, self.w.extended, which, *[self.become(v, t) for v in values])
+
+    def construct(self, t, values):
+        b, n = VECTORS.get(t, (t, 1))
+        if len(values) == 1:
+            return self.become(values[0], t)
+        parts, count = [], 0
+        for v in values:
+            k = VECTORS.get(v[0], (v[0], 1))[1]
+            parts.append(self.become(v, b if k == 1 else f"{b}{k}"))
+            count += k
+        if count != n:
+            raise Wrong(f"{t} gets {count} numbers")
+        return self.make("Construct", t, *parts)
+
+
+def looked_at(words):
+    """Has SPIRV-Tools check the shaders, by the rules of Vulkan 1.1. Says so if it isn't there."""
+    path = next((p for p in ("SPIRV-Tools-shared", "SPIRV-Tools") if ctypes.util.find_library(p)), None)
+    if not path:
+        return "SPIRV-Tools isn't here to check them"
+    lib = ctypes.CDLL(ctypes.util.find_library(path))
+    lib.spvContextCreate.restype = ctypes.c_void_p
+
+    class Said(ctypes.Structure):
+        _fields_ = [("line", ctypes.c_size_t), ("column", ctypes.c_size_t), ("index", ctypes.c_size_t), ("error", ctypes.c_char_p)]
+
+    said = ctypes.POINTER(Said)()
+    context = ctypes.c_void_p(lib.spvContextCreate(18))
+    if lib.spvValidateBinary(context, (ctypes.c_uint32 * len(words))(*words), ctypes.c_size_t(len(words)), ctypes.byref(said)):
+        raise Wrong(f"SPIRV-Tools finds: {said.contents.error.decode()}")
+    return "SPIRV-Tools finds nothing wrong"
+
+
+def sum_of(text):
+    """As `sum_of_shaders` in src/chip.blood has it."""
+    n = 1
+    for b in text.encode():
+        n = (n * 31 + b) % 4294967291
+    return n
+
+
+def main():
+    text = re.search(r'^priv const METAL: str = r"\n(.*?)^"$', open(SOURCE).read(), re.S | re.M).group(1)
+    words = Writer(Reader(text)).words()
+    out = f"""/// Written by tools/shaders, from the shaders in src/chip.blood. Don't edit this: run that again.
+namespace doom
+
+/// Of the shaders that these are, so that a test can tell when they have changed.
+pub const SHADERS_SUM: u64 = {sum_of(chr(10) + text)}
+
+/// The shaders for Vulkan, as SPIR-V.
+pub const SPIRV: [u32; {len(words)}] = [
+""" + "".join("    " + ", ".join(f"0x{w:08x}" for w in words[i:i + 10]) + ",\n" for i in range(0, len(words), 10)) + "]\n"
+    said = looked_at(words)
+    if sys.argv[1:] == ["check"]:
+        if not os.path.exists(OUT) or open(OUT).read() != out:
+            raise Wrong(f"{OUT} is of other shaders: run tools/shaders")
+    else:
+        open(OUT, "w").write(out)
+    print(f"{OUT}: {len(words)} numbers, and {said}")
+
+
+try:
+    main()
+except Wrong as e:
+    sys.exit(f"tools/shaders: {e}")
