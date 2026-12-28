@@ -2,7 +2,7 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
-## Unreleased
+## 0.27.1 - 2026-12-28
 
 - The graphics chip's shaders are written once, for a Mac and for Windows. Ferritin 0.3.4 makes those for Vulkan from them when the chip is first wanted, so `src/chip_spirv.blood` and `tools/shaders` are gone, and changing the shaders no longer needs Python. What the chip draws stays the same.
 
