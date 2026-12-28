@@ -67,6 +67,9 @@ priv const PART_UPPER: i32 = 1
 priv const PART_LOWER: i32 = 2
 priv const PART_BARS: i32 = 3
 priv const PART_SKY: i32 = 4
+/// What shows where there is no floor or ceiling, such as outside the level: the wall's own floor below it, and its ceiling above.
+priv const PART_BELOW: i32 = 5
+priv const PART_ABOVE: i32 = 6
 
 priv fn sprite_words() -> u64 needs { Vars, std.Unsafe } { chip_room() + std.mem.size_of<ChipScene>() }
 priv fn edge_room() -> u64 needs { Vars, std.Unsafe } { sprite_words() + (MOST_SPRITES * SPRITE_WORDS * 4).to_u64() }
@@ -308,8 +311,8 @@ priv fn add_wall_parts(w: World, s: Seg, mut out: Vec<u32>) needs { std.Unsafe }
     let front: u32 = ((s.front - w.sectors) / SECTOR_SIZE).to_u32()
     let back: u32 = if s.back == 0 { 0xffff_ffff } else { ((s.back - w.sectors) / SECTOR_SIZE).to_u32() }
     let side: u32 = ((s.side - w.sides) / std.mem.size_of<Side>()).to_u32()
-    for part in [PART_MIDDLE, PART_UPPER, PART_LOWER, PART_BARS, PART_SKY] {
-        if part != PART_SKY && (part == PART_MIDDLE) != (s.back == 0) { continue }
+    for part in [PART_MIDDLE, PART_UPPER, PART_LOWER, PART_BARS, PART_SKY, PART_BELOW, PART_ABOVE] {
+        if part < PART_SKY && (part == PART_MIDDLE) != (s.back == 0) { continue }
         for n in [bits(ax), bits(ay), bits(bx), bits(by), front, back, side, part.to_u32(), s.offset.to_u32(), bits(long), contrast.to_u32(), (flags & 24).to_u32()] { out.push(n) }
     }
 }
@@ -921,13 +924,15 @@ constant int near_edge = 1;
 constant uint order[6] = {0, 1, 2, 2, 1, 3};
 static float whole(int n) { return float(n) / 65536; }
 
-// Where something is on the screen: how far ahead of the eye, how far to its right, and how far above it.
+// Where something is on the screen: how far ahead of the eye, how far to its right, and how far above it. The farther half of the
+// depths is for what only shows where there is nothing else.
 static float4 seen(constant Look &k, float ahead, float side, float up) {
     float2 middle = float2(k.middle.x * 2 / k.screen.x - 1, 1 - k.middle.y * 2 / k.screen.y);
     const float far = 65536;
     return float4(middle.x * ahead + side * k.zoom * 2 / k.screen.x, middle.y * ahead + up * k.zoom * 2 / k.screen.y,
-        (ahead - near_edge) * far / (far - near_edge), ahead);
+        (ahead - near_edge) * far / (far - near_edge) * 0.5, ahead);
 }
+// How far ahead and to the right something is. The same also turns that back.
 static float2 turned(constant Look &k, float2 d) { return float2(d.x * k.cosine + d.y * k.sine, d.x * k.sine - d.y * k.cosine); }
 constant float4 nowhere = float4(0, 0, -1, 1);
 
@@ -965,12 +970,20 @@ static float4 sky(constant Look &k, float2 at, Sheet sheet, Sheet colours, const
     return float4(colours.read(uint2(c, 0)).rgb, 1);
 }
 
-struct WallOut { float4 at [[position]]; float2 uv; float ahead; int texture [[flat]]; int light [[flat]]; };
+static float4 flat_colour(constant Look &k, float2 p, float ahead, int flat, int light, const device Spot *spots, Sheet sheet, Sheet shades, Sheet colours) {
+    Spot s = spots[flat];
+    int2 t = int2(floor(float2(p.x, -p.y))) & 63;
+    int c = int(sheet.read(uint2(s.x + t.x, s.y + t.y)).r * 255 + 0.5);
+    return colour(shades, colours, c, floor_shade(k, light, ahead) + shine(k, s));
+}
+
+// `flat` is -1, or a floor or a ceiling that runs on over this place, and `height` is where that is from the eye.
+struct WallOut { float4 at [[position]]; float2 uv; float ahead; int texture [[flat]]; int light [[flat]]; int flat_there [[flat]]; float height [[flat]]; };
 
 vertex WallOut wall_corner(uint i [[vertex_id]], const device Wall *walls [[buffer(0)]], const device int *head [[buffer(1)]],
     const device Side *sides [[buffer(2)]], const device Spot *spots [[buffer(3)]], constant Look &k [[buffer(4)]])
 {
-    WallOut out = { nowhere, float2(0), 0, 0, 0 };
+    WallOut out = { nowhere, float2(0), 0, 0, 0, -1, 0 };
     Wall w = walls[i / 6];
     const device Sector *sectors = (const device Sector *)(head + 8);
     uint c = order[i % 6];
@@ -984,7 +997,11 @@ vertex WallOut wall_corner(uint i [[vertex_id]], const device Wall *walls [[buff
     bool top_peg = w.flags & 8, bottom_peg = w.flags & 16;
     uint sky_flat = uint(k.sky_flat);
     bool front_sky = f.flats >> 16 == sky_flat, back_sky = w.back >= 0 && o.flats >> 16 == sky_flat;
+    bool closed = w.back < 0 || o.ceiling <= f.floor || o.floor >= f.ceiling;
     int top = 0, bottom = 0, from = 0;
+    // As in the original, a floor or a ceiling fills all that is below or above the next wall with one of another kind. So it also
+    // shows where a texture is missing, and where the level has no floor.
+    int plane = 0, plane_flat = -1, plane_light = 0;
     if (w.part == 0) {
         out.texture = s.middle; top = f.ceiling; bottom = f.floor;
         from = bottom_peg ? f.floor + (int(spots[s.middle].h) << 16) : f.ceiling;
@@ -992,16 +1009,27 @@ vertex WallOut wall_corner(uint i [[vertex_id]], const device Wall *walls [[buff
         if (front_sky && back_sky) return out;
         out.texture = s.upper_lower & 0xffff; top = f.ceiling; bottom = max(o.ceiling, f.floor);
         from = top_peg ? f.ceiling : o.ceiling + (int(spots[out.texture].h) << 16);
+        if (out.texture == 0 && !closed && (o.ceiling > eye || back_sky)) { plane = o.ceiling; plane_flat = o.flats >> 16; plane_light = o.light; }
     } else if (w.part == 2) {
         out.texture = s.upper_lower >> 16; top = min(o.floor, front_sky && back_sky ? o.ceiling : f.ceiling); bottom = f.floor;
         // Between two skies the ceilings count as the back one's, as in the original.
         from = bottom_peg ? (front_sky && back_sky ? o.ceiling : f.ceiling) : o.floor;
+        if (out.texture == 0 && !closed && o.floor < eye) { plane = o.floor; plane_flat = o.flats & 0xffff; plane_light = o.light; }
     } else if (w.part == 3) {
         out.texture = s.middle;
         int high = int(spots[s.middle].h) << 16, open = min(f.ceiling, o.ceiling), step = max(f.floor, o.floor);
         from = (bottom_peg ? step + high : open) + s.y;
         top = min(from, open); bottom = max(from - high, step);
         from -= s.y;
+    } else if (w.part == 5) {
+        if (f.floor >= eye || (!closed && o.floor == f.floor && (o.flats & 0xffff) == (f.flats & 0xffff) && o.light == f.light)) return out;
+        top = f.floor; bottom = -0x40000000;
+        plane = f.floor; plane_flat = f.flats & 0xffff; plane_light = f.light;
+    } else if (w.part == 6) {
+        // The sky has its own part.
+        if (front_sky || f.ceiling <= eye || (!closed && o.ceiling == f.ceiling && o.flats >> 16 == f.flats >> 16 && o.light == f.light)) return out;
+        top = 0x40000000; bottom = f.ceiling;
+        plane = f.ceiling; plane_flat = f.flats >> 16; plane_light = f.light;
     } else {
         // As in the original, the sky is nowhere above a sector, only over the walls around all that is open to it: what is
         // farther and higher shows over a low sky. It also starts between two such sectors if one is closed or not as light.
@@ -1013,20 +1041,34 @@ vertex WallOut wall_corner(uint i [[vertex_id]], const device Wall *walls [[buff
             bottom = o.floor >= f.ceiling ? o.floor : o.ceiling;
         }
     }
-    if (out.texture == 0 || top <= bottom) return out;
+    if ((out.texture == 0 && plane_flat < 0) || top <= bottom) return out;
     float2 p = turned(k, end ? b : a);
     int z = low ? bottom : top;
     out.at = seen(k, p.x, p.y, whole(z - eye));
     out.uv = float2(whole(s.x + w.offset) + (end ? whole(w.length) : 0), whole(from + s.y - z));
     out.ahead = p.x;
     out.light = f.light + (int(k.extra) + w.contrast) * 16;
+    if (plane_flat < 0) return out;
+    // Behind all that is really there, and the nearest of them first.
+    if (w.part >= 5) out.at.z += out.at.w * 0.5;
+    if (plane_flat == int(sky_flat)) out.texture = -1;
+    out.flat_there = plane_flat;
+    out.height = whole(plane - eye);
+    out.light = plane_light + int(k.extra) * 16;
     return out;
 }
 
-fragment float4 wall_dot(WallOut in [[stage_in]], constant Look &k [[buffer(4)]], const device Spot *spots [[buffer(3)]],
-    Sheet sheet [[texture(0)]], Sheet shades [[texture(1)]], Sheet colours [[texture(2)]])
+fragment float4 wall_dot(WallOut in [[stage_in]], const device int *head [[buffer(1)]], constant Look &k [[buffer(4)]],
+    const device Spot *spots [[buffer(3)]], Sheet sheet [[texture(0)]], Sheet shades [[texture(1)]], Sheet colours [[texture(2)]])
 {
     if (in.texture < 0) return sky(k, in.at.xy, sheet, colours, spots);
+    if (in.flat_there >= 0) {
+        // Where the floor or the ceiling is, in the direction of this pixel.
+        float2 p = (in.at.xy / k.pixels * k.screen - k.middle) / k.zoom;
+        float ahead = clamp(-in.height / p.y, 0.0f, 32768.0f);
+        float2 there = turned(k, float2(ahead, ahead * p.x)) + float2(whole(head[0] & 0x3fffff), whole(head[1] & 0x3fffff));
+        return flat_colour(k, there, ahead, in.flat_there, in.light, spots, sheet, shades, colours);
+    }
     Spot s = spots[in.texture];
     // Every texture repeats after 128 rows, as in the original, also one that has fewer. Taller ones came later.
     int u = int(floor(in.uv.x)) & int(s.w - 1), v = int(floor(in.uv.y + 1.0 / 1024)), rows = max(int(s.h), 128);
@@ -1061,11 +1103,7 @@ fragment float4 floor_dot(FloorOut in [[stage_in]], constant Look &k [[buffer(4)
     Sheet sheet [[texture(0)]], Sheet shades [[texture(1)]], Sheet colours [[texture(2)]])
 {
     if (in.texture < 0) return sky(k, in.at.xy, sheet, colours, spots);
-    Spot s = spots[in.texture];
-    float2 p = in.where + float2(whole(in.eye.x), whole(in.eye.y));
-    int2 t = int2(floor(float2(p.x, -p.y))) & 63;
-    int c = int(sheet.read(uint2(s.x + t.x, s.y + t.y)).r * 255 + 0.5);
-    return colour(shades, colours, c, floor_shade(k, in.light, in.ahead) + shine(k, s));
+    return flat_colour(k, in.where + float2(whole(in.eye.x), whole(in.eye.y)), in.ahead, in.texture, in.light, spots, sheet, shades, colours);
 }
 
 struct SpriteOut { float4 at [[position]]; float2 uv; int spot [[flat]]; int shade [[flat]]; int note [[flat]]; };
@@ -1171,9 +1209,10 @@ fragment SpriteDot clear_dot(SpriteOut in [[stage_in]], const device Note *notes
     return { float4(parts.read(uint2(max(c, 0), 0)).rgb, 1 - through), depth };
 }
 
-// Spectres: the game darkens what's behind them, and so does this, with a shimmer as coarse as the screen.
+// Spectres: the game darkens what's behind them, and so does this, with a shimmer as coarse as the screen. It goes towards the
+// game's black, which is red while the screen is.
 fragment SpriteDot shadow_dot(SpriteOut in [[stage_in]], const device Note *notes [[buffer(0)]], const device int *head [[buffer(1)]],
-    const device Spot *spots [[buffer(3)]], constant Look &k [[buffer(4)]], Sheet sheet [[texture(0)]])
+    const device Spot *spots [[buffer(3)]], constant Look &k [[buffer(4)]], Sheet sheet [[texture(0)]], Sheet colours [[texture(2)]])
 {
     Spot s = spots[in.spot];
     if (sheet.read(uint2(s.x, s.y) + place(in, s)).g == 0) discard_fragment();
@@ -1181,7 +1220,7 @@ fragment SpriteDot shadow_dot(SpriteOut in [[stage_in]], const device Note *note
     float n = fract(sin(dot(p, float2(12.9898, 78.233)) + k.time) * 43758.5453);
     float depth = sprite_depth(in, k, notes, head);
     if (depth < 0) discard_fragment();
-    return { float4(0, 0, 0, 0.15 + 0.35 * n), depth };
+    return { float4(colours.read(uint2(0, 0)).rgb, 0.15 + 0.35 * n), depth };
 }
 
 vertex float4 cover_corner(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
@@ -1221,6 +1260,7 @@ test "the shaders know how the shades are laid out" {
     for line in [
         "kind_rows = ${KIND_SIZE / 256}, first_fade = 34, dye_rows = $SHADE_ROWS;",
         "through = $SHOWS_THROUGH.0 / 256;", "n.flags & $IS_BRIGHT)", "n.flags & $HELD)",
+        "w.part == $PART_UPPER)", "w.part == $PART_LOWER)", "w.part == $PART_BARS)", "w.part == $PART_BELOW)", "w.part == $PART_ABOVE)", "w.part >= $PART_BELOW)",
     ] { assert METAL.contains(line) }
     assert depth_fade(240, 0x7fffffff) == 34 * 256 && KIND_SIZE == (34 + 125) * 256
 }
