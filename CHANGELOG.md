@@ -2,6 +2,10 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
+## Unreleased
+
+- The graphics chip's shaders are written once, for a Mac and for Windows. Ferritin 0.3.4 makes those for Vulkan from them when the chip is first wanted, so `src/chip_spirv.blood` and `tools/shaders` are gone, and changing the shaders no longer needs Python. What the chip draws stays the same.
+
 ## 0.27.0 - 2026-12-28
 
 - A trial, on a Mac and on Windows: in Crispy mode, the graphics chip can draw the level, as finely as the window is. Alt+G switches between that and the processor while you play, and so do the page of Crispy mode's options and, on a Mac, **Draw with Graphics Chip** in the View menu. It's off until you turn it on, and kept for next time. Windows needs a driver with Vulkan 1.1 for it, and without one the processor goes on drawing. It uses [Ferritin](https://github.com/sithtoast/ferritin), which the first build fetches from GitHub. Other players' colours and all the extras show with it too. See-through fireballs and flames mix smoothly there, instead of with the nearest of the game's 256 colours.

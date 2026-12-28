@@ -479,7 +479,7 @@ priv fn chip_fails() needs { Vars, std.Unsafe } {
 priv fn open_works(window: u64) -> Works needs { ferritin.any.Chip } fails { ferritin.Error } {
     let device = ferritin.any.open()?
     errdefer device.close()
-    let shaders = device.compile(METAL, SPIRV)?
+    let shaders = device.compile_once(METAL)?
     defer shaders.close()
     let near: ferritin.How = ferritin.How { depth: .Some(ferritin.Depth {}) }
     let walls = device.pipeline_with(shaders, "wall_corner", "wall_dot", .Bgra8, near)?
@@ -906,7 +906,8 @@ priv fn own_parts(colours: [u32], mixes: [u8], behind: [u8]) -> Vec<u32> {
     out
 }
 
-/// The shaders. `tools/shaders` makes those for Vulkan from these, so run it after changing them.
+/// The shaders. Ferritin makes those for Vulkan from these when the chip is first wanted, and refuses what it doesn't know of
+/// Metal's language. A test here has it do that on every system.
 priv const METAL: str = r"
 #include <metal_stdlib>
 using namespace metal;
@@ -1257,14 +1258,7 @@ fragment float4 cover_dot(float4 at [[position]], constant Look &k [[buffer(4)]]
 }
 "
 
-/// As `tools/shaders` has it, so that the two always go together.
-priv fn sum_of_shaders() -> u64 {
-    let n: u64 = 1
-    for b in std.bytes.of_str(METAL) { n = (n * 31 + b.to_u64()) % 4294967291 }
-    n
-}
-
-test "Vulkan's shaders are made from these" { assert sum_of_shaders() == SHADERS_SUM }
+test "the shaders work with Vulkan too" { assert !(ferritin.shading.spirv(METAL)?).is_empty() }
 
 test "the shaders know how the shades are laid out" {
     for line in [
