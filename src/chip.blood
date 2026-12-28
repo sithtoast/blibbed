@@ -291,9 +291,10 @@ priv fn line_of(s: Seg) -> (f64, f64, f64, f64) needs { std.Unsafe } {
     (whole(l.v1().x()), whole(l.v1().y()), if same { dx } else { -dx }, if same { dy } else { -dy })
 }
 
-/// Adds the parts of a piece of wall that can show.
+/// Adds the parts of a piece of wall that can show: with `behind` only those that run on to the edge of the
+/// screen behind all others, and otherwise only the others.
 @overflow(wrap)
-priv fn add_wall_parts(w: World, s: Seg, mut out: Vec<u32>) needs { std.Unsafe } {
+priv fn add_wall_parts(w: World, s: Seg, behind: bool, mut out: Vec<u32>) needs { std.Unsafe } {
     let (x, y, dx, dy) = line_of(s)
     let size: f64 = dx * dx + dy * dy
     if size == 0.0 { return }
@@ -312,6 +313,7 @@ priv fn add_wall_parts(w: World, s: Seg, mut out: Vec<u32>) needs { std.Unsafe }
     let back: u32 = if s.back == 0 { 0xffff_ffff } else { ((s.back - w.sectors) / SECTOR_SIZE).to_u32() }
     let side: u32 = ((s.side - w.sides) / std.mem.size_of<Side>()).to_u32()
     for part in [PART_MIDDLE, PART_UPPER, PART_LOWER, PART_BARS, PART_SKY, PART_BELOW, PART_ABOVE] {
+        if (part >= PART_BELOW) != behind { continue }
         if part < PART_SKY && (part == PART_MIDDLE) != (s.back == 0) { continue }
         for n in [bits(ax), bits(ay), bits(bx), bits(by), front, back, side, part.to_u32(), s.offset.to_u32(), bits(long), contrast.to_u32(), (flags & 24).to_u32()] { out.push(n) }
     }
@@ -404,6 +406,8 @@ pub linear struct ChipView {
     priv both: bool = false
     priv works: Option<Works>
     priv wall_count: u64 = 0
+    /// How many of those are drawn before the floors. The rest run on to the edge of the screen behind everything.
+    priv early_count: u64 = 0
     priv corner_count: u64 = 0
     /// Which level the lists are for, and which game the pictures are.
     priv level: [i64; 6] = [0; 6]
@@ -626,7 +630,9 @@ priv fn ChipView.draw(mut c: ChipView, mut k: Works) needs { ferritin.any.Chip, 
     let level: [i64; 6] = [w.segs.to_i64(), numsegs().to_i64(), w.sector_count.to_i64(), w.side_count.to_i64(), gameepisode().to_i64() * 100 + gamemap().to_i64(), chip_games().to_i64()]
     if level != c.level {
         let walls: Vec<u32> = []
-        for i in 0i32..numsegs() { add_wall_parts(w, load_at<Seg>(w.segs, i), mut walls) }
+        for i in 0i32..numsegs() { add_wall_parts(w, load_at<Seg>(w.segs, i), false, mut walls) }
+        c.early_count = walls.len() / WALL_WORDS.to_u64()
+        for i in 0i32..numsegs() { add_wall_parts(w, load_at<Seg>(w.segs, i), true, mut walls) }
         let corners: Vec<u32> = []
         let far: f64 = 40000.0
         add_floors(w, w.node_count - 1, [-far, -far, -far, far, far, far, far, -far], mut corners)
@@ -754,10 +760,14 @@ priv fn ChipView.paint(c: ChipView, k: Works, mut f: ferritin.any.Frame, wide: u
     f.set_buffer(3, k.spots)
     f.set_buffer(0, k.wall_list)
     f.use_pipeline(k.walls)
-    f.draw(0, c.wall_count * 6)
+    f.draw(0, c.early_count * 6)
     f.set_buffer(0, k.corner_list)
     f.use_pipeline(k.floors)
     f.draw(0, c.corner_count)
+    // These come after what hides them, so that the chip leaves out most of their pixels.
+    f.set_buffer(0, k.wall_list)
+    f.use_pipeline(k.walls)
+    f.draw(c.early_count * 6, (c.wall_count - c.early_count) * 6)
     if !c.runs.is_empty() { f.set_buffer(0, k.notes) }
     for (mixing, first, count) in c.runs {
         // Half of one number and half of another would be any colour.
