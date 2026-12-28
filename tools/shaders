@@ -22,6 +22,13 @@ class Wrong(Exception):
     pass
 
 
+def pairs(some, others):
+    """Both side by side, if there are as many of each. `zip` can check that only since Python 3.10, and a Mac has 3.9."""
+    if len(some) != len(others):
+        raise Wrong(f"{len(some)} given where {len(others)} belong")
+    return zip(some, others)
+
+
 # The text, in pieces.
 PIECE = re.compile(r"\s+|//[^\n]*|#[^\n]*|(?P<number>0[xX][0-9a-fA-F]+|(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?f?)|(?P<name>[A-Za-z_]\w*)"
                    r"|(?P<sign>\[\[|\]\]|<<=|>>=|<<|>>|<=|>=|==|!=|&&|\|\||\+\+|--|[-+*/%&|^]=|[-+*/%&|^!~<>=?:;,.(){}\[\]])")
@@ -684,7 +691,7 @@ class Body:
     def given(self, e, t):
         """The number of an expression, as a `t`."""
         if e[0] == "list":
-            parts = [self.given(v, self.w.kept(f)) for v, (_, f, _) in zip(e[1], self.r.structs[t], strict=True)]
+            parts = [self.given(v, self.w.kept(f)) for v, (_, f, _) in pairs(e[1], self.r.structs[t])]
             return self.make("Construct", t, *parts)
         return self.become(self.plain(e), t)
 
@@ -913,7 +920,7 @@ class Body:
         if name in self.r.functions:
             _, result, wants, _, _ = self.r.functions[name]
             handed, given = [], []
-            for e, (_, t, how, _) in zip(inputs, wants, strict=True):
+            for e, (_, t, how, _) in pairs(inputs, wants):
                 if how or t in self.r.textures:
                     v = self.value(e)
                     if isinstance(v, Pointer) and v.word is not None:
