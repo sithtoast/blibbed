@@ -96,6 +96,7 @@ priv fn Menu.close(mut m: Menu) needs { doom.Parts, doom.Vars, std.Unsafe } {
     doom.set_menuactive(false)
     if !doom.netgame() { doom.set_paused(0) }
     click(SFX_DORCLS)
+    doom.settle_sound_volume()
     drop_message(player())
 }
 
@@ -257,8 +258,8 @@ priv fn Menu.slide(mut m: Menu, up: bool) -> bool needs { doom.Parts, doom.Vars,
     match (m.page, m.line) {
         (OPTIONS, 2) => doom.set_mouse_sensitivity(moved(doom.mouse_sensitivity(), up, 9)),
         (MORE_OPTIONS, 0) => change_size(up),
-        (MORE_OPTIONS, 2) => doom.set_sfx_volume(moved(doom.sfx_volume(), up, 15)),
-        (MORE_OPTIONS, 4) => doom.set_music_volume(moved(doom.music_volume(), up, 15)),
+        (MORE_OPTIONS, 2) => { doom.set_sfx_volume(moved(doom.sfx_volume(), up, 15)); doom.set_sound_volume(doom.sfx_volume() * 8) },
+        (MORE_OPTIONS, 4) => { doom.set_music_volume(moved(doom.music_volume(), up, 15)); doom.set_song_volume(doom.music_volume() * 8) },
         _ => return false,
     }
     true

@@ -318,7 +318,7 @@ priv fn say_minutes() needs { Play } {
     }
 }
 
-/// As far as Heretic goes for now: it has no sound, and saves no games. Only a test comes here, to load the levels or to play.
+/// As far as Heretic goes for now: it saves no games. Only a test comes here, to load the levels or to play.
 priv fn Demo.start_heretic(mut d: Demo, mut t: Title) needs { Play } {
     set_netgame(option("-solo-net", 0) > 0)
     // It has one kind of deathmatch.
@@ -327,9 +327,15 @@ priv fn Demo.start_heretic(mut d: Demo, mut t: Title) needs { Play } {
     let demo: Option<[u8; 8]> = add_demo()
     heretic.open_tables()
     make_hash()
+    if replaying() || open_speakers() {
+        set_sound_part(make_room(std.mem.size_of<Sound>()))
+        open_sound()
+    }
     open_renderer()
     heretic.open_terrain()
     init_play()
+    prepare_sound(sfx_volume() * 8, music_volume() * 8)
+    start_level_music()
     if level_file() != 0 { heretic.try_levels(); quit_game() }
     h_open_menu()
     let (to, _) = join(asked, -1)

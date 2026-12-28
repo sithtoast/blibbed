@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Compares Heretic in Blibbed with a reference: Chocolate Doom's C, without a window. So far that's the tables, how levels start, all that happens in them, and every picture.
+"""Compares Heretic in Blibbed with a reference: Chocolate Doom's C, without a window. So far that's the tables, how levels start, all that happens in them, every picture, and every sound.
 
     tools/heretic levels [PROGRAM]      compares the tables, and every level as it starts, in PROGRAM (default: ./blibbed) and the reference
-    tools/heretic states [PROGRAM] [NAME...]   compares every picture, and the state of the game after every tic, in all scripts without saving
+    tools/heretic states [PROGRAM] [NAME...]   compares every picture and sound, and the state of the game after every tic, in all scripts without saving
     tools/heretic repeat [NAME...]      plays every script in both builds of the reference, and says what isn't the same
     tools/heretic save FILE [NAME...]   plays them once, and writes the hashes of what came out to FILE
     tools/heretic cover [NAME...]       says how much of the C the scripts reach, and lists what they never do
@@ -310,19 +310,31 @@ def games(folder):
         s = Script().do("aim 90")
         for n in range(24): s.do(f"stand {n % 4} {n % 3 + 1}").do(f"view {[10, 11, 7][n % 3]}").do(f"power {[2, 1][n % 2]} {[900, 120][n // 2 % 2]}").wait(45)
         add(f"draw-players-{i}", s, demo=demo(folder, f"colours-{i}", 4, [(1, 1), (4, 1)][i], 1200, i + 5, 3, use=False))
+    # Every level's song for some minutes, in few frames, as its volume changes, down to none and up again, and as it stops for a while.
+    for i, (e, m) in enumerate(LEVELS):
+        s = Script().wait(5)
+        def listen(ms):
+            for _ in range(ms // 4000): s.do("wait 4000").wait(2)
+        listen(40000)
+        s.tap(F4, DOWN, DOWN)
+        for n in range(3):
+            s.tap(*[LEFT] * [2, 9, 5][(n + i) % 3]); listen(8000)
+            s.tap(*[RIGHT] * [15, 3, 8][(n + i) % 3]); listen(12000)
+        s.tap(ESC).wait(4).tap(PAUSE); listen(8000)
+        s.tap(PAUSE); listen(40000)
+        add(f"song-{e}{m}", s, (e, m), 1, options=["-nomonsters"])
     for i, options in enumerate(([], ["-longtics"], ["-nomonsters"], ["-respawn"])):
         add(f"record-{i}", tour(0, 900, f"record {i}"), (i + 1, 1), 3, options=["-record", "made", *options])
     return out + worlds()
 
 
-def play(program, game, folder, profile=None, ours=False, fewer=False):
-    """Plays a script, in a build of the reference or in Blibbed (`ours`). With `fewer`, the C draws no random numbers for sounds, as
-    Blibbed has none yet."""
+def play(program, game, folder, profile=None, ours=False):
+    """Plays a script, in a build of the reference or in Blibbed (`ours`), and records what the speakers would play."""
     name, args, script = game
     home = f"{folder}/{os.path.basename(program)}/{name}"
     os.makedirs(home)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED_", "DOOM", "REF_"))}
-    env.update(HOME=home, REF_HOME=home, BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds")
+    env.update(HOME=home, REF_HOME=home, BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds", BLIBBED_WAV=f"{home}/wav")
     if script: env["BLIBBED_REPLAY"] = script
     command = [program, "-iwad", wad, *args]
     if ours:
@@ -334,10 +346,9 @@ def play(program, game, folder, profile=None, ours=False, fewer=False):
             command += [ours_too] + ([" ".join(rest[at + 1:at + 1 + count])] if count else [])
             del rest[at:at + 1 + count]
         env.update(BLIBBED_HERETIC=" ".join(rest))
-    if fewer: env["REF_NO_OTHERS"] = "1"
     if profile: env["LLVM_PROFILE_FILE"] = f"{profile}/{name}.profraw"
     try:
-        r = subprocess.run(command, env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
+        r = subprocess.run(command, env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
         end, words = f"exit {r.returncode}", r.stdout.decode(errors="replace").replace(folder, "")
     except subprocess.TimeoutExpired: end, words = "never ended", ""
     def text(path): return open(path).read() if os.path.exists(path) else ""
@@ -346,7 +357,8 @@ def play(program, game, folder, profile=None, ours=False, fewer=False):
         for n in names:
             if n.endswith((".hsg", ".lmp")): files[os.path.relpath(f"{d}/{n}", home)] = hashlib.sha256(open(f"{d}/{n}", "rb").read()).hexdigest()
     parts = [[a.replace(folder, "") for a in args], script]
-    result = dict(game=name, input=hashlib.sha256(json.dumps(parts).encode()).hexdigest(), frames=text(f"{home}/hashes"), sounds=text(f"{home}/sounds"), end=end, words=words, files=files)
+    result = dict(game=name, input=hashlib.sha256(json.dumps(parts).encode()).hexdigest(), frames=text(f"{home}/hashes"), sounds=text(f"{home}/sounds"), end=end, words=words, files=files,
+                  speakers=hashlib.sha256(open(f"{home}/wav", "rb").read()).hexdigest() if os.path.exists(f"{home}/wav") else "")
     shutil.rmtree(home)
     return result
 
@@ -366,7 +378,7 @@ def difference(a, b):
         at = [i for i in range(min(len(x), len(y))) if x[i] != y[i]]
         if not at: return f"has {len(x)} and {len(y)} {part}"
         return f"in {len(at)} of its {part}, first {x[at[0]]!r} and {y[at[0]]!r}"
-    return next((f"in its {part}: {a[part]!r} and {b[part]!r}"[:300] for part in ("end", "files") if a[part] != b[part]), None)
+    return next((f"in its {part}: {a[part]!r} and {b[part]!r}"[:300] for part in ("end", "files", "speakers") if a[part] != b[part]), None)
 
 
 def cover(profiles, names):
@@ -403,7 +415,7 @@ def levels(program, folder):
         home = f"{folder}/{name}"
         os.makedirs(home)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED_", "DOOM", "REF_"))}
-        env.update({"HOME": home, "REF_HOME": home, variable: f"{home}/levels", "REF_NO_OTHERS": "1"})
+        env.update({"HOME": home, "REF_HOME": home, variable: f"{home}/levels"})
         r = subprocess.run(command, env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
         if r.returncode or not os.path.exists(f"{home}/levels"): sys.exit(f"heretic: {name} stopped with {r.returncode}: {r.stdout.decode(errors='replace')[-300:]}")
         found.append(dict(l.rsplit(" ", 1) for l in open(f"{home}/levels").read().splitlines()))
@@ -435,19 +447,24 @@ def states(program, wanted):
     try:
         all_games = [g for g in map(so_far, games(folder)) if g and (not wanted or g[0].startswith(tuple(wanted)))]
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
-            jobs = [(pool.submit(play, os.path.abspath(f"{reference}/reference"), g, folder, fewer=True), pool.submit(play, os.path.abspath(program), g, folder, ours=True)) for g in all_games]
+            jobs = [(pool.submit(play, os.path.abspath(f"{reference}/reference"), g, folder), pool.submit(play, os.path.abspath(program), g, folder, ours=True)) for g in all_games]
             results = [(a.result(), b.result()) for a, b in jobs]
     finally: shutil.rmtree(folder, ignore_errors=True)
-    bad = frames = 0
+    bad = frames = notes = 0
     for theirs, ours in results:
         a, b = ([l.split() for l in r["frames"].splitlines()] for r in (theirs, ours))
         frames += len(a)
         at = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), None)
         what = at is not None and " and ".join(n for n, i in (("picture", 1), ("state", 2)) if a[at][i:i + 1] != b[at][i:i + 1])
         if at is not None: what += f" in {sum(x != y for x, y in zip(a, b))} frames"
-        why = trouble(theirs) and "the reference: " + trouble(theirs) or at is not None and f"differs from frame {a[at][0]} on, first the {what}" or trouble(ours, True) or len(a) != len(b) and f"has {len(b)} frames and not {len(a)}"
+        # A sound's line has the frame, what it does, and five numbers.
+        x, y = (r["sounds"].splitlines() for r in (theirs, ours))
+        notes += len(x)
+        heard = next((i for i in range(max(len(x), len(y))) if x[i:i + 1] != y[i:i + 1]), None)
+        aloud = heard is not None and f"sounds other from its line {heard + 1} on, {(x[heard:heard + 1] or ['the end'])[0]!r} and not {(y[heard:heard + 1] or ['the end'])[0]!r}" or theirs["speakers"] != ours["speakers"] and "comes out of the speakers otherwise"
+        why = trouble(theirs) and "the reference: " + trouble(theirs) or at is not None and f"differs from frame {a[at][0]} on, first the {what}" or trouble(ours, True) or len(a) != len(b) and f"has {len(b)} frames and not {len(a)}" or aloud
         if why: bad += 1; print(f"{ours['game']}: {why}" + (f", then {trouble(ours, True)}" if at is not None and trouble(ours, True) else ""))
-    print(f"Compared the pictures and states of {len(results)} games, {frames} frames. {bad} differ.")
+    print(f"Compared the pictures, states and sounds of {len(results)} games, {frames} frames and {notes} notes of sound. {bad} differ.")
     if bad: sys.exit(1)
 
 

@@ -25,7 +25,7 @@ pub struct Slot {
 @repr(C)
 pub struct Sound {
     music: MusicPlayer,
-    recordings: [Recording; 128],
+    recordings: [Recording; 142],
     slots: [Slot; 8],
     /// The song's lump, or 0.
     song: u64,
@@ -34,12 +34,14 @@ pub struct Sound {
     noises: [Noise; 8],
     volume: i32,
     playing_song: i32, paused: i32,
+    /// The same for Heretic, which `src/heretic/sounds.blood` keeps.
+    heretic: heretic.Heard,
 }
 
 /// Reads the instruments that the music is played on.
 pub fn Sound.open(mut s: Sound) needs { Raw } {
     let genmidi: i32 = find_lump(key_of("genmidi"))
-    if genmidi >= 0 { s.music.start(read_copy(genmidi)) }
+    if genmidi >= 0 { s.music.start(read_copy(genmidi), is_heretic()) }
 }
 
 /// Before a sound's samples: 3 as 16 bits, the rate as 16 bits and the length as 32.
@@ -71,12 +73,15 @@ pub fn Sound.add(mut s: Sound, id: i32, n: i32) needs { Engine, Libc, Vars, std.
 }
 
 /// Starts sound `id` in a slot. Volumes go from 0 to 127, and places from 0 on the left to 254.
-pub fn Sound.start(mut s: Sound, slot: i32, id: i32, volume: i32, place: i32) needs { Libc, Vars, std.Unsafe } {
-    note(1, slot, id, volume, place)
+pub fn Sound.start(mut s: Sound, slot: i32, id: i32, volume: i32, place: i32) needs { Libc, Vars, std.Unsafe } { s.start_at(slot, id, volume, place, 127) }
+
+/// The same at a pitch, from 0 to 253. At 127 it's as recorded, and each one less makes it a 127th longer.
+pub fn Sound.start_at(mut s: Sound, slot: i32, id: i32, volume: i32, place: i32, pitch: i32) needs { Libc, Vars, std.Unsafe } {
+    note_all(1, slot, id, volume, place, pitch)
     let r: Recording = s.recordings[id.to_u64()]
     if r.rate <= 0 { s.slots[slot.to_u64()].samples = 0; return }
     let (left, right) = sides(volume, place)
-    let step: u32 = ((r.rate.to_u64() << 16) / SOUND_RATE.to_u64()).to_u32()
+    let step: u32 = ((r.rate.to_u64() << 16) * 127 / (SOUND_RATE.to_u64() * (254 - pitch).to_u64())).to_u32()
     s.slots[slot.to_u64()] = Slot { samples: r.samples, length: r.length, step: step, at: 0, left: left, right: right }
 }
 
@@ -146,6 +151,11 @@ pub fn Sound.skip(mut s: Sound, count: u64) {
 /// Plays the song in lump `n` instead of any other.
 pub fn Sound.play_music(mut s: Sound, n: i32, looping: bool) needs { Engine, Libc, Vars, std.Unsafe } {
     s.stop_music()
+    s.start_music(n, looping)
+}
+
+/// The same when there is no other.
+pub fn Sound.start_music(mut s: Sound, n: i32, looping: bool) needs { Engine, Libc, Vars, std.Unsafe } {
     note(5, n, if looping { 1 } else { 0 }, 0, 0)
     s.song = read_copy(n)
     if !s.music.play(s.song, lump_at(n.to_u64()).read().size.to_u64(), looping) {
@@ -164,6 +174,7 @@ pub fn Sound.give_back(mut s: Sound) needs { Libc } {
     for r in s.recordings { if r.samples != 0 { Libc.free(r.samples - SOUND_HEADER - SOUND_PAD.to_u64()) } }
     Libc.free(s.song)
     Libc.free(s.music.instruments)
+    Libc.free(s.heretic.curve)
 }
 
 pub fn Sound.pause_music(mut s: Sound, paused: bool) needs { Libc, Vars, std.Unsafe } {

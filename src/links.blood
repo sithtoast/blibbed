@@ -156,6 +156,12 @@ pub extern service Parts {
     @c_symbol("part_pause_sound") fn pause_sound_fn() -> std.ffi.CFn<Kept>
     fn give_back_sound(at: u64) = "part_give_back_sound"
     @c_symbol("part_give_back_sound") fn give_back_sound_fn() -> std.ffi.CFn<Kept>
+    fn settle_sound_volume(at: u64) = "part_settle_sound_volume"
+    @c_symbol("part_settle_sound_volume") fn settle_sound_volume_fn() -> std.ffi.CFn<Kept>
+    fn start_ambient(at: u64, a0: i32, a1: i32) = "part_start_ambient"
+    @c_symbol("part_start_ambient") fn start_ambient_fn() -> std.ffi.CFn<Kept>
+    fn list_sounds(at: u64) = "part_list_sounds"
+    @c_symbol("part_list_sounds") fn list_sounds_fn() -> std.ffi.CFn<Kept>
     fn h_open_bar(at: u64) = "part_h_open_bar"
     @c_symbol("part_h_open_bar") fn h_open_bar_fn() -> std.ffi.CFn<Kept>
     fn h_bar_tic(at: u64) = "part_h_bar_tic"
@@ -800,6 +806,30 @@ pub fn give_back_sound() needs { Parts, Vars, std.Unsafe } {
     if sound_part() == 0 { return }
     let _ = Parts.give_back_sound_fn()
     Parts.give_back_sound(sound_part())
+}
+
+@c_fn("part_settle_sound_volume")
+pub fn part_settle_sound_volume(mut p: Sound) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.settle_volume() } }
+pub fn settle_sound_volume() needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.settle_sound_volume_fn()
+    Parts.settle_sound_volume(sound_part())
+}
+
+@c_fn("part_start_ambient")
+pub fn part_start_ambient(mut p: Sound, a0: i32, a1: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.ambient(a0, a1) } }
+pub fn start_ambient(a0: i32, a1: i32) needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.start_ambient_fn()
+    Parts.start_ambient(sound_part(), a0, a1)
+}
+
+@c_fn("part_list_sounds")
+pub fn part_list_sounds(mut p: Sound) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.list() } }
+pub fn list_sounds() needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.list_sounds_fn()
+    Parts.list_sounds(sound_part())
 }
 
 @c_fn("part_h_open_bar")

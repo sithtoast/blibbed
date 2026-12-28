@@ -39,6 +39,8 @@ pub struct FmVoice {
     channel: i32,
     key: i32, note: i32, frequency: i32, volume: i32,
     level: i32, first_level: i32,
+    /// How long its instrument sounds, for `drop_voice_as_before`: less is dropped first.
+    lasts: i32,
 }
 
 /// One of the song's 16 parts.
@@ -57,6 +59,8 @@ pub struct MusicPlayer {
     used: [i32; 9], used_count: u64,
     parts: [Part16; 16],
     volume: i32, start_volume: i32,
+    /// Whether it does as the older version of Doom II's sound library did, which Heretic has.
+    older: i32,
 
     /// The song, or 0, and where in it to read next.
     song: u64, length: u64, start: u64, at: u64,
@@ -184,8 +188,9 @@ priv fn MusicPlayer.sound_of(p: MusicPlayer, instrument: i32, second: i32) -> u6
 priv fn flags_of(p: MusicPlayer, instrument: i32) -> i32 needs { std.Unsafe } { byte(p.instruments + 8 + instrument.to_u64() * INSTRUMENT_SIZE) }
 
 /// Starts the player with a GENMIDI lump, which must stay where it is.
-pub fn MusicPlayer.start(mut p: MusicPlayer, instruments: u64) {
+pub fn MusicPlayer.start(mut p: MusicPlayer, instruments: u64, older: bool) {
     p.instruments = instruments
+    p.older = if older { 1 } else { 0 }
     p.chip.start()
     // What Doom sets at the start, some of which the chip doesn't have.
     for r in 0x40i32..0x56 { p.chip.write(r, 0x3f) }
@@ -204,8 +209,10 @@ pub fn MusicPlayer.start(mut p: MusicPlayer, instruments: u64) {
 
 priv fn key_off(mut p: MusicPlayer, v: i32) { p.chip.write(REG_KEY + v, p.voices[v.to_u64()].frequency >> 8) }
 
-/// Stops the voice at a place in the list of used ones.
+/// Stops the voice at a place in the list of used ones. The older library takes a second voice's first for the next in the list, and
+/// when there is none, it loses all voices for good.
 priv fn release(mut p: MusicPlayer, i: u64) {
+    if i >= p.used_count { p.used_count = 0; p.free_count = 0; return }
     let v: i32 = p.used[i]
     key_off(mut p, v)
     p.voices[v.to_u64()].channel = -1
@@ -214,6 +221,7 @@ priv fn release(mut p: MusicPlayer, i: u64) {
     for n in i..p.used_count { p.used[n] = p.used[n + 1] }
     p.free[p.free_count] = v
     p.free_count += 1
+    if p.older != 0 && p.voices[v.to_u64()].second != 0 { release(mut p, i) }
 }
 
 /// Stops a part's notes: one key, or all when `key` is -1.
@@ -231,6 +239,16 @@ priv fn drop_voice(mut p: MusicPlayer) {
     for i in 0u64..p.used_count {
         let v: FmVoice = p.voices[p.used[i].to_u64()]
         if v.second != 0 || v.channel >= p.voices[p.used[worst].to_u64()].channel { worst = i }
+    }
+    release(mut p, worst)
+}
+
+/// The older library drops the one that lasts least, of this part or a later one, but not one of the last three.
+priv fn drop_voice_as_before(mut p: MusicPlayer, part: i32) {
+    let (worst, least) = (0u64, 0x8000i32)
+    for i in 0u64..p.used_count - 3 {
+        let v: FmVoice = p.voices[p.used[i].to_u64()]
+        if v.lasts < least && v.channel >= part { worst = i; least = v.lasts }
     }
     release(mut p, worst)
 }
@@ -258,6 +276,7 @@ priv fn set_instrument(mut p: MusicPlayer, v: i32, instrument: i32, second: i32)
     load_operator(mut p, FIRST_REGISTER[n] + 3, from + 7, level)
     load_operator(mut p, FIRST_REGISTER[n], from, first_level)
     p.chip.write(REG_FEEDBACK + v, feedback | 0x30)
+    p.voices[n].lasts = 30 - (byte(from + 8) >> 4) - (byte(from + 9) & 15)
 }
 
 priv fn set_volume(mut p: MusicPlayer, v: i32, volume: i32) needs { std.Unsafe } {
@@ -328,6 +347,14 @@ pub fn note_on(mut p: MusicPlayer, part: i32, key: i32, volume: i32) needs { std
     if drum && (key < 35 || key > 81) { return }
     let instrument: i32 = if drum { FIRST_PERCUSSION + key - 35 } else { p.parts[part.to_u64()].instrument }
     let note: i32 = if drum { 60 } else { key }
+    if p.older != 0 {
+        let two: bool = (flags_of(p, instrument) & TWO_VOICES) != 0
+        if p.used_count == FM_CHANNELS { drop_voice_as_before(mut p, part) }
+        if p.used_count == FM_CHANNELS - 1 && two { drop_voice_as_before(mut p, part) }
+        if two { voice_on(mut p, part, instrument, 1, note, key, volume) }
+        voice_on(mut p, part, instrument, 0, note, key, volume)
+        return
+    }
     if p.free_count == 0 { drop_voice(mut p) }
     voice_on(mut p, part, instrument, 0, note, key, volume)
     if (flags_of(p, instrument) & TWO_VOICES) != 0 { voice_on(mut p, part, instrument, 1, note, key, volume) }

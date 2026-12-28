@@ -4,7 +4,7 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
-- First steps towards Heretic: the picker says what a Heretic WAD is, and that it can't be played yet. All its rules are there: levels, movement, flying, items, artifacts, weapons, monsters, bosses, chickens and its demos. So is all it shows: the view, the bar, the menus, the map, the chat, the cheats, the scores, the stories and the title pages. `tools/heretic` compares all that with the C, tic by tic and pixel by pixel. Sound and saved games come later.
+- First steps towards Heretic: the picker says what a Heretic WAD is, and that it can't be played yet. All its rules are there: levels, movement, flying, items, artifacts, weapons, monsters, bosses, chickens and its demos. So is all it shows: the view, the bar, the menus, the map, the chat, the cheats, the scores, the stories and the title pages. And so are its sounds and music, with Heretic's own rules for what is heard, where from and how high. `tools/heretic` compares all that with the C, tic by tic, pixel by pixel and sample by sample. Saved games come later.
 
 ## 0.27.0 - 2026-12-28
 

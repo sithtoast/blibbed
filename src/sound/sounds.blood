@@ -22,6 +22,7 @@ priv fn named_lump(prefix: str, name: str) -> i32 needs { Engine, Vars, std.Unsa
 
 /// Loads every sound, and sets the volumes from the menu, each from 0 to 127.
 pub fn Sound.prepare(mut s: Sound, volume: i32, music_volume: i32) needs { Raw } {
+    if is_heretic() { heretic.prepare_sounds(mut s, volume, music_volume); return }
     for id in 1i32..SOUND_COUNT { s.add(id, named_lump("ds", worded(sound_name(recording(id))))) }
     s.set_volume(volume)
     s.set_music_volume(music_volume)
@@ -30,10 +31,18 @@ pub fn Sound.prepare(mut s: Sound, volume: i32, music_volume: i32) needs { Raw }
 pub fn Sound.set_volume(mut s: Sound, volume: i32) needs { Engine } {
     if volume < 0 || volume > 127 { stop_with("Attempt to set sfx volume at $volume") }
     s.volume = volume
+    s.heretic.near = volume
 }
+
+/// In Heretic, how loud all but the nearest sounds are only changes when the menu closes.
+pub fn Sound.settle_volume(mut s: Sound) { s.heretic.volume = s.heretic.near }
 
 pub fn Sound.set_music_volume(mut s: Sound, volume: i32) needs { Engine, Libc, Vars, std.Unsafe } {
     if volume < 0 || volume > 127 { stop_with("Attempt to set music volume at $volume") }
+    if is_heretic() { heretic.set_song_loudness(mut s, volume) } else { s.set_loudness(volume) }
+}
+
+pub fn Sound.set_loudness(mut s: Sound, volume: i32) needs { Libc, Vars, std.Unsafe } {
     note(4, volume, 0, 0, 0)
     s.music.set_master(volume)
 }
@@ -46,6 +55,7 @@ priv fn silence(mut s: Sound, slot: i32) needs { Libc, Vars, std.Unsafe } {
 
 /// Stops the sound that something is making.
 pub fn Sound.hush(mut s: Sound, from: u64) needs { Libc, Vars, std.Unsafe } {
+    if is_heretic() { heretic.hush(mut s, from); return }
     for i in 0i32..SOUND_SLOTS {
         if s.noises[i.to_u64()].id != 0 && s.noises[i.to_u64()].from == from { silence(mut s, i); return }
     }
@@ -84,6 +94,7 @@ priv fn heard(s: Sound, ears: Mobj, from: Mobj) -> (i32, i32) needs { Vars, std.
 
 /// Starts a sound, made by the thing or place at `from`, or everywhere when that's 0.
 pub fn Sound.make(mut s: Sound, from: u64, id: i32) needs { Raw } {
+    if is_heretic() { heretic.make_sound(mut s, from, id); return }
     if id < 1 || id >= SOUND_COUNT { stop_with("Bad sfx #: $id") }
     let volume: i32 = s.volume
     // One that borrows another's recording isn't even started when it can't be heard.
@@ -107,6 +118,7 @@ pub fn Sound.make(mut s: Sound, from: u64, id: i32) needs { Raw } {
 
 /// Moves the sounds as `ears` and what makes them move, and frees the slots of those that ended.
 pub fn Sound.update(mut s: Sound, ears: Mobj) needs { Raw } {
+    if is_heretic() { heretic.update_made(mut s); return }
     for i in 0i32..SOUND_SLOTS {
         let noise: Noise = s.noises[i.to_u64()]
         if noise.id == 0 { continue }
@@ -120,6 +132,7 @@ pub fn Sound.update(mut s: Sound, ears: Mobj) needs { Raw } {
 
 /// Stops every sound and starts the level's music.
 pub fn Sound.begin_level(mut s: Sound) needs { Raw } {
+    if is_heretic() { heretic.begin_level_sounds(mut s); return }
     for i in 0i32..SOUND_SLOTS { silence(mut s, i) }
     s.paused = 0
     let map: i32 = gamemap()
@@ -136,6 +149,7 @@ pub fn Sound.begin_level(mut s: Sound) needs { Raw } {
 
 /// Plays a song unless it's already the one playing. From `SONG_COUNT` on, it's that and the number of its lump.
 pub fn Sound.change_music(mut s: Sound, song: i32, looping: bool) needs { Raw } {
+    if is_heretic() { heretic.play_song(mut s, song, looping); return }
     // A version of the title music made for this sound card.
     let n: i32 = if song == MUS_INTRO && named_lump("d_", worded(SONGS[MUS_INTROA.to_u64()])) >= 0 { MUS_INTROA } else { song }
     if n <= 0 { stop_with("Bad music number $n") }
@@ -158,7 +172,12 @@ pub fn Sound.end_music(mut s: Sound) needs { Libc, Vars, std.Unsafe } {
 
 /// Pauses the music with the game. Sounds play to their end.
 pub fn Sound.pause(mut s: Sound, paused: bool) needs { Libc, Vars, std.Unsafe } {
+    if is_heretic() { s.pause_music(paused); return }
     if s.playing_song == 0 || (s.paused != 0) == paused { return }
     s.pause_music(paused)
     s.paused = if paused { 1 } else { 0 }
 }
+
+/// For Heretic: a sound from nowhere, and the list of all that play.
+pub fn Sound.ambient(mut s: Sound, id: i32, loud: i32) needs { Raw } { heretic.make_ambient(mut s, id, loud) }
+pub fn Sound.list(s: Sound) needs { Raw } { heretic.list_made(s) }
