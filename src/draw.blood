@@ -29,7 +29,7 @@ priv const FUZZ: [i32; 50] = [
 
 /// The place on the screen of the view's column `x`, row `y`.
 @inline
-priv fn Render.place(r: Render, x: i32, y: i32) -> u64 {
+pub fn Render.place(r: Render, x: i32, y: i32) -> u64 {
     ((r.view.y + y) * r.stride + r.view.x + (x << r.low)).to_u64()
 }
 
@@ -37,7 +37,13 @@ priv fn Render.place(r: Render, x: i32, y: i32) -> u64 {
 pub fn draw_column(mut r: Render, mut screen: [u8], w: World, c: Column) needs { Engine, std.Unsafe } {
     if c.shade == SHADOW { draw_shadow(mut r, mut screen, w, c); return }
     if c.y2 < c.y1 { return }
-    if c.mixes != 0 { draw_clear(r, mut screen, w, c); return }
+    if c.mixes != 0 {
+        // Heretic leaves out the view's first row and its last, but not for players in other colours.
+        if w.heretic && c.dye == 0 {
+            draw_clear(r, mut screen, w, Column { y1: std.num.max(c.y1, 1), y2: std.num.min(c.y2, r.view.height - 2), ..c })
+        } else { draw_clear(r, mut screen, w, c) }
+        return
+    }
     let wide: bool = r.low != 0
     let at: u64 = r.place(c.x, c.y1)
     let row: i32 = c.mid + (c.y1 - r.center_y) * c.step
@@ -133,8 +139,10 @@ priv fn draw_clear(r: Render, mut screen: [u8], w: World, c: Column) needs { std
     let map: u64 = w.colormaps + c.shade.to_u64()
     let at: u64 = r.place(c.x, c.y1)
     let row: i32 = c.mid + (c.y1 - r.center_y) * c.step
+    // As in `draw_column`, a player's in other colours doesn't wrap at 128.
+    let wraps: bool = !w.heretic || c.dye == 0
     for y in c.y1..c.y2 + 1 {
-        let texel: u8 = load<u8>(c.source + ((row >> 16) & 127).to_u64())
+        let texel: u8 = load<u8>(c.source + (if wraps { (row >> 16) & 127 } else { row >> 16 }).to_i64().to_u64())
         if c.dye != 0 { texel = load<u8>(c.dye + texel.to_u64()) }
         let mixes: u64 = c.mixes + load<u8>(map + texel.to_u64()).to_u64() * 256
         screen[at] = load<u8>(mixes + screen[at].to_u64())
@@ -180,6 +188,7 @@ pub struct Span { y: i32, x1: i32, x2: i32, x: i32, y_at: i32, xstep: i32, ystep
 
 @overflow(wrap)
 pub fn draw_span(r: Render, mut screen: [u8], w: World, s: Span) needs { Engine, std.Unsafe } {
+    if w.heretic { heretic.draw_span(r, mut screen, w, s); return }
     // Both coordinates in one number, each with 6 bits of whole part and 10 of fraction.
     let spot: u32 = ((s.x.to_u32() << 10) & 0xffff0000) | ((s.y_at >> 6).to_u32() & 0xffff)
     let step: u32 = ((s.xstep.to_u32() << 10) & 0xffff0000) | ((s.ystep >> 6).to_u32() & 0xffff)
@@ -279,7 +288,8 @@ pub fn Render.fill_border(mut r: Render) needs { Raw } {
         if r.border != 0 { free_block(r.border); r.border = 0 }
         return
     }
-    if r.border == 0 { r.border = alloc(SCREEN_W * (SCREEN_H - BAR_H), PU_STATIC, 0) }
+    if r.border == 0 { r.border = alloc(SCREEN_W * (if is_heretic() { SCREEN_H } else { SCREEN_H - BAR_H }), PU_STATIC, 0) }
+    if is_heretic() { heretic.fill_border(v, r.border); return }
     let tile: u64 = cache_lump(must_find_named(border_name()), PU_CACHE).raw()
     for y in 0i32..SCREEN_H - BAR_H {
         for x in 0i32..SCREEN_W {
@@ -312,9 +322,14 @@ pub fn Render.erase(r: Render, mut screen: [u8], from: i32, count: i32) needs { 
     for i in from..from + count { screen[i.to_u64()] = load_at<u8>(r.border, i) }
 }
 
-pub fn Render.draw_border(r: Render, mut screen: [u8]) needs { std.Unsafe } {
+pub fn Render.draw_border(r: Render, mut screen: [u8]) needs { Vars, std.Unsafe } {
     let v: View = r.plain
     if v.scaled == SCREEN_W { return }
+    if is_heretic() {
+        // All of it, as the view comes over it.
+        r.erase(mut screen, 0, SCREEN_W * (SCREEN_H - heretic.BAR_H))
+        return
+    }
     let top: i32 = (SCREEN_H - BAR_H - v.height) / 2
     let side: i32 = (SCREEN_W - v.scaled) / 2
     // The top with one row's left side, then one row's right side with the bottom.

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Compares Heretic in Blibbed with a reference: Chocolate Doom's C, without a window. So far that's the tables, how levels start, and all that happens in them.
+"""Compares Heretic in Blibbed with a reference: Chocolate Doom's C, without a window. So far that's the tables, how levels start, all that happens in them, and what the player sees of that.
 
     tools/heretic levels [PROGRAM]      compares the tables, and every level as it starts, in PROGRAM (default: ./blibbed) and the reference
-    tools/heretic states [PROGRAM] [NAME...]   compares the state of the game after every tic, in all scripts that stay in a level
+    tools/heretic states [PROGRAM] [NAME...]   compares every picture of what the player sees, and the state of the game, in all scripts that stay in a level
     tools/heretic repeat [NAME...]      plays every script in both builds of the reference, and says what isn't the same
     tools/heretic save FILE [NAME...]   plays them once, and writes the hashes of what came out to FILE
     tools/heretic cover [NAME...]       says how much of the C the scripts reach, and lists what they never do
@@ -274,6 +274,10 @@ def games(folder):
     s = Script().do("power 4 200").do("turn 90").do("give 5 1").wait(20).do("use 5").wait(90).do("turn 1300").do("turn -1").wait(200).do("turn -1").hold(CTRL, 60).do("turn 0").wait(60)
     for n in range(6): s.do("give 5 1").do("turn 60").do("block 0").wait([20, 200][n % 2]).do("use 5").wait(100).hold(USE, 6).wait(80)
     add("rule-chicken", s, (1, 1), 3)
+    # A floor with more neighbours than Doom could count, which rises to the lowest of them.
+    add("rule-neighbours", Script().wait(20).do("cross 1140 22").wait(700), (4, 9), 1)
+    # The ways out are gone once crossed.
+    for special in 52, 105: add(f"rule-way-out-{special}", Script().wait(20).do(f"cross 1140 {special}").wait(30), (4, 9), 1)
     # Who burns, and comes back to life while that goes on, or later.
     s = Script()
     s.do("meet 140").do("meet 140").do("meet 140")
@@ -283,14 +287,29 @@ def games(folder):
     for i, (e, kind, health) in enumerate(((1, 116, 700), (2, 140, 3000), (3, 135, 3500), (4, 116, 700), (5, 140, 3000))):
         s = Script().do("cheat 2").do(f"hurt {health - 20}").do(f"meet {kind}").wait(30).do("hurt 30").wait(500).do(f"hurt {health}").wait(900)
         add(f"rule-boss-{e}", s, (e, 8), 3)
+    # Every size of the view, while the player looks up and down, on every sky and with all that changes how things look.
+    for i, (e, m) in enumerate([(1, 1), (2, 1), (3, 1), (4, 5), (5, 4), (1, 6), (2, 6), (3, 7)]):
+        s = Script().do("cheat 2").do(f"tour {[13, 0, 1037][i % 3]}")
+        for n in range(27):
+            size = [10, 11, 3, 4, 5, 6, 7, 8, 9][(n + i) % 9]
+            s.do(f"view {size}").do(f"power {[1, 2, 4, 5, 6][(n + i) % 5]} {[140, 700, 1000, 60][n % 4]}").do(f"meet {[102, 5, 108, 124, 12, 129, 140, 0, 116][(n * 2 + i) % 9]}")
+            s.hold(LOOK_UP if n % 2 else LOOK_DOWN, [8, 40, 70][n % 3]).hold([UP, LEFT, RIGHT, DOWN][n % 4], 25).hold(CTRL, 12).hold(LOOK_DOWN if n % 2 else LOOK_UP, 45)
+            if n % 7 == 6: s.do("turn 90").hold(CTRL, 60).do("turn 0").wait(20)
+            s.tap(49 + n % 7)
+        add(f"draw-{e}{m}", s, (e, m), i % 5 + 1, options=[[], ["-solo-net"]][i % 2])
+    # Players in all colours, some of them hardly to be seen.
+    for i in range(2):
+        s = Script().do("aim 90")
+        for n in range(24): s.do(f"stand {n % 4} {n % 3 + 1}").do(f"view {[10, 11, 7][n % 3]}").do(f"power {[2, 1][n % 2]} {[900, 120][n // 2 % 2]}").wait(45)
+        add(f"draw-players-{i}", s, demo=demo(folder, f"colours-{i}", 4, [(1, 1), (4, 1)][i], 1200, i + 5, 3, use=False))
     for i, options in enumerate(([], ["-longtics"], ["-nomonsters"], ["-respawn"])):
         add(f"record-{i}", tour(0, 900, f"record {i}"), (i + 1, 1), 3, options=["-record", "made", *options])
     return out + worlds()
 
 
 def play(program, game, folder, profile=None, ours=False, fewer=False):
-    """Plays a script, in a build of the reference or in Blibbed (`ours`). With `fewer`, the C's states leave out what only sounds, the
-    torch and the view decide, as Blibbed doesn't have those yet."""
+    """Plays a script, in a build of the reference or in Blibbed (`ours`). With `fewer`, the C draws no random numbers for sounds, and
+    its pictures are only what the player sees of the level, as Blibbed has no more yet."""
     name, args, script = game
     home = f"{folder}/{os.path.basename(program)}/{name}"
     os.makedirs(home)
@@ -393,7 +412,7 @@ def in_levels(game):
     """What there is of a script to compare the states of so far, or nothing: all that happens in a level, but no menus, map, scores,
     stories, typing, cheats, saving or recording. What comes before the first of them is still good."""
     name, args, script = game
-    if not name.startswith(("world-", "demo", "level-", "tour-", "fly-", "dying", "chicken", "dsparil-", "mouse", "coop", "death", "back", "rule-")): return None
+    if not name.startswith(("world-", "demo", "level-", "tour-", "fly-", "dying", "chicken", "dsparil-", "mouse", "coop", "death", "back", "rule-", "draw-")): return None
     if name.startswith(("tour-exits", "tour-saving", "tour-timer")): return None
     orders = [o.split(" ", 1) for o in script.split(", ")] if script else []
     # Nor what the keys for the inventory and the size of the view do, nor what others type.
@@ -417,12 +436,14 @@ def states(program, wanted):
     finally: shutil.rmtree(folder, ignore_errors=True)
     bad = frames = 0
     for theirs, ours in results:
-        a, b = ([l.split()[::2] for l in r["frames"].splitlines()] for r in (theirs, ours))
+        a, b = ([l.split() for l in r["frames"].splitlines()] for r in (theirs, ours))
         frames += len(a)
         at = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), None)
-        why = trouble(theirs) and "the reference: " + trouble(theirs) or at is not None and f"differs from frame {a[at][0]} on" or trouble(ours, True) or len(a) != len(b) and f"has {len(b)} frames and not {len(a)}"
+        what = at is not None and " and ".join(n for n, i in (("picture", 1), ("state", 2)) if a[at][i] != b[at][i])
+        if at is not None: what += f" in {sum(x != y for x, y in zip(a, b))} frames"
+        why = trouble(theirs) and "the reference: " + trouble(theirs) or at is not None and f"differs from frame {a[at][0]} on, first the {what}" or trouble(ours, True) or len(a) != len(b) and f"has {len(b)} frames and not {len(a)}"
         if why: bad += 1; print(f"{ours['game']}: {why}" + (f", then {trouble(ours, True)}" if at is not None and trouble(ours, True) else ""))
-    print(f"Compared the states of {len(results)} games, {frames} frames. {bad} differ.")
+    print(f"Compared the pictures and states of {len(results)} games, {frames} frames. {bad} differ.")
     if bad: sys.exit(1)
 
 

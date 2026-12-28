@@ -62,7 +62,7 @@ pub fn highest_ceiling(s: SectorRef) -> i32 needs { std.Unsafe } {
 
 /// The lowest floor around a sector that is above it, or its own.
 @overflow(wrap)
-pub fn next_floor(s: SectorRef) -> i32 needs { Engine, std.Unsafe } {
+pub fn next_floor(s: SectorRef) -> i32 needs { Engine, Vars, std.Unsafe } {
     let own: i32 = s.floorheight()
     let above: i32 = own
     let best: i32 = own
@@ -70,9 +70,9 @@ pub fn next_floor(s: SectorRef) -> i32 needs { Engine, std.Unsafe } {
     for i in 0i32..s.linecount() {
         let other: SectorRef = s.line(i).beyond(s)
         if !other.some() || other.floorheight() <= above { continue }
-        // The original kept a list of 20, and the 22nd wrote over the height it compared with.
-        if count == 21 { above = other.floorheight() }
-        else if count == 22 { stop_with("Sector with more than 22 adjoining sectors. Vanilla will crash here") }
+        // The original kept a list of 20, and the 22nd wrote over the height it compared with. Heretic takes them all.
+        if count == 21 && !is_heretic() { above = other.floorheight() }
+        else if count == 22 && !is_heretic() { stop_with("Sector with more than 22 adjoining sectors. Vanilla will crash here") }
         if count == 0 || other.floorheight() < best { best = other.floorheight() }
         count += 1
     }

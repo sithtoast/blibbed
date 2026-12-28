@@ -8,18 +8,16 @@ priv const WAYS: [(i32, bool, i32); 4] = [(1, true, 0), (4, true, 0), (1, false,
 pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
     doom.set_hashed_tic(doom.gametic())
     doom.set_state_hash(0xcbf29ce484222325)
-    // The 0s are for the random numbers that sounds draw and for the torch, which come with the sounds.
     doom.mix_all([
-        doom.gamestate(), doom.gamemap(), 0, doom.prndindex(), doom.leveltime(), doom.totalkills(), doom.totalitems(), doom.totalsecret(),
+        doom.gamestate(), doom.gamemap(), doom.rndindex(), doom.prndindex(), doom.leveltime(), doom.totalkills(), doom.totalitems(), doom.totalsecret(),
         doom.gameepisode(), doom.gameskill(), doom.bit(doom.respawnmonsters()), doom.paused(), doom.bit(doom.usergame()), doom.bit(doom.viewactive()),
         doom.bit(doom.netgame()), doom.deathmatch(), doom.bit(doom.demoplayback()), doom.consoleplayer(), doom.displayplayer(),
-        doom.bit(doom.inventory_open()), doom.inventory_at(), doom.inventory_place(), doom.inventory_tics(), 0, 0,
+        doom.bit(doom.inventory_open()), doom.inventory_at(), doom.inventory_place(), doom.inventory_tics(), doom.torch(), doom.torch_change(),
         doom.ambients(), doom.ambient_tics(), doom.ambient_volume(), if doom.level_timer() { doom.level_time_count() } else { 0 },
     ])
     if doom.gamestate() != doom.GS_LEVEL || !doom.thinkercap().next().some() { return doom.state_hash() }
     for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { mix_player(doom.player_at(i)) } }
-    // Nothing is drawn yet, so nor what the player has seen.
-    doom.mix_level(doom.ML_MAPPED ^ -1)
+    doom.mix_level(if doom.hash_unmapped() { doom.ML_MAPPED ^ -1 } else { -1 })
     let t: doom.Thinker = doom.thinkercap().next()
     while t != doom.thinkercap() {
         if is_thing(t) { mix_thing(doom.Mobj { at: t.at }) } else { doom.mix_thinker(t) }
@@ -27,9 +25,6 @@ pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
     }
     doom.state_hash()
 }
-
-/// Whether chance decides how a torch lights a player's view now. That isn't drawn yet either.
-priv fn flickers(p: doom.Player) -> bool needs { std.Unsafe } { p.h_power(PW_INFRARED) > BLINKS_BELOW && p.h_power(PW_INVULNERABILITY) == 0 }
 
 priv fn mix_player(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     let c: doom.Command = p.command()
@@ -44,7 +39,7 @@ priv fn mix_player(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     for i in 0i32..6 { doom.mix(p.h_ammo(i).to_i64()); doom.mix(p.h_maxammo(i).to_i64()) }
     doom.mix_all([
         p.readyweapon(), p.pendingweapon(), p.attackdown(), p.usedown(), p.cheats(), p.refire(), p.killcount(), p.itemcount(), p.secretcount(),
-        p.damagecount(), p.bonuscount(), p.extralight(), if flickers(p) { 0 } else { p.fixedcolormap() }, if p.damagecount() != 0 { trace_of(p.attacker()) } else { 1 },
+        p.damagecount(), p.bonuscount(), p.extralight(), p.fixedcolormap(), if p.damagecount() != 0 { trace_of(p.attacker()) } else { 1 },
     ])
     if p.message() != 0 {
         let i: i32 = 0

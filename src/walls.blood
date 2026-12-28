@@ -36,12 +36,19 @@ priv struct Run {
     masked: i32,
 }
 
+/// The sine of `angle` for `scale_at`. Heretic takes angles from 180 degrees on as below 0, and so finds what its tables have before
+/// the sines: the tangents. That happens for walls seen from their very edge.
+@inline
+priv fn scale_sine(w: World, angle: u32) -> i32 needs { std.Unsafe } {
+    if w.heretic && angle >= ANG180 { load_at<i32>(w.tangent, (angle >> 19).to_i32() - 4096) } else { sine(w, angle) }
+}
+
 /// How big something at `angle` on the wall looks. `normal` points straight at the wall, `distance`
 /// away.
 @overflow(wrap)
 priv fn Render.scale_at(r: Render, w: World, angle: u32, normal: u32, distance: i32) -> i32 needs { std.Unsafe } {
-    let num: i32 = mul(r.projection, sine(w, ANG90 + (angle - normal))) << r.low
-    let den: i32 = mul(distance, sine(w, ANG90 + (angle - r.angle)))
+    let num: i32 = mul(r.projection, scale_sine(w, ANG90 + (angle - normal))) << r.low
+    let den: i32 = mul(distance, scale_sine(w, ANG90 + (angle - r.angle)))
     if den > num >> 16 { std.num.min(std.num.max(div(num, den), 256), 64 * r.fine * FRACUNIT) } else { 64 * r.fine * FRACUNIT }
 }
 
@@ -281,7 +288,9 @@ priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Ra
         let step: i32 = 0
         if run.textured {
             let angle: i32 = ((run.center_angle + r.x_angle[i]) >> 19).to_i32()
-            u = (run.offset - mul(load_at<i32>(w.tangent, angle), run.distance)) >> 16
+            // Past the last tangent, Heretic finds the first sines.
+            let slope: i32 = if angle > 4095 && w.heretic { load_at<i32>(w.sine, angle - 4096) } else { load_at<i32>(w.tangent, angle) }
+            u = (run.offset - mul(slope, run.distance)) >> 16
             shade = r.scale_shade(run.light, scale)
             step = (0xffffffffu32 / scale.to_u32()).to_i32()
         }

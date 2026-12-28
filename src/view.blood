@@ -52,6 +52,8 @@ pub struct World {
     guises: bool,
     /// Whether light fades smoothly, and whether parts of some pictures shine: see `src/lights.blood`.
     fades: bool, shines: bool,
+    /// Whether the game is Heretic, and where a thing nobody quite sees finds its `Column.mixes` there.
+    heretic: bool, ghosts: u64,
     sky_flat: i32, sky_texture: i32,
     texture_count: i32, first_flat: i32, flat_count: i32, first_sprite: i32, sprite_lumps: i32, sprite_count: i32,
 }
@@ -68,6 +70,8 @@ pub struct Eye {
     x: i32, y: i32, z: i32, angle: u32,
     extra_light: i32, fixed_shade: i32, light: i32, shadowed: i32,
     hands: [Hand; 2],
+    /// In Heretic, how many rows below its middle the view looks straight ahead.
+    tilt: i32,
 }
 
 /// The view's size and place on the screen.
@@ -106,6 +110,8 @@ pub const NO_ROWS: u16 = 0xffff
 @repr(C)
 pub struct Plane {
     height: i32, flat: i32, light: i32,
+    /// In Heretic, the kind of its part of the level, as some of those move.
+    special: i32,
     min_x: i32, max_x: i32,
     top: [u16; 1714],
     bottom: [u16; 1714],
@@ -122,6 +128,10 @@ pub struct Vis {
     /// An offset into the colormaps, or `SHADOW`.
     shade: i32,
     flags: i32,
+    /// Whether it's the weapon or its flash.
+    hand: bool,
+    /// How many rows of its picture are under water, or whatever else it stands in.
+    sunk: i32,
     /// How many rows of its picture shine, from the top, or 0 if nothing limits that: see `lit_rows`.
     lit_rows: i32,
     /// As in `Column`, but for the colours that other players wear.
@@ -367,7 +377,7 @@ priv fn init(mut r: Render, mut w: World) needs { Raw } {
     print_text(".")
     init_sprite_sizes(mut w)
     w.colormaps = cache_lump(must_find_named("COLORMAP"), PU_STATIC).raw()
-    init_translations(mut w)
+    if w.heretic { heretic.open_colours(mut w) } else { init_translations(mut w) }
     print_text("....")
     for i in 0i32..LIGHTS {
         for j in 0i32..DEPTH_LIGHTS {
@@ -378,13 +388,13 @@ priv fn init(mut r: Render, mut w: World) needs { Raw } {
 }
 
 /// The view on the screen, for each size from 3 to 11.
-priv fn plain_view(blocks: i32, low: i32) -> View {
+priv fn plain_view(blocks: i32, low: i32) -> View needs { Vars, std.Unsafe } {
     let scaled: i32 = if blocks == 11 { SCREEN_W } else { blocks * 32 }
-    let height: i32 = if blocks == 11 { SCREEN_H } else { (blocks * 168 / 10) & -8 }
+    let height: i32 = if blocks == 11 { SCREEN_H } else if is_heretic() { blocks * 158 / 10 } else { (blocks * 168 / 10) & -8 }
     View {
         width: scaled >> low, scaled, height,
         x: (SCREEN_W - scaled) >> 1,
-        y: if scaled == SCREEN_W { 0 } else { (SCREEN_H - BAR_H - height) >> 1 },
+        y: if scaled == SCREEN_W { 0 } else { (SCREEN_H - (if is_heretic() { heretic.BAR_H } else { BAR_H }) - height) >> 1 },
     }
 }
 
@@ -392,7 +402,7 @@ priv fn plain_view(blocks: i32, low: i32) -> View {
 /// `wide` is how many of the screen's pixels the picture is wide. A view as wide as the screen becomes as wide as that, and
 /// what the middle shows stays the same.
 @overflow(wrap)
-priv fn resize(mut r: Render, w: World, blocks: i32, low: i32, fine: i32, wide: i32) needs { std.Unsafe } {
+priv fn resize(mut r: Render, w: World, blocks: i32, low: i32, fine: i32, wide: i32) needs { Vars, std.Unsafe } {
     let plain: View = plain_view(blocks, low)
     let side: i32 = (wide - SCREEN_W) / 2
     let more: i32 = if plain.scaled == SCREEN_W { side } else { 0 }
@@ -432,15 +442,20 @@ priv fn resize(mut r: Render, w: World, blocks: i32, low: i32, fine: i32, wide: 
     }
     r.clip_angle = r.x_angle[0]
 
-    for y in 0i32..height {
-        r.row_slope[y.to_u64()] = div((base << low) / 2 * FRACUNIT, abs(((y - height / 2) << 16) + FRACUNIT / 2))
-    }
+    find_slopes(mut r)
     for x in 0u64..width.to_u64() { r.x_stretch[x] = div(FRACUNIT, abs(cosine(w, r.x_angle[x]))) }
     for i in 0i32..LIGHTS {
         for j in 0i32..SCALE_LIGHTS {
             r.scale_light[i.to_u64()][j.to_u64()] = shade((LIGHTS - 1 - i) * 4 - j * SCREEN_W / (plain.width << low) / 2)
         }
     }
+}
+
+/// Works out how far away each row of a floor is, for where the middle of the view is.
+@overflow(wrap)
+priv fn find_slopes(mut r: Render) {
+    let near: i32 = ((r.projection >> 16) << r.low) * FRACUNIT
+    for y in 0i32..r.view.height { r.row_slope[y.to_u64()] = div(near, abs(((y - r.center_y) << 16) + FRACUNIT / 2)) }
 }
 
 /// Starts a frame seen from `eye`.
@@ -455,6 +470,12 @@ priv fn begin(mut r: Render, w: World, eye: Eye) needs { std.Unsafe } {
     r.extra_light = eye.extra_light
     r.fixed_shade = if eye.fixed_shade != 0 { eye.fixed_shade * 256 } else { -1 }
     r.fades = w.fades
+    let middle: i32 = r.view.height / 2 + eye.tilt * r.fine
+    if middle != r.center_y {
+        r.center_y = middle
+        r.center_yf = middle << 16
+        find_slopes(mut r)
+    }
     r.solid[0] = Range { first: -0x7fffffff, last: -1 }
     r.solid[1] = Range { first: r.view.width, last: 0x7fffffff }
     r.solid_end = 2
@@ -480,6 +501,7 @@ pub fn world_now() -> World needs { Vars, std.Unsafe } {
         frame: validcount(), added: added_level(),
         blend: FRACUNIT, was_floor: was_floor_address(), was_ceiling: was_ceiling_address(), guises: has_guises(),
         fades: has_fades(), shines: has_shine(),
+        heretic: is_heretic(), ghosts: mixes_address(),
         sky_flat: skyflatnum(), sky_texture: skytexture(),
         texture_count: texture_count(), first_flat: first_flat(), flat_count: numflats(),
         first_sprite: firstspritelump(), sprite_lumps: sprite_lumps(), sprite_count: sprite_count(),
@@ -509,7 +531,8 @@ pub fn Render.open(mut r: Render) needs { Raw } {
 pub fn set_view(blocks: i32, detail: i32) needs { Vars, std.Unsafe } {
     set_setsizeneeded(true)
     set_view_blocks(blocks)
-    set_view_detail(detail)
+    // Heretic only draws every column.
+    set_view_detail(if is_heretic() { 0 } else { detail })
 }
 
 /// Makes the change that `set_view` asked for.
@@ -533,13 +556,22 @@ pub fn Render.change_size(mut r: Render) needs { Vars, std.Unsafe } {
 /// Where a player looks from, and what's in their hands.
 @overflow(wrap)
 priv fn eye_of(p: Player) -> Eye needs { Vars, std.Unsafe } {
-    let shadow: i32 = p.power(PW_INVISIBILITY)
+    let shadow: i32 = if is_heretic() { p.h_power(heretic.PW_INVISIBILITY) } else { p.power(PW_INVISIBILITY) }
     let eye: Eye = Eye {
         x: p.mo().x(), y: p.mo().y(), z: p.viewz(), angle: p.mo().angle() + viewangleoffset().to_u32(),
         extra_light: p.extralight(), fixed_shade: p.fixedcolormap(), light: p.mo().sector().lightlevel(),
         // It flickers as it ends.
         shadowed: if shadow > 4 * 32 || (shadow & 8) != 0 { 1 } else { 0 },
         hands: [Hand { active: 0, sprite: 0, frame: 0, sx: 0, sy: 0 }; 2],
+        tilt: 0,
+    }
+    if is_heretic() {
+        eye.tilt = heretic.tilt_of(p)
+        // A chicken puts its head forward to peck.
+        if p.chickentics() != 0 && p.chickenpeck() != 0 {
+            eye.x += p.chickenpeck() * finesine((eye.angle >> 19).to_i32() + 2048)
+            eye.y += p.chickenpeck() * finesine((eye.angle >> 19).to_i32())
+        }
     }
     for i in 0i32..2 {
         let h: Psp = p.psprite(i)

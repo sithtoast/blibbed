@@ -1,0 +1,132 @@
+/// What Heretic draws in another way than Doom: skies, floors, things that can be seen through, and the border around a small
+/// view. Once parts of its `r_draw.c`, `r_plane.c`, `r_things.c` and `sb_bar.c`. The rest is in `src/view.blood` and the files it names.
+namespace heretic
+
+/// The height of the bar at the bottom of the screen.
+pub const BAR_H: i32 = 42
+
+/// How much lower each weapon is in a view that fills the screen, as no bar hides its end then.
+priv const LOWER: [i32; 9] = [0, 5, 15, 15, 15, 15, 15, 15, 15]
+
+/// The palettes that are more and more red, for pain, and those that shine, for what is picked up.
+priv const FIRST_RED: i32 = 1
+priv const REDS: i32 = 8
+priv const FIRST_SHINE: i32 = 9
+priv const SHINES: i32 = 4
+
+/// Where the renderer finds how two colours mix, and what the other players wear.
+pub fn open_colours(mut w: doom.World) needs { doom.Raw } {
+    // The WAD has them by the colour behind, and then by the one before it.
+    let mixes: u64 = doom.cache_lump(doom.must_find_named("TINTTAB"), doom.PU_CACHE).raw()
+    for front in 0i32..256 {
+        for back in 0i32..256 { doom.store_at<u8>(doom.mixes_address(), front * 256 + back, doom.load_at<u8>(mixes, back * 256 + front)) }
+    }
+    let to: [i32; 3] = [114, 145, 190]
+    w.translations = doom.alloc(256 * 3, doom.PU_STATIC, 0)
+    for i in 0i32..256 {
+        for t in 0i32..3 { doom.store_at<u8>(w.translations, t * 256 + i, (if i >= 225 && i <= 240 { to[t.to_u64()] + i - 225 } else { i }).to_u8()) }
+    }
+}
+
+/// How far the middle of the view is from where it is for who looks straight ahead.
+@overflow(wrap)
+pub fn tilt_of(p: doom.Player) -> i32 needs { doom.Vars, std.Unsafe } { p.lookdir() * doom.screenblocks() / 10 }
+
+/// How much lower to draw the weapon.
+pub fn hand_lower(r: doom.Render) -> i32 needs { doom.Vars, std.Unsafe } {
+    if r.plain.height == doom.SCREEN_H { LOWER[doom.player_at(doom.consoleplayer()).readyweapon().to_u64()] * FRACUNIT } else { 0 }
+}
+
+/// How far along its picture a floor that carries things has moved by now.
+@overflow(wrap)
+pub fn drift(special: i32) -> u64 needs { doom.Vars, std.Unsafe } {
+    let back: i32 = 63 - ((doom.leveltime() >> 1) & 63)
+    let by: i32 = if special >= 20 && special <= 24 { back << (special - 20) } else if special == 4 { back << 3 } else { 0 }
+    (by & 63).to_u64()
+}
+
+/// Draws column `u` of the sky from row `y1` to row `y2`. Its rows are as high as the screen's, and row 200 is in the middle of the view.
+/// Below that come the pixels of the next columns, and after the last of them, nothing. The original goes on into the memory behind it.
+@overflow(wrap)
+pub fn draw_sky(r: doom.Render, mut screen: [u8], w: doom.World, u: i32, x: i32, y1: i32, y2: i32) needs { doom.Raw } {
+    let source: u64 = doom.texture_column(w, w.sky_texture, u)
+    let room: i32 = doom.column_room(w, w.sky_texture, u)
+    let at: u64 = r.place(x, y1)
+    for y in y1..y2 + 1 {
+        let row: i32 = 200 + (y - r.center_y) / r.fine
+        screen[at] = if row < room { doom.load<u8>(source + row.to_u64()) } else { 0u8 }
+        at += r.stride.to_u64()
+    }
+}
+
+/// Draws a row of a floor. Doom has fewer bits for where on it each pixel is.
+@overflow(wrap)
+pub fn draw_span(r: doom.Render, mut screen: [u8], w: doom.World, s: doom.Span) needs { std.Unsafe } {
+    let map: u64 = w.colormaps + s.shade.to_u64()
+    let at: u64 = r.place(s.x1, s.y)
+    let x: u32 = s.x.to_u32()
+    let y: u32 = s.y_at.to_u32()
+    for i in at..at + (s.x2 - s.x1 + 1).to_u64() {
+        screen[i] = doom.load<u8>(map + doom.load<u8>(s.source + (((y >> 10) & 0xfc0) | ((x >> 16) & 63)).to_u64()).to_u64())
+        x += s.xstep.to_u32()
+        y += s.ystep.to_u32()
+    }
+}
+
+priv fn piece(x: i32, y: i32, name: str) needs { doom.Raw } { doom.draw_patch(x, y, doom.cache_lump(doom.must_find_named(name), doom.PU_CACHE).raw()) }
+
+/// Draws the border around the view `v` into memory at `to`, which has room for a screen.
+pub fn fill_border(v: doom.View, to: u64) needs { doom.Raw } {
+    let tile: u64 = doom.cache_lump(doom.must_find_named(if doom.gamemode() == doom.SHAREWARE { "FLOOR04" } else { "FLAT513" }), doom.PU_CACHE).raw()
+    for i in 0i32..doom.SCREEN_W * (doom.SCREEN_H - BAR_H) {
+        let (x, y) = (i % doom.SCREEN_W, i / doom.SCREEN_W)
+        doom.store_at<u8>(to, i, doom.load_at<u8>(tile, (y & 63) * 64 + (x & 63)))
+    }
+    doom.draw_on(to)
+    let (right, bottom) = (v.x + v.scaled, v.y + v.height)
+    let x: i32 = v.x
+    while x < right { piece(x, v.y - 4, "BORDT"); piece(x, bottom, "BORDB"); x += 16 }
+    let y: i32 = v.y
+    while y < bottom { piece(v.x - 4, y, "BORDL"); piece(right, y, "BORDR"); y += 16 }
+    piece(v.x - 4, v.y - 4, "BORDTL")
+    piece(right, v.y - 4, "BORDTR")
+    piece(right, bottom, "BORDBR")
+    piece(v.x - 4, bottom, "BORDBL")
+    doom.draw_on_screen()
+}
+
+/// The palette for what `p` has just been through.
+@overflow(wrap)
+priv fn palette_of(p: doom.Player) -> i32 needs { std.Unsafe } {
+    if p.damagecount() != 0 { FIRST_RED + std.num.min((p.damagecount() + 7) >> 3, REDS - 1) }
+    else if p.bonuscount() != 0 { FIRST_SHINE + std.num.min((p.bonuscount() + 7) >> 3, SHINES - 1) }
+    else { 0 }
+}
+
+/// Changes the screen's colours for what `p` has just been through.
+priv fn flash(p: doom.Player) needs { doom.Play } {
+    let n: i32 = palette_of(p)
+    if n == doom.bar_palette() { return }
+    doom.set_bar_palette(n)
+    doom.use_palette(n)
+}
+
+/// Draws a frame: so far only what a player sees of the level, without the bar and any words.
+pub fn draw_frame(first: bool) needs { doom.Play } {
+    if first { doom.use_palette(0) }
+    if doom.setsizeneeded() { doom.change_view(); doom.fill_border() } else if first { doom.fill_border() }
+    let level: bool = doom.gamestate() == doom.GS_LEVEL && doom.gametic() != 0
+    // Where nothing is drawn of a level, what was there before stays, as in the original.
+    let from: i32 = if !level { 0 } else if doom.viewheight() == doom.SCREEN_H { doom.SCREEN_H } else { doom.SCREEN_H - BAR_H }
+    for i in from * doom.SCREEN_W / 8..doom.SCREEN_H * doom.SCREEN_W / 8 { doom.store_at<u64>(doom.screen_at(), i, 0) }
+    if level {
+        doom.draw_border()
+        doom.draw_view(doom.player_at(doom.displayplayer()))
+        flash(doom.player_at(doom.consoleplayer()))
+    }
+    doom.show_screen()
+}
+
+test "the palettes for pain" {
+    assert FIRST_RED + REDS == FIRST_SHINE && FIRST_SHINE + SHINES == 13
+}

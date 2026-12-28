@@ -217,6 +217,13 @@ pub fn texture_column(w: World, n: i32, x: i32) -> u64 needs { Raw } {
     column_at(w, n, x & load_at<Texture>(w.textures, n).mask)
 }
 
+/// How many bytes there are from the start of column `x` of texture `n` to the end of what it's in.
+pub fn column_room(w: World, n: i32, x: i32) -> i32 needs { Raw } {
+    let t: Texture = load_at<Texture>(w.textures, n)
+    let c: TexColumn = load_at<TexColumn>(t.columns, x & t.mask)
+    (if c.lump > 0 { lump_at(c.lump.to_u64()).read().size } else { t.made_size }) - c.offset
+}
+
 /// The lump that a wall's last column came from, and where it is. It stays there as long as nothing else is loaded, so the
 /// next column can do without asking the zone.
 pub struct Held { lump: i32, at: u64 }

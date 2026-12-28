@@ -129,6 +129,13 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, Vars, std.U
     let t: Thing = load<Thing>(at)
     if w.blend != FRACUNIT { t = seen_thing(at, t, w.blend) }
     let flags: i32 = load<i32>(at + THING_FLAGS_AT)
+    // Heretic hides some things, and what stands in water shows less of its feet.
+    let sunk: i32 = 0
+    if w.heretic {
+        let m: Mobj = Mobj { at }
+        if (m.flags2() & heretic.MF2_DONTDRAW) != 0 { return }
+        if (m.flags2() & heretic.MF2_FEETARECLIPPED) != 0 && t.z <= m.sector().floorheight() { sunk = 10 }
+    }
     let dx: i32 = t.x - r.x
     let dy: i32 = t.y - r.y
     // How far ahead it is, and how far to the side.
@@ -164,14 +171,14 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, Vars, std.U
         start: if flip { size.width - 1 } else { 0 },
         scale: scale << r.low,
         step: if flip { -step } else { step },
-        mid: top - r.z,
-        lump, flags,
-        shade: if (flags & IS_SHADOW) != 0 { SHADOW }
+        mid: top - r.z - (sunk << 16),
+        lump, flags, hand: false, sunk,
+        shade: if (flags & IS_SHADOW) != 0 && !w.heretic { SHADOW }
             else if r.fixed_shade >= 0 { r.fixed_shade }
             else if (t.frame & BRIGHT) != 0 { 0 }
             else if r.fades { guise.shine + r.scale_shade(r.sprite_light.to_u64(), scale << r.low) }
             else { guise.shine + r.scale_light[r.sprite_light.to_u64()][std.num.min(scale >> (r.shade_shift.to_i32() - r.low), 47).to_u64()] },
-        lit_rows: 0, dye: guise.dye, mixes: guise.mixes,
+        lit_rows: 0, dye: guise.dye, mixes: if w.heretic && (flags & IS_SHADOW) != 0 { w.ghosts } else { guise.mixes },
     }
     if v.shade >= KIND_SIZE { v.lit_rows = lit_rows(t.sprite, t.frame) }
     if v.x1 > x1 { v.start += v.step * (v.x1 - x1) }
@@ -222,16 +229,18 @@ priv fn draw_vis(mut r: Render, mut screen: [u8], w: World, v: Vis, top_clip: i3
     let width: i32 = lump_i16(patch)
     let top: i32 = r.center_yf - mul(v.mid, v.scale)
     let color: i32 = v.flags & PLAYER_COLOR
+    // The weapon stays where it is while its player looks up or down.
+    let off: i32 = if v.hand { r.center_y - r.view.height / 2 } else { 0 }
     let at: i32 = v.start
     for x in v.x1..v.x2 + 1 {
         let u: i32 = at >> 16
         if u < 0 || u >= width { stop_with("R_DrawSpriteRange: bad texturecolumn") }
         let c: Column = Column {
-            x, y1: 0, y2: 0, step: abs(v.step) >> r.low, mid: v.mid,
+            x, y1: 0, y2: 0, step: abs(v.step) >> r.low, mid: v.mid + mul(off << 16, v.step),
             source: patch_column(patch, u), shade: v.shade,
             dye: if color != 0 { w.translations + ((color >> 18) - 256).to_u64() } else { v.dye }, mixes: v.mixes,
         }
-        draw_posts(mut r, mut screen, w, c, v.scale, top, top_clip, bottom_clip)
+        draw_posts(mut r, mut screen, w, c, v.scale, top - (off << 16), top_clip, bottom_clip)
         at += v.step
     }
 }
@@ -272,6 +281,15 @@ priv fn draw_sprite(mut r: Render, mut screen: [u8], w: World, v: Vis) needs { R
         let i: u64 = x.to_u64()
         if r.clip_bottom[i] == -2 { r.clip_bottom[i] = r.view.height.to_i16() }
         if r.clip_top[i] == -2 { r.clip_top[i] = -1 }
+    }
+    if v.sunk != 0 {
+        let below: i32 = r.center_yf - mul(v.mid, v.scale) + mul(load_at<SpriteSize>(w.sprite_sizes, v.lump).height, v.scale)
+        let last: i32 = (below - mul(v.sunk << 16, v.scale)) >> 16
+        // As in the original, where -1 is for all of it.
+        if last != -1 {
+            let end: i16 = std.num.clamp(last + 1, 0, r.view.height).to_i16()
+            for x in v.x1..v.x2 + 1 { r.clip_bottom[x.to_u64()] = std.num.min(r.clip_bottom[x.to_u64()], end) }
+        }
     }
     if v.lit_rows != 0 {
         // All of it without what shines, and then the rows that do over that.
@@ -314,14 +332,14 @@ priv fn draw_hand(mut r: Render, mut screen: [u8], w: World, eye: Eye, h: Hand) 
         start: if flip { size.width - 1 } else { 0 },
         scale: r.hand_scale << r.low,
         step: if flip { -r.hand_step } else { r.hand_step },
-        mid: 100 * FRACUNIT + FRACUNIT / 2 / r.fine - (h.sy - size.top),
-        lump, flags: 0,
-        shade: if eye.shadowed != 0 { SHADOW }
+        mid: 100 * FRACUNIT + FRACUNIT / 2 / r.fine - (h.sy - size.top) - if w.heretic { heretic.hand_lower(r) } else { 0 },
+        lump, flags: 0, hand: true, sunk: 0,
+        shade: if eye.shadowed != 0 { if w.heretic { r.scale_light[r.sprite_light.to_u64()][47] } else { SHADOW } }
             else if r.fixed_shade >= 0 { r.fixed_shade }
             else if (h.frame & BRIGHT) != 0 { 0 }
             else if r.fades { r.scale_shade(r.sprite_light.to_u64(), 0x7fffffff) }
             else { r.scale_light[r.sprite_light.to_u64()][47] },
-        lit_rows: 0, dye: 0, mixes: 0,
+        lit_rows: 0, dye: 0, mixes: if w.heretic && eye.shadowed != 0 { w.ghosts } else { 0 },
     }
     if v.x1 > x1 { v.start += v.step * (v.x1 - x1) }
     draw_vis(mut r, mut screen, w, v, CLIP_NEG_ONE, CLIP_HEIGHT)

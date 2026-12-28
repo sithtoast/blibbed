@@ -288,6 +288,7 @@ priv fn start_at(n: i32) -> doom.MapThing needs { doom.Vars, std.Unsafe } { if n
 ///   turn TICS             into a chicken for so long, back with 0, or as if hit by an egg with -1
 ///   hurt AMOUNT           takes so much from every monster
 ///   meet KIND             brings in a monster of that kind, angry with the player
+///   cross LINE SPECIAL    makes a line one of that kind, and the player cross it, but stay in the level
 ///   ball PLAYER           hits them with the mace's great ball, which kills all but those with a Chaos Device
 pub fn tour_do(verb: str, a: i32, b: i32) -> bool needs { doom.Play } {
     let me: doom.Player = doom.player_at(doom.consoleplayer())
@@ -329,6 +330,12 @@ pub fn tour_do(verb: str, a: i32, b: i32) -> bool needs { doom.Play } {
             if b > 1 { me.set_h_power(a, 0); let _ = give_power(me, a) }
             me.set_h_power(a, b)
         },
+        "cross" => if there && a >= 0 && a < doom.numlines() {
+            doom.line_at(a).set_special(b)
+            cross_line(doom.line_at(a), 0, me.mo())
+            doom.set_gameaction(doom.GA_NOTHING)
+        },
+        "view" => { doom.set_screenblocks(a); doom.set_view(a, 0) },
         _ => return false,
     }
     true
