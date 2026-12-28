@@ -2,7 +2,7 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
-## Unreleased
+## 0.26.1 - 2026-12-27
 
 - On a Mac, the menu bar has more: the keys and options, changing the game, playing with others, Crispy mode with a check mark, its options, a page about how to play, and which version this is. Doom's own menus are as they were.
 - `tools/compare-net` no longer reports an error when the last moves of a player who leaves get lost on a bad network. Those who stay must still agree about every tic.
