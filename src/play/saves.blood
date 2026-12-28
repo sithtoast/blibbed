@@ -1,11 +1,12 @@
 /// Saved games, in the same format as the original. Once `p_saveg.c`.
 ///
-/// Reading and writing go through the same descriptions, so they can't disagree.
+/// Reading and writing go through the same descriptions, so they can't disagree. Heretic's players and things have others, in
+/// `src/heretic/saves.blood`, and its files have no gaps: Doom's start a player, a thing or a moving part at a multiple of 4.
 namespace doom
 
-/// How part of a structure is written. The parts of each structure are in the same order in the
+/// How part of a structure is written. The parts of each of Doom's structures are in the same order in the
 /// file and in memory, where each starts at a multiple of its size.
-priv enum Part {
+pub enum Part {
     /// A 32-bit number.
     Word,
     /// A 16-bit number.
@@ -16,8 +17,10 @@ priv enum Part {
     Address,
     /// The number of a sector.
     Sector,
-    /// The number of a state, and one where 0 is none.
+    /// The number of a state, and one where 0 is none. Heretic's file numbers them otherwise.
     State, MaybeState,
+    /// The number of a kind of thing, in Heretic's file.
+    Kind,
     /// The number of a player from 1, or 0.
     Player,
 }
@@ -77,6 +80,7 @@ pub fn write_byte(v: i32) needs { Play } {
 pub fn read_byte() -> i32 needs { Play } {
     let v: i32 = Libc.fgetc(save_stream())
     if v >= 0 { return v }
+    if is_heretic() { stop_with("The saved game stops too soon") }
     if !savegame_error() {
         warn("saveg_read8: Unexpected end of file while reading save game\n")
         set_savegame_error(true)
@@ -86,10 +90,10 @@ pub fn read_byte() -> i32 needs { Play } {
 
 /// Writes the lowest `bytes` bytes of `v`, lowest first.
 @overflow(wrap)
-priv fn write_number(v: i32, bytes: i32) needs { Play } { for i in 0i32..bytes { write_byte(v >> (i * 8)) } }
+pub fn write_number(v: i32, bytes: i32) needs { Play } { for i in 0i32..bytes { write_byte(v >> (i * 8)) } }
 
 @overflow(wrap)
-priv fn read_number(bytes: i32) -> i32 needs { Play } {
+pub fn read_number(bytes: i32) -> i32 needs { Play } {
     let v: i32 = 0
     for i in 0i32..bytes { v = v | (read_byte() << (i * 8)) }
     // A 16-bit number can be negative too.
@@ -100,8 +104,8 @@ priv fn read_number(bytes: i32) -> i32 needs { Play } {
 @overflow(wrap)
 priv fn padding() -> i32 needs { Play } { (4 - (Libc.ftell(save_stream()).to_i64().to_i32() & 3)) & 3 }
 
-priv fn size_of(p: Part) -> u64 {
-    match p { .Word | .Whole => 4, .Half => 2, _ => 8 }
+pub fn size_of(p: Part) -> u64 {
+    match p { .Word | .Whole | .Kind => 4, .Half => 2, _ => 8 }
 }
 
 /// Where the part after `at` starts.
@@ -110,51 +114,70 @@ priv fn align(at: u64, p: Part) -> u64 { (at + size_of(p) - 1) & (0 - size_of(p)
 
 /// Writes the structure at `from`. Gives where it ends.
 @overflow(wrap)
-priv fn write_parts(from: u64, form: [Part]) -> u64 needs { Play } {
+pub fn write_parts(from: u64, form: [Part]) -> u64 needs { Play } {
     let at: u64 = from
     for p in form {
         at = align(at, p)
-        match p {
-            .Word => write_number(load<i32>(at), 4),
-            .Half => write_number(load<i16>(at).to_i32(), 2),
-            .Whole => write_number(load<i32>(at) >> 16, 2),
-            .Address => write_number(if load<u64>(at) != 0 { 1 } else { 0 }, 4),
-            .Sector => write_number(SectorRef { at: load<u64>(at) }.index(), 4),
-            .State => write_number(State { at: load<u64>(at) }.index(), 4),
-            .MaybeState => write_number(if load<u64>(at) != 0 { State { at: load<u64>(at) }.index() } else { 0 }, 4),
-            .Player => write_number(if load<u64>(at) != 0 { Player { at: load<u64>(at) }.index() + 1 } else { 0 }, 4),
-        }
+        write_part(at, p)
         at += size_of(p)
     }
     at
 }
 
+@overflow(wrap)
+pub fn write_part(at: u64, p: Part) needs { Play } {
+    match p {
+        .Word => write_number(load<i32>(at), 4),
+        .Half => write_number(load<i16>(at).to_i32(), 2),
+        .Whole => write_number(load<i32>(at) >> 16, 2),
+        .Address => write_number(if load<u64>(at) != 0 { 1 } else { 0 }, 4),
+        .Sector => write_number(SectorRef { at: load<u64>(at) }.index(), 4),
+        .State => write_number(state_to_file(load<u64>(at)), 4),
+        .MaybeState => write_number(if load<u64>(at) != 0 { state_to_file(load<u64>(at)) } else { 0 }, 4),
+        .Kind => write_number(heretic.kind_to_file(load<i32>(at)), 4),
+        .Player => write_number(if load<u64>(at) != 0 { Player { at: load<u64>(at) }.index() + 1 } else { 0 }, 4),
+    }
+}
+
+priv fn state_to_file(at: u64) -> i32 needs { Vars, std.Unsafe } {
+    let i: i32 = State { at: at }.index()
+    if is_heretic() { heretic.state_to_file(i) } else { i }
+}
+
+priv fn state_from_file(i: i32) -> u64 needs { Vars, std.Unsafe } { state_at(if is_heretic() { heretic.state_from_file(i) } else { i }).at }
+
 /// Reads the structure at `into`. Gives where it ends.
 @overflow(wrap)
-priv fn read_parts(into: u64, form: [Part]) -> u64 needs { Play } {
+pub fn read_parts(into: u64, form: [Part]) -> u64 needs { Play } {
     let at: u64 = into
     for p in form {
         at = align(at, p)
-        let v: i32 = match p { .Half | .Whole => read_number(2), _ => read_number(4) }
-        match p {
-            .Word => store<i32>(at, v),
-            .Half => store<i16>(at, v.to_i16()),
-            .Whole => store<i32>(at, v << 16),
-            .Address => store<u64>(at, v.to_i64().to_u64()),
-            .Sector => store<u64>(at, sector_at(v).at),
-            .State => store<u64>(at, state_at(v).at),
-            .MaybeState => store<u64>(at, if v > 0 { state_at(v).at } else { 0 }),
-            .Player => store<u64>(at, if v > 0 { player_at(v - 1).at } else { 0 }),
-        }
+        read_part(at, p)
         at += size_of(p)
     }
     at
+}
+
+@overflow(wrap)
+pub fn read_part(at: u64, p: Part) needs { Play } {
+    let v: i32 = match p { .Half | .Whole => read_number(2), _ => read_number(4) }
+    match p {
+        .Word => store<i32>(at, v),
+        .Half => store<i16>(at, v.to_i16()),
+        .Whole => store<i32>(at, v << 16),
+        .Address => store<u64>(at, v.to_i64().to_u64()),
+        .Sector => store<u64>(at, sector_at(v).at),
+        .State => store<u64>(at, state_from_file(v)),
+        .MaybeState => store<u64>(at, if v > 0 { state_from_file(v) } else { 0 }),
+        .Kind => store<i32>(at, heretic.kind_from_file(v)),
+        .Player => store<u64>(at, if v > 0 { player_at(v - 1).at } else { 0 }),
+    }
 }
 
 /// The version of the game, as it's written.
 @overflow(wrap)
 priv fn version_text() -> [u8; 16] needs { Play } {
-    let text: str = "version ${version_code()}"
+    let text: str = "version ${if is_heretic() { heretic.VERSION } else { version_code() }}"
     let out: [u8; 16] = [0; 16]
     for i in 0u64..std.num.min(text.len(), VERSION_SIZE - 1) { out[i] = text.byte(i) }
     out
@@ -201,8 +224,29 @@ pub fn read_header() -> bool needs { Play } {
 pub fn write_end() needs { Play } { write_byte(END) }
 pub fn read_end() -> bool needs { Play } { read_byte() == END }
 
-priv fn pad_write() needs { Play } { for i in 0i32..padding() { write_byte(0) } }
-priv fn pad_read() needs { Play } { for i in 0i32..padding() { let _ = read_byte() } }
+priv fn pad_write() needs { Play } { if !is_heretic() { for i in 0i32..padding() { write_byte(0) } } }
+priv fn pad_read() needs { Play } { if !is_heretic() { for i in 0i32..padding() { let _ = read_byte() } } }
+
+/// Writes a player's first two parts, and the buttons they're pressing.
+pub fn write_player_start(p: Player) needs { Play } {
+    let _ = write_parts(p.at, PLAYER_START)
+    write_byte(p.forwardmove())
+    write_byte(p.sidemove())
+    write_number(p.angleturn(), 2)
+    write_number(p.consistancy(), 2)
+    write_byte(p.chatchar())
+    write_byte(p.buttons())
+}
+
+pub fn read_player_start(p: Player) needs { Play } {
+    let _ = read_parts(p.at, PLAYER_START)
+    p.set_forwardmove(read_byte())
+    p.set_sidemove(read_byte())
+    p.set_angleturn(read_number(2))
+    p.set_consistancy(read_number(2))
+    p.set_chatchar(read_byte())
+    p.set_buttons(read_byte())
+}
 
 @overflow(wrap)
 pub fn write_players() needs { Play } {
@@ -210,13 +254,8 @@ pub fn write_players() needs { Play } {
         if !playing(i) { continue }
         let p: Player = player_at(i)
         pad_write()
-        let _ = write_parts(p.at, PLAYER_START)
-        write_byte(p.forwardmove())
-        write_byte(p.sidemove())
-        write_number(p.angleturn(), 2)
-        write_number(p.consistancy(), 2)
-        write_byte(p.chatchar())
-        write_byte(p.buttons())
+        write_player_start(p)
+        if is_heretic() { heretic.write_player(p); continue }
         let at: u64 = p.at + PLAYER_AT_VIEWZ
         while at <= p.at + PLAYER_AT_SECRETCOUNT { at = write_parts(at, WORD) }
         let _ = write_parts(write_parts(at, PLAYER_END), WORD)
@@ -229,16 +268,14 @@ pub fn read_players() needs { Play } {
         if !playing(i) { continue }
         let p: Player = player_at(i)
         pad_read()
-        let _ = read_parts(p.at, PLAYER_START)
-        p.set_forwardmove(read_byte())
-        p.set_sidemove(read_byte())
-        p.set_angleturn(read_number(2))
-        p.set_consistancy(read_number(2))
-        p.set_chatchar(read_byte())
-        p.set_buttons(read_byte())
-        let at: u64 = p.at + PLAYER_AT_VIEWZ
-        while at <= p.at + PLAYER_AT_SECRETCOUNT { at = read_parts(at, WORD) }
-        let _ = read_parts(read_parts(at, PLAYER_END), WORD)
+        read_player_start(p)
+        if is_heretic() {
+            heretic.read_player(p)
+        } else {
+            let at: u64 = p.at + PLAYER_AT_VIEWZ
+            while at <= p.at + PLAYER_AT_SECRETCOUNT { at = read_parts(at, WORD) }
+            let _ = read_parts(read_parts(at, PLAYER_END), WORD)
+        }
         // The thing sets this when it's read.
         p.set_mo(NO_MOBJ)
         p.set_message(0)
@@ -292,7 +329,9 @@ pub fn write_things() needs { Play } {
     let cap: Thinker = thinkercap()
     let t: Thinker = cap.next()
     while t != cap {
-        if t.run() == RUN_THING { write_thinker(t, A_THING, MOBJ_FORM) }
+        if t.run() == RUN_THING {
+            if is_heretic() { write_byte(A_THING); heretic.write_thing(Mobj { at: t.at }) } else { write_thinker(t, A_THING, MOBJ_FORM) }
+        }
         t = t.next()
     }
     write_byte(NO_MORE_THINGS)
@@ -313,7 +352,7 @@ pub fn read_things() needs { Play } {
         let tag: i32 = read_byte()
         if tag == NO_MORE_THINGS { break }
         if tag != A_THING { stop_with("Unknown tclass $tag in savegame") }
-        let new: Thinker = read_thinker(MOBJ_SIZE, MOBJ_FORM)
+        let new: Thinker = if is_heretic() { heretic.read_thing() } else { read_thinker(MOBJ_SIZE, MOBJ_FORM) }
         let m: Mobj = Mobj { at: new.at }
         if m.player().some() { m.player().set_mo(m) }
         m.set_target(NO_MOBJ)
@@ -338,13 +377,13 @@ priv fn is_listed_ceiling(t: Thinker) -> bool needs { Vars, std.Unsafe } {
     false
 }
 
-/// Writes the level's moving parts. Like the original, it forgets stopped lifts and firelight.
+/// Writes the level's moving parts. Like the originals, it forgets stopped lifts and firelight, and in Heretic stopped ceilings too.
 pub fn write_moving() needs { Play } {
     let cap: Thinker = thinkercap()
     let t: Thinker = cap.next()
     while t != cap {
         let run: u64 = t.run()
-        if run == 0 { if is_listed_ceiling(t) { write_thinker(t, A_CEILING, CEILING_FORM) } }
+        if run == 0 { if !is_heretic() && is_listed_ceiling(t) { write_thinker(t, A_CEILING, CEILING_FORM) } }
         else if run == RUN_CEILING { write_thinker(t, A_CEILING, CEILING_FORM) }
         else if run == RUN_DOOR { write_thinker(t, A_DOOR, DOOR_FORM) }
         else if run == RUN_FLOOR { write_thinker(t, A_FLOOR, FLOOR_FORM) }

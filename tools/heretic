@@ -2,7 +2,8 @@
 """Compares Heretic in Blibbed with a reference: Chocolate Doom's C, without a window. So far that's the tables, how levels start, all that happens in them, every picture, and every sound.
 
     tools/heretic levels [PROGRAM]      compares the tables, and every level as it starts, in PROGRAM (default: ./blibbed) and the reference
-    tools/heretic states [PROGRAM] [NAME...]   compares every picture and sound, and the state of the game after every tic, in all scripts without saving
+    tools/heretic states [PROGRAM] [NAME...]   compares every picture and sound, and the state of the game after every tic, in all scripts
+    tools/heretic swap [PROGRAM] [NAME...]     goes on with each other's saved games and plays each other's demos, from the scripts that make some
     tools/heretic repeat [NAME...]      plays every script in both builds of the reference, and says what isn't the same
     tools/heretic save FILE [NAME...]   plays them once, and writes the hashes of what came out to FILE
     tools/heretic cover [NAME...]       says how much of the C the scripts reach, and lists what they never do
@@ -27,6 +28,14 @@ F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12 = range(0x4000003a, 0x40000046
 FLY_UP, FLY_DOWN, FLY_STOP, LOOK_UP, LOOK_DOWN, LOOK_AHEAD = 0x4000004b, 0x40000049, 0x4000004a, 0x4000004e, 127, 0x4000004d
 KINDS = dict(lines=1, monsters=2, items=4, weapons=8, pain=16, death=32, saving=64, rare=128, exits=256, artifacts=512, chickens=1024)
 LEVELS = [(e, m) for e in range(1, 6) for m in range(1, 10)] + [(6, 1), (6, 2), (6, 3)]
+
+
+# Keys other than the first ones: the original's name for what each does, Blibbed's, the key, and its number on the keyboard.
+KEYS = [("lookup", "look_up", "i", 23), ("lookdown", "look_down", "k", 37), ("lookcenter", "look_ahead", "j", 36), ("flyup", "fly_up", "y", 21),
+    ("flydown", "fly_down", "h", 35), ("flycenter", "stop_flying", "n", 49), ("invleft", "artifact_left", "o", 24), ("invright", "artifact_right", "p", 25),
+    ("useartifact", "use_artifact", "u", 22), ("arti_quartz", "quartz_flask", "z", 44), ("arti_urn", "mystic_urn", "x", 45), ("arti_bomb", "time_bomb", "c", 46),
+    ("arti_tome", "tome_of_power", "v", 47), ("arti_ring", "ring_of_invincibility", "b", 48), ("arti_chaosdevice", "chaos_device", "s", 31),
+    ("arti_shadowsphere", "shadowsphere", "d", 32), ("arti_wings", "wings_of_wrath", "f", 33), ("arti_torch", "torch", "g", 34), ("arti_morph", "morph_ovum", "a", 30)]
 
 
 class Script:
@@ -56,9 +65,9 @@ def tour(what, length, seed=0, shoots=True):
     return s
 
 
-def demo(folder, name, players, level, tics, seed, skill=2, use=True):
+def demo(folder, name, players, level, tics, seed, skill=2, use=True, saves=()):
     """Writes a demo of `players` who walk, shoot, look, fly and use artifacts at random, which the tours give them. Any demo of
-    Heretic ends when a dead player wants to go on, so with someone sure to die nobody may `use` anything."""
+    Heretic ends when a dead player wants to go on, so with someone sure to die nobody may `use` anything. At the tics that `saves` has, the last of them saves the game in the slot that it says."""
     r, at = random.Random(f"demo {name} {seed}"), [[0, 0, 0, 0, 0, 0] for _ in range(players)]
     data = bytes([skill, *level]) + bytes(int(i < players) for i in range(4))
     for n in range(tics):
@@ -71,6 +80,7 @@ def demo(folder, name, players, level, tics, seed, skill=2, use=True):
             if r.random() < .02: buttons |= 4 | r.randrange(8) << 3
             look = r.choice([1, 2, 14, 15, 8]) if r.random() < .15 else 0
             fly = r.choice([5, 5, 11, 8]) if r.random() < .15 else 0
+            if i == players - 1: buttons = {tic: 0x80 | 2 | slot << 2 for tic, slot in saves}.get(n, buttons)
             data += bytes([c[0], c[1], c[2], buttons, look | fly << 4, r.choice([*range(1, 11), 255]) if r.random() < .03 else 0])
     path = f"{folder}/{name}.lmp"
     with open(path, "wb") as f: f.write(data + b"\x80")
@@ -323,16 +333,59 @@ def games(folder):
         s.tap(ESC).wait(4).tap(PAUSE); listen(8000)
         s.tap(PAUSE); listen(40000)
         add(f"song-{e}{m}", s, (e, m), 1, options=["-nomonsters"])
-    for i, options in enumerate(([], ["-longtics"], ["-nomonsters"], ["-respawn"])):
-        add(f"record-{i}", tour(0, 900, f"record {i}"), (i + 1, 1), 3, options=["-record", "made", *options])
+    # Recordings: until Q is pressed, until there's no more room, and one that a new game or a saved one from the menu gives up.
+    for i, options in enumerate(([], ["-longtics"], ["-nomonsters"], ["-respawn"], ["-maxdemo", "1"], ["-longtics", "-solo-net"])):
+        add(f"record-{i}", tour(0, 900, f"record {i}").tap(ord("q")).wait(20), (i % 5 + 1, 1), 3, options=["-record", "made", *options])
+    s = Script().hold(UP, 60).tap(ESC, ENTER, ENTER, ENTER, ENTER).wait(90).tap(ord("q")).wait(30)
+    add("record-new", s, (1, 2), 3, options=["-record", "made"])
+    s = Script().hold(UP, 60).tap(F2, ENTER).spell("kept").tap(ENTER).wait(30).hold(UP, 60).tap(F3, ENTER).wait(90).tap(ord("q")).wait(30)
+    add("record-load", s, (1, 2), 3, options=["-record", "made"])
+    r = random.Random("record mouse")
+    s = Script()
+    for _ in range(200): s.do(f"move {r.randint(-9, 9)} {r.randint(-6, 6)}").wait(r.choice([1, 2, 5]))
+    add("record-mouse", s.tap(ord("q")).wait(20), (1, 1), 3, options=["-record", "made"])
+    # Every level saved with everything going on, and gone on with a little later.
+    for i, (e, m) in enumerate(LEVELS): add(f"save-{e}{m}", tour([1231, 1753, 1247, 1755][i % 4] | KINDS["saving"], 1400, f"save {i}"), (e, m), i % 5 + 1)
+    # Games of several players, and of one, that a demo saves. Going on with one ends the demo.
+    for name, players, options in ("one", 1, []), ("two", 2, []), ("four", 4, []), ("death", 4, ["-deathmatch"]):
+        path = demo(folder, f"saves-{name}", players, (2, 2), 900, 1, 3, use=False, saves=[(300, 3), (700, 4)])
+        s = Script().do("tour 542").wait(1500)
+        for slot in 3, 4, 3, 1: s.do(f"load {slot}") if slot != 1 else s.tap(F2).tap(ESC); s.hold(UP, 60).hold(LEFT, 30).wait(60)
+        add(f"save-demo-{name}", s, demo=path, options=options)
+    # Other keys for everything: `KEYS` says which.
+    with open(f"{folder}/keys.cfg", "w") as f: f.write("".join(f"key_{name} {code}\n" for name, _, _, code in KEYS))
+    for n in range(4):
+        r, s = random.Random(f"keys {n}"), Script().do("tour 0")
+        for i in range(260):
+            if i % 12 == 0: s.do(f"give {r.randint(1, 10)} {r.randint(1, 3)}").do(f"harm 0 {r.choice([5, 20])}")
+            if i % 40 == 9: s.do("power 6 700")
+            key = r.choice([ord(k) for _, _, k, _ in KEYS] + [ENTER, 127, LOOK_UP, FLY_UP, FLY_DOWN, LOOK_AHEAD, FLY_STOP, 91, 93, UP, LEFT, SHIFT])
+            s.do(f"down {key}").do(f"up {key}", r.choice([1, 2, 9, 40])).wait(r.choice([1, 4, 12]))
+        add(f"keys-{n}", s.wait(60), LEVELS[n * 9], 2, options=["-config", f"{folder}/keys.cfg", "-extraconfig", f"{folder}/keys.cfg"])
+    # By the menu, in every slot, under each other's names, in a hurry, and when there's nothing there.
+    s = Script().tap(F9, ENTER).wait(20).tap(ESC).tap(F3, DOWN, ENTER).wait(20).tap(ESC)
+    for n in range(8): s.hold(UP, 30).tap(F2, *[DOWN] * (n * 5 % 6), ENTER, *[BACK] * n).spell(["one", "2nd", "x!", "", "a name that is long", "b", ".", "-"][n]).tap(ENTER).wait(30).hold(LEFT, 25).tap(F6, ord("y") if n > 2 else ENTER, ENTER, ESC).wait(30)
+    for n in range(8): s.tap(F3, *[DOWN] * (n * 5 % 6), ENTER).wait(50).hold(CTRL, 30).tap(F9, *([ENTER] if not n else [ord("n")] if n % 3 == 2 else [ord("y")])).wait(50).hold(RIGHT, 20)
+    s.do("die 0").wait(90).tap(F6, ord("y")).wait(40).tap(F9, ord("y")).wait(80).tap(USE).wait(60).tap(F3, ENTER).wait(60)
+    add("save-menu", s, (1, 3), 3)
+    # Where there is nothing to save: at the title, at the scores and in a story, and what comes after.
+    for name, level, wait in ("title", None, 0), ("scores", (1, 2), 60), ("story", (1, 8), 700):
+        s = Script()
+        if level: s.do("finish 0 0").wait(wait)
+        s.tap(ESC, ord("g"), ENTER, ord("s"), ENTER).wait(90).tap(ESC, ord("g"), ENTER, ord("l"), ENTER, ENTER).wait(30).tap(ESC, USE).wait(200).tap(USE).wait(100)
+        add(f"save-no-level-{name}", s, level, 3)
     return out + worlds()
 
 
-def play(program, game, folder, profile=None, ours=False):
-    """Plays a script, in a build of the reference or in Blibbed (`ours`), and records what the speakers would play."""
+def play(program, game, folder, profile=None, ours=False, given={}):
+    """Plays a script, in a build of the reference or in Blibbed (`ours`), and records what the speakers would play. `given` are
+    files to have there: their paths in the game's home, and what is in them."""
     name, args, script = game
     home = f"{folder}/{os.path.basename(program)}/{name}"
     os.makedirs(home)
+    for path, data in given.items():
+        os.makedirs(os.path.dirname(f"{home}/{path}"), exist_ok=True)
+        with open(f"{home}/{path}", "wb") as f: f.write(data)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED_", "DOOM", "REF_"))}
     env.update(HOME=home, REF_HOME=home, BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds", BLIBBED_WAV=f"{home}/wav")
     if script: env["BLIBBED_REPLAY"] = script
@@ -345,6 +398,13 @@ def play(program, game, folder, profile=None, ours=False):
             at = rest.index(word)
             command += [ours_too] + ([" ".join(rest[at + 1:at + 1 + count])] if count else [])
             del rest[at:at + 1 + count]
+        if "-config" in rest:
+            # Its keys are in a file of its own, with the settings.
+            data = f"{home}/Library/Application Support/Blibbed" if sys.platform == "darwin" else f"{home}/.local/share/blibbed"
+            os.makedirs(data, exist_ok=True)
+            with open(f"{data}/keys.json", "w") as f: json.dump({"heretic": {name: [key] for _, name, key, _ in KEYS}}, f)
+            at = rest.index("-config")
+            del rest[at:at + 4]
         env.update(BLIBBED_HERETIC=" ".join(rest))
     if profile: env["LLVM_PROFILE_FILE"] = f"{profile}/{name}.profraw"
     try:
@@ -352,12 +412,14 @@ def play(program, game, folder, profile=None, ours=False):
         end, words = f"exit {r.returncode}", r.stdout.decode(errors="replace").replace(folder, "")
     except subprocess.TimeoutExpired: end, words = "never ended", ""
     def text(path): return open(path).read() if os.path.exists(path) else ""
-    files = {}
+    files, made = {}, {}
     for d, _, names in os.walk(home):
         for n in names:
-            if n.endswith((".hsg", ".lmp")): files[os.path.relpath(f"{d}/{n}", home)] = hashlib.sha256(open(f"{d}/{n}", "rb").read()).hexdigest()
+            if n.endswith((".hsg", ".lmp")): 
+                made[os.path.relpath(f"{d}/{n}", home)] = data = open(f"{d}/{n}", "rb").read()
+                files[n] = hashlib.sha256(data).hexdigest()
     parts = [[a.replace(folder, "") for a in args], script]
-    result = dict(game=name, input=hashlib.sha256(json.dumps(parts).encode()).hexdigest(), frames=text(f"{home}/hashes"), sounds=text(f"{home}/sounds"), end=end, words=words, files=files,
+    result = dict(game=name, input=hashlib.sha256(json.dumps(parts).encode()).hexdigest(), frames=text(f"{home}/hashes"), sounds=text(f"{home}/sounds"), end=end, words=words, files=files, made=made,
                   speakers=hashlib.sha256(open(f"{home}/wav", "rb").read()).hexdigest() if os.path.exists(f"{home}/wav") else "")
     shutil.rmtree(home)
     return result
@@ -428,29 +490,42 @@ def levels(program, folder):
     if wrong: sys.exit(1)
 
 
-def so_far(game):
-    """What there is of a script to compare so far, or nothing: no saving and loading, and no recording. A script stops before the
-    first, or if that is only one of many keys, does without it."""
-    name, args, script = game
-    if name.startswith(("tour-saving", "record-")): return None
-    orders = [o.split(" ", 1) for o in script.split(", ")] if script else []
-    saves = {f"{way} {key}" for way in ("down", "up") for key in (F2, F3, F6, F9)}
-    if name.startswith("mash"): orders = [(t, o) for t, o in orders if o not in saves]
-    end = next((int(t) for t, o in orders if o in saves), None)
-    if end is not None: orders = [(t, o) for t, o in orders if int(t) < end] + [(str(end), "quit")]
-    return name, args, ", ".join(f"{t} {o}" for t, o in orders)
+def play_both(pool, program, folder, some):
+    """Plays scripts in the reference and in Blibbed. Each comes with the files to give to the one and to the other."""
+    jobs = [(pool.submit(play, os.path.abspath(f"{reference}/reference"), g, folder, given=a), pool.submit(play, os.path.abspath(program), g, folder, ours=True, given=b)) for g, a, b in some]
+    return [(a.result(), b.result()) for a, b in jobs]
+
+
+def swap(program, wanted):
+    """Has the reference go on with every saved game that Blibbed makes, and Blibbed with the reference's, and the same with demos."""
+    with tempfile.TemporaryDirectory(prefix="heretic.") as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        folder = os.path.realpath(folder)
+        makers = [g for g in games(folder) if g[0].startswith(("record-", "save-", "tour-saving")) and (not wanted or g[0].startswith(tuple(wanted)))]
+        some = []
+        for maker, (theirs, ours) in zip(makers, play_both(pool, program, folder, [(g, {}, {}) for g in makers])):
+            for path, data in theirs["made"].items():
+                name = os.path.basename(path)
+                there = next((p for p in ours["made"] if os.path.basename(p) == name), None)
+                if not there: sys.exit(f"heretic: Blibbed makes no {name} in {maker[0]}")
+                if name.endswith(".hsg"): args, script = ["-loadgame", name[7]], tour(0, 700, maker[0]).text()
+                else: args, script = ["-playdemo", "made"], ""
+                args += [o for o in maker[1] if o in ("-solo-net", "-deathmatch")]
+                some.append(((f"{maker[0]}-{name}", args, script), {path: ours["made"][there]}, {there: data}))
+        results = play_both(pool, program, folder, some)
+    judge(results)
 
 
 def states(program, wanted):
     """Compares every frame of the scripts: its picture, and the state of the game."""
-    folder = os.path.realpath(tempfile.mkdtemp(prefix="heretic."))
-    try:
-        all_games = [g for g in map(so_far, games(folder)) if g and (not wanted or g[0].startswith(tuple(wanted)))]
-        with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
-            jobs = [(pool.submit(play, os.path.abspath(f"{reference}/reference"), g, folder), pool.submit(play, os.path.abspath(program), g, folder, ours=True)) for g in all_games]
-            results = [(a.result(), b.result()) for a, b in jobs]
-    finally: shutil.rmtree(folder, ignore_errors=True)
-    bad = frames = notes = 0
+    with tempfile.TemporaryDirectory(prefix="heretic.") as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        folder = os.path.realpath(folder)
+        results = play_both(pool, program, folder, [(g, {}, {}) for g in games(folder) if not wanted or g[0].startswith(tuple(wanted))])
+    judge(results)
+
+
+def judge(results):
+    """Says which games differ between the reference and Blibbed, and where. Then it ends the program, if any do."""
+    bad = frames = notes = written = 0
     for theirs, ours in results:
         a, b = ([l.split() for l in r["frames"].splitlines()] for r in (theirs, ours))
         frames += len(a)
@@ -462,19 +537,21 @@ def states(program, wanted):
         notes += len(x)
         heard = next((i for i in range(max(len(x), len(y))) if x[i:i + 1] != y[i:i + 1]), None)
         aloud = heard is not None and f"sounds other from its line {heard + 1} on, {(x[heard:heard + 1] or ['the end'])[0]!r} and not {(y[heard:heard + 1] or ['the end'])[0]!r}" or theirs["speakers"] != ours["speakers"] and "comes out of the speakers otherwise"
-        why = trouble(theirs) and "the reference: " + trouble(theirs) or at is not None and f"differs from frame {a[at][0]} on, first the {what}" or trouble(ours, True) or len(a) != len(b) and f"has {len(b)} frames and not {len(a)}" or aloud
+        written += len(theirs["files"])
+        other = [n for n in sorted({**theirs["files"], **ours["files"]}) if theirs["files"].get(n) != ours["files"].get(n)]
+        why = trouble(theirs) and "the reference: " + trouble(theirs) or at is not None and f"differs from frame {a[at][0]} on, first the {what}" or trouble(ours, True) or len(a) != len(b) and f"has {len(b)} frames and not {len(a)}" or aloud or other and f"writes another {' and '.join(other)}"
         if why: bad += 1; print(f"{ours['game']}: {why}" + (f", then {trouble(ours, True)}" if at is not None and trouble(ours, True) else ""))
-    print(f"Compared the pictures, states and sounds of {len(results)} games, {frames} frames and {notes} notes of sound. {bad} differ.")
+    print(f"Compared the pictures, states and sounds of {len(results)} games, {frames} frames, {notes} notes of sound and {written} saved games and demos. {bad} differ.")
     if bad: sys.exit(1)
 
 
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else ""
-    if what not in ("levels", "states", "repeat", "save", "cover", "list") or (what == "save" and len(sys.argv) < 3): sys.exit(__doc__)
+    if what not in ("levels", "states", "swap", "repeat", "save", "cover", "list") or (what == "save" and len(sys.argv) < 3): sys.exit(__doc__)
     wanted = sys.argv[3 if what == "save" else 2:]
-    if what == "states":
+    if what in ("states", "swap"):
         names = [w for w in wanted if "/" not in w and not os.path.isfile(w)]
-        states(next((w for w in wanted if w not in names), os.path.join(here, "../blibbed")), names); return
+        {"states": states, "swap": swap}[what](next((w for w in wanted if w not in names), os.path.join(here, "../blibbed")), names); return
     folder = os.path.realpath(tempfile.mkdtemp(prefix="heretic."))
     try:
         if what == "levels":
@@ -497,7 +574,7 @@ def main():
         print(f"Played {len(results)} games, {frames} frames and {sounds} notes of sound. {bad} went wrong.")
         if what == "save":
             with gzip.open(sys.argv[2], "wt") as f:
-                for rs in results: print(json.dumps(rs[0]), file=f)
+                for rs in results: print(json.dumps({k: v for k, v in rs[0].items() if k != "made"}), file=f)
             print("Wrote", sys.argv[2])
         if what == "cover": cover(folder, [rs[0]["game"] for rs in results])
         if bad: sys.exit(1)

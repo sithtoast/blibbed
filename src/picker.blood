@@ -69,6 +69,7 @@ pub struct Picker {
 
 pub fn new_picker(found: Vec<Found>, last: Picked, folder: str) -> Picker {
     let p: Picker = Picker { games: [], add_ons: [], folder: folder.clone() }
+    p.controls.has_heretic = found.any({ w => w.goes_with == HERETIC_GAME })
     for w in found { if !w.whole { p.add_ons.push(w.clone()) } else if w.trouble.is_empty() { p.games.push(w.clone()) } }
     for i in 0u64..p.games.len() { if p.games[i].path == last.game { p.game = i } }
     for path in last.add_ons { if p.add_ons.any({ a => a.path == path && a.trouble.is_empty() }) { p.chosen.push(path.clone()) } }
@@ -445,11 +446,18 @@ priv fn LastKept.keep(mut k: LastKept, data: str) needs { Vars, std.Unsafe, std.
     if keys != k.keys { save_keys(data, keys); k.keys = keys }
 }
 
+/// Puts what's in use now on the page of keys.
+priv fn Picker.read_controls(mut p: Picker) needs { Vars, std.Unsafe } {
+    let has_heretic: bool = p.controls.has_heretic
+    p.controls = current_controls()
+    p.controls.has_heretic = has_heretic
+}
+
 /// Shows it until there's something to play, or returns false to leave. It always has those that are being played.
 priv fn show_picker(mut p: Picker, playing: Vec<Found>, data: str) -> bool needs { Host, Vars, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let kept: LastKept = LastKept { settings: current_settings(), keys: current_keys() }
     p.crispy = crispy()
-    p.controls = current_controls()
+    p.read_controls()
     p.choices = current_choices()
     if asked_page() != 0 { p.asked(asked_page()); set_asked_page(0) }
     set_picking(true)
@@ -471,7 +479,7 @@ priv fn show_picker(mut p: Picker, playing: Vec<Found>, data: str) -> bool needs
                 p = new_picker(with_these(find_wads(p.folder), playing), remembered(p), p.folder)
                 p.playing = back
                 p.crispy = crispy()
-                p.controls = current_controls()
+                p.read_controls()
                 p.choices = current_choices()
                 p.unsaved = unsaved
                 p.others = others
@@ -627,6 +635,20 @@ test "picking with the mouse" {
     assert letter_under(0, 0, 960, 720) == .Some((0, 0)) && letter_under(959, 719, 960, 720) == .Some((79, 24)) && letter_under(960, 0, 960, 720) is .None
     // A wide window has empty sides, and a tall one an empty top and bottom.
     assert letter_under(319, 5, 1600, 720) is .None && letter_under(320, 5, 1600, 720) == .Some((0, 0)) && letter_under(5, 119, 960, 960) is .None && letter_under(5, 120, 960, 960) == .Some((0, 0))
+}
+
+test "Heretic's page of keys" {
+    let p: Picker = new_picker(some_wads(), Picked {}, "/own")
+    assert p.press('k') == .Stay && p.press('3') == .Stay && p.draw().row(0) == "Keys and options"
+    let wads: Vec<Found> = some_wads()
+    wads.push(Found { path: "/heretic.wad", title: "Heretic", file: "heretic.wad", whole: true, goes_with: HERETIC_GAME, trouble: "can't be played yet" })
+    p = new_picker(wads, Picked {}, "/own")
+    assert p.press('k') == .Stay && p.press('3') == .Stay && p.draw().row(0) == "Heretic's keys"
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        p.read_controls()
+        assert p.controls.has_heretic && p.controls.keys == current_keys()
+    }
 }
 
 test "what the menu bar asks the picker for" {

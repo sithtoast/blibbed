@@ -1,0 +1,125 @@
+/// What only Heretic has in a saved game: its players and things. The rest is in `src/play/saves.blood`. Once part of its
+/// `p_saveg.c`.
+namespace heretic
+
+/// Parts that are together in the file: how they are written, where they are in the structure, and how many follow each other
+/// in memory.
+priv const PLAYER_VIEW: [(doom.Part, u64, i32); 10] = [
+    (.Word, doom.PLAYER_AT_VIEWZ, 1), (.Word, doom.PLAYER_AT_VIEWHEIGHT, 1), (.Word, doom.PLAYER_AT_DELTAVIEWHEIGHT, 1), (.Word, doom.PLAYER_AT_BOB, 1),
+    (.Word, doom.PLAYER_AT_FLYHEIGHT, 1), (.Word, doom.PLAYER_AT_LOOKDIR, 1), (.Word, doom.PLAYER_AT_CENTERING, 1),
+    (.Word, doom.PLAYER_AT_HEALTH, 1), (.Word, doom.PLAYER_AT_ARMORPOINTS, 1), (.Word, doom.PLAYER_AT_ARMORTYPE, 1),
+]
+/// What comes after the list of what they carry.
+priv const PLAYER_REST: [(doom.Part, u64, i32); 28] = [
+    (.Word, doom.PLAYER_AT_READY_ARTIFACT, 1), (.Word, doom.PLAYER_AT_ARTIFACTS, 1), (.Word, doom.PLAYER_AT_ARTIFACT_KINDS, 1),
+    (.Word, doom.PLAYER_AT_H_POWER, 9), (.Word, doom.PLAYER_AT_CARD, 3), (.Word, doom.PLAYER_AT_BACKPACK, 1), (.Word, doom.PLAYER_AT_FRAGS, 4),
+    (.Word, doom.PLAYER_AT_READYWEAPON, 1), (.Word, doom.PLAYER_AT_PENDINGWEAPON, 1), (.Word, doom.PLAYER_AT_OWNS, 9),
+    (.Word, doom.PLAYER_AT_H_AMMO, 6), (.Word, doom.PLAYER_AT_H_MAXAMMO, 6),
+    (.Word, doom.PLAYER_AT_ATTACKDOWN, 1), (.Word, doom.PLAYER_AT_USEDOWN, 1), (.Word, doom.PLAYER_AT_CHEATS, 1), (.Word, doom.PLAYER_AT_REFIRE, 1),
+    (.Word, doom.PLAYER_AT_KILLCOUNT, 1), (.Word, doom.PLAYER_AT_ITEMCOUNT, 1), (.Word, doom.PLAYER_AT_SECRETCOUNT, 1),
+    (.Address, doom.PLAYER_AT_MESSAGE, 1), (.Word, doom.PLAYER_AT_MESSAGETICS, 1), (.Word, doom.PLAYER_AT_DAMAGECOUNT, 1),
+    (.Word, doom.PLAYER_AT_BONUSCOUNT, 1), (.Word, doom.PLAYER_AT_FLAMECOUNT, 1), (.Address, doom.PLAYER_AT_ATTACKER, 1),
+    (.Word, doom.PLAYER_AT_EXTRALIGHT, 1), (.Word, doom.PLAYER_AT_FIXEDCOLORMAP, 1), (.Word, doom.PLAYER_AT_COLORMAP, 1),
+]
+/// The version of the game that saved games are for.
+pub const VERSION: i32 = 130
+/// How many kinds of artifact they can carry.
+priv const CARRIED: i32 = 14
+priv const PSP_FORM: [doom.Part; 4] = [.MaybeState, .Word, .Word, .Word]
+priv const PLAYER_END: [(doom.Part, u64, i32); 4] = [
+    (.Word, doom.PLAYER_AT_DIDSECRET, 1), (.Word, doom.PLAYER_AT_CHICKENTICS, 1), (.Word, doom.PLAYER_AT_CHICKENPECK, 1), (.Address, doom.PLAYER_AT_RAIN, 2),
+]
+
+/// A thing before and after its two special values. The first three parts are its thinker's.
+priv const THING_START: [(doom.Part, u64, i32); 27] = [
+    (.Address, 0, 3), (.Word, doom.MOBJ_AT_X, 1), (.Word, doom.MOBJ_AT_Y, 1), (.Word, doom.MOBJ_AT_Z, 1),
+    (.Address, doom.MOBJ_AT_SNEXT, 1), (.Address, doom.MOBJ_AT_SPREV, 1), (.Word, doom.MOBJ_AT_ANGLE, 1), (.Word, doom.MOBJ_AT_SPRITE, 1),
+    (.Word, doom.MOBJ_AT_FRAME, 1), (.Address, doom.MOBJ_AT_BNEXT, 1), (.Address, doom.MOBJ_AT_BPREV, 1), (.Address, doom.MOBJ_AT_SUBSECTOR, 1),
+    (.Word, doom.MOBJ_AT_FLOORZ, 1), (.Word, doom.MOBJ_AT_CEILINGZ, 1), (.Word, doom.MOBJ_AT_RADIUS, 1), (.Word, doom.MOBJ_AT_HEIGHT, 1),
+    (.Word, doom.MOBJ_AT_MOMX, 1), (.Word, doom.MOBJ_AT_MOMY, 1), (.Word, doom.MOBJ_AT_MOMZ, 1), (.Word, doom.MOBJ_AT_VALIDCOUNT, 1),
+    (.Kind, doom.MOBJ_AT_KIND, 1), (.Address, doom.MOBJ_AT_INFO, 1), (.Word, doom.MOBJ_AT_TICS, 1), (.State, doom.MOBJ_AT_STATE, 1),
+    (.Word, doom.MOBJ_AT_DAMAGE, 1), (.Word, doom.MOBJ_AT_FLAGS, 1), (.Word, doom.MOBJ_AT_FLAGS2, 1),
+]
+priv const THING_END: [(doom.Part, u64, i32); 9] = [
+    (.Word, doom.MOBJ_AT_HEALTH, 1), (.Word, doom.MOBJ_AT_MOVEDIR, 1), (.Word, doom.MOBJ_AT_MOVECOUNT, 1), (.Address, doom.MOBJ_AT_TARGET, 1),
+    (.Word, doom.MOBJ_AT_REACTIONTIME, 1), (.Word, doom.MOBJ_AT_THRESHOLD, 1), (.Player, doom.MOBJ_AT_PLAYER, 1), (.Word, doom.MOBJ_AT_LASTLOOK, 1),
+    (.Half, doom.MOBJ_AT_SPAWNPOINT, 5),
+]
+
+@overflow(wrap)
+priv fn write_form(from: u64, form: [(doom.Part, u64, i32)]) needs { doom.Play } {
+    for (part, at, count) in form { for i in 0i32..count { doom.write_part(from + at + i.to_u64() * doom.size_of(part), part) } }
+}
+
+@overflow(wrap)
+priv fn read_form(into: u64, form: [(doom.Part, u64, i32)]) needs { doom.Play } {
+    for (part, at, count) in form { for i in 0i32..count { doom.read_part(into + at + i.to_u64() * doom.size_of(part), part) } }
+}
+
+/// Later versions of the original had three states and a kind of thing that version 1.3 doesn't have, so that patches for the
+/// first version work. Our tables have them too, but a saved game counts without them.
+priv const EXTRA_STATES: i32 = S_PHOENIXPUFF1 - S_PHOENIXFXIX_1
+
+pub fn state_to_file(i: i32) -> i32 { if i >= S_PHOENIXPUFF1 { i - EXTRA_STATES } else if i >= S_PHOENIXFXIX_1 { S_PHOENIXFXI1_8 } else { i } }
+pub fn state_from_file(i: i32) -> i32 { if i >= S_PHOENIXFXIX_1 { i + EXTRA_STATES } else { i } }
+pub fn kind_to_file(i: i32) -> i32 { if i > MT_PHOENIXFX_REMOVED { i - 1 } else if i == MT_PHOENIXFX_REMOVED { MT_PHOENIXFX1 } else { i } }
+pub fn kind_from_file(i: i32) -> i32 { if i >= MT_PHOENIXFX_REMOVED { i + 1 } else { i } }
+
+/// Writes a player, from what comes after the buttons that Doom's have too.
+pub fn write_player(p: doom.Player) needs { doom.Play } {
+    doom.write_byte(p.command().lookfly())
+    doom.write_byte(p.command().artifact())
+    write_form(p.at, PLAYER_VIEW)
+    for i in 0i32..CARRIED { doom.write_number(p.artifact_kind(i), 4); doom.write_number(p.artifact_count(i), 4) }
+    write_form(p.at, PLAYER_REST)
+    for i in 0i32..2 { let _ = doom.write_parts(p.psprite(i).at, PSP_FORM) }
+    write_form(p.at, PLAYER_END)
+}
+
+pub fn read_player(p: doom.Player) needs { doom.Play } {
+    p.command().set_lookfly(doom.read_byte())
+    p.command().set_artifact(doom.read_byte())
+    read_form(p.at, PLAYER_VIEW)
+    for i in 0i32..CARRIED { p.set_artifact_kind(i, doom.read_number(4)); p.set_artifact_count(i, doom.read_number(4)) }
+    read_form(p.at, PLAYER_REST)
+    for i in 0i32..2 { let _ = doom.read_parts(p.psprite(i).at, PSP_FORM) }
+    read_form(p.at, PLAYER_END)
+    p.set_rain(0, doom.NO_MOBJ)
+    p.set_rain(1, doom.NO_MOBJ)
+}
+
+/// Writes one of a thing's special values: a number, or whether there is another thing.
+priv fn write_special(value: u64, links: bool) needs { doom.Play } {
+    doom.write_number(if !links { value.to_u32().to_i32() } else if value != 0 { 1 } else { 0 }, 4)
+}
+
+pub fn write_thing(m: doom.Mobj) needs { doom.Play } {
+    write_form(m.at, THING_START)
+    write_special(m.special1(), links_first(m.kind()))
+    write_special(m.special2(), links_second(m.kind()))
+    write_form(m.at, THING_END)
+}
+
+/// Reads a thing into new memory, but doesn't start it. It forgets the things it knew.
+pub fn read_thing() -> doom.Thinker needs { doom.Play } {
+    let m: doom.Mobj = doom.Mobj { at: doom.alloc(doom.MOBJ_SIZE, doom.PU_LEVEL, 0) }
+    doom.clear(m.at, doom.MOBJ_SIZE)
+    read_form(m.at, THING_START)
+    m.set_snext(doom.NO_MOBJ)
+    m.set_sprev(doom.NO_MOBJ)
+    m.set_bnext(doom.NO_MOBJ)
+    m.set_bprev(doom.NO_MOBJ)
+    set_number_1(m, doom.read_number(4))
+    set_number_2(m, doom.read_number(4))
+    if links_first(m.kind()) { m.set_special1(0) }
+    if links_second(m.kind()) { m.set_special2(0) }
+    read_form(m.at, THING_END)
+    doom.Thinker { at: m.at }
+}
+
+test "numbers in saved games" {
+    assert state_to_file(S_PHOENIXFXI1_8) == S_PHOENIXFXI1_8 && state_to_file(S_PHOENIXFXIX_2) == S_PHOENIXFXI1_8 && state_to_file(S_PHOENIXPUFF1) == S_PHOENIXFXIX_1
+    for i in [0i32, 1, S_PHOENIXFXI1_8, S_PHOENIXPUFF1, 1200] { assert state_from_file(state_to_file(i)) == i }
+    for i in [0i32, MT_PHOENIXFX1, MOBJ_KINDS - 1] { assert kind_from_file(kind_to_file(i)) == i }
+    assert kind_to_file(MT_PHOENIXFX_REMOVED) == MT_PHOENIXFX1 && kind_to_file(MOBJ_KINDS - 1) == MOBJ_KINDS - 2
+}

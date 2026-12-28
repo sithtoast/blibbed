@@ -19,6 +19,7 @@ priv const DO_ITEMS: i32 = 4
 priv const DO_WEAPONS: i32 = 8
 priv const DO_PAIN: i32 = 16
 priv const DO_DEATH: i32 = 32
+priv const DO_SAVING: i32 = 64
 priv const DO_RARE: i32 = 128
 /// The ways out of a level: switches and lines to cross, each to the next level and to the secret one.
 priv const DO_EXITS: i32 = 256
@@ -138,7 +139,8 @@ priv fn make_chicken(p: doom.Player, n: i32) needs { doom.Play } {
         doom.remove_mobj(egg)
         return
     }
-    if p.chickentics() != 0 { let _ = turn_player_back(p); return }
+    // As in the game, the dead don't turn back: what hurt them last is where their weapon was.
+    if p.chickentics() != 0 { if p.health() > 0 { let _ = turn_player_back(p) }; return }
     let _ = turn_player(p)
     if p.chickentics() != 0 { p.set_chickentics(20 + doom.pick(200)) }
 }
@@ -286,6 +288,8 @@ pub fn tour_step() needs { doom.Play } {
     if does(modes, DO_ARTIFACTS) && t % 30 == 10 && is_there(p) { try_artifact(p, t / 30) }
     if does(modes, DO_CHICKENS) && t % 70 == 35 && is_there(p) { make_chicken(p, t / 70) }
     if does(modes, DO_EXITS) && t % 200 == 199 && is_there(p) { leave_by(p, t / 200) }
+    if does(modes, DO_SAVING) && t % 300 == 200 { doom.plan_save(5, "TOUR") }
+    if does(modes, DO_SAVING) && t % 300 == 280 && doom.file_exists(doom.save_path(5)) { doom.plan_load(5) }
 }
 
 priv fn start_at(n: i32) -> doom.MapThing needs { doom.Vars, std.Unsafe } { if n < 10 { doom.playerstart(n & 3) } else { doom.deathmatchstart((n - 10) % 10) } }
@@ -320,7 +324,7 @@ pub fn tour_do(verb: str, a: i32, b: i32) -> bool needs { doom.Play } {
         "give" => if there { for _ in 0i32..b { let _ = give_artifact(me, a, doom.NO_MOBJ) } },
         "use" => if there { use_artifact(me, a) },
         "turn" => if there {
-            if a < 0 { let _ = turn_player(me) } else if a == 0 { if me.chickentics() != 0 { let _ = turn_player_back(me) } }
+            if a < 0 { let _ = turn_player(me) } else if a == 0 { if me.chickentics() != 0 && me.health() > 0 { let _ = turn_player_back(me) } }
             else {
                 if me.chickentics() == 0 { let _ = turn_player(me) }
                 if me.chickentics() != 0 { me.set_chickentics(a) }

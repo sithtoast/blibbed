@@ -185,6 +185,14 @@ pub fn Demo.record(mut d: Demo, name: str) needs { Play } {
 pub fn Demo.begin(mut d: Demo) needs { Play } {
     d.long_turns = option("-longtics", 0) != 0
     d.at = d.from
+    if is_heretic() {
+        d.put(gameskill())
+        d.put(gameepisode())
+        d.put(gamemap())
+        d.put(1 | (if respawnparm() { HERETIC_RESPAWN } else { 0 }) | (if d.long_turns { HERETIC_LONG } else { 0 }) | (if nomonsters() { HERETIC_NO_MONSTERS } else { 0 }))
+        for i in 1i32..4 { d.put_flag(playing(i)) }
+        return
+    }
     d.put(if d.long_turns { LONG_VERSION } else { version_code() })
     d.put(gameskill())
     d.put(gameepisode())
@@ -206,6 +214,10 @@ pub fn Demo.write(mut d: Demo, c: Command) needs { Play } {
     if d.long_turns { d.put(c.turn()) }
     d.put(c.turn() >> 8)
     d.put(c.buttons())
+    if is_heretic() {
+        d.put(c.lookfly())
+        d.put(c.artifact())
+    }
     d.at = at
     if at + 16 > d.end { d.finish(); return }
     d.read(c)

@@ -48,12 +48,10 @@ pub fn plan_load(slot: i32) needs { Vars, std.Unsafe } {
     set_gameaction(GA_LOADGAME)
 }
 
-/// Saves the game in the next tic, called what's at `name`.
-pub fn plan_save(slot: i32, name: u64) needs { Vars, std.Unsafe } {
+/// Saves the game in the next tic, called `name`, which may end with a 0.
+pub fn plan_save(slot: i32, name: [u8]) needs { Vars, std.Unsafe } {
     plans().set_save_slot(slot)
-    let n: i32 = 0
-    while n < SAVE_NAME_SIZE - 1 && load_at<u8>(name, n) != 0 { plans().set_save_name(n, load_at<u8>(name, n).to_i32()); n += 1 }
-    plans().set_save_name(n, 0)
+    put_text(plans().at + PLANS_AT_SAVE_NAME, name, SAVE_NAME_SIZE)
     plans().set_saving(true)
 }
 
@@ -294,6 +292,7 @@ priv fn load_game() needs { Play } {
     read_moving()
     if !read_end() { stop_with("Bad savegame") }
     let _ = Libc.fclose(file)
+    if is_heretic() { return }
     if setsizeneeded() { change_view() }
     fill_border()
 }
@@ -306,7 +305,7 @@ priv fn save_game() needs { Play } {
     let recovered: bool = file == 0
     let rescue = temp
     if recovered {
-        rescue = temporary_path("recovery.dsg")
+        rescue = temporary_path(if is_heretic() { "recovery.hsg" } else { "recovery.dsg" })
         file = Libc.fopen(rescue, c"wb")
         if file == 0 { stop_with("Failed to open either '${text_at(temp)}' or '${text_at(rescue)}' to write savegame.") }
     }
@@ -327,6 +326,7 @@ priv fn save_game() needs { Play } {
     let _ = Libc.rename(temp, path)
     set_gameaction(GA_NOTHING)
     plans().set_save_name(0, 0)
+    if is_heretic() { heretic.insist(player_at(consoleplayer()), c"GAME SAVED"); return }
     player_at(consoleplayer()).say(c"game saved.")
     fill_border()
 }
@@ -438,7 +438,7 @@ pub fn game_tic(mut t: Loop) needs { Play } {
                 if paused() != 0 { pause_sound(true) } else { pause_sound(false) }
             }
             BTS_SAVEGAME => {
-                if plans().save_name(0) == 0 { put_text(plans().at + PLANS_AT_SAVE_NAME, "NET GAME", SAVE_NAME_SIZE) }
+                if plans().save_name(0) == 0 { put_text(plans().at + PLANS_AT_SAVE_NAME, if is_heretic() && !netgame() { "SAVE GAME" } else { "NET GAME" }, SAVE_NAME_SIZE) }
                 plans().set_save_slot((buttons & BTS_SAVEMASK) >> BTS_SAVESHIFT)
                 set_gameaction(GA_SAVEGAME)
             }

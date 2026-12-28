@@ -4,7 +4,9 @@ namespace doom
 /// Where saved games go, inside the folder that `src/main.blood` moves to.
 pub const SAVE_FOLDER: str = ".savegame"
 /// What a saved game is called until all of it is there.
-pub fn new_save() -> std.ffi.Ptr<u8> needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(c"./.savegame/temp.dsg".as_ptr()) }
+pub fn new_save() -> std.ffi.Ptr<u8> needs { Vars, std.Unsafe } {
+    std.ffi.Ptr.from_raw<u8>((if is_heretic() { c"./.savegame/temp.hsg" } else { c"./.savegame/temp.dsg" }).as_ptr())
+}
 
 /// Room for the path of a saved game: `path_text`.
 priv const PATH_SIZE: i32 = 64
@@ -12,7 +14,7 @@ priv const PATH_SIZE: i32 = 64
 /// The path of a saved game. The next call overwrites it.
 pub fn save_path(slot: i32) -> std.ffi.Ptr<u8> needs { Vars, std.Unsafe } {
     let at: u64 = path_text_address()
-    put_text(at, "./$SAVE_FOLDER/doomsav$slot.dsg", PATH_SIZE)
+    put_text(at, if is_heretic() { "./$SAVE_FOLDER/hticsav$slot.hsg" } else { "./$SAVE_FOLDER/doomsav$slot.dsg" }, PATH_SIZE)
     std.ffi.Ptr.from_raw<u8>(at)
 }
 

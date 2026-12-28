@@ -283,7 +283,7 @@ priv fn Menu.choose(mut m: Menu) needs { doom.Play } {
         (OPTIONS, 1) => change_messages(),
         (OPTIONS, _) => m.go(MORE_OPTIONS),
         (FILES, 0) => if can_load() { m.go(LOADING) },
-        (FILES, _) => m.go(SAVING),
+        (FILES, _) => if m.can_save() { m.go(SAVING) },
         (LOADING, n) => m.load(n),
         (SAVING, n) => m.start_typing(n),
         _ => (),
@@ -300,6 +300,14 @@ priv fn Menu.show_info(mut m: Menu) needs { doom.Parts, doom.Vars, std.Unsafe } 
 priv fn can_start() -> bool needs { doom.Vars, std.Unsafe } { is_alone(c"YOU CAN'T START A NEW GAME IN NETPLAY!") }
 priv fn can_load() -> bool needs { doom.Vars, std.Unsafe } { is_alone(c"YOU CAN'T LOAD A GAME IN NETPLAY!") }
 
+/// Between levels there is nothing to save. The original does it all the same, and stops, there or when you load it.
+priv fn Menu.can_save(mut m: Menu) -> bool needs { doom.Parts, doom.Vars, std.Unsafe } {
+    if doom.gamestate() == doom.GS_LEVEL { return true }
+    m.close()
+    insist(player(), c"YOU CAN ONLY SAVE IN A LEVEL!")
+    false
+}
+
 priv fn is_alone(refusal: std.ffi.CStr) -> bool needs { doom.Vars, std.Unsafe } {
     if !doom.netgame() { return true }
     insist(player(), refusal)
@@ -315,10 +323,38 @@ priv fn change_messages() needs { doom.Parts, doom.Vars, std.Unsafe } {
     click(SFX_CHAT)
 }
 
-// Saved games. So far nothing is saved: there are only the names you type.
+// Saved games.
+
+/// Reads the names of the saved games. A slot without one loses only its first letter, as in the original.
+priv fn Menu.read_names(mut m: Menu) needs { doom.Libc, doom.Vars, std.Unsafe } {
+    for slot in 0i32..SLOTS {
+        let file: u64 = doom.Libc.fopen(doom.save_path(slot), c"rb")
+        let n: i32 = 0
+        if file == 0 { m.names[(slot * NAME_ROOM).to_u64()] = 0 } else {
+            while n < NAME_LEN {
+                let c: i32 = doom.Libc.fgetc(file)
+                if c < 0 { break }
+                m.names[(slot * NAME_ROOM + n).to_u64()] = c.to_u8()
+                n += 1
+            }
+            let _ = doom.Libc.fclose(file)
+        }
+        m.used[slot.to_u64()] = n == NAME_LEN
+    }
+    m.known = true
+}
 
 /// Loads a slot's game, if it has one.
-priv fn Menu.load(m: Menu, slot: i32) { }
+priv fn Menu.load(mut m: Menu, slot: i32) needs { doom.Parts, doom.Vars, std.Unsafe } {
+    if !m.used[slot.to_u64()] { return }
+    doom.plan_load(slot)
+    m.close()
+    doom.set_border_stale(true)
+    if m.quick_load == THE_NEXT {
+        m.quick_load = slot + 1
+        drop_message(player())
+    }
+}
 
 priv fn Menu.start_typing(mut m: Menu, slot: i32) {
     m.types = true
@@ -372,6 +408,9 @@ priv fn can_name(c: i32) -> bool {
 
 priv fn Menu.save(mut m: Menu, slot: i32) needs { doom.Parts, doom.Vars, std.Unsafe } {
     m.types = false
+    // With others, the level can end while you type.
+    if !m.can_save() { return }
+    doom.plan_save(slot, m.name(slot))
     m.close()
     doom.set_border_stale(true)
     if m.quick_save == THE_NEXT {
@@ -435,10 +474,7 @@ priv fn Menu.draw_question(m: Menu) needs { doom.Raw } {
 
 priv fn Menu.draw_slots(mut m: Menu, title: str) needs { doom.Raw } {
     write_large_middle(10, title, false)
-    if !m.known {
-        for i in 0u64..6 { m.used[i] = false; m.names[i * NAME_ROOM.to_u64()] = 0 }
-        m.known = true
-    }
+    if !m.known { m.read_names() }
     for i in 0i32..SLOTS {
         named("M_FSLOT").draw(70, 30 + i * LINE_H)
         if m.used[i.to_u64()] { write(75, 35 + i * LINE_H, m.name(i)) }

@@ -1,9 +1,10 @@
 /// The picker's page of keys and options, for what Doom's own menu has no place for. Those of Crispy mode have a page of their
-/// own, in `src/choices.blood`.
+/// own, in `src/choices.blood`. If you have Heretic, a second page has the keys that only it has.
 namespace doom
 
 /// The rows, and the columns of a deed and its two keys.
 priv const DEEDS_Y: u64 = 4
+priv const HERETIC_Y: u64 = 3
 priv const CHOICES_Y: u64 = 17
 priv const NAME_X: u64 = 4
 priv const KEYS_X: u64 = 38
@@ -12,20 +13,28 @@ priv const KEY_W: u64 = 12
 /// The two sets of keys to choose, for the mouse.
 priv const SETS_Y: u64 = 23
 priv const SECOND_SET_X: u64 = 30
+priv const OTHER_PAGE_X: u64 = 62
 
 priv const DEED_NAMES: [str; 12] = [
     "Walk forward", "Walk back", "Turn left", "Turn right", "Step left", "Step right", "Run", "Step with the turning keys", "Fire",
     "Open doors, use switches", "Next weapon", "Last weapon",
 ]
+priv const HERETIC_NAMES: [str; 19] = [
+    "Look up", "Look down", "Look ahead", "Fly up", "Fly down", "Stop flying", "Go left along your artifacts", "Go right", "Use the artifact",
+    "Quartz Flask", "Mystic Urn", "Time Bomb", "Tome of Power", "Ring of Invincibility", "Chaos Device", "Shadowsphere", "Wings of Wrath",
+    "Torch", "Morph Ovum",
+]
 priv const CHOICES: u64 = 2
 priv const CHOICE_NAMES: [str; 2] = ["Always run (the key for running walks)", "Moving the mouse forward and back walks"]
-priv const PAGE_ROWS: u64 = 14
 
 @derive(std.Eq, std.Show)
 pub struct Controls {
     keys: Bindings,
     /// Those of `CHOICE_NAMES`.
     on: [bool; 2],
+    /// Whether there is a page for Heretic, and whether it shows.
+    has_heretic: bool = false,
+    heretic: bool = false,
     /// Which row the keys are at, and whether at its second key.
     at: u64 = 0,
     second: bool = false,
@@ -46,16 +55,32 @@ pub fn Controls.apply(c: Controls) needs { Vars, std.Unsafe } {
     set_mouse_walk(if c.on[1] { 1 } else { 0 })
 }
 
-priv fn Controls.slot(c: Controls) -> u64 { c.at * 2 + if c.second { 1 } else { 0 } }
+/// The first deed on the page that shows, how many it has, where they start, and how many rows there are to go to.
+priv fn Controls.first(c: Controls) -> u64 { if c.heretic { DEEDS } else { 0 } }
+priv fn Controls.deeds(c: Controls) -> u64 { if c.heretic { HERETIC_DEEDS } else { DEEDS } }
+priv fn Controls.top(c: Controls) -> u64 { if c.heretic { HERETIC_Y } else { DEEDS_Y } }
+priv fn Controls.rows(c: Controls) -> u64 { if c.heretic { HERETIC_DEEDS } else { DEEDS + CHOICES } }
+
+priv fn Controls.slot(c: Controls) -> u64 { (c.first() + c.at) * 2 + if c.second { 1 } else { 0 } }
+
+/// Goes to the other page, if there is one.
+priv fn Controls.turn(mut c: Controls) {
+    if !c.has_heretic { return }
+    c.heretic = !c.heretic
+    c.at = 0
+    c.second = false
+}
 
 /// Changes what the keys are at: waits for a key, or turns something on or off.
 priv fn Controls.change(mut c: Controls) {
-    if c.at < DEEDS { c.waiting = true } else { c.on[c.at - DEEDS] = !c.on[c.at - DEEDS] }
+    if c.at < c.deeds() { c.waiting = true } else { c.on[c.at - DEEDS] = !c.on[c.at - DEEDS] }
 }
 
-/// Chooses a set of keys, and whether the mouse walks, as it's only in the way of the keys for the mouse.
+/// Chooses a set of keys, and whether the mouse walks, as it's only in the way of the keys for the mouse. Heretic's page has
+/// one set, and there it changes only that.
 priv fn Controls.choose(mut c: Controls, keys: Bindings, mouse_walks: bool) {
-    c.keys = keys
+    if c.heretic { if mouse_walks { c.keys.give_heretic_first() }; return }
+    c.keys.take_walking(keys)
     c.on[1] = mouse_walks
 }
 
@@ -65,7 +90,7 @@ priv fn Controls.take(mut c: Controls, sym: i32) {
     let key: i32 = doom_key(sym).to_i32()
     // Those of the number pad are only for typing.
     if key == 0 { return }
-    if !is_free(key) || key_name(key).is_empty() {
+    if !can_do((c.first() + c.at).to_i32(), key) || key_name(key).is_empty() {
         c.note = "The game has another use for that key. Press another, or Esc to leave it."
         return
     }
@@ -81,16 +106,17 @@ pub fn Controls.press(mut c: Controls, sym: i32, again: bool) -> bool {
     match sym {
         27 => return false,
         13 | 32 | 0x40000058 => c.change(),
-        8 | 127 => if c.at < DEEDS { c.keys.give(c.slot(), 0) },
+        8 | 127 => if c.at < c.deeds() { c.keys.give(c.slot(), 0) },
         '1' => c.choose(first_keys(), true),
         '2' => c.choose(mouse_keys(), false),
-        9 => c.second = !c.second && c.at < DEEDS,
-        0x4000004f => c.second = c.at < DEEDS,
+        '3' => c.turn(),
+        9 => c.second = !c.second && c.at < c.deeds(),
+        0x4000004f => c.second = c.at < c.deeds(),
         0x40000050 => c.second = false,
-        0x40000051 => c.go_to(std.num.min(c.at + 1, PAGE_ROWS - 1)),
+        0x40000051 => c.go_to(std.num.min(c.at + 1, c.rows() - 1)),
         0x40000052 => c.go_to(std.num.max(c.at, 1) - 1),
         0x4000004a => c.go_to(0),
-        0x4000004d => c.go_to(PAGE_ROWS - 1),
+        0x4000004d => c.go_to(c.rows() - 1),
         _ => (),
     }
     true
@@ -98,7 +124,7 @@ pub fn Controls.press(mut c: Controls, sym: i32, again: bool) -> bool {
 
 priv fn Controls.go_to(mut c: Controls, row: u64) {
     c.at = row
-    if row >= DEEDS { c.second = false }
+    if row >= c.deeds() { c.second = false }
 }
 
 /// The mouse was clicked at this letter.
@@ -107,13 +133,15 @@ pub fn Controls.click(mut c: Controls, x: u64, y: u64) {
     // A click anywhere else stops waiting for a key.
     c.waiting = false
     if y == SETS_Y {
-        if x >= NAME_X - 2 && x < SECOND_SET_X - 2 { c.choose(first_keys(), true) } else if x >= SECOND_SET_X && x < SECOND_SET_X + 32 { c.choose(mouse_keys(), false) }
-    } else if y >= DEEDS_Y && y < DEEDS_Y + DEEDS {
+        if x >= NAME_X - 2 && x < SECOND_SET_X - 2 { c.choose(first_keys(), true) }
+        else if x >= SECOND_SET_X && x < SECOND_SET_X + 28 { c.choose(mouse_keys(), false) }
+        else if x >= OTHER_PAGE_X { c.turn() }
+    } else if y >= c.top() && y < c.top() + c.deeds() {
         if x < KEYS_X || x >= OTHER_X + KEY_W { return }
-        c.at = y - DEEDS_Y
+        c.at = y - c.top()
         c.second = x >= OTHER_X
         c.change()
-    } else if y >= CHOICES_Y && y < CHOICES_Y + CHOICES && x >= NAME_X && x < OTHER_X {
+    } else if !c.heretic && y >= CHOICES_Y && y < CHOICES_Y + CHOICES && x >= NAME_X && x < OTHER_X {
         c.go_to(DEEDS + y - CHOICES_Y)
         c.change()
     }
@@ -122,32 +150,33 @@ pub fn Controls.click(mut c: Controls, x: u64, y: u64) {
 pub fn Controls.draw(c: Controls) -> Sheet {
     let s: Sheet = new_sheet()
     s.band(0, 0, SHEET_W, BAR)
-    s.write(2, 0, 40, "Keys and options", BRIGHT_INK)
+    s.write(2, 0, 40, if c.heretic { "Heretic's keys" } else { "Keys and options" }, BRIGHT_INK)
     s.write(NAME_X, 2, 30, "To", ACCENT)
     s.write(KEYS_X, 2, KEY_W, "Press", ACCENT)
     s.write(OTHER_X, 2, KEY_W, "Or", ACCENT)
-    for i in 0u64..DEEDS {
-        let y: u64 = DEEDS_Y + i
-        s.write(NAME_X, y, 32, DEED_NAMES[i], if i == c.at { BRIGHT_INK } else { PLAIN_INK })
+    for i in 0u64..c.deeds() {
+        let y: u64 = c.top() + i
+        s.write(NAME_X, y, 32, if c.heretic { HERETIC_NAMES[i] } else { DEED_NAMES[i] }, if i == c.at { BRIGHT_INK } else { PLAIN_INK })
         for n in 0u64..2 {
             let x: u64 = if n == 0 { KEYS_X } else { OTHER_X }
             let here: bool = i == c.at && c.second == (n == 1)
             if here { s.band(x - 1, y, KEY_W, CURSOR) }
-            let name: str = key_name(c.keys.of[i * 2 + n])
+            let name: str = key_name(c.keys.of[(c.first() + i) * 2 + n])
             s.write(x, y, KEY_W - 2, if here && c.waiting { "Which?" } else if name.is_empty() { "-" } else { name }, if here { BRIGHT_INK } else if name.is_empty() { DIM } else { PLAIN_INK })
         }
     }
-    for i in 0u64..CHOICES {
+    for i in 0u64..(if c.heretic { 0u64 } else { CHOICES }) {
         let here: bool = c.at == DEEDS + i
         if here { s.band(NAME_X - 1, CHOICES_Y + i, 48, CURSOR) }
         s.write(NAME_X, CHOICES_Y + i, 46, "${if c.on[i] { "[x]" } else { "[ ]" }} ${CHOICE_NAMES[i]}", if here { BRIGHT_INK } else { PLAIN_INK })
     }
     if !c.note.is_empty() { s.write(2, 22, 76, c.note, ACCENT) }
     s.write(2, SETS_Y, 26, "1: the keys of 1994", PLAIN_INK)
-    s.write(SECOND_SET_X, SETS_Y, 32, "2: W, A, S, D and the mouse", PLAIN_INK)
+    if !c.heretic { s.write(SECOND_SET_X, SETS_Y, 32, "2: W, A, S, D and the mouse", PLAIN_INK) }
+    if c.has_heretic { s.write(OTHER_PAGE_X, SETS_Y, 16, if c.heretic { "3: Other keys" } else { "3: Heretic's" }, PLAIN_INK) }
     s.band(0, 24, SHEET_W, BAR)
     s.write(2, 24, 76, if c.waiting { "Press the key to use   Esc: leave it as it is" }
-        else if c.at < DEEDS { "Arrows: move   Enter: choose a key   Backspace: no key   Esc: back" }
+        else if c.at < c.deeds() { "Arrows: move   Enter: choose a key   Backspace: no key   Esc: back" }
         else { "Arrows: move   Enter: on or off   Esc: back" }, PLAIN_INK)
     s
 }
@@ -172,6 +201,27 @@ test "choosing keys" {
     let _ = c.press(0x4000004d, false); let _ = c.press(0x4000004f, false); let _ = c.press(32, false)
     assert !c.second && !c.on[1] && c.press(13, true) && !c.on[1] && c.press(8, false) && c.keys == first_keys()
     assert c.draw().row(CHOICES_Y + 1) == "[ ] Moving the mouse forward and back walks" && !c.press(27, false)
+}
+
+test "Heretic's keys" {
+    let c: Controls = Controls { keys: first_keys(), on: [false, true] }
+    // Without the game, there is no page for it.
+    assert c.press('3', false) && !c.heretic && c.draw().row(SETS_Y).ends_with("the mouse")
+    c.has_heretic = true
+    c.click(OTHER_PAGE_X, SETS_Y)
+    assert c.heretic && c.draw().row(0) == "Heretic's keys" && c.draw().row(HERETIC_Y).starts_with("Look up                           Page Down") && c.draw().row(HERETIC_Y + 8).contains("Enter")
+    let _ = c.press(0x4000004d, false); let _ = c.press(13, false)
+    assert c.at == HERETIC_DEEDS - 1 && c.waiting && c.press(13, false) && c.waiting && c.press('g', false) && !c.waiting && c.keys.of[KEY_SLOTS - 2] == 'g'
+    // A key that walks doesn't any more, and Enter only uses artifacts.
+    let _ = c.press(13, false); let _ = c.press(32, false)
+    assert c.keys.of[KEY_SLOTS - 2] == 32 && c.keys.of[DO_USE.to_u64() * 2] == 0
+    c.click(OTHER_X, HERETIC_Y + 8)
+    assert c.waiting && c.press(13, false) && !c.waiting && c.keys.of[DO_USE_ARTIFACT.to_u64() * 2 + 1] == KEY_ENTER && c.keys.of[DO_USE_ARTIFACT.to_u64() * 2] == 0
+    c.click(NAME_X, CHOICES_Y)
+    assert c.on == [false, true]
+    // Its set is only its own, and leaves the others alone.
+    assert c.press('2', false) && c.keys.of[0] == KEY_UPARROW && c.press('1', false) && c.keys.of[KEY_SLOTS - 2] == 0 && c.keys.of[DO_USE.to_u64() * 2] == 0
+    assert c.press('3', false) && !c.heretic && c.press('1', false) && c.keys == first_keys()
 }
 
 test "choosing keys with the mouse" {

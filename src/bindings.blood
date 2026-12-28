@@ -17,26 +17,60 @@ pub const DO_USE: i32 = 9
 pub const DO_NEXT_WEAPON: i32 = 10
 pub const DO_LAST_WEAPON: i32 = 11
 pub const DEEDS: u64 = 12
-pub const KEY_SLOTS: u64 = 24
+/// What only Heretic has keys for: looking, flying, going along what you carry, and using it.
+pub const DO_LOOK_UP: i32 = 12
+pub const DO_LOOK_DOWN: i32 = 13
+pub const DO_LOOK_AHEAD: i32 = 14
+pub const DO_FLY_UP: i32 = 15
+pub const DO_FLY_DOWN: i32 = 16
+pub const DO_LAND: i32 = 17
+pub const DO_LIST_LEFT: i32 = 18
+pub const DO_LIST_RIGHT: i32 = 19
+pub const DO_USE_ARTIFACT: i32 = 20
+/// The first of those that use one kind of artifact at once: see `QUICK_ARTIFACTS` in `src/input.blood`.
+pub const DO_QUICK_ARTIFACT: i32 = 21
+pub const HERETIC_DEEDS: u64 = 19
+pub const KEY_SLOTS: u64 = 62
+priv const DOOM_SLOTS: u64 = 24
 
 /// The keys, two for each deed, by the engine's numbers. 0 is none.
 @derive(Copy, std.Eq, std.Show)
-pub struct Bindings { of: [i32; 24] }
+pub struct Bindings { of: [i32; 62] }
 
-/// The keys of 1994.
-pub fn first_keys() -> Bindings {
-    Bindings { of: [
-        KEY_UPARROW, 0, KEY_DOWNARROW, 0, KEY_LEFTARROW, 0, KEY_RIGHTARROW, 0, ',', 0, '.', 0,
-        KEY_RSHIFT, 0, KEY_RALT, 0, KEY_RCTRL, 0, 32, 0, 0, 0, 0, 0,
-    ] }
+priv const FIRST_KEYS: [i32; 24] = [
+    KEY_UPARROW, 0, KEY_DOWNARROW, 0, KEY_LEFTARROW, 0, KEY_RIGHTARROW, 0, ',', 0, '.', 0,
+    KEY_RSHIFT, 0, KEY_RALT, 0, KEY_RCTRL, 0, 32, 0, 0, 0, 0, 0,
+]
+priv const MOUSE_KEYS: [i32; 24] = [
+    'w', KEY_UPARROW, 's', KEY_DOWNARROW, KEY_LEFTARROW, 0, KEY_RIGHTARROW, 0, 'a', ',', 'd', '.',
+    KEY_RSHIFT, 0, KEY_RALT, 0, KEY_RCTRL, 0, 'e', 32, 0, 0, 0, 0,
+]
+/// Heretic's own, each with one key, from `DO_LOOK_UP` on. Of the artifacts, only the Tome of Power has one at first.
+priv const HERETIC_KEYS: [i32; 19] = [0xd1, 0xd3, 0xcf, 0xc9, 0xd2, 0xc7, '[', ']', KEY_ENTER, 0, 0, 0, KEY_BACKSPACE, 0, 0, 0, 0, 0, 0]
+
+priv fn both_kinds(keys: [i32]) -> Bindings {
+    let b: Bindings = Bindings { of: [0; 62] }
+    for i in 0u64..DOOM_SLOTS { b.of[i] = keys[i] }
+    b.give_heretic_first()
+    b
 }
 
+/// The keys of 1994.
+pub fn first_keys() -> Bindings { both_kinds(FIRST_KEYS) }
+
 /// W, A, S and D to walk, for playing with the mouse. The arrows still work.
-pub fn mouse_keys() -> Bindings {
-    Bindings { of: [
-        'w', KEY_UPARROW, 's', KEY_DOWNARROW, KEY_LEFTARROW, 0, KEY_RIGHTARROW, 0, 'a', ',', 'd', '.',
-        KEY_RSHIFT, 0, KEY_RALT, 0, KEY_RCTRL, 0, 'e', 32, 0, 0, 0, 0,
-    ] }
+pub fn mouse_keys() -> Bindings { both_kinds(MOUSE_KEYS) }
+
+/// Gives what only Heretic has its first keys, but for those that do something else.
+pub fn Bindings.give_heretic_first(mut b: Bindings) {
+    for i in DOOM_SLOTS..KEY_SLOTS { b.of[i] = 0 }
+    for i in 0u64..HERETIC_DEEDS { let key: i32 = HERETIC_KEYS[i]; if !b.of.any({ k => k == key }) { b.of[DOOM_SLOTS + i * 2] = key } }
+}
+
+/// Takes the keys for walking and the like from `from`. What only Heretic has loses those, and keeps the rest.
+pub fn Bindings.take_walking(mut b: Bindings, from: Bindings) {
+    for i in 0u64..DOOM_SLOTS { b.of[i] = 0 }
+    for i in 0u64..DOOM_SLOTS { if from.of[i] != 0 { b.give(i, from.of[i]) } }
 }
 
 /// Gives `key` a place, and takes it from where it was: no key does two things.
@@ -51,11 +85,15 @@ pub fn is_free(key: i32) -> bool {
         && !(key >= '1' && key <= '8') && !(key >= KEY_F1 && key <= KEY_F10) && key != KEY_F11 && key != KEY_F12
 }
 
+/// Whether `key` can do `deed`. Heretic uses artifacts with Enter, as long as nothing else has a use for it.
+pub fn can_do(deed: i32, key: i32) -> bool { is_free(key) || (deed == DO_USE_ARTIFACT && key == KEY_ENTER) }
+
 /// What a key is called, here and in `keys.json`.
 pub fn key_name(key: i32) -> str {
     match key {
         32 => "Space",
         0x7f => "Backspace",
+        KEY_ENTER => "Enter",
         KEY_RCTRL => "Ctrl",
         KEY_RSHIFT => "Shift",
         KEY_RALT => "Alt",
@@ -81,15 +119,18 @@ pub fn key_called(name: str) -> i32 {
     0
 }
 
-/// Whether `slot`, of the keys in use, holds `key`.
+/// The key called `name` if it can do `deed`, or 0.
+priv fn key_for(deed: i32, name: str) -> i32 { if can_do(deed, KEY_ENTER) && alike(name, key_name(KEY_ENTER)) { KEY_ENTER } else { key_called(name) } }
+
+/// Whether `key` does something in this game, of what you can change.
 pub fn is_bound(key: i32) -> bool needs { Vars, std.Unsafe } {
-    for i in 0i32..KEY_SLOTS.to_i32() { if bound_key(i) == key { return true } }
+    for i in 0i32..(if is_heretic() { KEY_SLOTS } else { DOOM_SLOTS }).to_i32() { if bound_key(i) == key { return true } }
     false
 }
 
 /// The keys in use.
 pub fn current_keys() -> Bindings needs { Vars, std.Unsafe } {
-    let b: Bindings = Bindings { of: [0; 24] }
+    let b: Bindings = Bindings { of: [0; 62] }
     for i in 0u64..KEY_SLOTS { b.of[i] = bound_key(i.to_i32()) }
     b
 }
@@ -113,6 +154,30 @@ priv struct NamedKeys {
     use_things: Vec<str> = ["Space"],
     next_weapon: Vec<str> = [],
     last_weapon: Vec<str> = [],
+    heretic: Option<HereticNames> = .None,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+priv struct HereticNames {
+    look_up: Vec<str> = ["Page Down"],
+    look_down: Vec<str> = ["Delete"],
+    look_ahead: Vec<str> = ["End"],
+    fly_up: Vec<str> = ["Page Up"],
+    fly_down: Vec<str> = ["Insert"],
+    stop_flying: Vec<str> = ["Home"],
+    artifact_left: Vec<str> = ["["],
+    artifact_right: Vec<str> = ["]"],
+    use_artifact: Vec<str> = ["Enter"],
+    quartz_flask: Vec<str> = [],
+    mystic_urn: Vec<str> = [],
+    time_bomb: Vec<str> = [],
+    tome_of_power: Vec<str> = ["Backspace"],
+    ring_of_invincibility: Vec<str> = [],
+    chaos_device: Vec<str> = [],
+    shadowsphere: Vec<str> = [],
+    wings_of_wrath: Vec<str> = [],
+    torch: Vec<str> = [],
+    morph_ovum: Vec<str> = [],
 }
 
 priv const KEYS_FILE: str = "keys.json"
@@ -126,20 +191,32 @@ priv fn Bindings.names(b: Bindings, deed: i32) -> Vec<str> {
 /// The keys in a file's text, and the names in it that aren't keys that can be used, or are there twice.
 priv fn keys_in_text(text: [u8]) -> (Bindings, Vec<str>) fails { std.json.Bad } {
     let n: NamedKeys = std.json.Cursor.new(text).decode<NamedKeys>()?
-    let b: Bindings = Bindings { of: [0; 24] }
+    let b: Bindings = Bindings { of: [0; 62] }
     let wrong: Vec<str> = []
-    let deed: u64 = 0
-    for names in [n.forward, n.back, n.turn_left, n.turn_right, n.step_left, n.step_right, n.run, n.step_with_turn_keys, n.fire, n.use_things, n.next_weapon, n.last_weapon] {
+    b.take_names(0, [n.forward, n.back, n.turn_left, n.turn_right, n.step_left, n.step_right, n.run, n.step_with_turn_keys, n.fire, n.use_things, n.next_weapon, n.last_weapon], mut wrong)
+    match n.heretic {
+        .Some(h) => b.take_names(DEEDS, [
+            h.look_up, h.look_down, h.look_ahead, h.fly_up, h.fly_down, h.stop_flying, h.artifact_left, h.artifact_right, h.use_artifact,
+            h.quartz_flask, h.mystic_urn, h.time_bomb, h.tome_of_power, h.ring_of_invincibility, h.chaos_device, h.shadowsphere, h.wings_of_wrath, h.torch, h.morph_ovum,
+        ], mut wrong),
+        // From before there was Heretic, so its first keys may be others' already.
+        .None => b.give_heretic_first(),
+    }
+    (b, wrong)
+}
+
+/// Gives the deeds from `first` on the keys with these names. Those that can't be used go to `wrong`.
+priv fn Bindings.take_names(mut b: Bindings, first: u64, deeds: [Vec<str>], mut wrong: Vec<str>) {
+    for i in 0u64..deeds.len() {
+        let deed: u64 = first + i
         let at: u64 = 0
-        for name in names {
-            let key: i32 = key_called(name)
+        for name in deeds[i] {
+            let key: i32 = key_for(deed.to_i32(), name)
             if key == 0 || at == 2 || b.of.any({ k => k == key }) { wrong.push(name.clone()); continue }
             b.of[deed * 2 + at] = key
             at += 1
         }
-        deed += 1
     }
-    (b, wrong)
 }
 
 /// The keys kept in `dir`. A missing file is a first game; a damaged one is reported.
@@ -164,6 +241,15 @@ pub fn save_keys(dir: str, b: Bindings) needs { std.sys.Stdio, std.sys.Fs } {
         forward: b.names(DO_FORWARD), back: b.names(DO_BACK), turn_left: b.names(DO_LEFT), turn_right: b.names(DO_RIGHT),
         step_left: b.names(DO_STEP_LEFT), step_right: b.names(DO_STEP_RIGHT), run: b.names(DO_RUN), step_with_turn_keys: b.names(DO_SIDEWAYS),
         fire: b.names(DO_FIRE), use_things: b.names(DO_USE), next_weapon: b.names(DO_NEXT_WEAPON), last_weapon: b.names(DO_LAST_WEAPON),
+        heretic: .Some(HereticNames {
+            look_up: b.names(DO_LOOK_UP), look_down: b.names(DO_LOOK_DOWN), look_ahead: b.names(DO_LOOK_AHEAD),
+            fly_up: b.names(DO_FLY_UP), fly_down: b.names(DO_FLY_DOWN), stop_flying: b.names(DO_LAND),
+            artifact_left: b.names(DO_LIST_LEFT), artifact_right: b.names(DO_LIST_RIGHT), use_artifact: b.names(DO_USE_ARTIFACT),
+            quartz_flask: b.names(DO_QUICK_ARTIFACT), mystic_urn: b.names(DO_QUICK_ARTIFACT + 1), time_bomb: b.names(DO_QUICK_ARTIFACT + 2),
+            tome_of_power: b.names(DO_QUICK_ARTIFACT + 3), ring_of_invincibility: b.names(DO_QUICK_ARTIFACT + 4), chaos_device: b.names(DO_QUICK_ARTIFACT + 5),
+            shadowsphere: b.names(DO_QUICK_ARTIFACT + 6), wings_of_wrath: b.names(DO_QUICK_ARTIFACT + 7), torch: b.names(DO_QUICK_ARTIFACT + 8),
+            morph_ovum: b.names(DO_QUICK_ARTIFACT + 9),
+        }),
     }
     try { std.sys.Fs.write_atomic(path, "${std.json.encode(n)}\n")? } catch {
         _ => std.sys.Stdio.eprintln("blibbed: can't keep the keys in $path")
@@ -171,7 +257,7 @@ pub fn save_keys(dir: str, b: Bindings) needs { std.sys.Stdio, std.sys.Fs } {
 }
 
 test "which keys do what" {
-    for keys in [first_keys(), mouse_keys()] { for k in keys.of { assert k == 0 || (is_free(k) && key_called(key_name(k)) == k) } }
+    for keys in [first_keys(), mouse_keys()] { for i in 0u64..KEY_SLOTS { let k: i32 = keys.of[i]; assert k == 0 || (can_do(i.to_i32() / 2, k) && key_for(i.to_i32() / 2, key_name(k)) == k) } }
     for k in 1i32..256 { if is_free(k) && !key_name(k).is_empty() && !(k >= 'A' && k <= 'Z') { assert key_called(key_name(k)) == k } }
     assert key_called("page up") == 0xc9 && key_called("w") == 'w' && key_called("W") == 'w' && key_called("Esc") == 0 && key_called("1") == 0 && key_called("") == 0
     assert !is_free(KEY_F5) && !is_free(KEY_F12) && !is_free(KEY_TAB) && !is_free('=') && is_free('9') && is_free('q') && !is_free(0)
@@ -180,6 +266,14 @@ test "which keys do what" {
     assert b.of[1] == 32 && b.of[DO_USE.to_u64() * 2] == 0
     b.give(1, 0)
     assert b.of[1] == 0 && b.of[0] == KEY_UPARROW
+    // Enter can only use artifacts, and those start with keys that nothing else has.
+    assert !is_free(KEY_ENTER) && can_do(DO_USE_ARTIFACT, KEY_ENTER) && !can_do(DO_FIRE, KEY_ENTER) && b.of[DO_USE_ARTIFACT.to_u64() * 2] == KEY_ENTER
+    b.give(1, 0xc9)
+    b.give_heretic_first()
+    assert b.of[1] == 0xc9 && b.of[DO_FLY_UP.to_u64() * 2] == 0 && b.of[DO_LAND.to_u64() * 2] == 0xc7
+    b.give(DO_QUICK_ARTIFACT.to_u64() * 2, 'e')
+    b.take_walking(mouse_keys())
+    assert b.of[DO_QUICK_ARTIFACT.to_u64() * 2] == 0 && b.of[DO_USE.to_u64() * 2] == 'e' && b.of[1] == KEY_UPARROW && b.of[DO_LAND.to_u64() * 2] == 0xc7
 }
 
 test "keeping the keys" {
@@ -189,13 +283,21 @@ test "keeping the keys" {
         let b: Bindings = mouse_keys()
         b.give(20, ']')
         b.give(23, 0xc9)
+        b.give(DO_QUICK_ARTIFACT.to_u64() * 2, 'h')
+        b.give(DO_USE_ARTIFACT.to_u64() * 2, 0)
         save_keys("/data", b)
         let again: Bindings = load_keys("/data")
         // A second key without a first one becomes the first.
         assert again.of[20] == ']' && again.of[22] == 0xc9 && again.of[23] == 0 && again.of[0] == 'w' && again.of[1] == KEY_UPARROW
+        assert again.of[DO_QUICK_ARTIFACT.to_u64() * 2] == 'h' && again.of[DO_USE_ARTIFACT.to_u64() * 2] == 0 && again.of[DO_LIST_RIGHT.to_u64() * 2] == 0 && again.of[DO_FLY_UP.to_u64() * 2] == 0
         std.sys.Fs.write_atomic("/data/$KEYS_FILE", "{\"fire\": [\"F\", \"F1\", \"f\", \"Delete\", \"G\"], \"run\": []}")?
         let some: Bindings = load_keys("/data")
         assert some.of[16] == 'f' && some.of[17] == 0xd3 && some.of[12] == 0 && some.of[0] == KEY_UPARROW
+        // Such a file is from before Heretic's keys, which take what is left.
+        assert some.of[DO_LOOK_DOWN.to_u64() * 2] == 0 && some.of[DO_LOOK_UP.to_u64() * 2] == 0xd1
+        let (_, wrong) = keys_in_text("{\"fire\": [\"Delete\"], \"heretic\": {\"torch\": [\"Enter\"], \"morph_ovum\": [\"T\"]}}")?
+        // By hand, a file can give a key twice: the first deed has it.
+        assert wrong == ["Delete", "Enter"]
         std.sys.Fs.write_atomic("/data/$KEYS_FILE", "{\"fire\": 3")?
         assert load_keys("/data") == first_keys()
     }

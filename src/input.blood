@@ -193,7 +193,10 @@ pub fn Input.command(mut i: Input, c: Command, typed: u8) needs { Vars, std.Unsa
     // Each is kept in one byte, so a turbo of more than 254% goes backwards, as it always has.
     c.set_forward(std.num.clamp(ahead, 0 - most, most))
     c.set_side(std.num.clamp(side, 0 - most, most))
-    if lowres_turn() {
+    if lowres_turn() && is_heretic() {
+        // Heretic's leaves the rest out.
+        turn = short(turn & 0xff00)
+    } else if lowres_turn() {
         // A recorded turn is one byte. What that leaves out is added to the next, so that small moves count too.
         let wanted: i32 = short(turn + i.rest)
         turn = short((wanted + 128) & 0xff00)
@@ -208,24 +211,16 @@ pub fn Input.command(mut i: Input, c: Command, typed: u8) needs { Vars, std.Unsa
     }
 }
 
-/// Heretic's keys for looking up, down and ahead, and for flying up, down and not at all.
-priv const KEY_LOOK_UP: i32 = 0xd1
-priv const KEY_LOOK_DOWN: i32 = 0xd3
-priv const KEY_LOOK_AHEAD: i32 = 0xcf
-priv const KEY_FLY_UP: i32 = 0xc9
-priv const KEY_FLY_DOWN: i32 = 0xd2
-priv const KEY_LAND: i32 = 0xc7
-
 /// `Command.lookfly` for the keys that are down: how fast to look up, and how fast to rise, each a number from -8 to 7 in 4 bits.
 @overflow(wrap)
 priv fn Input.look_and_fly(mut i: Input) -> i32 needs { Vars, std.Unsafe } {
-    let (up, down) = (i.holds(KEY_LOOK_UP), i.holds(KEY_LOOK_DOWN))
+    let (up, down) = (i.does(DO_LOOK_UP), i.does(DO_LOOK_DOWN))
     i.looking = if up || down { i.looking + 1 } else { 0 }
     let speed: i32 = if i.looking < SLOW_TICS { 1 } else { 2 }
     let look: i32 = if down { -speed } else if up { speed } else { 0 }
-    let fly: i32 = if i.holds(KEY_FLY_DOWN) { -5 } else if i.holds(KEY_FLY_UP) { 5 } else { 0 }
-    if i.holds(KEY_LOOK_AHEAD) { look = heretic.TO_CENTRE }
-    if i.holds(KEY_LAND) {
+    let fly: i32 = if i.does(DO_FLY_DOWN) { -5 } else if i.does(DO_FLY_UP) { 5 } else { 0 }
+    if i.does(DO_LOOK_AHEAD) { look = heretic.TO_CENTRE }
+    if i.does(DO_LAND) {
         fly = heretic.TO_CENTRE
         look = heretic.TO_CENTRE
     }
@@ -233,14 +228,22 @@ priv fn Input.look_and_fly(mut i: Input) -> i32 needs { Vars, std.Unsafe } {
     (look & 15) | ((fly & 15) << 4)
 }
 
-/// Heretic's keys for the artifact that is ready, for the Tome of Power, and for moving along what you carry.
-priv const KEY_TOME: i32 = KEY_BACKSPACE
-priv const KEY_LIST_LEFT: i32 = '['
-priv const KEY_LIST_RIGHT: i32 = ']'
+/// The artifact for each deed from `DO_QUICK_ARTIFACT` on.
+priv const QUICK_ARTIFACTS: [i32; 10] = [
+    heretic.ARTI_HEALTH, heretic.ARTI_SUPERHEALTH, heretic.ARTI_FIREBOMB, heretic.ARTI_TOMEOFPOWER, heretic.ARTI_INVULNERABILITY,
+    heretic.ARTI_TELEPORT, heretic.ARTI_INVISIBILITY, heretic.ARTI_FLY, heretic.ARTI_TORCH, heretic.ARTI_EGG,
+]
+priv const TOME: i32 = 3
+
+/// Whether `key` is one for `deed`.
+priv fn is_for(key: i32, deed: i32) -> bool needs { Vars, std.Unsafe } { key != 0 && (bound_key(deed * 2) == key || bound_key(deed * 2 + 1) == key) }
+
+/// Lets go of the keys for `deed`, so that it's done only once for each time one goes down.
+priv fn Input.finish(mut i: Input, deed: i32) needs { Vars, std.Unsafe } { for n in 0i32..2 { i.keys[bound_key(deed * 2 + n).to_u64()] = false } }
 
 /// Takes a key in Heretic, for all that isn't in `Input.key`. Says whether that was all it was for.
 pub fn Input.take_key(mut i: Input, key: i32, typed: i32, down: bool) -> bool needs { Parts, Vars, std.Unsafe } {
-    if !down && key == KEY_ENTER {
+    if !down && is_for(key, DO_USE_ARTIFACT) {
         if !inventory_open() { heretic.ready_chosen(player_at(consoleplayer())) }
         i.used = false
     }
@@ -251,7 +254,8 @@ pub fn Input.take_key(mut i: Input, key: i32, typed: i32, down: bool) -> bool ne
         if h_map_takes(key, down) { return true }
     }
     if !down { return false }
-    if key == KEY_LIST_LEFT || key == KEY_LIST_RIGHT { heretic.choose_artifact(if key == KEY_LIST_LEFT { -1 } else { 1 }); return true }
+    let left: bool = is_for(key, DO_LIST_LEFT)
+    if left || is_for(key, DO_LIST_RIGHT) { heretic.choose_artifact(if left { -1 } else { 1 }); return true }
     // The menu has paused the game already.
     key == KEY_PAUSE && menuactive()
 }
@@ -260,10 +264,10 @@ pub fn Input.take_key(mut i: Input, key: i32, typed: i32, down: bool) -> bool ne
 priv fn Input.artifact(mut i: Input) -> i32 needs { Vars, std.Unsafe } {
     let p: Player = player_at(consoleplayer())
     let kind: i32 = 0
-    if i.holds(KEY_ENTER) {
+    if i.does(DO_USE_ARTIFACT) {
         let chosen: i32 = heretic.chosen_artifact(p)
         if i.does(DO_RUN) {
-            if chosen != 0 { i.keys[KEY_ENTER.to_u64()] = false; kind = heretic.NEXT_ARTIFACT }
+            if chosen != 0 { i.finish(DO_USE_ARTIFACT); kind = heretic.NEXT_ARTIFACT }
         } else if inventory_open() {
             heretic.close_list()
             i.used = true
@@ -272,11 +276,18 @@ priv fn Input.artifact(mut i: Input) -> i32 needs { Vars, std.Unsafe } {
             i.used = true
         }
     }
-    if kind == 0 && i.holds(KEY_TOME) && p.h_power(heretic.PW_WEAPONLEVEL2) == 0 {
-        i.keys[KEY_TOME.to_u64()] = false
-        kind = heretic.ARTI_TOMEOFPOWER
+    if kind != 0 { return kind }
+    // The tome comes first. One that would be of no use lets the next have its turn.
+    if i.does(DO_QUICK_ARTIFACT + TOME) && p.h_power(heretic.PW_WEAPONLEVEL2) == 0 { return i.use_quickly(TOME) }
+    for n in 0i32..QUICK_ARTIFACTS.len().to_i32() {
+        if n != TOME && i.does(DO_QUICK_ARTIFACT + n) && (n != 0 || (p.mo().some() && p.mo().health() < 100)) { return i.use_quickly(n) }
     }
-    kind
+    0
+}
+
+priv fn Input.use_quickly(mut i: Input, n: i32) -> i32 needs { Vars, std.Unsafe } {
+    i.finish(DO_QUICK_ARTIFACT + n)
+    QUICK_ARTIFACTS[n.to_u64()]
 }
 
 test "double clicks" {
@@ -316,5 +327,9 @@ test "keys of your own" {
         i.key('q', false)
         i.key('q', true)
         assert i.weapon == 1
+        assert is_for(KEY_ENTER, DO_USE_ARTIFACT) && !is_for(0, DO_NEXT_WEAPON) && is_for(0xc7, DO_LAND)
+        i.key(0xc7, true)
+        i.finish(DO_LAND)
+        assert !i.does(DO_LAND) && QUICK_ARTIFACTS[TOME.to_u64()] == heretic.ARTI_TOMEOFPOWER && DO_QUICK_ARTIFACT.to_u64() + QUICK_ARTIFACTS.len() == DEEDS + HERETIC_DEEDS
     }
 }
