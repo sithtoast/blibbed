@@ -1,0 +1,462 @@
+/// The map you see with Tab in Heretic, on parchment that moves with it. Once its `am_map.c`.
+///
+/// Distances are the level's, in fixed point, unless they are said to be in pixels. See `doom.Map`, which has much in common with it.
+namespace heretic
+
+/// The size of the map in pixels.
+priv const MAP_W: i32 = doom.SCREEN_W
+priv const MAP_H: i32 = doom.SCREEN_H - BAR_H
+
+/// How many pixels it moves in a tic, and how much a tic of zooming multiplies the scale by.
+priv const PAN: i32 = 4
+priv const ZOOM_IN: i32 = 66846 // 1.02
+priv const ZOOM_OUT: i32 = 64250 // 1 / 1.02
+/// It starts with this much of the level showing.
+priv const FIRST_VIEW: i32 = 45875 // 0.7
+/// The most it zooms in is until this fills its height.
+priv const CLOSEST: i32 = 32 * FRACUNIT
+
+/// Colours, by their number in the palette. The first three are the soft lines' darkest, and stand for eight shades.
+priv const WALL_COLOUR: i32 = 96
+priv const FLOOR_COLOUR: i32 = 112
+priv const CEILING_COLOUR: i32 = 80
+/// A secret door, and a line that nothing marks, which only cheating shows.
+priv const SECRET_COLOUR: i32 = 0
+priv const PLAIN: i32 = 40
+/// What the map scroll shows and you haven't seen.
+priv const UNSEEN: i32 = 43
+priv const THING: i32 = 8
+priv const YOU: i32 = 32
+priv const BLUE_KEY: i32 = 197
+priv const YELLOW_KEY: i32 = 144
+priv const GREEN_KEY: i32 = 220
+/// Each player's in a network game, and that of one who's nearly invisible.
+priv const PLAYER_COLOURS: [i32; 4] = [GREEN_KEY, YELLOW_KEY, 150, BLUE_KEY]
+priv const FAINT: i32 = 102
+
+/// The shades of soft lines, from the line's own to the parchment's.
+priv const SHADES: [[u8; 8]; 3] = [
+    [96, 97, 98, 99, 100, 101, 102, 103],
+    [110, 109, 108, 107, 106, 105, 104, 103],
+    [75, 76, 77, 78, 79, 80, 81, 103],
+]
+/// How near the edges, in pixels, lines fade.
+priv const FADES: i32 = 32
+
+/// The kind of line that teleports.
+priv const TELEPORTS: i32 = 39
+
+/// You, as a sword that points right.
+priv const R: i32 = 8 * 16 * FRACUNIT / 7
+priv const SWORD: [doom.Stroke; 10] = [
+    doom.Stroke { x1: -R + R / 4, y1: 0, x2: 0, y2: 0 },
+    doom.Stroke { x1: -R + R / 4, y1: R / 8, x2: R, y2: 0 },
+    doom.Stroke { x1: -R + R / 4, y1: -R / 8, x2: R, y2: 0 },
+    doom.Stroke { x1: -R + R / 4, y1: -R / 4, x2: -R + R / 4, y2: R / 4 },
+    doom.Stroke { x1: -R + R / 8, y1: -R / 4, x2: -R + R / 8, y2: R / 4 },
+    doom.Stroke { x1: -R + R / 8, y1: -R / 4, x2: -R + R / 4, y2: -R / 4 },
+    doom.Stroke { x1: -R + R / 8, y1: R / 4, x2: -R + R / 4, y2: R / 4 },
+    doom.Stroke { x1: -R - R / 4, y1: R / 8, x2: -R - R / 4, y2: -R / 8 },
+    doom.Stroke { x1: -R - R / 4, y1: R / 8, x2: -R + R / 8, y2: R / 8 },
+    doom.Stroke { x1: -R - R / 4, y1: -R / 8, x2: -R + R / 8, y2: -R / 8 },
+]
+priv const KEY: [doom.Stroke; 8] = [
+    doom.Stroke { x1: 0, y1: 0, x2: R / 4, y2: -R / 2 },
+    doom.Stroke { x1: R / 4, y1: -R / 2, x2: R / 2, y2: -R / 2 },
+    doom.Stroke { x1: R / 2, y1: -R / 2, x2: R / 2, y2: R / 2 },
+    doom.Stroke { x1: R / 2, y1: R / 2, x2: R / 4, y2: R / 2 },
+    doom.Stroke { x1: R / 4, y1: R / 2, x2: 0, y2: 0 },
+    doom.Stroke { x1: 0, y1: 0, x2: -R, y2: 0 },
+    doom.Stroke { x1: -R, y1: 0, x2: -R, y2: -R / 2 },
+    doom.Stroke { x1: -3 * R / 4, y1: 0, x2: -3 * R / 4, y2: -R / 4 },
+]
+/// Any other thing: a triangle, 16 units from its middle to its point.
+priv const TRIANGLE: [doom.Stroke; 3] = [
+    doom.Stroke { x1: -8 * FRACUNIT, y1: -734000, x2: 16 * FRACUNIT, y2: 0 },
+    doom.Stroke { x1: 16 * FRACUNIT, y1: 0, x2: -8 * FRACUNIT, y2: 734000 },
+    doom.Stroke { x1: -8 * FRACUNIT, y1: 734000, x2: -8 * FRACUNIT, y2: -734000 },
+]
+
+/// The word for seeing more of the map.
+priv const CHEAT: str = "ravmap"
+
+@repr(C)
+pub struct Map {
+    /// The part of the level that shows: its left and bottom edges, and its size.
+    x: i32, y: i32, w: i32, h: i32,
+    /// Pixels to a unit, and units to a pixel.
+    scale: i32, unscale: i32,
+    /// The part that showed before you looked at the whole level, and whether you are looking at it.
+    old_x: i32, old_y: i32, old_w: i32, old_h: i32, whole: bool,
+
+    /// The level's edges, and how far you can zoom out and in.
+    left: i32, right: i32, bottom: i32, top: i32,
+    least: i32, most: i32,
+
+    /// How far the map moves each tic, and what each tic multiplies the scale by.
+    pan_x: i32, pan_y: i32, zoom: i32,
+    /// Where on the parchment the screen's corner is, in pixels.
+    paper_x: i32, paper_y: i32,
+
+    /// Whether it stays where you move it, rather than following the player.
+    free: bool,
+    /// Where the player was when it last followed, and when the parchment did.
+    seen: doom.Spot, seen_paper: doom.Spot,
+
+    /// 0, then 1 to see every line and 2 for every thing too, and how far you are through typing that.
+    cheat: i32, typed: i32,
+    /// The level that all this is for.
+    episode: i32, level: i32,
+}
+
+priv const NEVER_SEEN: i32 = std.i32.MAX
+
+/// Pixels as a distance, and the reverse.
+@overflow(wrap)
+priv fn Map.units(m: Map, pixels: i32) -> i32 { doom.mul(pixels << 16, m.unscale) }
+priv fn Map.pixels(m: Map, units: i32) -> i32 { doom.mul(units, m.scale) >> 16 }
+
+/// Where a place is on the screen, in pixels.
+@overflow(wrap)
+priv fn Map.on_screen(m: Map, x: i32, y: i32) -> doom.Spot { doom.Spot { x: m.pixels(x - m.x), y: MAP_H - m.pixels(y - m.y) } }
+
+priv fn my_body() -> doom.Mobj needs { doom.Vars, std.Unsafe } { doom.player_at(doom.consoleplayer()).mo() }
+
+// Opening and closing.
+
+/// Gets ready for a level the map hasn't shown yet.
+@overflow(wrap)
+priv fn Map.survey(mut m: Map) needs { doom.Vars, std.Unsafe } {
+    m.paper_x = 0
+    m.paper_y = 0
+    m.left = std.i32.MAX
+    m.bottom = std.i32.MAX
+    m.right = -std.i32.MAX
+    m.top = -std.i32.MAX
+    for i in 0i32..doom.numvertexes() {
+        // A corner that is the lowest so far isn't tried as the highest, as in the original.
+        let v: doom.VertexRef = doom.vertex_at(i)
+        if v.x() < m.left { m.left = v.x() } else if v.x() > m.right { m.right = v.x() }
+        if v.y() < m.bottom { m.bottom = v.y() } else if v.y() > m.top { m.top = v.y() }
+    }
+    m.least = std.num.min(doom.div(MAP_W << 16, m.right - m.left), doom.div(MAP_H << 16, m.top - m.bottom))
+    m.most = doom.div(MAP_H << 16, CLOSEST)
+    m.scale = doom.div(m.least, FIRST_VIEW)
+    if m.scale > m.most { m.scale = m.least }
+    m.unscale = doom.div(FRACUNIT, m.scale)
+}
+
+priv fn Map.show(mut m: Map) needs { doom.Vars, std.Unsafe } {
+    if m.level != doom.gamemap() || m.episode != doom.gameepisode() {
+        m.survey()
+        m.level = doom.gamemap()
+        m.episode = doom.gameepisode()
+    }
+    doom.set_automapactive(true)
+    m.seen.x = NEVER_SEEN
+    m.pan_x = 0
+    m.pan_y = 0
+    m.zoom = FRACUNIT
+    m.w = m.units(MAP_W)
+    m.h = m.units(MAP_H)
+    m.seen_paper = doom.Spot { x: my_body().x(), y: my_body().y() }
+    m.centre()
+    m.pan()
+    m.remember()
+    // Only on the easiest skill does it show the keys.
+    for i in 0i32..3 { doom.key_spot(i).set_x(0); doom.key_spot(i).set_y(0) }
+    if doom.gameskill() == doom.SK_BABY { find_keys() }
+}
+
+priv fn find_keys() needs { doom.Vars, std.Unsafe } {
+    let t: doom.Thinker = doom.thinkercap().next()
+    while t != doom.thinkercap() {
+        if t.run() == doom.RUN_THING {
+            let m: doom.Mobj = doom.Mobj { at: t.at }
+            let i: i32 = match m.kind() { MT_CKEY => 0, MT_AKYY => 1, MT_BKYY => 2, _ => -1 }
+            if i >= 0 { doom.key_spot(i).set_x(m.x()); doom.key_spot(i).set_y(m.y()) }
+        }
+        t = t.next()
+    }
+}
+
+pub fn Map.close(m: Map) needs { doom.Vars, std.Unsafe } {
+    doom.set_automapactive(false)
+    doom.set_border_stale(true)
+}
+
+/// Puts the player in the middle.
+@overflow(wrap)
+priv fn Map.centre(mut m: Map) needs { doom.Vars, std.Unsafe } {
+    m.x = my_body().x() - m.w / 2
+    m.y = my_body().y() - m.h / 2
+}
+
+priv fn Map.remember(mut m: Map) { m.old_x = m.x; m.old_y = m.y; m.old_w = m.w; m.old_h = m.h }
+
+// Zooming and moving.
+
+/// Changes the scale, keeping the middle where it is.
+@overflow(wrap)
+priv fn Map.zoom_to(mut m: Map, scale: i32) {
+    m.scale = scale
+    m.unscale = doom.div(FRACUNIT, scale)
+    m.x += m.w / 2
+    m.y += m.h / 2
+    m.w = m.units(MAP_W)
+    m.h = m.units(MAP_H)
+    m.x -= m.w / 2
+    m.y -= m.h / 2
+}
+
+/// Shows the whole level, or what showed before.
+priv fn Map.toggle_whole(mut m: Map) needs { doom.Vars, std.Unsafe } {
+    m.whole = !m.whole
+    if m.whole { m.remember(); m.zoom_to(m.least); return }
+    m.w = m.old_w
+    m.h = m.old_h
+    if m.free { m.x = m.old_x; m.y = m.old_y } else { m.centre() }
+    m.scale = doom.div(MAP_W << 16, m.w)
+    m.unscale = doom.div(FRACUNIT, m.scale)
+}
+
+/// Moves the map until its middle is at the level's edge, and the parchment with it.
+@overflow(wrap)
+priv fn Map.pan(mut m: Map) {
+    if m.pan_x != 0 || m.pan_y != 0 { m.free = true; m.seen.x = NEVER_SEEN }
+    m.x += m.pan_x
+    m.y += m.pan_y
+    let to: i32 = doom.within(m.x + m.w / 2, m.left, m.right)
+    if to != m.x + m.w / 2 { m.x = to - m.w / 2; m.pan_x = 0 }
+    to = doom.within(m.y + m.h / 2, m.bottom, m.top)
+    if to != m.y + m.h / 2 { m.y = to - m.h / 2; m.pan_y = 0 }
+    m.move_paper(m.pixels(m.pan_x + FRACUNIT / 2), -m.pixels(m.pan_y + FRACUNIT / 2))
+}
+
+/// Moves the parchment, which is as large as the map and goes on on the other side.
+priv fn Map.move_paper(mut m: Map, x: i32, y: i32) {
+    m.paper_x = ((m.paper_x + x) % MAP_W + MAP_W) % MAP_W
+    m.paper_y = ((m.paper_y + y) % MAP_H + MAP_H) % MAP_H
+}
+
+pub fn Map.tic(mut m: Map) needs { doom.Vars, std.Unsafe } {
+    if !doom.automapactive() { return }
+    if !m.free { m.follow() }
+    if m.zoom != FRACUNIT { m.zoom_to(doom.within(doom.mul(m.scale, m.zoom), m.least, m.most)) }
+    if m.pan_x != 0 || m.pan_y != 0 { m.pan() }
+}
+
+/// Moves the map to the player, by whole pixels, when they have moved.
+@overflow(wrap)
+priv fn Map.follow(mut m: Map) needs { doom.Vars, std.Unsafe } {
+    let me: doom.Mobj = my_body()
+    if m.seen.x == me.x() && m.seen.y == me.y() { return }
+    m.x = m.units(m.pixels(me.x())) - m.w / 2
+    m.y = m.units(m.pixels(me.y())) - m.h / 2
+    m.seen = doom.Spot { x: me.x(), y: me.y() }
+}
+
+// Keys.
+
+/// Takes a key. Says whether that was for the map.
+pub fn Map.take(mut m: Map, key: i32, down: bool) -> bool needs { doom.Vars, std.Unsafe } {
+    if !doom.automapactive() {
+        if !down || key != doom.KEY_TAB { return false }
+        m.show()
+        doom.set_viewactive(false)
+        return true
+    }
+    if !down { m.release(key); return false }
+    let used: bool = m.press(key)
+    m.typed = if CHEAT.byte(m.typed.to_u64()).to_i32() == key && !doom.netgame() { m.typed + 1 } else { 0 }
+    if m.typed.to_u64() < CHEAT.len() { return used }
+    m.typed = 0
+    m.cheat = (m.cheat + 1) % 3
+    false
+}
+
+priv fn Map.press(mut m: Map, key: i32) -> bool needs { doom.Vars, std.Unsafe } {
+    match key {
+        doom.KEY_RIGHTARROW => if m.free { m.pan_x = m.units(PAN) } else { return false },
+        doom.KEY_LEFTARROW => if m.free { m.pan_x = -m.units(PAN) } else { return false },
+        doom.KEY_UPARROW => if m.free { m.pan_y = m.units(PAN) } else { return false },
+        doom.KEY_DOWNARROW => if m.free { m.pan_y = -m.units(PAN) } else { return false },
+        doom.KEY_MINUS => m.zoom = ZOOM_OUT,
+        doom.KEY_EQUALS => m.zoom = ZOOM_IN,
+        doom.KEY_TAB => { m.whole = false; doom.set_viewactive(true); m.close() },
+        '0' => m.toggle_whole(),
+        'f' => {
+            m.free = !m.free
+            m.seen.x = NEVER_SEEN
+            insist(doom.player_at(doom.consoleplayer()), if m.free { c"FOLLOW MODE OFF" } else { c"FOLLOW MODE ON" })
+        },
+        _ => return false,
+    }
+    true
+}
+
+priv fn Map.release(mut m: Map, key: i32) {
+    match key {
+        doom.KEY_RIGHTARROW | doom.KEY_LEFTARROW => if m.free { m.pan_x = 0 },
+        doom.KEY_UPARROW | doom.KEY_DOWNARROW => if m.free { m.pan_y = 0 },
+        doom.KEY_MINUS | doom.KEY_EQUALS => m.zoom = FRACUNIT,
+        _ => (),
+    }
+}
+
+// Drawing.
+
+pub fn Map.draw(mut m: Map, mut screen: [u8]) needs { doom.Raw } {
+    if !m.free {
+        // It moves half as far as you do.
+        let me: doom.Mobj = my_body()
+        m.move_paper((m.pixels(me.x()) - m.pixels(m.seen_paper.x)) >> 1, (m.pixels(m.seen_paper.y) - m.pixels(me.y())) >> 1)
+        m.seen_paper = doom.Spot { x: me.x(), y: me.y() }
+    }
+    let paper: u64 = doom.cache_lump(doom.must_find_named("AUTOPAGE"), doom.PU_CACHE).raw()
+    for y in 0i32..MAP_H {
+        let row: i32 = (y + m.paper_y) % MAP_H * MAP_W
+        for x in 0i32..MAP_W {
+            let at: i32 = x + m.paper_x
+            screen[(y * MAP_W + x).to_u64()] = doom.load_at<u8>(paper, row + (if at < MAP_W { at } else { at - MAP_W }))
+        }
+    }
+    m.draw_walls(mut screen)
+    m.draw_players(mut screen)
+    if m.cheat == 2 {
+        for i in 0i32..doom.numsectors() {
+            let t: doom.Mobj = doom.sector_at(i).thinglist()
+            while t.some() { m.draw_shape(mut screen, TRIANGLE, t.x(), t.y(), t.angle(), THING); t = t.snext() }
+        }
+    }
+    if doom.gameskill() == doom.SK_BABY {
+        for (i, colour) in [(0i32, YELLOW_KEY), (1, GREEN_KEY), (2, BLUE_KEY)] {
+            let s: doom.MapSpot = doom.key_spot(i)
+            if s.x() != 0 || s.y() != 0 { m.draw_shape(mut screen, KEY, s.x(), s.y(), 0, colour) }
+        }
+    }
+    let (episode, map) = (doom.gameepisode(), doom.gamemap())
+    if episode <= (if doom.gamemode() == doom.RETAIL { 5 } else { 3 }) && map < 10 { write(20, 145, "E${episode}M$map:  ${place_name(episode, map)}") }
+}
+
+priv fn Map.draw_walls(m: Map, mut screen: [u8]) needs { doom.Vars, std.Unsafe } {
+    let scroll: bool = doom.player_at(doom.consoleplayer()).h_power(PW_ALLMAP) != 0
+    for i in 0i32..doom.numlines() {
+        let l: doom.LineRef = doom.line_at(i)
+        let hidden: bool = (l.flags() & doom.ML_DONTDRAW) != 0
+        let colour: i32 = if m.cheat != 0 || (l.flags() & doom.ML_MAPPED) != 0 {
+            if hidden && m.cheat == 0 { continue }
+            line_colour(l, m.cheat != 0)
+        } else {
+            if !scroll || hidden { continue }
+            UNSEEN
+        }
+        if colour >= 0 { m.draw_line(mut screen, l.v1().x(), l.v1().y(), l.v2().x(), l.v2().y(), colour) }
+    }
+}
+
+/// The colour for a line you have seen, or -1 if it doesn't show.
+priv fn line_colour(l: doom.LineRef, cheats: bool) -> i32 needs { std.Unsafe } {
+    let front: doom.SectorRef = l.frontsector()
+    let back: doom.SectorRef = l.backsector()
+    let special: i32 = l.special()
+    if !back.some() || special == TELEPORTS { WALL_COLOUR }
+    // A secret door looks like a wall.
+    else if (l.flags() & doom.ML_SECRET) != 0 { if cheats { SECRET_COLOUR } else { WALL_COLOUR } }
+    else if special > 25 && special < 35 {
+        match special { 26 | 32 => BLUE_KEY, 27 | 34 => YELLOW_KEY, 28 | 33 => GREEN_KEY, _ => -1 }
+    }
+    else if back.floorheight() != front.floorheight() { FLOOR_COLOUR }
+    else if back.ceilingheight() != front.ceilingheight() { CEILING_COLOUR }
+    else if cheats { PLAIN } else { -1 }
+}
+
+priv fn Map.draw_players(m: Map, mut screen: [u8]) needs { doom.Vars, std.Unsafe } {
+    if !doom.netgame() { let me: doom.Mobj = my_body(); m.draw_shape(mut screen, SWORD, me.x(), me.y(), me.angle(), YOU); return }
+    for i in 0i32..doom.MAX_PLAYERS {
+        // In a deathmatch you don't see the others, but someone who watches a demo of it does.
+        if !doom.playing(i) || (doom.deathmatch() != 0 && !doom.singledemo() && i != doom.consoleplayer()) { continue }
+        let p: doom.Player = doom.player_at(i)
+        let t: doom.Mobj = p.mo()
+        m.draw_shape(mut screen, SWORD, t.x(), t.y(), t.angle(), if p.h_power(PW_INVISIBILITY) != 0 { FAINT } else { PLAYER_COLOURS[i.to_u64()] })
+    }
+}
+
+/// Draws a shape at a place, turned.
+@overflow(wrap)
+priv fn Map.draw_shape(m: Map, mut screen: [u8], shape: [doom.Stroke], x: i32, y: i32, angle: u32, colour: i32) needs { doom.Vars, std.Unsafe } {
+    for s in shape {
+        let from: doom.Spot = doom.turned(s.x1, s.y1, angle)
+        let to: doom.Spot = doom.turned(s.x2, s.y2, angle)
+        m.draw_line(mut screen, from.x + x, from.y + y, to.x + x, to.y + y, colour)
+    }
+}
+
+/// Draws the part of a line that shows. Walls and steps are soft.
+@overflow(wrap)
+priv fn Map.draw_line(m: Map, mut screen: [u8], x1: i32, y1: i32, x2: i32, y2: i32, colour: i32) {
+    if (y1 > m.y + m.h && y2 > m.y + m.h) || (y1 < m.y && y2 < m.y) || (x1 < m.x && x2 < m.x) || (x1 > m.x + m.w && x2 > m.x + m.w) { return }
+    let a: doom.Spot = m.on_screen(x1, y1)
+    let b: doom.Spot = m.on_screen(x2, y2)
+    if !doom.clip_line(mut a, mut b, 0, MAP_H) { return }
+    match colour {
+        WALL_COLOUR => draw_soft(mut screen, a, b, SHADES[0]),
+        FLOOR_COLOUR => draw_soft(mut screen, a, b, SHADES[1]),
+        CEILING_COLOUR => draw_soft(mut screen, a, b, SHADES[2]),
+        _ => doom.draw_dots(mut screen, 0, MAP_W, a, b, colour.to_u8()),
+    }
+}
+
+/// Draws a dot of a soft line, `off` shades from its own colour, and more of them near the map's edges. `last` is how many it can be.
+priv fn draw_dot(mut screen: [u8], x: i32, y: i32, shades: [u8], off: i32, last: i32) {
+    let at: i32 = y * MAP_W + x
+    if at < 0 { return }
+    let more: i32 = off + fade(x, MAP_W) + fade(y, MAP_H)
+    screen[at.to_u64()] = shades[(if last > 0 && more > last { last } else { std.num.min(more, off + 6) }).to_u64()]
+}
+
+priv fn fade(at: i32, size: i32) -> i32 { if at < FADES { 7 - (at >> 2) } else if at > size - FADES { 7 - ((size - at) >> 2) } else { 0 } }
+
+/// Wu's way to draw a line: two dots side by side share each step, by how near the line is to either.
+@overflow(wrap)
+priv fn draw_soft(mut screen: [u8], a: doom.Spot, b: doom.Spot, shades: [u8]) {
+    let (x, y, end_x, end_y) = if a.y > b.y { (b.x, b.y, a.x, a.y) } else { (a.x, a.y, b.x, b.y) }
+    let step: i32 = if end_x >= x { 1 } else { -1 }
+    let wide: i32 = (end_x - x).abs()
+    let high: i32 = end_y - y
+    draw_dot(mut screen, x, y, shades, 0, 0)
+    if wide == 0 || high == 0 || wide == high {
+        for _ in 0i32..std.num.max(wide, high) {
+            if wide != 0 { x += step }
+            if high != 0 { y += 1 }
+            draw_dot(mut screen, x, y, shades, 0, 0)
+        }
+        return
+    }
+    // How far the line is past the dot, in 65536ths, and how much further with each step.
+    let tall: bool = high > wide
+    let slope: i32 = if tall { (wide << 16) / high } else { (high << 16) / wide }
+    let past: i32 = 0
+    for _ in 1i32..std.num.max(wide, high) {
+        let before: i32 = past
+        past = (past + slope) & 0xffff
+        let over: bool = past <= before
+        if tall { if over { x += step }; y += 1 } else { if over { y += 1 }; x += step }
+        let off: i32 = past >> 13
+        draw_dot(mut screen, x, y, shades, off, 7)
+        draw_dot(mut screen, if tall { x + step } else { x }, if tall { y } else { y + 1 }, shades, off ^ 7, 7)
+    }
+    draw_dot(mut screen, end_x, end_y, shades, 0, 0)
+}
+
+test "soft lines" {
+    let screen: [u8; 64000] = [0; 64000]
+    let row: fn(i32) -> u64 = { y => (y * MAP_W + 100).to_u64() }
+    draw_soft(mut screen, doom.Spot { x: 100, y: 50 }, doom.Spot { x: 100, y: 48 }, SHADES[0])
+    assert screen[row(48)] == 96 && screen[row(49)] == 96 && screen[row(50)] == 96 && screen[row(51)] == 0
+    draw_soft(mut screen, doom.Spot { x: 100, y: 60 }, doom.Spot { x: 104, y: 62 }, SHADES[1])
+    assert screen[row(60)] == 110 && screen[row(60) + 1] == 106 && screen[row(61) + 1] == 107 && screen[row(62) + 4] == 110
+    // They fade towards the corner.
+    draw_dot(mut screen, 0, 0, SHADES[2], 0, 0)
+    assert screen[0] == 81
+}

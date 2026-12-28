@@ -77,11 +77,7 @@ priv fn piece(x: i32, y: i32, name: str) needs { doom.Raw } { doom.draw_patch(x,
 
 /// Draws the border around the view `v` into memory at `to`, which has room for a screen.
 pub fn fill_border(v: doom.View, to: u64) needs { doom.Raw } {
-    let tile: u64 = doom.cache_lump(doom.must_find_named(if doom.gamemode() == doom.SHAREWARE { "FLOOR04" } else { "FLAT513" }), doom.PU_CACHE).raw()
-    for i in 0i32..doom.SCREEN_W * (doom.SCREEN_H - BAR_H) {
-        let (x, y) = (i % doom.SCREEN_W, i / doom.SCREEN_W)
-        doom.store_at<u8>(to, i, doom.load_at<u8>(tile, (y & 63) * 64 + (x & 63)))
-    }
+    tile_border(to, doom.SCREEN_H - BAR_H)
     doom.draw_on(to)
     let (right, bottom) = (v.x + v.scaled, v.y + v.height)
     let x: i32 = v.x
@@ -95,6 +91,39 @@ pub fn fill_border(v: doom.View, to: u64) needs { doom.Raw } {
     doom.draw_on_screen()
 }
 
+/// Covers the first `rows` rows of a screen at `to` with what is around the border.
+priv fn tile_border(to: u64, rows: i32) needs { doom.Raw } {
+    let tile: u64 = doom.cache_lump(doom.must_find_named(if doom.gamemode() == doom.SHAREWARE { "FLOOR04" } else { "FLAT513" }), doom.PU_CACHE).raw()
+    for i in 0i32..doom.SCREEN_W * rows {
+        let (x, y) = (i % doom.SCREEN_W, i / doom.SCREEN_W)
+        doom.store_at<u8>(to, i, doom.load_at<u8>(tile, (y & 63) * 64 + (x & 63)))
+    }
+}
+
+/// How many rows a message can have covered.
+priv const TOP_ROWS: i32 = 30
+
+/// Draws the top of the border again on the screen. When the view is so small that its border starts just above that, a bit of the
+/// border is lost, as in the original.
+priv fn draw_top_border() needs { doom.Raw } {
+    if doom.scaledviewwidth() == doom.SCREEN_W { return }
+    tile_border(doom.screen_at(), TOP_ROWS)
+    let (left, top, right) = (doom.viewwindowx(), doom.viewwindowy(), doom.viewwindowx() + doom.scaledviewwidth())
+    if top >= 25 { return }
+    let x: i32 = left
+    while x < right { piece(x, top - 4, "BORDT"); x += 16 }
+    for y in [top, top + 16] { piece(left - 4, y, "BORDL"); piece(right, y, "BORDR") }
+    piece(left - 4, top - 4, "BORDTL")
+    piece(right, top - 4, "BORDTR")
+}
+
+/// Draws what is needed of the border around the view.
+priv fn refresh_border() needs { doom.Play } {
+    if doom.border_stale() { doom.draw_border() } else if doom.border_top_stale() { draw_top_border() }
+    doom.set_border_stale(false)
+    doom.set_border_top_stale(false)
+}
+
 /// The palette for what `p` has just been through.
 @overflow(wrap)
 priv fn palette_of(p: doom.Player) -> i32 needs { std.Unsafe } {
@@ -104,27 +133,45 @@ priv fn palette_of(p: doom.Player) -> i32 needs { std.Unsafe } {
 }
 
 /// Changes the screen's colours for what `p` has just been through.
-priv fn flash(p: doom.Player) needs { doom.Play } {
+pub fn flash(p: doom.Player) needs { doom.Play } {
     let n: i32 = palette_of(p)
     if n == doom.bar_palette() { return }
     doom.set_bar_palette(n)
     doom.use_palette(n)
 }
 
-/// Draws a frame: so far only what a player sees of the level, without the bar and any words.
+/// Draws a frame. What isn't drawn again stays from the one before. `first` is for the first.
 pub fn draw_frame(first: bool) needs { doom.Play } {
     if first { doom.use_palette(0) }
-    if doom.setsizeneeded() { doom.change_view(); doom.fill_border() } else if first { doom.fill_border() }
-    let level: bool = doom.gamestate() == doom.GS_LEVEL && doom.gametic() != 0
-    // Where nothing is drawn of a level, what was there before stays, as in the original.
-    let from: i32 = if !level { 0 } else if doom.viewheight() == doom.SCREEN_H { doom.SCREEN_H } else { doom.SCREEN_H - BAR_H }
-    for i in from * doom.SCREEN_W / 8..doom.SCREEN_H * doom.SCREEN_W / 8 { doom.store_at<u64>(doom.screen_at(), i, 0) }
-    if level {
-        doom.draw_border()
-        doom.draw_view(doom.player_at(doom.displayplayer()))
-        flash(doom.player_at(doom.consoleplayer()))
+    if doom.setsizeneeded() { doom.change_view(); doom.fill_border(); doom.draw_border() } else if first { doom.fill_border() }
+    match doom.gamestate() {
+        doom.GS_LEVEL => if doom.gametic() != 0 {
+            if doom.automapactive() { doom.h_draw_map() } else {
+                refresh_border()
+                doom.draw_view(doom.player_at(doom.displayplayer()))
+            }
+            doom.h_draw_chat()
+            doom.h_draw_bar()
+        },
+        doom.GS_INTERMISSION => doom.h_draw_scores(),
+        doom.GS_FINALE => doom.h_draw_story(),
+        _ => doom.draw_title(),
     }
+    if doom.paused() != 0 && !doom.menuactive() && doom.asking() == 0 { named("PAUSED").draw(160, if doom.netgame() { 70 } else { doom.viewwindowy() + 5 }) }
+    let p: doom.Player = doom.player_at(doom.consoleplayer())
+    if p.messagetics() > 0 && p.message() != 0 { write_middle(1, text_at(p.message())) }
+    doom.h_draw_menu()
+    doom.catch_up()
+    if doom.shows_dots() { draw_dots() }
     doom.show_screen()
+}
+
+/// Shows how many tics this frame took, by the dots at the bottom.
+priv fn draw_dots() needs { doom.Host, doom.Vars, std.Unsafe } {
+    let now: i32 = doom.tics_now()
+    let took: i32 = std.num.min(now - doom.dotted_at(), 20)
+    doom.set_dotted_at(now)
+    for i in 0i32..20 { doom.store_at<u8>(doom.screen_at(), (doom.SCREEN_H - 1) * doom.SCREEN_W + i * 4, if i < took { 255u8 } else { 0u8 }) }
 }
 
 test "the palettes for pain" {

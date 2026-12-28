@@ -318,9 +318,8 @@ priv fn say_minutes() needs { Play } {
     }
 }
 
-/// As far as Heretic goes for now: all its rules are there and what a player sees of a level, but no bar, menus or sound. Only
-/// a test comes here, to load the levels or to play one.
-priv fn Demo.start_heretic(mut d: Demo) needs { Play } {
+/// As far as Heretic goes for now: it has no sound, and saves no games. Only a test comes here, to load the levels or to play.
+priv fn Demo.start_heretic(mut d: Demo, mut t: Title) needs { Play } {
     set_netgame(option("-solo-net", 0) > 0)
     // It has one kind of deathmatch.
     if deathmatch() == 2 { set_deathmatch(0) }
@@ -332,9 +331,13 @@ priv fn Demo.start_heretic(mut d: Demo) needs { Play } {
     heretic.open_terrain()
     init_play()
     if level_file() != 0 { heretic.try_levels(); quit_game() }
+    h_open_menu()
     let (to, _) = join(asked, -1)
-    if demo is .Some(name) { set_singledemo(true); d.play_later(name); return }
-    begin_game(to.skill, to.episode, to.map)
+    h_open_chat()
+    h_open_bar()
+    if demo is .Some(name) { set_singledemo(true); d.play_later(name) }
+    else if to.at_once || netgame() { begin_game(to.skill, to.episode, to.map) }
+    else { t.restart() }
 }
 
 /// Everything up to the first tic. Says whether nothing should be drawn.
@@ -354,7 +357,7 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     check_iwad()
     identify(wad)
     choose_program()
-    if is_heretic() { d.start_heretic(); return false }
+    if is_heretic() { d.start_heretic(mut t); return false }
     open_states()
     open_kinds()
     open_weapons()

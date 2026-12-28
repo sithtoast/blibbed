@@ -82,20 +82,19 @@ priv fn Loop.offer(mut t: Loop, kind: i32, a: i32, b: i32, c: i32) needs { Parts
     e.set_a(a)
     e.set_b(b)
     e.set_c(c)
-    // Heretic has no menu yet, and nothing to type into.
-    if kind == EV_KEYDOWN && !is_heretic() && menu_takes(a, b) { return }
+    if kind == EV_KEYDOWN && (if is_heretic() { h_story_takes() || h_menu_takes(a, b) } else { menu_takes(a, b) }) { return }
     take_event(mut t.input, e)
 }
 
 /// Makes the player's commands for one more tic. False if enough are waiting.
 priv fn Loop.make(mut t: Loop) -> bool needs { Host, Parts, Vars, std.Unsafe } {
     t.read()
-    if !is_heretic() { menu_tic() }
+    if is_heretic() { h_menu_tic() } else { menu_tic() }
     if t.made - step_of(gametic()) >= (if net_on() { MOST_AHEAD + 1 } else { MOST_WAITING }) { return false }
     let me: i32 = if net_on() { consoleplayer() } else { 0 }
     let c: Command = command_for(t.made, me)
     c.set_consistancy(t.places[(t.made & (KEPT - 1)).to_u64()][me.to_u64()])
-    t.input.command(c, if is_heretic() { 0 } else { next_letter() })
+    t.input.command(c, if is_heretic() { h_next_letter() } else { next_letter() })
     if net_on() { net_tell(t.made, c) }
     t.made += 1
     true

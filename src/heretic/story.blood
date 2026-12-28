@@ -1,0 +1,100 @@
+/// The story after an episode of Heretic, and the pictures after that. Once its `f_finale.c`.
+namespace heretic
+
+/// How many tics a letter takes, and how long all of them stay.
+priv const LETTER_TICS: i32 = 3
+priv const STAYS: i32 = 250
+
+/// The floor behind each story.
+priv const FLOORS: [str; 5] = ["FLOOR25", "FLATHUH1", "FLTWAWA2", "FLOOR28", "FLOOR08"]
+
+@repr(C)
+pub struct Story {
+    /// 0 for the words, 1 for the pictures after them, and 2 for the title after the second episode's. It stays when a new game starts,
+    /// as in the original, so that the first key in the second episode may do nothing.
+    part: i32, time: i32,
+    /// Whether the picture under water shows, which has colours of its own.
+    under_water: bool,
+    /// How far D'Sparil's picture has come up, in pixels of the screen, and when it moves on.
+    risen: i32, next_at: i32,
+}
+
+pub fn Story.start(mut s: Story) needs { doom.Vars, std.Unsafe } {
+    doom.set_gameaction(doom.GA_NOTHING)
+    doom.set_gamestate(doom.GS_FINALE)
+    doom.set_viewactive(false)
+    doom.set_automapactive(false)
+    drop_message(doom.player_at(doom.consoleplayer()))
+    s.part = 0
+    s.time = 0
+}
+
+priv fn told() -> u64 needs { doom.Vars, std.Unsafe } { (std.num.clamp(doom.gameepisode(), 1, 5) - 1).to_u64() }
+
+pub fn Story.tic(mut s: Story) needs { doom.Vars, std.Unsafe } {
+    s.time += 1
+    if s.part == 0 && s.time > STORIES[told()].len().to_i32() * LETTER_TICS + STAYS { s.time = 0; s.part = 1 }
+}
+
+/// Any key leaves the picture under water. Says whether one did.
+pub fn Story.take(mut s: Story) -> bool needs { doom.Vars, std.Unsafe } {
+    if s.part != 1 || doom.gameepisode() != 2 { return false }
+    s.part = 2
+    true
+}
+
+pub fn Story.draw(mut s: Story) needs { doom.Raw } {
+    if s.part == 0 { s.write_story(); return }
+    match doom.gameepisode() {
+        2 => s.draw_under_water(),
+        3 => s.draw_demon(),
+        _ => show_page(if doom.gamemode() == doom.SHAREWARE { "ORDER" } else { "CREDIT" }),
+    }
+}
+
+priv fn Story.write_story(s: Story) needs { doom.Raw } {
+    cover(FLOORS[told()], doom.SCREEN_H)
+    let (x, y) = (20i32, 5i32)
+    let left: i32 = std.num.max((s.time - 10) / LETTER_TICS, 0)
+    for c in std.bytes.of_str(STORIES[told()]) {
+        if left == 0 { return }
+        left -= 1
+        if c == '\n' { x = 20; y += 9; continue }
+        let up: i32 = doom.capital(c.to_i32())
+        if up < 33 { x += 5; continue }
+        let wide: i32 = letter_width(up.to_u8())
+        if x + wide > doom.SCREEN_W { return }
+        draw_letter(x, y, up.to_u8())
+        x += wide
+    }
+}
+
+priv fn Story.draw_under_water(mut s: Story) needs { doom.Raw } {
+    if s.part != 1 {
+        if s.under_water { doom.use_palette(0); s.under_water = false }
+        show_page("TITLE")
+        return
+    }
+    if !s.under_water {
+        s.under_water = true
+        doom.set_palette(doom.cache_lump(doom.must_find_named("E2PAL"), doom.PU_CACHE).raw())
+        show_page("E2END")
+    }
+    // Nothing comes over it.
+    doom.set_paused(0)
+    doom.set_menuactive(false)
+    doom.set_asking(0)
+}
+
+/// Moves from one picture up to another.
+priv fn Story.draw_demon(mut s: Story) needs { doom.Raw } {
+    if s.time < s.next_at { return }
+    if s.time < 70 { show_page("FINAL1"); s.next_at = s.time; return }
+    let all: i32 = doom.SCREEN_W * doom.SCREEN_H
+    if s.risen >= all { show_page("FINAL2"); return }
+    let first: u64 = doom.cache_lump(doom.must_find_named("FINAL1"), doom.PU_STATIC).raw()
+    let second: u64 = doom.cache_lump(doom.must_find_named("FINAL2"), doom.PU_STATIC).raw()
+    for i in 0i32..all { doom.store_at<u8>(doom.screen_at(), i, if i < s.risen { doom.load_at<u8>(second, all - s.risen + i) } else { doom.load_at<u8>(first, i - s.risen) }) }
+    s.risen += doom.SCREEN_W
+    s.next_at = s.time + 3
+}

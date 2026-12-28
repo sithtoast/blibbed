@@ -217,7 +217,7 @@ sound_room:i16[4096]
 
 # Tests (src/replay.blood and src/tour.blood).
 replay_ms:u32 replay_late:i32 replay_late_reads:i32 wav_played:u64
-tour_modes:i32 tour_started:i32 tour_seed:i32 tour_last:i32 said:i32[8192] said_in:i32 said_out:i32 said_last:i32
+tour_joined:i32 tour_modes:i32 tour_started:i32 tour_seed:i32 tour_last:i32 said:i32[8192] said_in:i32 said_out:i32 said_last:i32
 state_hash:u64 hashed_tic:i32
 
 # Only for Heretic (src/heretic/). Where the mace can be, and where D'Sparil can go; which players' starts the level has, and what
@@ -227,8 +227,17 @@ mace_spot:MapSpot[8] mace_spots:i32 boss_spot:MapSpot[8] boss_spots:i32 has_star
 ambient:i32[8] ambients:i32 ambient_now:i32 ambient_step:i32 ambient_volume:i32 ambient_tics:i32
 # What you carry: whether the list shows, which artifact is chosen, where it is on the bar, and how long the list still shows. And the torch.
 inventory_open:bool inventory_at:i32 inventory_place:i32 inventory_tics:i32 torch:i32 torch_change:i32
-# Which palette the bar chose last.
-bar_palette:i32
+# Which palette the bar chose last. What of it is on the screen: nothing that is still right, the usual, or what you carry. For how
+# many frames an artifact that was just used flashes there. Then the keys it has to show, a bit for each.
+bar_palette:i32 bar_shows:i32 bar_flash:i32 bar_keys:i32
+# Whether the border around the view must be drawn again, or only its top, which messages cover.
+border_stale:bool border_top_stale:bool
+# Whether the message that shows is one that others don't replace. Then what the question on the screen is about, or 0.
+message_stays:bool asking:i32
+# Whether the list of sounds shows, and the dots for how long frames take, and when the last of those was.
+lists_sounds:bool shows_dots:bool dotted_at:i32
+# The level that is over, and where the map shows the keys, on the easiest skill.
+level_before:i32 key_spot:MapSpot[3]
 # What a player who stands in lava seems to be hit by.
 lava:Mobj
 # What has left the level but may still be pointed to: the last of a chain, how many, and how many make it look for some to free.
@@ -291,7 +300,8 @@ picking:bool asked_page:i32
 # address made into a structure, so each gets one, and a plain function called `name` that calls it. Types
 # are as above, or `screen` (the screen, to draw on), `shown` (the screen, to look at), `beside` (what's beside it), `view` (what the level is drawn on),
 # `sharp`, `was` and `will` (Crispy mode's fine picture, and the two it melts from and to), `samples` (an address
-# and a count of i16) or another part. A part with a ? may not be there, and then nothing happens.
+# and a count of i16) or another part. A part with a ? may not be there, and then nothing happens. Heretic's have its
+# namespace before their names, and what is asked of them starts with h_.
 PARTS = """
 open_bar = Bar.open()
 start_bar = Bar.start()
@@ -368,6 +378,31 @@ update_sounds = Sound?.update(Mobj)
 change_music = Sound?.change_music(i32 bool)
 pause_sound = Sound?.pause(bool)
 give_back_sound = Sound?.give_back()
+h_open_bar = heretic.Bar.open()
+h_bar_tic = heretic.Bar.tic()
+h_draw_bar = heretic.Bar.draw()
+h_cheat = heretic.Cheats.take(u8)
+h_open_chat = heretic.Chat.open()
+h_chat_tic = heretic.Chat.tic()
+h_draw_chat = heretic.Chat.draw()
+h_chat_takes = heretic.Chat.take(i32 i32 bool) bool
+h_next_letter = heretic.Chat.next_letter() u8
+h_map_takes = heretic.Map.take(i32 bool) bool
+h_map_tic = heretic.Map.tic()
+h_draw_map = heretic.Map.draw(screen)
+h_close_map = heretic.Map.close()
+h_start_scores = heretic.Scores.start()
+h_scores_tic = heretic.Scores.tic()
+h_draw_scores = heretic.Scores.draw()
+h_start_story = heretic.Story.start()
+h_story_tic = heretic.Story.tic()
+h_draw_story = heretic.Story.draw()
+h_story_takes = heretic.Story.take() bool
+h_open_menu = heretic.Menu.open()
+h_show_menu = heretic.Menu.show()
+h_menu_tic = heretic.Menu.tic()
+h_draw_menu = heretic.Menu.draw()
+h_menu_takes = heretic.Menu.take(i32 i32) bool
 """
 
 SMALL = {"i8": "to_i8", "u8": "to_u8", "i16": "to_i16", "u16": "to_u16"}
@@ -460,10 +495,17 @@ for name, about, _ in STRUCTS:
 
 called = []
 for line in filter(None, PARTS.splitlines()):
-    called.append(re.fullmatch(r"(\w+) = (\w+)(\??)\.(\w+)\((.*?)\) ?(\w*)", line).groups())
+    called.append(re.fullmatch(r"(\w+) = ((?:heretic\.)?\w+)(\??)\.(\w+)\((.*?)\) ?(\w*)", line).groups())
 parts = list(dict.fromkeys(c[1] for c in called))
+
+
+def kept_at(part):
+    """The variable that says where a part is."""
+    return part.lower().replace(".", "_") + "_part"
+
+
 globals_ = [w for line in GLOBALS.splitlines() if not line.startswith("#") for w in line.split()]
-globals_ += [f"{p.lower()}_part:u64" for p in parts] + ["|:"]
+globals_ += [f"{kept_at(p)}:u64" for p in parts] + ["|:"]
 globals_ += [w for line in LASTING.splitlines() if not line.startswith("#") for w in line.split()]
 
 body, end = [], 0
@@ -581,7 +623,7 @@ def argument(i, kind):
     if kind == "beside": return None, "beside_at_address(), BESIDE_SIZE", f"{a}: u64, n{i}: u64", f"mut {a}: [u8]", f"mut {a}"
     if kind in fine: return None, fine[kind][0], f"{a}: u64, n{i}: u64", f"{fine[kind][1]}{a}: [u8]", f"{fine[kind][1]}{a}"
     if kind == "samples": return f"{a}: u64, n{i}: u64", f"{a}, n{i}", f"{a}: u64, n{i}: u64", f"mut {a}: [i16]", f"mut {a}"
-    if kind in parts: return None, f"{kind.lower()}_part()", f"{a}: u64", f"mut {a}: {kind}", f"mut {a}"
+    if kind in parts: return None, f"{kept_at(kind)}()", f"{a}: u64", f"mut {a}: {kind}", f"mut {a}"
     if kind in names: return f"{a}: {kind}", f"{a}.at", f"{a}: u64", f"{a}: u64", f"{kind} {{ at: {a} }}"
     if kind == "bool": return f"{a}: bool", f"if {a} {{ 1 }} else {{ 0 }}", f"{a}: i32", f"{a}: i32", f"{a} != 0"
     return f"{a}: {kind}", a, f"{a}: {kind}", f"{a}: {kind}", a
@@ -597,8 +639,8 @@ for name, part, maybe, method, args, result in called:
     links.append(f'@c_fn("part_{name}")\npub fn part_{name}({listed(3, f"mut p: {part}")}){back} {{ provide {{ {ALL + NETWORK if part == "Net" else ALL} }} {{ {f"if {call} {{ 1 }} else {{ 0 }}" if result == "bool" else call} }} }}\n')
     none = {"": "return", "bool": "return false"}.get(result, "return 0")
     links.append(f"pub fn {name}({listed(0)}){f' -> {result}' if result else ''} needs {{ Parts, Vars, std.Unsafe }} {{\n"
-                 + (f"    if {part.lower()}_part() == 0 {{ {none} }}\n" if maybe else "")
-                 + f"    let _ = Parts.{name}_fn()\n    Parts.{name}({listed(1, f'{part.lower()}_part()')}){' != 0' if result == 'bool' else ''}\n}}\n\n")
+                 + (f"    if {kept_at(part)}() == 0 {{ {none} }}\n" if maybe else "")
+                 + f"    let _ = Parts.{name}_fn()\n    Parts.{name}({listed(1, f'{kept_at(part)}()')}){' != 0' if result == 'bool' else ''}\n}}\n\n")
 with open(WRITTEN[1], "w") as f:
     f.write("""/// How one part of the game asks another to do something. Written by tools/layout; don't edit.
 ///
@@ -611,7 +653,7 @@ pub extern service Parts {
 """)
     f.write("".join(services) + "}\n\n/// Makes room for every part but the sound, all zeros.\npub fn make_parts() needs { Engine, Libc, Vars, std.Unsafe } {\n")
     for p in parts:
-        if p != "Sound": f.write(f"    set_{p.lower()}_part(make_room(std.mem.size_of<{p}>()))\n")
+        if p != "Sound": f.write(f"    set_{kept_at(p)}(make_room(std.mem.size_of<{p}>()))\n")
     f.write("}\n\n/// Gives that room back, and the sound's.\npub fn free_parts() needs { Libc, Vars, std.Unsafe } {\n")
-    for p in parts: f.write(f"    Libc.free({p.lower()}_part())\n")
+    for p in parts: f.write(f"    Libc.free({kept_at(p)}())\n")
     f.write("}\n\n" + "".join(links).rstrip("\n") + "\n")

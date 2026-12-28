@@ -90,6 +90,7 @@ pub fn begin_game(skill: i32, episode: i32, map: i32) needs { doom.Play } {
     doom.set_gameepisode(chapter)
     doom.set_gamemap(number)
     doom.set_gameskill(level)
+    doom.set_border_stale(true)
     doom.set_skytexture(doom.texture_named(sky(chapter)))
     doom.start_level()
 }
@@ -107,16 +108,61 @@ pub fn reborn(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     for i in 0i32..MOST_AMMO.len().to_i32() { p.set_h_maxammo(i, most_ammo(i)) }
     p.set_didsecret(doom.gamemap() == 9 || secret)
     if p.index() == doom.consoleplayer() {
+        spoil_bar()
         doom.set_inventory_at(0)
         doom.set_inventory_place(0)
     }
 }
 
 /// What a player has lost when they appear in a level, besides what Doom's have.
-pub fn spawn_player(p: doom.Player) needs { std.Unsafe } {
+pub fn spawn_player(p: doom.Player) needs { doom.Vars, std.Unsafe } {
+    if p.index() == doom.consoleplayer() { doom.set_bar_keys(if doom.deathmatch() != 0 { 7 } else { 0 }) }
     p.set_chickentics(0)
     p.set_rain(0, doom.NO_MOBJ)
     p.set_rain(1, doom.NO_MOBJ)
+}
+
+/// The level after the secret one, for each episode.
+priv const AFTER_SECRET: [i32; 5] = [7, 5, 5, 5, 4]
+priv const SECRET: i32 = 9
+/// How often the wings are used up at the end of a level: as many as anyone can have.
+priv const WINGS: i32 = 16
+
+/// Ends the level, for the scores or the story.
+pub fn end_level() needs { doom.Play } {
+    doom.set_gameaction(doom.GA_NOTHING)
+    if doom.heretic_demo_ends() { return }
+    for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { leave_level(doom.player_at(i)) } }
+    let map: i32 = doom.gamemap()
+    doom.set_level_before(map)
+    if map == 8 && !doom.plans().secret() { doom.set_gameaction(doom.GA_VICTORY); return }
+    doom.set_gamemap(if doom.plans().secret() { SECRET } else if map == SECRET { AFTER_SECRET[(std.num.min(doom.gameepisode(), 5) - 1).to_u64()] } else { map + 1 })
+    doom.set_gamestate(doom.GS_INTERMISSION)
+    doom.h_start_scores()
+}
+
+/// Takes away what a player can't bring to the next level: they keep one of each artifact, but no wings.
+priv fn leave_level(p: doom.Player) needs { doom.Play } {
+    for i in 0i32..p.artifact_kinds() { p.set_artifact_count(i, 1) }
+    p.set_artifacts(p.artifact_kinds())
+    if doom.deathmatch() == 0 { for _ in 0i32..WINGS { use_artifact(p, ARTI_FLY) } }
+    for i in 0i32..9 { p.set_h_power(i, 0) }
+    for i in 0i32..3 { p.set_card(i, false) }
+    doom.set_bar_keys(0)
+    if p.chickentics() != 0 {
+        p.set_readyweapon(number_1(p.mo()))
+        p.set_chickentics(0)
+    }
+    p.set_messagetics(0)
+    p.set_lookdir(0)
+    p.mo().turn_off(MF_SHADOW)
+    p.set_extralight(0)
+    p.set_fixedcolormap(0)
+    p.set_damagecount(0)
+    p.set_bonuscount(0)
+    p.set_rain(0, doom.NO_MOBJ)
+    p.set_rain(1, doom.NO_MOBJ)
+    if is_me(p) { spoil_bar() }
 }
 
 /// Before a level's things are put there.

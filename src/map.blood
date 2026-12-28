@@ -51,11 +51,11 @@ priv const TEXT_SIZE: i32 = 20
 
 @derive(Copy)
 @repr(C)
-priv struct Spot { x: i32, y: i32 }
+pub struct Spot { x: i32, y: i32 }
 
 /// A line from one place to another.
 @derive(Copy)
-priv struct Stroke { x1: i32, y1: i32, x2: i32, y2: i32 }
+pub struct Stroke { x1: i32, y1: i32, x2: i32, y2: i32 }
 
 /// You, as an arrow that points right.
 priv const R: i32 = 8 * 16 * FRACUNIT / 7
@@ -251,7 +251,7 @@ priv fn Map.pan(mut m: Map) {
     m.y = within(m.y + m.pan_y + m.h / 2, m.bottom, m.top) - m.h / 2
 }
 
-priv fn within(at: i32, low: i32, high: i32) -> i32 { if at > high { high } else if at < low { low } else { at } }
+pub fn within(at: i32, low: i32, high: i32) -> i32 { if at > high { high } else if at < low { low } else { at } }
 
 /// Moves the map to the player, by whole pixels, when they have moved.
 @overflow(wrap)
@@ -453,7 +453,8 @@ priv fn Map.draw_shape(m: Map, mut screen: [u8], shape: [Stroke], thing: Mobj, c
 }
 
 @overflow(wrap)
-priv fn turned(x: i32, y: i32, angle: u32) -> Spot needs { Vars, std.Unsafe } {
+/// Where a place goes when it's turned around the middle.
+pub fn turned(x: i32, y: i32, angle: u32) -> Spot needs { Vars, std.Unsafe } {
     // The table's cosine of nothing isn't quite 1.
     if angle == 0 { return Spot { x: x, y: y } }
     let cos: i32 = cos_at(fine(angle))
@@ -472,9 +473,10 @@ priv fn Map.beyond(m: Map, x: i32, y: i32) -> i32 {
     (if y > m.y + m.h { PAST_TOP } else if y < m.y { PAST_BOTTOM } else { 0 }) | (if x < m.x - m.units(m.side) { PAST_LEFT } else if x > m.x + m.w + m.units(m.side) { PAST_RIGHT } else { 0 })
 }
 
-/// The same for a place in pixels, where rounding can put it on the other side of an edge. `side` is as in `Map`.
-priv fn Spot.beyond(s: Spot, side: i32) -> i32 {
-    (if s.y < 0 { PAST_TOP } else if s.y >= MAP_H { PAST_BOTTOM } else { 0 }) | (if s.x < -side { PAST_LEFT } else if s.x >= MAP_W + side { PAST_RIGHT } else { 0 })
+/// The same for a place in pixels, where rounding can put it on the other side of an edge. `side` is as in `Map`, and the map
+/// is `high` pixels high.
+priv fn Spot.beyond(s: Spot, side: i32, high: i32) -> i32 {
+    (if s.y < 0 { PAST_TOP } else if s.y >= high { PAST_BOTTOM } else { 0 }) | (if s.x < -side { PAST_LEFT } else if s.x >= MAP_W + side { PAST_RIGHT } else { 0 })
 }
 
 /// Draws the part of a line that shows.
@@ -482,30 +484,35 @@ priv fn Map.draw_line(m: Map, mut screen: [u8], x1: i32, y1: i32, x2: i32, y2: i
     if (m.beyond(x1, y1) & m.beyond(x2, y2)) != 0 { return }
     let a: Spot = m.on_screen(x1, y1)
     let b: Spot = m.on_screen(x2, y2)
+    if clip_line(mut a, mut b, m.side, MAP_H) { draw_dots(mut screen, m.corner, m.row, a, b, colour) }
+}
+
+/// Cuts off what doesn't show of a line in pixels. False when nothing does.
+pub fn clip_line(mut a: Spot, mut b: Spot, side: i32, high: i32) -> bool {
     while true {
-        let a_beyond: i32 = a.beyond(m.side)
-        let b_beyond: i32 = b.beyond(m.side)
-        if (a_beyond & b_beyond) != 0 { return }
-        if a_beyond != 0 { a = cut(a, b, a_beyond, m.side) }
-        else if b_beyond != 0 { b = cut(a, b, b_beyond, m.side) }
+        let a_beyond: i32 = a.beyond(side, high)
+        let b_beyond: i32 = b.beyond(side, high)
+        if (a_beyond & b_beyond) != 0 { return false }
+        if a_beyond != 0 { a = cut(a, b, a_beyond, side, high) }
+        else if b_beyond != 0 { b = cut(a, b, b_beyond, side, high) }
         else { break }
     }
-    m.draw_dots(mut screen, a, b, colour)
+    true
 }
 
 /// Where the line from `a` to `b` crosses one of the edges in `beyond`.
 @overflow(wrap)
-priv fn cut(a: Spot, b: Spot, beyond: i32, side: i32) -> Spot {
+priv fn cut(a: Spot, b: Spot, beyond: i32, side: i32, high: i32) -> Spot {
     let dx: i32 = b.x - a.x
     let dy: i32 = b.y - a.y
     if (beyond & PAST_TOP) != 0 { Spot { x: a.x + dx * a.y / -dy, y: 0 } }
-    else if (beyond & PAST_BOTTOM) != 0 { Spot { x: a.x + dx * (a.y - MAP_H) / -dy, y: MAP_H - 1 } }
+    else if (beyond & PAST_BOTTOM) != 0 { Spot { x: a.x + dx * (a.y - high) / -dy, y: high - 1 } }
     else if (beyond & PAST_RIGHT) != 0 { Spot { x: MAP_W + side - 1, y: a.y + dy * (MAP_W + side - 1 - a.x) / dx } }
     else { Spot { x: -side, y: a.y + dy * (-side - a.x) / dx } }
 }
 
-/// Bresenham's way to draw a line, with no fractions.
-priv fn Map.draw_dots(m: Map, mut screen: [u8], a: Spot, b: Spot, colour: u8) {
+/// Bresenham's way to draw a line, with no fractions. The map's rows are `row` pixels long, and it starts at `corner`.
+pub fn draw_dots(mut screen: [u8], corner: i32, row: i32, a: Spot, b: Spot, colour: u8) {
     let wide: i32 = 2 * (b.x - a.x).abs()
     let high: i32 = 2 * (b.y - a.y).abs()
     let step_x: i32 = if b.x < a.x { -1 } else { 1 }
@@ -515,7 +522,7 @@ priv fn Map.draw_dots(m: Map, mut screen: [u8], a: Spot, b: Spot, colour: u8) {
     let x: i32 = a.x
     let y: i32 = a.y
     while true {
-        screen[m.place(x, y)] = colour
+        screen[(y * row + corner + x).to_u64()] = colour
         if flat {
             if x == b.x { return }
             if off >= 0 { y += step_y; off -= wide }
@@ -535,11 +542,11 @@ test "map" {
     assert first_line(CELL * 3, CELL) == CELL * 3
     assert first_line(CELL * 3 + 1, CELL) == CELL * 4
     assert first_line(-1, 0) == CELL
-    assert (Spot { x: -1, y: MAP_H }).beyond(0) == (PAST_LEFT | PAST_BOTTOM)
-    let c: Spot = cut(Spot { x: 10, y: -10 }, Spot { x: 30, y: 10 }, PAST_TOP, 0)
+    assert (Spot { x: -1, y: MAP_H }).beyond(0, MAP_H) == (PAST_LEFT | PAST_BOTTOM)
+    let c: Spot = cut(Spot { x: 10, y: -10 }, Spot { x: 30, y: 10 }, PAST_TOP, 0, MAP_H)
     assert c.x == 20 && c.y == 0
     // With 52 pixels more on each side.
-    assert (Spot { x: -52, y: 0 }).beyond(52) == 0 && (Spot { x: 372, y: 0 }).beyond(52) == PAST_RIGHT
-    let d: Spot = cut(Spot { x: -62, y: 0 }, Spot { x: -42, y: 20 }, PAST_LEFT, 52)
+    assert (Spot { x: -52, y: 0 }).beyond(52, MAP_H) == 0 && (Spot { x: 372, y: 0 }).beyond(52, MAP_H) == PAST_RIGHT
+    let d: Spot = cut(Spot { x: -62, y: 0 }, Spot { x: -42, y: 20 }, PAST_LEFT, 52, MAP_H)
     assert d.x == -52 && d.y == 10
 }

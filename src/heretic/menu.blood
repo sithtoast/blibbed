@@ -1,0 +1,460 @@
+/// Heretic's menus, and the questions it asks before something is lost. Once its `mn_menu.c`.
+namespace heretic
+
+/// The menus.
+priv const MAIN: i32 = 0
+priv const EPISODES: i32 = 1
+priv const SKILLS: i32 = 2
+priv const OPTIONS: i32 = 3
+priv const MORE_OPTIONS: i32 = 4
+priv const FILES: i32 = 5
+priv const LOADING: i32 = 6
+priv const SAVING: i32 = 7
+priv const NONE: i32 = -1
+
+/// Where each is, and the one that Backspace goes to.
+priv const PAGES: [(i32, i32, i32); 8] = [
+    (110, 56, NONE), (80, 50, MAIN), (38, 30, EPISODES), (88, 30, MAIN), (90, 20, OPTIONS), (110, 60, MAIN), (70, 30, FILES), (70, 30, FILES),
+]
+/// What each line says. An empty one can't be chosen: it's room for the slider above it.
+priv const LINES: [[str; 6]; 6] = [
+    ["NEW GAME", "OPTIONS", "GAME FILES", "INFO", "QUIT GAME", ""],
+    ["CITY OF THE DAMNED", "HELL'S MAW", "THE DOME OF D'SPARIL", "THE OSSUARY", "THE STAGNANT DEMESNE", ""],
+    ["THOU NEEDETH A WET-NURSE", "YELLOWBELLIES-R-US", "BRINGEST THEM ONETH", "THOU ART A SMITE-MEISTER", "BLACK PLAGUE POSSESSES THEE", ""],
+    ["END GAME", "MESSAGES : ", "MOUSE SENSITIVITY", "", "MORE...", ""],
+    ["SCREEN SIZE", "", "SFX VOLUME", "", "MUSIC VOLUME", ""],
+    ["LOAD GAME", "SAVE GAME", "", "", "", ""],
+]
+/// How far apart lines are.
+priv const LINE_H: i32 = 20
+
+/// What `doom.asking` can be: whether to quit, to end the game, or to save it or load it in a hurry.
+priv const ASKS_QUIT: i32 = 1
+priv const ASKS_END: i32 = 2
+priv const ASKS_SAVE: i32 = 3
+priv const ASKS_LOAD: i32 = 4
+
+/// Saved games: how many, how long their names are, and the room for one with the mark where you type and a 0.
+priv const SLOTS: i32 = 6
+priv const NAME_LEN: i32 = 16
+priv const NAME_ROOM: i32 = 18
+/// For the slots that F6 and F9 use: none is chosen, or the next one to be chosen is it. Otherwise it's the slot and 1.
+priv const NOT_YET: i32 = 0
+priv const THE_NEXT: i32 = -1
+
+@repr(C)
+pub struct Menu {
+    page: i32, line: i32,
+    /// The line each menu was left at.
+    last: [i32; 8],
+    /// How many tics it has been open.
+    time: i32,
+    /// Which page of the help shows, or 0.
+    info: i32,
+    episode: i32,
+    /// Whether you are typing a name, for which slot, and how many letters it has.
+    types: bool, slot: i32, count: i32,
+    /// The slots' names, which of them have a game, and whether that is known. Then the name that you are changing, as it was.
+    names: [u8; 108], used: [bool; 6], known: bool, old: [u8; 18],
+    quick_save: i32, quick_load: i32,
+}
+
+pub fn Menu.open(mut m: Menu) needs { doom.Vars, std.Unsafe } {
+    m.last[SKILLS.to_u64()] = 2
+    doom.set_menuactive(false)
+}
+
+pub fn Menu.tic(mut m: Menu) needs { doom.Vars, std.Unsafe } { if doom.menuactive() { m.time += 1 } }
+
+priv fn click(sound: i32) needs { doom.Parts, doom.Vars, std.Unsafe } { doom.start_sound(0, sound) }
+
+priv fn player() -> doom.Player needs { doom.Vars, std.Unsafe } { doom.player_at(doom.consoleplayer()) }
+
+/// The game waits, unless it's with others or a demo.
+priv fn halt() needs { doom.Vars, std.Unsafe } { if !doom.netgame() && !doom.demoplayback() { doom.set_paused(1) } }
+
+/// Opens one of the menus.
+priv fn Menu.show_page(mut m: Menu, page: i32) needs { doom.Parts, doom.Vars, std.Unsafe } {
+    doom.set_menuactive(true)
+    m.types = false
+    m.time = 0
+    m.page = page
+    m.line = m.last[page.to_u64()]
+    m.known = false
+    halt()
+    click(SFX_DORCLS)
+}
+
+pub fn Menu.show(mut m: Menu) needs { doom.Parts, doom.Vars, std.Unsafe } {
+    if doom.menuactive() { return }
+    if doom.paused() != 0 { doom.pause_sound(false) }
+    m.show_page(MAIN)
+}
+
+priv fn Menu.close(mut m: Menu) needs { doom.Parts, doom.Vars, std.Unsafe } {
+    m.last[m.page.to_u64()] = m.line
+    doom.set_menuactive(false)
+    if !doom.netgame() { doom.set_paused(0) }
+    click(SFX_DORCLS)
+    drop_message(player())
+}
+
+/// Goes from one menu to another.
+priv fn Menu.go(mut m: Menu, page: i32) {
+    m.last[m.page.to_u64()] = m.line
+    m.page = page
+    m.line = m.last[page.to_u64()]
+}
+
+/// What line `i` says. Those for saved games say nothing.
+priv fn text_of(page: i32, i: i32) -> str { if page >= LOADING { "" } else { LINES[page.to_u64()][i.to_u64()] } }
+
+priv fn is_gap(page: i32, i: i32) -> bool { page < LOADING && text_of(page, i).is_empty() }
+
+priv fn count_of(page: i32) -> i32 needs { doom.Vars, std.Unsafe } {
+    match page { EPISODES => if doom.gamemode() == doom.RETAIL { 5 } else { 3 }, MORE_OPTIONS | LOADING | SAVING => 6, FILES => 2, _ => 5 }
+}
+
+// Keys.
+
+/// Takes a key. `typed` is the letter it makes. Says whether the menus used it.
+pub fn Menu.take(mut m: Menu, key: i32, typed: i32) -> bool needs { doom.Play } {
+    if m.info != 0 { m.turn_page(key); return true }
+    if doom.asking() != 0 { return m.answer(key) }
+    if !doom.menuactive() {
+        if !doom.chat_on() && m.take_shortcut(key) { return true }
+        // The map has its own use for these keys.
+        if doom.automapactive() && !doom.chat_on() && (key == doom.KEY_MINUS || key == doom.KEY_EQUALS) { return false }
+        if key != doom.KEY_ESCAPE && doom.gamestate() != doom.GS_DEMOSCREEN && !doom.demoplayback() { return false }
+        m.show()
+        return true
+    }
+    if m.types { m.type_name(key, typed); return true }
+    m.take_in_menu(key)
+}
+
+/// The help's pages. The shareware has one more.
+priv fn Menu.turn_page(mut m: Menu, key: i32) needs { doom.Parts, doom.Vars, std.Unsafe } {
+    m.info = if key == doom.KEY_ESCAPE { 0 } else { (m.info + 1) % (if doom.gamemode() == doom.SHAREWARE { 5 } else { 4 }) }
+    if m.info == 0 {
+        doom.set_paused(0)
+        m.close()
+        spoil_bar()
+        doom.set_border_stale(true)
+    }
+    click(SFX_DORCLS)
+}
+
+priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { doom.Play } {
+    if key == 'y' {
+        match doom.asking() {
+            ASKS_QUIT => { doom.end_demo(); doom.quit_game() },
+            ASKS_END => {
+                player().set_messagetics(0)
+                player().set_message(0)
+                doom.set_paused(0)
+                doom.use_palette(0)
+                doom.start_title()
+            },
+            ASKS_SAVE => { show_message(player(), c"QUICKSAVING...."); m.save(m.quick_save - 1) },
+            _ => { show_message(player(), c"QUICKLOADING...."); m.load(m.quick_load - 1); doom.set_border_stale(true) },
+        }
+        doom.set_asking(0)
+        return true
+    }
+    if key != 'n' && key != doom.KEY_ESCAPE { return false }
+    player().set_messagetics(1)
+    doom.set_asking(0)
+    doom.set_paused(0)
+    doom.set_border_stale(true)
+    true
+}
+
+priv fn ask(what: i32) needs { doom.Vars, std.Unsafe } {
+    doom.set_menuactive(false)
+    doom.set_asking(what)
+    halt()
+}
+
+/// The keys that do something without a menu.
+priv fn Menu.take_shortcut(mut m: Menu, key: i32) -> bool needs { doom.Play } {
+    let playing: bool = doom.gamestate() == doom.GS_LEVEL
+    let alone: bool = playing && !doom.demoplayback()
+    match key {
+        doom.KEY_MINUS | doom.KEY_EQUALS => {
+            if doom.automapactive() { return false }
+            change_size(key == doom.KEY_EQUALS)
+            click(SFX_KEYUP)
+            doom.set_border_stale(true)
+        },
+        doom.KEY_F1 => { m.show_info(); doom.set_menuactive(true) },
+        doom.KEY_F2 => if alone { m.show_page(SAVING) },
+        doom.KEY_F3 => if can_load() { m.show_page(LOADING) },
+        doom.KEY_F4 => m.show_page(MORE_OPTIONS),
+        // Doom's changes the detail, which this has none of.
+        doom.KEY_F5 => (),
+        doom.KEY_F6 => {
+            if !alone { return true }
+            if m.quick_save > NOT_YET { ask(ASKS_SAVE); click(SFX_CHAT); return true }
+            m.show_page(SAVING)
+            m.quick_save = THE_NEXT
+            insist(player(), c"CHOOSE A QUICKSAVE SLOT")
+        },
+        doom.KEY_F7 => if alone { click(SFX_CHAT); end_game() },
+        doom.KEY_F8 => change_messages(),
+        doom.KEY_F9 => {
+            if m.quick_load > NOT_YET { ask(ASKS_LOAD); click(SFX_CHAT); return true }
+            m.show_page(LOADING)
+            m.quick_load = THE_NEXT
+            insist(player(), c"CHOOSE A QUICKLOAD SLOT")
+        },
+        doom.KEY_F10 => if playing { ask(ASKS_QUIT); click(SFX_CHAT) },
+        doom.KEY_F11 => { doom.set_usegamma(if doom.usegamma() >= 4 { 0 } else { doom.usegamma() + 1 }); doom.use_palette(0) },
+        _ => return false,
+    }
+    true
+}
+
+priv fn Menu.take_in_menu(mut m: Menu, key: i32) -> bool needs { doom.Play } {
+    let count: i32 = count_of(m.page)
+    match key {
+        doom.KEY_DOWNARROW | doom.KEY_UPARROW => {
+            let by: i32 = if key == doom.KEY_DOWNARROW { 1 } else { count - 1 }
+            m.line = (m.line + by) % count
+            while is_gap(m.page, m.line) { m.line = (m.line + by) % count }
+            click(SFX_SWITCH)
+        },
+        doom.KEY_LEFTARROW | doom.KEY_RIGHTARROW => if m.slide(key == doom.KEY_RIGHTARROW) { click(SFX_KEYUP) },
+        doom.KEY_ENTER => { m.last[m.page.to_u64()] = m.line; if !m.slide(true) { m.choose() }; click(SFX_DORCLS) },
+        doom.KEY_ESCAPE => m.close(),
+        doom.KEY_BACKSPACE => {
+            click(SFX_SWITCH)
+            let (_, _, back) = PAGES[m.page.to_u64()]
+            if back == NONE { m.close() } else { m.go(back) }
+        },
+        _ => {
+            for i in 0i32..count {
+                let text: str = text_of(m.page, i)
+                if !text.is_empty() && text.byte(0).to_i32() == doom.capital(key) { m.line = i; return true }
+            }
+            return false
+        },
+    }
+    true
+}
+
+/// A number that a slider changes by one, from 0 to `most`.
+priv fn moved(n: i32, up: bool, most: i32) -> i32 { std.num.clamp(if up { n + 1 } else { n - 1 }, 0, most) }
+
+/// The size of the view goes from 3 to 11.
+priv fn change_size(bigger: bool) needs { doom.Vars, std.Unsafe } {
+    doom.set_screenblocks(moved(doom.screenblocks() - 3, bigger, 8) + 3)
+    doom.set_view(doom.screenblocks(), 0)
+}
+
+/// Moves the slider at this line, if there is one.
+priv fn Menu.slide(mut m: Menu, up: bool) -> bool needs { doom.Parts, doom.Vars, std.Unsafe } {
+    match (m.page, m.line) {
+        (OPTIONS, 2) => doom.set_mouse_sensitivity(moved(doom.mouse_sensitivity(), up, 9)),
+        (MORE_OPTIONS, 0) => change_size(up),
+        (MORE_OPTIONS, 2) => doom.set_sfx_volume(moved(doom.sfx_volume(), up, 15)),
+        (MORE_OPTIONS, 4) => doom.set_music_volume(moved(doom.music_volume(), up, 15)),
+        _ => return false,
+    }
+    true
+}
+
+/// Does what this line says.
+priv fn Menu.choose(mut m: Menu) needs { doom.Play } {
+    match (m.page, m.line) {
+        (MAIN, 0) => if can_start() { m.go(EPISODES) },
+        (MAIN, 1) => m.go(OPTIONS),
+        (MAIN, 2) => m.go(FILES),
+        (MAIN, 3) => m.show_info(),
+        (MAIN, _) => ask(ASKS_QUIT),
+        (EPISODES, n) => {
+            if doom.gamemode() == doom.SHAREWARE && n > 0 { insist(player(), c"ONLY AVAILABLE IN THE REGISTERED VERSION"); return }
+            m.episode = n + 1
+            m.go(SKILLS)
+        },
+        (SKILLS, n) => { doom.plan_game(n, m.episode, 1); m.close() },
+        (OPTIONS, 0) => end_game(),
+        (OPTIONS, 1) => change_messages(),
+        (OPTIONS, _) => m.go(MORE_OPTIONS),
+        (FILES, 0) => if can_load() { m.go(LOADING) },
+        (FILES, _) => m.go(SAVING),
+        (LOADING, n) => m.load(n),
+        (SAVING, n) => m.start_typing(n),
+        _ => (),
+    }
+}
+
+priv fn Menu.show_info(mut m: Menu) needs { doom.Parts, doom.Vars, std.Unsafe } {
+    m.info = 1
+    click(SFX_DORCLS)
+    halt()
+}
+
+/// With others you can't start a game or load one.
+priv fn can_start() -> bool needs { doom.Vars, std.Unsafe } { is_alone(c"YOU CAN'T START A NEW GAME IN NETPLAY!") }
+priv fn can_load() -> bool needs { doom.Vars, std.Unsafe } { is_alone(c"YOU CAN'T LOAD A GAME IN NETPLAY!") }
+
+priv fn is_alone(refusal: std.ffi.CStr) -> bool needs { doom.Vars, std.Unsafe } {
+    if !doom.netgame() { return true }
+    insist(player(), refusal)
+    doom.set_menuactive(false)
+    false
+}
+
+priv fn end_game() needs { doom.Vars, std.Unsafe } { if !doom.demoplayback() && !doom.netgame() { ask(ASKS_END) } }
+
+priv fn change_messages() needs { doom.Parts, doom.Vars, std.Unsafe } {
+    doom.set_show_messages(1 - doom.show_messages())
+    insist(player(), if doom.show_messages() != 0 { c"MESSAGES ON" } else { c"MESSAGES OFF" })
+    click(SFX_CHAT)
+}
+
+// Saved games. So far nothing is saved: there are only the names you type.
+
+/// Loads a slot's game, if it has one.
+priv fn Menu.load(m: Menu, slot: i32) { }
+
+priv fn Menu.start_typing(mut m: Menu, slot: i32) {
+    m.types = true
+    m.slot = slot
+    m.count = 0
+    let from: i32 = slot * NAME_ROOM
+    m.old = [0; 18]
+    while m.names[(from + m.count).to_u64()] != 0 {
+        m.old[m.count.to_u64()] = m.names[(from + m.count).to_u64()]
+        m.count += 1
+    }
+    m.mark_end()
+    m.names[(from + m.count + 1).to_u64()] = 0
+    m.used[slot.to_u64()] = true
+}
+
+/// Puts the mark behind the last letter. What is left there of an older name shows after it, as in the original.
+priv fn Menu.mark_end(mut m: Menu) { m.names[(m.slot * NAME_ROOM + m.count).to_u64()] = '[' }
+
+priv fn Menu.type_name(mut m: Menu, key: i32, typed: i32) needs { doom.Play } {
+    match key {
+        doom.KEY_BACKSPACE => if m.count > 0 {
+            m.names[(m.slot * NAME_ROOM + m.count).to_u64()] = 0
+            m.count -= 1
+            m.mark_end()
+        },
+        doom.KEY_ESCAPE => {
+            for i in 0i32..NAME_ROOM { m.names[(m.slot * NAME_ROOM + i).to_u64()] = m.old[i.to_u64()] }
+            m.used[m.slot.to_u64()] = m.old[0] != 0
+            m.close()
+        },
+        doom.KEY_ENTER => {
+            m.names[(m.slot * NAME_ROOM + m.count).to_u64()] = 0
+            m.last[m.page.to_u64()] = m.line
+            m.save(m.slot)
+        },
+        _ => {
+            if m.count >= NAME_LEN || !can_name(typed) { return }
+            m.names[(m.slot * NAME_ROOM + m.count).to_u64()] = doom.capital(typed).to_u8()
+            m.count += 1
+            m.mark_end()
+        },
+    }
+}
+
+/// Letters, digits and a few marks can be in a name.
+priv fn can_name(c: i32) -> bool {
+    let up: i32 = doom.capital(c)
+    (up >= 'A' && up <= 'Z') || (c >= '0' && c <= '9') || match c { ' ' | ',' | '.' | '-' | '!' => true, _ => false }
+}
+
+priv fn Menu.save(mut m: Menu, slot: i32) needs { doom.Parts, doom.Vars, std.Unsafe } {
+    m.types = false
+    m.close()
+    doom.set_border_stale(true)
+    if m.quick_save == THE_NEXT {
+        m.quick_save = slot + 1
+        drop_message(player())
+    }
+}
+
+// Drawing.
+
+priv fn Menu.name(m: Menu, slot: i32) -> [u8] { m.names[(slot * NAME_ROOM).to_u64()..((slot + 1) * NAME_ROOM).to_u64()] }
+
+pub fn Menu.draw(mut m: Menu) needs { doom.Raw } {
+    if !doom.menuactive() { if doom.asking() != 0 { m.draw_question() }; return }
+    if m.info != 0 {
+        doom.use_palette(0)
+        show_lump(doom.must_find_named("TITLE") + m.info)
+        return
+    }
+    if doom.screenblocks() < 10 { doom.set_border_stale(true) }
+    let (x, top, _) = PAGES[m.page.to_u64()]
+    // Two more episodes need more room.
+    let y: i32 = if m.page == EPISODES && doom.gamemode() == doom.RETAIL { top - LINE_H } else { top }
+    match m.page {
+        MAIN => {
+            let frame: i32 = m.time / 3 % 18
+            named("M_HTIC").draw(88, 0)
+            picture(doom.must_find_named("M_SKL00") + 17 - frame).draw(40, 10)
+            picture(doom.must_find_named("M_SKL00") + frame).draw(232, 10)
+        },
+        FILES => { m.quick_save = NOT_YET; m.quick_load = NOT_YET; drop_message(player()) },
+        LOADING => m.draw_slots("LOAD GAME"),
+        SAVING => m.draw_slots("SAVE GAME"),
+        OPTIONS => {
+            write_large(196, 50, if doom.show_messages() != 0 { "ON" } else { "OFF" }, false)
+            draw_slider(x, y + 3 * LINE_H, 10, doom.mouse_sensitivity())
+        },
+        MORE_OPTIONS => {
+            draw_slider(x, y + LINE_H, 9, doom.screenblocks() - 3)
+            draw_slider(x, y + 3 * LINE_H, 16, doom.sfx_volume())
+            draw_slider(x, y + 5 * LINE_H, 16, doom.music_volume())
+        },
+        _ => (),
+    }
+    for i in 0i32..count_of(m.page) { write_large(x, y + i * LINE_H, text_of(m.page, i), false) }
+    named(if (m.time & 16) != 0 { "M_SLCTR1" } else { "M_SLCTR2" }).draw(x - 28, y + m.line * LINE_H - 1)
+}
+
+priv fn Menu.draw_question(m: Menu) needs { doom.Raw } {
+    write_middle(80, match doom.asking() {
+        ASKS_QUIT => "ARE YOU SURE YOU WANT TO QUIT?",
+        ASKS_END => "ARE YOU SURE YOU WANT TO END THE GAME?",
+        ASKS_SAVE => "DO YOU WANT TO QUICKSAVE THE GAME NAMED",
+        _ => "DO YOU WANT TO QUICKLOAD THE GAME NAMED",
+    })
+    if doom.asking() < ASKS_SAVE { return }
+    let slot: i32 = (if doom.asking() == ASKS_SAVE { m.quick_save } else { m.quick_load }) - 1
+    write_middle(90, m.name(slot))
+    write(160 + width_of(m.name(slot)) / 2, 90, "?")
+}
+
+priv fn Menu.draw_slots(mut m: Menu, title: str) needs { doom.Raw } {
+    write_large_middle(10, title, false)
+    if !m.known {
+        for i in 0u64..6 { m.used[i] = false; m.names[i * NAME_ROOM.to_u64()] = 0 }
+        m.known = true
+    }
+    for i in 0i32..SLOTS {
+        named("M_FSLOT").draw(70, 30 + i * LINE_H)
+        if m.used[i.to_u64()] { write(75, 35 + i * LINE_H, m.name(i)) }
+    }
+}
+
+/// Draws a slider with `size` places, at place `at`.
+priv fn draw_slider(x: i32, y: i32, size: i32, at: i32) needs { doom.Raw } {
+    named("M_SLDLT").draw(x - 8, y + 2)
+    for i in 0i32..size { named(if ((size - 1 - i) & 1) != 0 { "M_SLDMD1" } else { "M_SLDMD2" }).draw(x + 24 + i * 8, y + 2) }
+    named("M_SLDRT").draw(x + 24 + size * 8, y + 2)
+    named("M_SLDKB").draw(x + 28 + at * 8, y + 9)
+}
+
+test "names and sliders" {
+    assert can_name('a') && can_name('Z') && can_name('7') && can_name('!') && can_name(' ') && !can_name('[') && !can_name('/') && !can_name(0)
+    assert moved(0, false, 15) == 0 && moved(15, true, 15) == 15 && moved(4, true, 15) == 5
+    // Each menu's lines are where its page is.
+    assert text_of(MAIN, 4) == "QUIT GAME" && text_of(FILES, 1) == "SAVE GAME" && is_gap(OPTIONS, 3) && !is_gap(SAVING, 3)
+}

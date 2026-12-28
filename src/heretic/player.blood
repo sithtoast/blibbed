@@ -195,8 +195,10 @@ priv fn wear_all_off(p: doom.Player) needs { doom.Play } {
     if wear_off(p, PW_FLIGHT) {
         if m.z() != m.floorz() { p.set_centering(true) }
         stop_flying(m)
+        doom.set_border_top_stale(true)
     }
     if wear_off(p, PW_WEAPONLEVEL2) {
+        doom.set_border_top_stale(true)
         let ready: i32 = p.readyweapon()
         let now: doom.State = p.psprite(doom.WEAPON).state()
         if ready == WP_PHOENIXROD && now != doom.state_at(S_PHOENIXREADY) && now != doom.state_at(S_PHOENIXUP) {
@@ -242,6 +244,10 @@ pub fn player_think(p: doom.Player) needs { doom.Play } {
         m.turn_off(MF_JUSTATTACKED)
     }
     p.set_messagetics(p.messagetics() - 1)
+    if p.messagetics() == 0 {
+        doom.set_message_stays(false)
+        doom.set_border_top_stale(true)
+    }
     if p.playerstate() == doom.PST_DEAD { think_dead(p); return }
     if p.chickentics() != 0 { chicken_think(p) }
     if m.reactiontime() != 0 { m.set_reactiontime(m.reactiontime() - 1) } else { move_player(p) }
@@ -249,7 +255,7 @@ pub fn player_think(p: doom.Player) needs { doom.Play } {
     if p.mo().sector().special() != 0 { stand_in_special(p) }
     match p.command().artifact() {
         0 => {},
-        0xff => next_artifact(p),
+        NEXT_ARTIFACT => next_artifact(p),
         kind => use_artifact(p, kind),
     }
 

@@ -1,9 +1,6 @@
 /// The artifacts that Heretic's players carry and use. Once parts of its `p_user.c` and `p_inter.c`.
 namespace heretic
 
-/// How many artifacts the bar shows at once.
-priv const SHOWN: i32 = 7
-
 /// Moves the bar's mark one to the left, if there is no more to its left than the bar has room for.
 @overflow(wrap)
 priv fn step_back() needs { doom.Vars, std.Unsafe } {
@@ -23,10 +20,42 @@ pub fn next_artifact(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     ready_chosen(p)
 }
 
+/// `Command.artifact` for going on to the next artifact, instead of using one.
+pub const NEXT_ARTIFACT: i32 = 0xff
+/// How many tics the list of what you carry shows after the last key for it.
+priv const LISTS_FOR: i32 = 5 * 35
+
+/// Shows the list, or if it does, moves the mark along it.
+pub fn choose_artifact(by: i32) needs { doom.Vars, std.Unsafe } {
+    doom.set_inventory_tics(LISTS_FOR)
+    if !doom.inventory_open() { doom.set_inventory_open(true); return }
+    let to: i32 = doom.inventory_at() + by
+    if to < 0 || to >= doom.player_at(doom.consoleplayer()).artifact_kinds() { return }
+    doom.set_inventory_at(to)
+    doom.set_inventory_place(std.num.clamp(doom.inventory_place() + by, 0, SHOWN - 1))
+}
+
+/// Puts the list away, with what is chosen ready.
+pub fn close_list() needs { doom.Vars, std.Unsafe } {
+    ready_chosen(doom.player_at(doom.consoleplayer()))
+    doom.set_inventory_open(false)
+}
+
+/// The list's turn. True when it closes.
+pub fn list_tic() -> bool needs { doom.Vars, std.Unsafe } {
+    if !doom.inventory_open() { return false }
+    doom.set_inventory_tics(doom.inventory_tics() - 1)
+    if doom.inventory_tics() != 0 { return false }
+    close_list()
+    true
+}
+
+/// The artifact that the bar's mark is on. With none at all, going on to the next in a demo puts it before the first.
+pub fn chosen_artifact(p: doom.Player) -> i32 needs { doom.Vars, std.Unsafe } { if doom.inventory_at() < 0 { 0 } else { p.artifact_kind(doom.inventory_at()) } }
+
 /// Readies the artifact that the bar's mark is on. With none left, the original looked at the place before the first.
-priv fn ready_chosen(p: doom.Player) needs { doom.Vars, std.Unsafe } {
-    let i: i32 = doom.inventory_at()
-    p.set_ready_artifact(if i < 0 { 0 } else { p.artifact_kind(i) })
+pub fn ready_chosen(p: doom.Player) needs { doom.Vars, std.Unsafe } {
+    p.set_ready_artifact(chosen_artifact(p))
 }
 
 /// Takes away one of the artifacts in a slot.
@@ -54,7 +83,7 @@ pub fn use_artifact(p: doom.Player, kind: i32) needs { doom.Play } {
         if p.artifact_kind(i) != kind { continue }
         if works(p, kind) {
             remove_artifact(p, i)
-            if is_me(p) { doom.start_sound(0, SFX_ARTIUSE) }
+            if is_me(p) { doom.start_sound(0, SFX_ARTIUSE); doom.set_bar_flash(FLASHES) }
         } else {
             next_artifact(p)
         }
@@ -64,7 +93,7 @@ pub fn use_artifact(p: doom.Player, kind: i32) needs { doom.Play } {
 
 /// Does what an artifact does. False when it's no use.
 @overflow(wrap)
-priv fn works(p: doom.Player, kind: i32) -> bool needs { doom.Play } {
+pub fn works(p: doom.Player, kind: i32) -> bool needs { doom.Play } {
     match kind {
         ARTI_INVULNERABILITY => give_power(p, PW_INVULNERABILITY),
         ARTI_INVISIBILITY => give_power(p, PW_INVISIBILITY),

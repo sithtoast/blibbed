@@ -1,0 +1,166 @@
+/// What players in a game with others say to each other in Heretic. Once its `ct_chat.c`.
+///
+/// Each letter goes out with a tic's move, and every computer puts everyone's lines together.
+namespace heretic
+
+/// The keys that start talking to everyone, and to each player.
+priv const EVERYONE_KEY: i32 = 't'
+priv const PLAYER_KEYS: [i32; 4] = ['g', 'y', 'r', 'b']
+priv const NAMES: [str; 4] = ["GREEN:  ", "YELLOW:  ", "RED:  ", "BLUE:  "]
+
+/// What goes out before a line says who it's for: a player's number and 1, or this. Then what gives a line up.
+priv const EVERYONE: i32 = 5
+priv const GIVES_UP: i32 = 6
+
+priv const QUEUE_SIZE: i32 = 128
+/// How long a line can be, in letters and in pixels, and with a name before it.
+priv const LINE_SIZE: i32 = 128
+priv const LINE_W: i32 = 265
+priv const SAID_SIZE: i32 = LINE_SIZE + 9
+
+@repr(C)
+pub struct Chat {
+    queue: [u8; 128], queue_in: i32, queue_out: i32,
+    /// Whether Alt is down.
+    alt: bool,
+    /// For each player: who their line is for, the line so far, and its length in letters and in pixels.
+    to: [i32; 4], line: [u8; 512], count: [i32; 4], wide: [i32; 4],
+    /// Where the last line that each said is, as messages need an address.
+    said: u64,
+}
+
+pub fn Chat.open(mut c: Chat) needs { doom.Engine, doom.Vars, std.Unsafe } { c.said = doom.alloc(SAID_SIZE * doom.MAX_PLAYERS, doom.PU_STATIC, 0) }
+
+/// Takes a key. `typed` is the letter it makes. Says whether that was for a line.
+pub fn Chat.take(mut c: Chat, key: i32, typed: i32, down: bool) -> bool needs { doom.Vars, std.Unsafe } {
+    if !doom.netgame() { return false }
+    if key == doom.KEY_LALT { c.alt = down; return false }
+    if key == doom.KEY_RSHIFT || !down { return false }
+    let me: u64 = doom.consoleplayer().to_u64()
+    if !doom.chat_on() {
+        let to: i32 = if key == EVERYONE_KEY { EVERYONE } else { 0 }
+        for i in 0i32..doom.MAX_PLAYERS { if key == PLAYER_KEYS[i.to_u64()] && doom.playing(i) && i != doom.consoleplayer() { to = i + 1 } }
+        if to == 0 { return false }
+        c.send(to)
+        doom.set_chat_on(true)
+        return true
+    }
+    if c.alt && key >= '0' && key <= '9' {
+        // Ends the line you were typing. The phrase for 0 comes after the one for 9.
+        c.send(doom.KEY_ENTER)
+        c.send(c.to[me])
+        for letter in std.bytes.of_str(doom.PHRASES[(if key == '0' { 9 } else { key - '1' }).to_u64()]) { c.send(doom.capital(letter.to_i32())) }
+        c.send(doom.KEY_ENTER)
+        doom.set_chat_on(false)
+        return true
+    }
+    match key {
+        doom.KEY_ENTER => { c.send(doom.KEY_ENTER); doom.set_chat_on(false) },
+        doom.KEY_ESCAPE => { c.send(GIVES_UP); doom.set_chat_on(false) },
+        doom.KEY_BACKSPACE => c.send(doom.KEY_BACKSPACE),
+        _ => if can_say(typed) { c.send(doom.capital(typed)) } else { return false },
+    }
+    true
+}
+
+/// Letters, digits and a few marks. The rest of the font isn't for this.
+priv fn can_say(c: i32) -> bool {
+    let up: i32 = doom.capital(c)
+    (up >= 'A' && up <= 'Z') || (c >= '0' && c <= '9') || match c { '!' | '?' | ' ' | '\'' | ',' | '.' | '-' | '=' => true, _ => false }
+}
+
+priv fn Chat.send(mut c: Chat, letter: i32) {
+    let next: i32 = (c.queue_in + 1) % QUEUE_SIZE
+    if next == c.queue_out { return }
+    c.queue[c.queue_in.to_u64()] = letter.to_u8()
+    c.queue_in = next
+}
+
+/// The next letter to go out, or 0.
+pub fn Chat.next_letter(mut c: Chat) -> u8 {
+    if c.queue_in == c.queue_out { return 0 }
+    let letter: u8 = c.queue[c.queue_out.to_u64()]
+    c.queue_out = (c.queue_out + 1) % QUEUE_SIZE
+    letter
+}
+
+/// Takes the letters that came with this tic's moves.
+pub fn Chat.tic(mut c: Chat) needs { doom.Parts, doom.Play } {
+    for i in 0i32..doom.MAX_PLAYERS {
+        if !doom.playing(i) { continue }
+        let letter: i32 = doom.player_at(i).command().letter()
+        let who: u64 = i.to_u64()
+        let from: i32 = i * LINE_SIZE
+        if letter == 0 || letter > 127 { continue }
+        if letter <= EVERYONE { c.to[who] = letter }
+        else if letter == GIVES_UP { c.clear(i) }
+        else if letter == doom.KEY_ENTER { c.finish(i); c.clear(i) }
+        else if letter == doom.KEY_BACKSPACE {
+            if c.count[who] == 0 { continue }
+            c.count[who] -= 1
+            let at: u64 = (from + c.count[who]).to_u64()
+            c.wide[who] -= room_for(c.line[at])
+            c.line[at] = 0
+        } else if c.count[who] + 1 < LINE_SIZE && c.wide[who] < LINE_W {
+            c.line[(from + c.count[who]).to_u64()] = letter.to_u8()
+            c.count[who] += 1
+            c.wide[who] += room_for(letter.to_u8())
+        }
+    }
+}
+
+priv fn room_for(letter: u8) -> i32 needs { doom.Raw } { if letter < 33 { 6 } else { letter_width(letter) } }
+
+priv fn Chat.clear(mut c: Chat, i: i32) {
+    for at in i * LINE_SIZE..(i + 1) * LINE_SIZE { c.line[at.to_u64()] = 0 }
+    c.count[i.to_u64()] = 0
+    c.wide[i.to_u64()] = 0
+}
+
+/// Shows a finished line to whom it's for, and tells who sent it that it went out.
+priv fn Chat.finish(mut c: Chat, i: i32) needs { doom.Play } {
+    let players: i32 = 0
+    for j in 0i32..doom.MAX_PLAYERS { if doom.playing(j) { players += 1 } }
+    let me: i32 = doom.consoleplayer()
+    let from: u64 = (i * LINE_SIZE).to_u64()
+    if c.line[from] == 0 { return }
+    let p: doom.Player = doom.player_at(me)
+    if i == me {
+        insist(p, if players > 1 { c"-MESSAGE SENT-" } else { c"THERE ARE NO OTHER PLAYERS IN THE GAME!" })
+    } else {
+        // With three or more, it says who.
+        let said: u64 = c.said + (i * SAID_SIZE).to_u64()
+        let name: str = if players > 2 { NAMES[i.to_u64()] } else { "" }
+        doom.put_text(said, "$name${text_in(c.line[from..from + LINE_SIZE.to_u64()])}", SAID_SIZE)
+        let to: i32 = c.to[i.to_u64()]
+        if to != me + 1 && to != EVERYONE { return }
+        insist_on(p, said)
+    }
+    doom.start_sound(0, SFX_CHAT)
+}
+
+/// What a line says, up to the 0 after it.
+priv fn text_in(line: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for letter in line { if letter == 0 { break }; out.push_byte(letter) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Shows the line you are typing.
+pub fn Chat.draw(c: Chat) needs { doom.Raw } {
+    if !doom.chat_on() { return }
+    let me: i32 = doom.consoleplayer()
+    let x: i32 = 25
+    for i in 0i32..c.count[me.to_u64()] {
+        let letter: u8 = c.line[(me * LINE_SIZE + i).to_u64()]
+        draw_letter(x, 10, letter)
+        x += room_for(letter)
+    }
+    draw_letter(x, 10, '[')
+    doom.set_border_top_stale(true)
+}
+
+test "what can be said" {
+    assert can_say('a') && can_say('Z') && can_say('0') && can_say('9') && can_say('\'') && can_say(' ')
+    assert !can_say('+') && !can_say('/') && !can_say(0) && !can_say(200) && !can_say('[')
+}

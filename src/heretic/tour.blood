@@ -7,6 +7,7 @@
 ///   16 now and then hurt the player, who otherwise can't die
 ///   32 now and then kill every monster of some kind
 ///   128 rare things: every kind of floor, lights, sounds from nowhere, pods, volcanoes and places for D'Sparil
+///   256 leave the level by each kind of exit, and by the time limit. The script must press a key to go on
 ///   512 give the player artifacts, and use every kind
 ///   1024 turn the player into a chicken now and then, and monsters too
 /// The C that this is compared with has the same tour, so the order of the calls to `pick` matters.
@@ -19,6 +20,8 @@ priv const DO_WEAPONS: i32 = 8
 priv const DO_PAIN: i32 = 16
 priv const DO_DEATH: i32 = 32
 priv const DO_RARE: i32 = 128
+/// The ways out of a level: switches and lines to cross, each to the next level and to the secret one.
+priv const DO_EXITS: i32 = 256
 priv const DO_ARTIFACTS: i32 = 512
 priv const DO_CHICKENS: i32 = 1024
 
@@ -32,6 +35,7 @@ priv const FLOOR_KINDS: [i32; 38] = [
     4, 5, 7, 16, 15, 9, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
 ]
 priv const FLOOR_PICTURES: [str; 6] = ["FLTWAWA1", "FLTFLWW1", "FLTLAVA1", "FLATHUH1", "FLTSLUD1", "FLOOR04"]
+priv const WAYS_OUT: [i32; 4] = [11, 51, 52, 105]
 priv const RARE_THINGS: [i32; 16] = [
     MT_POD, MT_PODGENERATOR, MT_MISC11, MT_MISC12, MT_TELEGLITGEN, MT_TELEGLITGEN2, MT_FIREBOMB, MT_BARREL, MT_KEYGIZMOBLUE, MT_KEYGIZMOGREEN,
     MT_KEYGIZMOYELLOW, MT_SKULLHANG70, MT_CHANDELIER, MT_SERPTORCH, MT_SOUNDWIND, MT_SOUNDWATERFALL,
@@ -135,7 +139,7 @@ priv fn make_chicken(p: doom.Player, n: i32) needs { doom.Play } {
         return
     }
     if p.chickentics() != 0 { let _ = turn_player_back(p); return }
-    turn_player(p)
+    let _ = turn_player(p)
     if p.chickentics() != 0 { p.set_chickentics(20 + doom.pick(200)) }
 }
 
@@ -237,6 +241,14 @@ priv fn do_rare(me: doom.Mobj, n: i32) needs { doom.Play } {
     }
 }
 
+/// Leaves the level some way.
+priv fn leave_by(p: doom.Player, n: i32) needs { doom.Play } {
+    let l: doom.LineRef = doom.line_at(doom.pick(doom.numlines()))
+    if n % 5 == 4 { doom.set_level_timer(true); doom.set_level_time_count(2); return }
+    l.set_special(WAYS_OUT[(n % 5).to_u64()])
+    if n % 5 < 2 { let _ = doom.use_line(p.mo(), l, 0) } else { doom.cross_line(l.index(), 0, p.mo()) }
+}
+
 priv fn does(modes: i32, one: i32) -> bool { (modes & one) != 0 }
 
 /// Whether the player can still do something. Each thing the tour does may have changed that.
@@ -273,6 +285,7 @@ pub fn tour_step() needs { doom.Play } {
     if does(modes, DO_RARE) && t % 40 == 20 && is_there(p) { do_rare(p.mo(), t / 40) }
     if does(modes, DO_ARTIFACTS) && t % 30 == 10 && is_there(p) { try_artifact(p, t / 30) }
     if does(modes, DO_CHICKENS) && t % 70 == 35 && is_there(p) { make_chicken(p, t / 70) }
+    if does(modes, DO_EXITS) && t % 200 == 199 && is_there(p) { leave_by(p, t / 200) }
 }
 
 priv fn start_at(n: i32) -> doom.MapThing needs { doom.Vars, std.Unsafe } { if n < 10 { doom.playerstart(n & 3) } else { doom.deathmatchstart((n - 10) % 10) } }
@@ -289,6 +302,7 @@ priv fn start_at(n: i32) -> doom.MapThing needs { doom.Vars, std.Unsafe } { if n
 ///   hurt AMOUNT           takes so much from every monster
 ///   meet KIND             brings in a monster of that kind, angry with the player
 ///   cross LINE SPECIAL    makes a line one of that kind, and the player cross it, but stay in the level
+///   join PLAYER           lets everyone up to that one into the game
 ///   ball PLAYER           hits them with the mace's great ball, which kills all but those with a Chaos Device
 pub fn tour_do(verb: str, a: i32, b: i32) -> bool needs { doom.Play } {
     let me: doom.Player = doom.player_at(doom.consoleplayer())
@@ -306,9 +320,9 @@ pub fn tour_do(verb: str, a: i32, b: i32) -> bool needs { doom.Play } {
         "give" => if there { for _ in 0i32..b { let _ = give_artifact(me, a, doom.NO_MOBJ) } },
         "use" => if there { use_artifact(me, a) },
         "turn" => if there {
-            if a < 0 { turn_player(me) } else if a == 0 { if me.chickentics() != 0 { let _ = turn_player_back(me) } }
+            if a < 0 { let _ = turn_player(me) } else if a == 0 { if me.chickentics() != 0 { let _ = turn_player_back(me) } }
             else {
-                if me.chickentics() == 0 { turn_player(me) }
+                if me.chickentics() == 0 { let _ = turn_player(me) }
                 if me.chickentics() != 0 { me.set_chickentics(a) }
             }
         },
@@ -321,6 +335,15 @@ pub fn tour_do(verb: str, a: i32, b: i32) -> bool needs { doom.Play } {
             }
         },
         "meet" => if there { bring_monster(me.mo(), a) },
+        "join" => if there {
+            for i in 0i32..a + 1 {
+                if i == doom.consoleplayer() || doom.playing(i) { continue }
+                doom.set_playing(i, true)
+                doom.player_at(i).set_playerstate(doom.PST_REBORN)
+                doom.spawn_player(doom.playerstart(i))
+            }
+            doom.set_tour_joined(a)
+        },
         "ball" => if known {
             let ball: doom.Mobj = doom.spawn_mobj(who.x(), who.y(), who.z(), MT_MACEFX4)
             doom.damage_mobj(who, ball, doom.NO_MOBJ, 100)

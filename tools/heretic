@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Compares Heretic in Blibbed with a reference: Chocolate Doom's C, without a window. So far that's the tables, how levels start, all that happens in them, and what the player sees of that.
+"""Compares Heretic in Blibbed with a reference: Chocolate Doom's C, without a window. So far that's the tables, how levels start, all that happens in them, and every picture.
 
     tools/heretic levels [PROGRAM]      compares the tables, and every level as it starts, in PROGRAM (default: ./blibbed) and the reference
-    tools/heretic states [PROGRAM] [NAME...]   compares every picture of what the player sees, and the state of the game, in all scripts that stay in a level
+    tools/heretic states [PROGRAM] [NAME...]   compares every picture, and the state of the game after every tic, in all scripts without saving
     tools/heretic repeat [NAME...]      plays every script in both builds of the reference, and says what isn't the same
     tools/heretic save FILE [NAME...]   plays them once, and writes the hashes of what came out to FILE
     tools/heretic cover [NAME...]       says how much of the C the scripts reach, and lists what they never do
@@ -179,6 +179,14 @@ def games(folder):
     s.tap(F2, ENTER).spell("first one").tap(BACK, BACK, ENTER).wait(60).tap(F6).wait(20).tap(ENTER, ord("q"), ENTER).wait(60).hold(UP, 40).tap(F9).wait(20).tap(ord("y")).wait(80)
     s.tap(F3, ENTER).wait(80).tap(F2, DOWN, DOWN, ENTER).spell("a name that is much too long to fit in it").tap(ENTER).wait(60).tap(F3, DOWN, DOWN, ENTER).wait(80).tap(F6, ord("y")).wait(60)
     add("menus", s.tap(F7, ord("y")).wait(200).tap(F3, ENTER).wait(100).tap(F10, ord("y")).wait(60), (1, 1), 2)
+    # Names of games to save, given up again: what is left of the longest shows behind the next.
+    s = Script().tap(ESC, DOWN, DOWN, ENTER, DOWN, ENTER, DOWN, ENTER).spell("the longest name").tap(ESC)
+    for name in "a,b.c", "x", "", "12-3! z": s.tap(ESC, ENTER, ENTER, ENTER).spell(name).tap(BACK, 47, ord("k"), ESC)
+    add("names", s.wait(30), (1, 1), 2)
+    # A key for the brightness at the moment something hurts, and while that still shows.
+    s = Script()
+    for n in range(6): s.do(f"harm 0 {[9, 30, 60][n % 3]}").tap(F11).wait(20).do("give 3 1").tap(F11).wait(60).do("harm 0 1")
+    add("gamma-pain", s, (1, 1), 1)
     for episode in range(5):
         for skill in range(5):
             if (episode + skill) % 2: continue
@@ -308,8 +316,8 @@ def games(folder):
 
 
 def play(program, game, folder, profile=None, ours=False, fewer=False):
-    """Plays a script, in a build of the reference or in Blibbed (`ours`). With `fewer`, the C draws no random numbers for sounds, and
-    its pictures are only what the player sees of the level, as Blibbed has no more yet."""
+    """Plays a script, in a build of the reference or in Blibbed (`ours`). With `fewer`, the C draws no random numbers for sounds, as
+    Blibbed has none yet."""
     name, args, script = game
     home = f"{folder}/{os.path.basename(program)}/{name}"
     os.makedirs(home)
@@ -408,28 +416,24 @@ def levels(program, folder):
     if wrong: sys.exit(1)
 
 
-def in_levels(game):
-    """What there is of a script to compare the states of so far, or nothing: all that happens in a level, but no menus, map, scores,
-    stories, typing, cheats, saving or recording. What comes before the first of them is still good."""
+def so_far(game):
+    """What there is of a script to compare so far, or nothing: no saving and loading, and no recording. A script stops before the
+    first, or if that is only one of many keys, does without it."""
     name, args, script = game
-    if not name.startswith(("world-", "demo", "level-", "tour-", "fly-", "dying", "chicken", "dsparil-", "mouse", "coop", "death", "back", "rule-", "draw-")): return None
-    if name.startswith(("tour-exits", "tour-saving", "tour-timer")): return None
+    if name.startswith(("tour-saving", "record-")): return None
     orders = [o.split(" ", 1) for o in script.split(", ")] if script else []
-    # Nor what the keys for the inventory and the size of the view do, nor what others type.
-    orders = [(t, o) for t, o in orders if not o.startswith("say") and not (o.startswith(("down", "up")) and int(o.split()[1]) in (91, 93, 13, 45, 61, TAB))]
-    # In a demo any key opens the menu.
-    if "-playdemo" in args: orders = [(t, o) for t, o in orders if not o.startswith(("down", "up"))]
-    end = next((int(t) for t, o in orders if o.startswith(("join", "finish"))), None)
+    saves = {f"{way} {key}" for way in ("down", "up") for key in (F2, F3, F6, F9)}
+    if name.startswith("mash"): orders = [(t, o) for t, o in orders if o not in saves]
+    end = next((int(t) for t, o in orders if o in saves), None)
     if end is not None: orders = [(t, o) for t, o in orders if int(t) < end] + [(str(end), "quit")]
-    script = ", ".join(f"{t} {o}" for t, o in orders)
-    return name, args, script
+    return name, args, ", ".join(f"{t} {o}" for t, o in orders)
 
 
 def states(program, wanted):
-    """Compares how every tic of the scripts ends that stay in a level."""
+    """Compares every frame of the scripts: its picture, and the state of the game."""
     folder = os.path.realpath(tempfile.mkdtemp(prefix="heretic."))
     try:
-        all_games = [g for g in map(in_levels, games(folder)) if g and (not wanted or g[0].startswith(tuple(wanted)))]
+        all_games = [g for g in map(so_far, games(folder)) if g and (not wanted or g[0].startswith(tuple(wanted)))]
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
             jobs = [(pool.submit(play, os.path.abspath(f"{reference}/reference"), g, folder, fewer=True), pool.submit(play, os.path.abspath(program), g, folder, ours=True)) for g in all_games]
             results = [(a.result(), b.result()) for a, b in jobs]
@@ -439,7 +443,7 @@ def states(program, wanted):
         a, b = ([l.split() for l in r["frames"].splitlines()] for r in (theirs, ours))
         frames += len(a)
         at = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), None)
-        what = at is not None and " and ".join(n for n, i in (("picture", 1), ("state", 2)) if a[at][i] != b[at][i])
+        what = at is not None and " and ".join(n for n, i in (("picture", 1), ("state", 2)) if a[at][i:i + 1] != b[at][i:i + 1])
         if at is not None: what += f" in {sum(x != y for x, y in zip(a, b))} frames"
         why = trouble(theirs) and "the reference: " + trouble(theirs) or at is not None and f"differs from frame {a[at][0]} on, first the {what}" or trouble(ours, True) or len(a) != len(b) and f"has {len(b)} frames and not {len(a)}"
         if why: bad += 1; print(f"{ours['game']}: {why}" + (f", then {trouble(ours, True)}" if at is not None and trouble(ours, True) else ""))

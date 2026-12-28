@@ -1,0 +1,123 @@
+/// Heretic's words on the screen, its two fonts, and pictures with a shadow or that show what is behind them. Once parts of its
+/// `mn_menu.c`, `in_lude.c` and `v_video.c`.
+///
+/// Texts end at a 0, if they have one. What isn't a letter, up to the space, is a gap.
+namespace heretic
+
+/// The small font has letters from ! to _, and [ is the mark where you type. The large one has fewer.
+priv const SMALL: str = "FONTA_S"
+priv const LARGE: str = "FONTB_S"
+priv const LETTERS: i32 = 59
+/// How wide a gap is in each. The original counts on narrower ones in the large font than it draws.
+priv const GAP: i32 = 5
+priv const LARGE_GAP: i32 = 8
+
+/// Lump `n`, which is a picture.
+pub fn picture(n: i32) -> doom.Picture needs { doom.Raw } { doom.Picture { at: doom.cache_lump(n, doom.PU_CACHE).raw() } }
+
+/// The picture called `name`.
+pub fn named(name: str) -> doom.Picture needs { doom.Raw } { picture(doom.must_find_named(name)) }
+
+/// The picture of a letter, which come one after another in the WAD, or none.
+priv fn letter(font: str, c: u8) -> doom.Picture needs { doom.Raw } {
+    let n: i32 = c.to_i32() - 32
+    if n < 1 || n > LETTERS { doom.NO_PICTURE } else { picture(doom.must_find_named(font) + n) }
+}
+
+/// Writes in the small font. Letters overlap by a pixel.
+pub fn write(x: i32, y: i32, text: [u8]) needs { doom.Raw } {
+    let at: i32 = x
+    for c in text {
+        if c == 0 { return }
+        let p: doom.Picture = letter(SMALL, c)
+        if p.some() { p.draw(at, y); at += p.width() - 1 } else { at += GAP }
+    }
+}
+
+/// Writes in the large font, with a shadow or without.
+pub fn write_large(x: i32, y: i32, text: [u8], shadow: bool) needs { doom.Raw } {
+    let at: i32 = x
+    for c in text {
+        if c == 0 { return }
+        let p: doom.Picture = letter(LARGE, c)
+        if !p.some() { at += LARGE_GAP; continue }
+        if shadow { shadowed(at, y, p) } else { p.draw(at, y) }
+        at += p.width() - 1
+    }
+}
+
+priv fn width(font: str, text: [u8]) -> i32 needs { doom.Raw } {
+    let all: i32 = 0
+    for c in text {
+        if c == 0 { break }
+        let p: doom.Picture = letter(font, c)
+        all += if p.some() { p.width() - 1 } else { GAP }
+    }
+    all
+}
+
+/// How wide a text is in the small font.
+pub fn width_of(text: [u8]) -> i32 needs { doom.Raw } { width(SMALL, text) }
+
+/// Writes in the middle of the screen, across.
+pub fn write_middle(y: i32, text: [u8]) needs { doom.Raw } { write(160 - width_of(text) / 2, y, text) }
+
+pub fn write_large_middle(y: i32, text: [u8], shadow: bool) needs { doom.Raw } { write_large(160 - width(LARGE, text) / 2, y, text, shadow) }
+
+/// How wide a letter is where messages and stories have them, a pixel more than elsewhere.
+pub fn letter_width(c: u8) -> i32 needs { doom.Raw } { let p: doom.Picture = letter(SMALL, c); if p.some() { p.width() } else { 0 } }
+
+pub fn draw_letter(x: i32, y: i32, c: u8) needs { doom.Raw } { let p: doom.Picture = letter(SMALL, c); if p.some() { p.draw(x, y) } }
+
+/// The text at an address.
+pub fn text_at(at: u64) -> str needs { std.Unsafe } { doom.text_at(std.ffi.Ptr.from_raw<u8>(at)) }
+
+/// Draws a picture with a shadow, two pixels down and to the right.
+pub fn shadowed(x: i32, y: i32, p: doom.Picture) needs { doom.Raw } { mixed(x, y, p, true) }
+
+/// Draws a picture through which you see what was there.
+pub fn see_through(x: i32, y: i32, p: doom.Picture) needs { doom.Raw } { mixed(x, y, p, false) }
+
+priv fn mixed(x: i32, y: i32, p: doom.Picture, shadow: bool) needs { doom.Raw } {
+    let mixes: u64 = doom.mixes_address()
+    let (left, top) = (x - p.leftoffset(), y - p.topoffset())
+    if left < 0 || top < 0 || left + p.width() > doom.SCREEN_W || top + p.height() > doom.SCREEN_H { doom.stop_with("Bad V_DrawShadowedPatch") }
+    let screen: u64 = doom.screen_at()
+    let end: i32 = doom.SCREEN_W * doom.SCREEN_H
+    for i in 0i32..p.width() {
+        let post: u64 = doom.patch_column(p.at, i)
+        while doom.load<u8>(post) != 255 {
+            let at: i32 = (top + doom.load<u8>(post).to_i32()) * doom.SCREEN_W + left + i
+            let count: i32 = doom.load<u8>(post + 1).to_i32()
+            for n in 0i32..count {
+                let to: i32 = at + n * doom.SCREEN_W
+                let c: i32 = doom.load_at<u8>(post + 3, n).to_i32()
+                if shadow {
+                    let below: i32 = to + 2 * doom.SCREEN_W + 2
+                    if below < end { doom.store_at<u8>(screen, below, doom.load_at<u8>(mixes, doom.load_at<u8>(screen, below).to_i32())) }
+                    doom.store_at<u8>(screen, to, c.to_u8())
+                } else {
+                    doom.store_at<u8>(screen, to, doom.load_at<u8>(mixes, c * 256 + doom.load_at<u8>(screen, to).to_i32()))
+                }
+            }
+            post += count.to_u64() + 4
+        }
+    }
+}
+
+/// Shows a whole screen from the WAD, which is just its pixels.
+pub fn show_page(name: str) needs { doom.Raw } { show_lump(doom.must_find_named(name)) }
+
+pub fn show_lump(n: i32) needs { doom.Raw } {
+    doom.copy_rect(0, 0, doom.cache_lump(n, doom.PU_CACHE).raw(), doom.SCREEN_W, doom.SCREEN_H, 0, 0)
+}
+
+/// Covers the first `rows` rows of the screen with a flat.
+pub fn cover(name: str, rows: i32) needs { doom.Raw } {
+    let tile: u64 = doom.cache_lump(doom.must_find_named(name), doom.PU_CACHE).raw()
+    for y in 0i32..rows {
+        for x in 0i32..doom.SCREEN_W / 8 {
+            doom.store_at<u64>(doom.screen_at(), y * doom.SCREEN_W / 8 + x, doom.load_at<u64>(tile, (y & 63) * 8 + (x & 7)))
+        }
+    }
+}

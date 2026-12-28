@@ -87,13 +87,13 @@ pub fn lose_feathers(m: doom.Mobj) needs { doom.Play } {
     }
 }
 
-/// Turns a player into a chicken. One that is a chicken already becomes a better one.
-pub fn turn_player(p: doom.Player) needs { doom.Play } {
+/// Turns a player into a chicken. One that is a chicken already becomes a better one. Says whether it was turned.
+pub fn turn_player(p: doom.Player) -> bool needs { doom.Play } {
     if p.chickentics() != 0 {
         if p.chickentics() < LASTS - doom.TICRATE && p.h_power(PW_WEAPONLEVEL2) == 0 { let _ = give_power(p, PW_WEAPONLEVEL2) }
-        return
+        return false
     }
-    if p.h_power(PW_INVULNERABILITY) != 0 { return }
+    if p.h_power(PW_INVULNERABILITY) != 0 { return false }
     let m: doom.Mobj = p.mo()
     let (x, y, z) = (m.x(), m.y(), m.z())
     let (angle, in_flight) = (m.angle(), flies(m))
@@ -113,6 +113,7 @@ pub fn turn_player(p: doom.Player) needs { doom.Play } {
     p.set_h_power(PW_WEAPONLEVEL2, 0)
     p.set_chickentics(LASTS)
     ready_beak(p)
+    true
 }
 
 /// Turns a player back. False when there is no room, and then they stay a chicken for a while.

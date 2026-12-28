@@ -1,0 +1,135 @@
+/// The cheats you type while playing Heretic. Once part of its `sb_bar.c`.
+namespace heretic
+
+/// What you type, and how many more characters after that. They are in the order of `Cheats.does`.
+priv const WORDS: [(str, i32); 16] = [
+    ("quicken", 0), ("kitty", 0), ("rambo", 0), ("shazam", 0), ("ponce", 0), ("skel", 0), ("noise", 0), ("ticker", 0),
+    ("gimme", 0), ("gimme", 1), ("gimme", 2), ("engage", 2), ("cockadoodledoo", 0), ("massacre", 0), ("idkfa", 0), ("iddqd", 0),
+]
+/// How many of each artifact "gimmez0" gives.
+priv const EVERY: i32 = 16
+priv const ARTIFACTS_END: i32 = 11
+
+@repr(C)
+pub struct Cheats { typing: [doom.Typing; 16] }
+
+/// Takes a key you pressed while playing. Every cheat sees it, whatever the others make of it.
+pub fn Cheats.take(mut c: Cheats, key: u8) needs { doom.Play } {
+    let p: doom.Player = doom.player_at(doom.consoleplayer())
+    if doom.netgame() || doom.gameskill() == doom.SK_NIGHTMARE || p.health() <= 0 { return }
+    for i in 0u64..16 {
+        let (word, more) = WORDS[i]
+        let t: doom.Typing = c.typing[i]
+        let done: bool = t.take(word, more, key)
+        c.typing[i] = t
+        if done {
+            cheat(p, i, t)
+            doom.start_sound(0, SFX_DORCLS)
+        }
+    }
+}
+
+priv fn cheat(p: doom.Player, which: u64, t: doom.Typing) needs { doom.Play } {
+    match which {
+        0 => {
+            p.set_cheats(p.cheats() ^ doom.CF_GODMODE)
+            show_message(p, if (p.cheats() & doom.CF_GODMODE) != 0 { c"GOD MODE ON" } else { c"GOD MODE OFF" })
+            spoil_bar()
+        },
+        1 => {
+            p.set_cheats(p.cheats() ^ doom.CF_NOCLIP)
+            show_message(p, if (p.cheats() & doom.CF_NOCLIP) != 0 { c"NO CLIPPING ON" } else { c"NO CLIPPING OFF" })
+        },
+        2 => arm(p),
+        3 => {
+            if p.h_power(PW_WEAPONLEVEL2) != 0 { p.set_h_power(PW_WEAPONLEVEL2, 0); show_message(p, c"POWER OFF"); return }
+            let _ = works(p, ARTI_TOMEOFPOWER)
+            show_message(p, c"POWER ON")
+        },
+        4 => {
+            p.set_health(if p.chickentics() != 0 { MOST_CHICKEN_HEALTH } else { MOST_HEALTH })
+            p.mo().set_health(p.health())
+            show_message(p, c"FULL HEALTH")
+        },
+        5 => {
+            for i in 0i32..3 { p.set_card(i, true) }
+            doom.set_bar_keys(7)
+            show_message(p, c"ALL KEYS")
+        },
+        6 => {
+            doom.set_lists_sounds(!doom.lists_sounds())
+            show_message(p, if doom.lists_sounds() { c"SOUND DEBUG ON" } else { c"SOUND DEBUG OFF" })
+        },
+        7 => {
+            doom.set_shows_dots(!doom.shows_dots())
+            show_message(p, if doom.shows_dots() { c"TICKER ON" } else { c"TICKER OFF" })
+        },
+        8 => show_message(p, c"CHOOSE AN ARTIFACT ( A - J )"),
+        9 => show_message(p, c"HOW MANY ( 1 - 9 )"),
+        10 => show_message(p, if give_some(p, t.first - 'a' + 1, t.second - '0') { c"YOU GOT IT" } else { c"BAD INPUT" }),
+        11 => {
+            let (episode, map) = (t.first - '0', t.second - '0')
+            if !is_place(episode, map) { return }
+            doom.plan_game(doom.gameskill(), episode, map)
+            show_message(p, c"LEVEL WARP")
+        },
+        12 => {
+            if p.chickentics() == 0 { if turn_player(p) { show_message(p, c"CHICKEN ON") } }
+            else if turn_player_back(p) { show_message(p, c"CHICKEN OFF") }
+        },
+        13 => { kill_all(); show_message(p, c"MASSACRE") },
+        // The next two are Doom's.
+        14 => {
+            if p.chickentics() != 0 { return }
+            for i in 1i32..8 { p.set_owns(i, false) }
+            p.set_pendingweapon(WP_STAFF)
+            insist(p, c"CHEATER - YOU DON'T DESERVE WEAPONS")
+        },
+        _ => {
+            doom.damage_mobj(p.mo(), doom.NO_MOBJ, p.mo(), DEADLY)
+            insist(p, c"TRYING TO CHEAT, EH?  NOW YOU DIE!")
+        },
+    }
+}
+
+/// Gives every weapon with all its ammunition, and the best shield. The shareware has only the first few.
+@overflow(wrap)
+priv fn arm(p: doom.Player) needs { doom.Play } {
+    p.set_armorpoints(200)
+    p.set_armortype(2)
+    if !p.backpack() {
+        for i in 0i32..AMMO_KINDS { p.set_h_maxammo(i, p.h_maxammo(i) * 2) }
+        p.set_backpack(true)
+    }
+    for i in 0i32..8 { p.set_owns(i, doom.gamemode() != doom.SHAREWARE || (i != WP_SKULLROD && i != WP_PHOENIXROD && i != WP_MACE)) }
+    for i in 0i32..AMMO_KINDS { p.set_h_ammo(i, p.h_maxammo(i)) }
+    show_message(p, c"ALL WEAPONS")
+}
+
+/// Gives `count` of an artifact, or for the 26th kind and none, a lot of each. False when there is no such thing.
+priv fn give_some(p: doom.Player, kind: i32, count: i32) -> bool needs { doom.Vars, std.Unsafe } {
+    let all: bool = kind == 26 && count == 0
+    if !all && (kind < 1 || kind >= ARTIFACTS_END || count < 1 || count > 9) { return false }
+    for i in 1i32..ARTIFACTS_END {
+        if !all && i != kind { continue }
+        if doom.gamemode() == doom.SHAREWARE && (i == ARTI_SUPERHEALTH || i == ARTI_TELEPORT) {
+            if all { continue }
+            return false
+        }
+        for _ in 0i32..if all { EVERY } else { count } { let _ = give_artifact(p, i, doom.NO_MOBJ) }
+    }
+    true
+}
+
+/// Whether the WAD has a level there.
+pub fn is_place(episode: i32, map: i32) -> bool needs { doom.Vars, std.Unsafe } {
+    let maps: i32 = match (doom.gamemode(), episode) {
+        (doom.RETAIL, 6) => 3,
+        (doom.REGISTERED, 4) => 1,
+        _ => if episode >= 1 && episode <= episodes() { 9 } else { 0 },
+    }
+    map >= 1 && map <= maps
+}
+
+/// How many episodes there are, but for the last few levels, which nothing leads to.
+pub fn episodes() -> i32 needs { doom.Vars, std.Unsafe } { if doom.gamemode() == doom.RETAIL { 5 } else if doom.gamemode() == doom.SHAREWARE { 1 } else { 3 } }

@@ -21,11 +21,29 @@ priv const FOR_AMMO: [i32; 6] = [WP_GOLDWAND, WP_CROSSBOW, WP_BLASTER, WP_SKULLR
 
 pub fn is_me(p: doom.Player) -> bool needs { doom.Vars, std.Unsafe } { p == doom.player_at(doom.consoleplayer()) }
 
-/// Shows a message for a while.
+/// Shows a message for a while, unless you want none, or one shows that must stay.
 pub fn show_message(p: doom.Player, message: std.ffi.CStr) needs { doom.Vars, std.Unsafe } {
-    if doom.show_messages() == 0 { return }
-    p.say(message)
+    if !doom.message_stays() && doom.show_messages() != 0 { show_text(p, message.as_ptr()) }
+}
+
+/// Shows a message whatever you want, and no other comes over it.
+pub fn insist(p: doom.Player, message: std.ffi.CStr) needs { doom.Vars, std.Unsafe } { insist_on(p, message.as_ptr()) }
+
+pub fn insist_on(p: doom.Player, text: u64) needs { doom.Vars, std.Unsafe } {
+    show_text(p, text)
+    doom.set_message_stays(true)
+}
+
+priv fn show_text(p: doom.Player, text: u64) needs { doom.Vars, std.Unsafe } {
+    p.set_message(text)
     p.set_messagetics(MESSAGE_TICS)
+    doom.set_border_top_stale(true)
+}
+
+/// Has the message go away in the next tic.
+pub fn drop_message(p: doom.Player) needs { std.Unsafe } {
+    p.set_message(0)
+    p.set_messagetics(1)
 }
 
 /// Gives ammunition. False when the player has all they can carry.
@@ -135,6 +153,12 @@ priv fn take_key(p: doom.Player, key: i32, message: std.ffi.CStr) -> i32 needs {
         show_message(p, message)
         p.set_bonuscount(BONUS)
         p.set_card(key, true)
+        if is_me(p) {
+            doom.set_bar_keys(doom.bar_keys() | 1 << key)
+            // It's no longer on the map.
+            doom.key_spot(key).set_x(0)
+            doom.key_spot(key).set_y(0)
+        }
     }
     if doom.netgame() { 0 } else { SFX_KEYUP }
 }
@@ -231,5 +255,5 @@ pub fn touch_special(item: doom.Mobj, m: doom.Mobj) needs { doom.Play } {
         doom.remove_mobj(item)
     }
     p.set_bonuscount(p.bonuscount() + BONUS)
-    if is_me(p) { doom.start_sound(0, sound) }
+    if is_me(p) { doom.start_sound(0, sound); flash(p) }
 }

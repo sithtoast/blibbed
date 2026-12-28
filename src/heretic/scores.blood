@@ -1,0 +1,275 @@
+/// What shows between Heretic's levels: how everyone did, and the way through the episode. Once its `in_lude.c`.
+namespace heretic
+
+/// What shows. The last episodes have no map of the way.
+priv const DEEDS: i32 = 0
+priv const LEFT: i32 = 1
+priv const NEXT: i32 = 2
+priv const OVER: i32 = 3
+
+/// For how many tics each shows, and how long it takes until all the deeds are there.
+priv const DEEDS_LAST: i32 = 300
+priv const DEEDS_LAST_LATER: i32 = 1200
+priv const LEFT_LASTS: i32 = 200
+priv const ALL_THERE: i32 = 150
+priv const LEAVES_IN: i32 = 10
+
+/// Where each level is on the maps of the first three episodes.
+priv const PLACES_ON_MAP: [(i32, i32); 27] = [
+    (172, 78), (86, 90), (73, 66), (159, 95), (148, 126), (132, 54), (131, 74), (208, 138), (52, 101),
+    (218, 57), (137, 81), (155, 124), (171, 68), (250, 86), (136, 98), (203, 90), (220, 140), (279, 106),
+    (86, 99), (124, 103), (154, 79), (202, 83), (178, 59), (142, 58), (219, 66), (247, 57), (107, 80),
+]
+
+@repr(C)
+pub struct Scores {
+    on: bool, shows: i32,
+    /// How many tics it has been there, when the next part comes, and how many are left at the end.
+    time: i32, next_at: i32, left: i32,
+    skips: bool,
+    /// How many sounds the deeds have made, and which part the last frame showed.
+    sounds: i32, showed: i32,
+}
+
+pub fn Scores.start(mut s: Scores) needs { doom.Play } {
+    doom.use_palette(0)
+    s.on = true
+    s.shows = -1
+    s.skips = false
+    s.time = 0
+    s.next_at = 0
+    doom.h_close_map()
+}
+
+/// The attack and use keys go on, once for each time they go down.
+priv fn wants_on() -> bool needs { doom.Vars, std.Unsafe } {
+    let any: bool = false
+    for i in 0i32..doom.MAX_PLAYERS {
+        if !doom.playing(i) { continue }
+        let p: doom.Player = doom.player_at(i)
+        let (attacks, uses) = ((p.buttons() & doom.BT_ATTACK) != 0, (p.buttons() & doom.BT_USE) != 0)
+        if (attacks && p.attackdown() == 0) || (uses && p.usedown() == 0) { any = true }
+        p.set_attackdown(if attacks { 1 } else { 0 })
+        p.set_usedown(if uses { 1 } else { 0 })
+    }
+    any
+}
+
+pub fn Scores.tic(mut s: Scores) needs { doom.Play } {
+    if !s.on { return }
+    if s.shows == OVER {
+        s.left -= 1
+        if s.left != 0 { return }
+        s.on = false
+        spoil_bar()
+        doom.set_border_stale(true)
+        doom.set_gameaction(doom.GA_WORLDDONE)
+        return
+    }
+    if wants_on() { s.skips = true }
+    let later: bool = doom.gameepisode() > 3
+    s.time += 1
+    if s.next_at < s.time {
+        s.shows += 1
+        if later && s.shows >= LEFT { s.shows = OVER }
+        match s.shows {
+            DEEDS => s.next_at = s.time + (if later { DEEDS_LAST_LATER } else { DEEDS_LAST }),
+            LEFT => s.next_at = s.time + LEFT_LASTS,
+            NEXT => s.next_at = std.i32.MAX,
+            _ => s.left = LEAVES_IN,
+        }
+    }
+    if !s.skips { return }
+    s.skips = false
+    if s.shows == DEEDS && s.time < ALL_THERE { s.time = ALL_THERE; return }
+    doom.start_sound(0, SFX_DORCLS)
+    if s.shows < NEXT && !later { s.shows = NEXT; return }
+    s.shows = OVER
+    s.left = LEAVES_IN
+}
+
+/// Whether what blinks shows now.
+priv fn Scores.blinks(s: Scores) -> bool { (s.time & 16) == 0 }
+
+pub fn Scores.draw(mut s: Scores) needs { doom.Play } {
+    if !s.on || s.shows == OVER { return }
+    if s.shows == NEXT && s.showed != NEXT { doom.start_sound(0, SFX_PSTOP) }
+    s.showed = s.shows
+    if s.shows == DEEDS {
+        cover("FLOOR16", doom.SCREEN_H)
+        if !doom.netgame() { s.draw_alone() } else if doom.deathmatch() == 0 { s.draw_together() } else { s.draw_against() }
+        return
+    }
+    named("MAPE${doom.gameepisode()}").draw(0, 0)
+    if s.shows == LEFT { s.draw_left() } else { s.draw_next() }
+}
+
+priv fn name_of(map: i32) -> str needs { doom.Vars, std.Unsafe } { place_name(doom.gameepisode(), map) }
+
+priv fn write_finished() needs { doom.Play } {
+    write_large_middle(3, name_of(doom.level_before()), true)
+    write_middle(25, "FINISHED")
+}
+
+/// Marks level `map` on the way.
+priv fn mark(map: i32, name: str) needs { doom.Play } {
+    let (x, y) = PLACES_ON_MAP[(doom.gameepisode() * 9 + map - 10).to_u64()]
+    named(name).draw(x, y)
+}
+
+priv fn did_secret() -> bool needs { doom.Vars, std.Unsafe } { doom.player_at(doom.consoleplayer()).didsecret() }
+
+priv fn Scores.draw_left(s: Scores) needs { doom.Play } {
+    write_finished()
+    let before: i32 = doom.level_before()
+    for map in 1i32..(if before == 9 { doom.gamemap() } else { before }) { mark(map, "IN_X") }
+    if before != 9 && did_secret() { mark(9, "IN_X") }
+    if s.blinks() { mark(before, "IN_X") }
+}
+
+priv fn Scores.draw_next(s: Scores) needs { doom.Play } {
+    write_middle(10, "NOW ENTERING:")
+    write_large_middle(20, name_of(doom.gamemap()), true)
+    if doom.level_before() == 9 { doom.set_level_before(doom.gamemap() - 1) }
+    for map in 1i32..doom.level_before() + 1 { mark(map, "IN_X") }
+    if did_secret() { mark(9, "IN_X") }
+    if s.blinks() { mark(doom.gamemap(), "IN_YAH") }
+}
+
+/// Makes the sound for part `n` of the deeds, once.
+priv fn Scores.sound(mut s: Scores, n: i32, sound: i32) needs { doom.Parts, doom.Vars, std.Unsafe } {
+    if s.sounds >= n { return }
+    doom.start_sound(0, sound)
+    s.sounds += 1
+}
+
+priv fn Scores.draw_alone(mut s: Scores) needs { doom.Play } {
+    write_large(50, 65, "KILLS", true)
+    write_large(50, 90, "ITEMS", true)
+    write_large(50, 115, "SECRETS", true)
+    write_finished()
+    let p: doom.Player = doom.player_at(doom.consoleplayer())
+    let deeds: [(i32, i32, i32); 3] = [(30, p.killcount(), doom.totalkills()), (60, p.itemcount(), doom.totalitems()), (90, p.secretcount(), doom.totalsecret())]
+    if s.time < 30 { s.sounds = 0 }
+    for i in 0i32..3 {
+        let (from, count, all) = deeds[i.to_u64()]
+        if s.time < from { return }
+        s.sound(i + 1, SFX_DORCLS)
+        let y: i32 = 65 + i * 25
+        draw_count(count, 200, y, 3)
+        shadowed(237, y, named("FONTB15"))
+        draw_count(all, 248, y, 3)
+    }
+    if s.time < ALL_THERE { return }
+    s.sound(4, SFX_DORCLS)
+    if doom.gamemode() == doom.RETAIL && doom.gameepisode() > 3 {
+        write_middle(160, "NOW ENTERING:")
+        write_large_middle(170, name_of(doom.gamemap()), true)
+        s.skips = false
+        return
+    }
+    write_large(85, 160, "TIME", true)
+    let seconds: i32 = doom.leveltime() / doom.TICRATE
+    draw_time(155, 160, seconds / 3600, seconds / 60 % 60, seconds % 60)
+}
+
+/// Hours only show if there are some, and so do seconds.
+priv fn draw_time(x: i32, y: i32, hours: i32, minutes: i32, seconds: i32) needs { doom.Play } {
+    if hours != 0 { draw_count(hours, x, y, 2); write_large(x + 26, y, ":", true) }
+    if hours != 0 || minutes != 0 { draw_count(minutes, x + 34, y, 2) }
+    if seconds != 0 { write_large(x + 60, y, ":", true); draw_count(seconds, x + 68, y, 2) }
+}
+
+@overflow(wrap)
+priv fn Scores.draw_together(mut s: Scores) needs { doom.Play } {
+    write_large(95, 35, "KILLS", true)
+    write_large(155, 35, "BONUS", true)
+    write_large(232, 35, "SECRET", true)
+    write_finished()
+    if s.time < 40 { s.sounds = 0 } else { s.sound(1, SFX_DORCLS) }
+    let y: i32 = 50
+    for i in 0i32..doom.MAX_PLAYERS {
+        if !doom.playing(i) { continue }
+        let p: doom.Player = doom.player_at(i)
+        shadowed(25, y, face("FACEA0", i))
+        if s.time >= 40 {
+            for (x, count, all) in [(85i32, p.killcount(), doom.totalkills()), (160, p.itemcount(), doom.totalitems()), (237, p.secretcount(), doom.totalsecret())] {
+                draw_count(if all != 0 { count * 100 / all } else { 0 }, x, y + 10, 3)
+                shadowed(x + 36, y + 10, named("FONTB05"))
+            }
+        }
+        y += 37
+    }
+}
+
+/// Player `i`'s face, of those that start with the lump called `first`: alive or dead.
+priv fn face(first: str, i: i32) -> doom.Picture needs { doom.Play } { picture(doom.must_find_named(first) + i) }
+
+/// How many of those who are there a player has killed.
+priv fn killed_by(i: i32) -> i32 needs { doom.Vars, std.Unsafe } {
+    if doom.playing(i) { frags_of(doom.player_at(i), true) } else { 0 }
+}
+
+/// Whether player `i` has killed the most, unless everyone has killed as many. Who isn't there counts with none.
+priv fn is_worst(i: i32) -> bool needs { doom.Vars, std.Unsafe } {
+    let (most, players, worst) = (-9999i32, 0i32, 0i32)
+    for j in 0i32..doom.MAX_PLAYERS { most = std.num.max(most, killed_by(j)) }
+    for j in 0i32..doom.MAX_PLAYERS {
+        if doom.playing(j) { players += 1 }
+        if killed_by(j) == most { worst += 1 }
+    }
+    killed_by(i) == most && players != worst
+}
+
+/// Who killed whom. The faces come in from a corner.
+@overflow(wrap)
+priv fn Scores.draw_against(mut s: Scores) needs { doom.Play } {
+    write_large(265, 30, "TOTAL", true)
+    write(140, 8, "VICTIMS")
+    for i in 0u64..7 { write(10, 80 + 9 * i.to_i32(), "KILLERS"[i..i + 1]) }
+    let coming: bool = s.time < 20
+    if coming { s.sounds = 0 } else {
+        s.sound(1, SFX_DORCLS)
+        let any: bool = false
+        for i in 0i32..doom.MAX_PLAYERS { if is_worst(i) { any = true } }
+        if s.time >= 100 && any { s.sound(2, SFX_WPNUP) }
+    }
+    let place: i32 = 0
+    for i in 0i32..doom.MAX_PLAYERS {
+        if !doom.playing(i) { continue }
+        let (killer, victim) = (face("FACEA0", i), face("FACEB0", i))
+        if coming {
+            shadowed(40, ((55 << 16) + 36 * place * FRACUNIT / 20 * s.time) >> 16, killer)
+            shadowed(((90 << 16) + 43 * place * FRACUNIT / 20 * s.time) >> 16, 18, victim)
+            place += 1
+            continue
+        }
+        let (x, y) = (90 + 43 * place, 55 + 36 * place)
+        // After a while only you are left, and the others fade.
+        if s.time < 100 || i == doom.consoleplayer() { shadowed(40, y, killer); shadowed(x, 18, victim) }
+        else { see_through(40, y, killer); see_through(x, 18, victim) }
+        let to: i32 = 86
+        for j in 0i32..doom.MAX_PLAYERS { if doom.playing(j) { draw_count(doom.player_at(i).frags(j), to, y + 10, 3); to += 43 } }
+        if !is_worst(i) || s.blinks() { draw_count(killed_by(i), 263, y + 10, 3) }
+        place += 1
+    }
+}
+
+/// Draws a number with room for `digits` of them, 2 or 3. With 2 there is always a 0 in front.
+priv fn draw_count(value: i32, x: i32, y: i32, digits: i32) needs { doom.Play } {
+    let v: i32 = std.num.min(value.abs(), if value < 0 || digits == 2 { 99 } else { 999 })
+    let at: i32 = x
+    if digits == 3 {
+        if v > 99 { draw_digit(v / 100, at, y) }
+        at += 12
+    }
+    if v % 100 > 9 { draw_digit(v % 100 / 10, at, y) }
+    else if digits == 2 || v > 99 { shadowed(at, y, named("FONTB16")) }
+    draw_digit(v % 10, at + 12, y)
+    if value < 0 { let p: doom.Picture = named("FONTB13"); shadowed(at + 18 - p.width() / 2 - 12 * (if v > 9 { 2 } else { 1 }), y, p) }
+}
+
+priv fn draw_digit(n: i32, x: i32, y: i32) needs { doom.Play } {
+    let p: doom.Picture = picture(doom.must_find_named("FONTB16") + n)
+    shadowed(x + 6 - p.width() / 2, y, p)
+}

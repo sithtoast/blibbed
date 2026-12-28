@@ -3,6 +3,8 @@ namespace doom
 
 /// The pages, by their pictures.
 priv const PAGES: [str; 4] = ["TITLEPIC", "CREDIT", "HELP2", "INTERPIC"]
+/// Heretic's are whole screens.
+priv const HERETIC_PAGES: [str; 3] = ["TITLE", "CREDIT", "ORDER"]
 priv const TITLE: i32 = 0
 priv const CREDITS: i32 = 1
 priv const ORDER: i32 = 2
@@ -32,7 +34,12 @@ pub fn Title.tic(mut t: Title) needs { Vars, std.Unsafe } {
     if t.left < 0 { set_advancedemo(true) }
 }
 
-pub fn Title.draw(t: Title) needs { Raw } { draw_picture(0, 0, PAGES[t.page.to_u64()]) }
+pub fn Title.draw(t: Title) needs { Raw } {
+    if !is_heretic() { draw_picture(0, 0, PAGES[t.page.to_u64()]); return }
+    heretic.show_page(HERETIC_PAGES[t.page.to_u64()])
+    // After a while, a warning.
+    if t.part == 1 { draw_picture(4, 160, "ADVISOR") }
+}
 
 /// Moves on to the next part.
 pub fn Title.next(mut t: Title, mut d: Demo) needs { Play } {
@@ -41,6 +48,17 @@ pub fn Title.next(mut t: Title, mut d: Demo) needs { Play } {
     set_usergame(false)
     set_paused(0)
     set_gameaction(GA_NOTHING)
+    if is_heretic() {
+        t.part = (t.part + 1) % 7
+        match t.part {
+            0 => t.show(TITLE, 210),
+            1 => t.show(TITLE, 140),
+            3 => t.show(CREDITS, 200),
+            5 => t.show(if gamemode() == SHAREWARE { ORDER } else { CREDITS }, 200),
+            _ => d.play_later(short_name("demo${t.part / 2}")),
+        }
+        return
+    }
     // The Ultimate Doom has a fourth demo. Final Doom's program looked for one too, but its WADs have
     // none, so it stopped with an error here. A later version of it, `EXE_FINAL2`, doesn't.
     t.part = (t.part + 1) % if gameversion() == EXE_ULTIMATE || gameversion() == EXE_FINAL { 7 } else { 6 }
@@ -76,7 +94,8 @@ pub fn miss_players() -> i32 needs { Play } {
     let gone: i32 = 0
     if demoplayback() { return gone }
     for i in 1i32..MAX_PLAYERS {
-        if !playing(i) { continue }
+        // A test may have let some in.
+        if !playing(i) || i <= tour_joined() { continue }
         miss(i)
         gone += 1
     }
@@ -86,7 +105,7 @@ pub fn miss_players() -> i32 needs { Play } {
 /// Player `i` has left.
 pub fn miss(i: i32) needs { Play } {
     set_playing(i, false)
-    player_at(consoleplayer()).set_message(c_text("Player ${i + 1} left the game").raw())
+    player_at(consoleplayer()).set_message(c_text(if is_heretic() { "PLAYER ${i + 1} LEFT THE GAME" } else { "Player ${i + 1} left the game" }).raw())
 }
 
 /// Whether the game should keep the mouse pointer: only while someone plays.

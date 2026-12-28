@@ -1,0 +1,143 @@
+/// What Heretic calls its levels, and the stories after its episodes. From its `am_map.c` and `dstrings.h`.
+namespace heretic
+
+/// The levels' names, nine to an episode. The last, after the fifth, have none.
+priv const PLACES: [str; 45] = [
+    "THE DOCKS", "THE DUNGEONS", "THE GATEHOUSE",
+    "THE GUARD TOWER", "THE CITADEL", "THE CATHEDRAL",
+    "THE CRYPTS", "HELL'S MAW", "THE GRAVEYARD",
+    "THE CRATER", "THE LAVA PITS", "THE RIVER OF FIRE",
+    "THE ICE GROTTO", "THE CATACOMBS", "THE LABYRINTH",
+    "THE GREAT HALL", "THE PORTALS OF CHAOS", "THE GLACIER",
+    "THE STOREHOUSE", "THE CESSPOOL", "THE CONFLUENCE",
+    "THE AZURE FORTRESS", "THE OPHIDIAN LAIR", "THE HALLS OF FEAR",
+    "THE CHASM", "D'SPARIL'S KEEP", "THE AQUIFER",
+    "CATAFALQUE", "BLOCKHOUSE", "AMBULATORY",
+    "SEPULCHER", "GREAT STAIR", "HALLS OF THE APOSTATE",
+    "RAMPARTS OF PERDITION", "SHATTERED BRIDGE", "MAUSOLEUM",
+    "OCHRE CLIFFS", "RAPIDS", "QUAY",
+    "COURTYARD", "HYDRATYR", "COLONNADE",
+    "FOETID MANSE", "FIELD OF JUDGEMENT", "SKEIN OF D'SPARIL",
+]
+
+/// What a level is called, or nothing if it has no name.
+pub fn place_name(episode: i32, map: i32) -> str { if episode < 1 || episode > 5 || map < 1 || map > 9 { "" } else { PLACES[(episode * 9 + map - 10).to_u64()] } }
+
+/// What each episode's end tells.
+pub const STORIES: [str; 5] = [
+    """
+        with the destruction of the iron
+        liches and their minions, the last
+        of the undead are cleared from this
+        plane of existence.
+
+        those creatures had to come from
+        somewhere, though, and you have the
+        sneaky suspicion that the fiery
+        portal of hell's maw opens onto
+        their home dimension.
+
+        to make sure that more undead
+        (or even worse things) don't come
+        through, you'll have to seal hell's
+        maw from the other side. of course
+        this means you may get stuck in a
+        very unfriendly world, but no one
+        ever said being a Heretic was easy!
+        """,
+    """
+        the mighty maulotaurs have proved
+        to be no match for you, and as
+        their steaming corpses slide to the
+        ground you feel a sense of grim
+        satisfaction that they have been
+        destroyed.
+
+        the gateways which they guarded
+        have opened, revealing what you
+        hope is the way home. but as you
+        step through, mocking laughter
+        rings in your ears.
+
+        was some other force controlling
+        the maulotaurs? could there be even
+        more horrific beings through this
+        gate? the sweep of a crystal dome
+        overhead where the sky should be is
+        certainly not a good sign....
+        """,
+    """
+        the death of d'sparil has loosed
+        the magical bonds holding his
+        creatures on this plane, their
+        dying screams overwhelming his own
+        cries of agony.
+
+        your oath of vengeance fulfilled,
+        you enter the portal to your own
+        world, mere moments before the dome
+        shatters into a million pieces.
+
+        but if d'sparil's power is broken
+        forever, why don't you feel safe?
+        was it that last shout just before
+        his death, the one that sounded
+        like a curse? or a summoning? you
+        can't really be sure, but it might
+        just have been a scream.
+
+        then again, what about the other
+        serpent riders?
+        """,
+    """
+        you thought you would return to your
+        own world after d'sparil died, but
+        his final act banished you to his
+        own plane. here you entered the
+        shattered remnants of lands
+        conquered by d'sparil. you defeated
+        the last guardians of these lands,
+        but now you stand before the gates
+        to d'sparil's stronghold. until this
+        moment you had no doubts about your
+        ability to face anything you might
+        encounter, but beyond this portal
+        lies the very heart of the evil
+        which invaded your world. d'sparil
+        might be dead, but the pit where he
+        was spawned remains. now you must
+        enter that pit in the hopes of
+        finding a way out. and somewhere,
+        in the darkest corner of d'sparil's
+        demesne, his personal bodyguards
+        await your arrival ...
+        """,
+    """
+        as the final maulotaur bellows his
+        death-agony, you realize that you
+        have never come so close to your own
+        destruction. not even the fight with
+        d'sparil and his disciples had been
+        this desperate. grimly you stare at
+        the gates which open before you,
+        wondering if they lead home, or if
+        they open onto some undreamed-of
+        horror. you find yourself wondering
+        if you have the strength to go on,
+        if nothing but death and pain await
+        you. but what else can you do, if
+        the will to fight is gone? can you
+        force yourself to continue in the
+        face of such despair? do you have
+        the courage? you find, in the end,
+        that it is not within you to
+        surrender without a fight. eyes
+        wide, you go to meet your fate.
+        """,
+]
+
+test "places" {
+    assert place_name(1, 1) == "THE DOCKS" && place_name(5, 9) == "SKEIN OF D'SPARIL" && place_name(6, 1).is_empty()
+    let long: [u64; 5] = [519, 529, 560, 707, 687]
+    for i in 0u64..5 { assert STORIES[i].len() == long[i] }
+}

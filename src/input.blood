@@ -51,6 +51,8 @@ pub struct Input {
     rest: i32,
     /// For how many tics a key has been moving the view up or down, in Heretic.
     looking: i32,
+    /// Whether the key for artifacts has done something since it went down.
+    used: bool,
 }
 
 /// Lets go of everything, as a level starts.
@@ -202,7 +204,7 @@ pub fn Input.command(mut i: Input, c: Command, typed: u8) needs { Vars, std.Unsa
     c.set_buttons(buttons)
     if is_heretic() {
         c.set_lookfly(i.look_and_fly())
-        c.set_artifact(0)
+        c.set_artifact(i.artifact())
     }
 }
 
@@ -231,6 +233,52 @@ priv fn Input.look_and_fly(mut i: Input) -> i32 needs { Vars, std.Unsafe } {
     (look & 15) | ((fly & 15) << 4)
 }
 
+/// Heretic's keys for the artifact that is ready, for the Tome of Power, and for moving along what you carry.
+priv const KEY_TOME: i32 = KEY_BACKSPACE
+priv const KEY_LIST_LEFT: i32 = '['
+priv const KEY_LIST_RIGHT: i32 = ']'
+
+/// Takes a key in Heretic, for all that isn't in `Input.key`. Says whether that was all it was for.
+pub fn Input.take_key(mut i: Input, key: i32, typed: i32, down: bool) -> bool needs { Parts, Vars, std.Unsafe } {
+    if !down && key == KEY_ENTER {
+        if !inventory_open() { heretic.ready_chosen(player_at(consoleplayer())) }
+        i.used = false
+    }
+    if gamestate() == GS_LEVEL {
+        if h_chat_takes(key, typed, down) { return true }
+        // The cheats only listen.
+        if down { h_cheat(key.to_u8()) }
+        if h_map_takes(key, down) { return true }
+    }
+    if !down { return false }
+    if key == KEY_LIST_LEFT || key == KEY_LIST_RIGHT { heretic.choose_artifact(if key == KEY_LIST_LEFT { -1 } else { 1 }); return true }
+    // The menu has paused the game already.
+    key == KEY_PAUSE && menuactive()
+}
+
+/// `Command.artifact` for the keys that are down: which one to use, or to go on to the next, or 0.
+priv fn Input.artifact(mut i: Input) -> i32 needs { Vars, std.Unsafe } {
+    let p: Player = player_at(consoleplayer())
+    let kind: i32 = 0
+    if i.holds(KEY_ENTER) {
+        let chosen: i32 = heretic.chosen_artifact(p)
+        if i.does(DO_RUN) {
+            if chosen != 0 { i.keys[KEY_ENTER.to_u64()] = false; kind = heretic.NEXT_ARTIFACT }
+        } else if inventory_open() {
+            heretic.close_list()
+            i.used = true
+        } else if !i.used {
+            kind = chosen
+            i.used = true
+        }
+    }
+    if kind == 0 && i.holds(KEY_TOME) && p.h_power(heretic.PW_WEAPONLEVEL2) == 0 {
+        i.keys[KEY_TOME.to_u64()] = false
+        kind = heretic.ARTI_TOMEOFPOWER
+    }
+    kind
+}
+
 test "double clicks" {
     let c: Clicks = Clicks { tics: 0, held: false, count: 0 }
     // Held for three tics, let go for three, then held again.
@@ -249,7 +297,7 @@ test "keys of your own" {
         let _ = make_memory()
         let still: Clicks = Clicks { tics: 0, held: false, count: 0 }
         let i: Input = Input {
-            keys: [false; 256], buttons: 0, right: 0, forward: 0, walk_clicks: still, strafe_clicks: still, turning: 0, weapon: 0, pausing: false, rest: 0, looking: 0,
+            keys: [false; 256], buttons: 0, right: 0, forward: 0, walk_clicks: still, strafe_clicks: still, turning: 0, weapon: 0, pausing: false, rest: 0, looking: 0, used: false,
         }
         first_keys().apply()
         i.key('w', true)

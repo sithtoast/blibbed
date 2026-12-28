@@ -78,7 +78,7 @@ priv fn special_damage(m: doom.Mobj, by: doom.Mobj, amount: i32) -> i32 needs { 
     let boss: bool = (m.flags2() & MF2_BOSS) != 0
     let p: doom.Player = m.player()
     match by.kind() {
-        MT_EGGFX => { if p.some() { turn_player(p) } else { turn_monster(m) }; -1 },
+        MT_EGGFX => { if p.some() { let _ = turn_player(p) } else { turn_monster(m) }; -1 },
         MT_WHIRLWIND => { whirl(m); -1 },
         MT_MINOTAUR => if by.has(MF_SKULLFLY) { slam(by, m); -1 } else { amount },
         // The mace's great ball kills almost anything.
@@ -140,6 +140,7 @@ priv fn hurt_player(p: doom.Player, source: doom.Mobj, amount: i32) -> i32 needs
     p.set_health(std.num.max(p.health() - damage, 0))
     p.set_attacker(source)
     p.set_damagecount(std.num.min(p.damagecount() + damage, 100))
+    if is_me(p) { flash(p) }
     damage
 }
 
