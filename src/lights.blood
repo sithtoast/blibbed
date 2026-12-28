@@ -22,7 +22,7 @@ priv const LAST_FADE: i32 = 31 * FADE_STEPS
 pub const KIND_SIZE: i32 = (OWN_SHADES + LAST_FADE + 1) * 256
 
 /// The colours that shine. `lit_shades` in `tools/layout` has room for these, with 0 for none.
-priv const SHINE_KINDS: i32 = 11
+pub const SHINE_KINDS: i32 = 11
 priv const RED_LAMPS: i32 = 1
 priv const GREEN_LAMPS: i32 = 2
 priv const BLUE_LAMPS: i32 = 3
@@ -184,7 +184,11 @@ pub fn Render.wall_shine(r: Render, w: World, n: i32) -> i32 needs { std.Unsafe 
 
 /// The same for the flat in `lump`.
 pub fn Render.flat_shine(r: Render, w: World, lump: i32) -> i32 needs { Vars, std.Unsafe } {
-    if !w.shines || r.fixed_shade >= 0 { return 0 }
+    if !w.shines || r.fixed_shade >= 0 { 0 } else { shine_of_flat(lump) }
+}
+
+/// The same, whether or not anything shines now.
+pub fn shine_of_flat(lump: i32) -> i32 needs { Vars, std.Unsafe } {
     for i in 0i32..LIT_FLATS.len().to_i32() {
         if lit_flat(i) == lump { let (kind, _) = LIT_FLATS[i.to_u64()]; return kind * KIND_SIZE }
     }

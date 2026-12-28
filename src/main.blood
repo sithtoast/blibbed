@@ -124,7 +124,7 @@ priv fn complain(text: str) needs { Engine, Host, Vars, std.Unsafe } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Engine, Host, Libc, Parts, Vars, std.Unsafe } {
+    provide { std.sys.Host, Engine, Host, Libc, Parts, Vars, std.Unsafe, ferritin.any.Chip } {
         if !make_memory() { warn("blibbed: there is no room for the game's memory\n"); return 2 }
         begin_system()
         open_memory()
@@ -188,6 +188,8 @@ pub fn main() -> u8 {
             // There, the window is on Windows' screen.
             set_follows(!on_windows() && (std.sys.Fs.exists("/mnt/wslg") ?? false))
         }
+        let chip: ChipView = open_chip(std.sys.Env.var("BLIBBED_CHIP") ?? "")
+        defer chip.close()
         let can_keep: bool = true
         // How to play with others, if the picker says so.
         let party: Option<Party> = .None
@@ -237,7 +239,12 @@ pub fn main() -> u8 {
             party = .None
             first = false
             wanted.apply()
+            // The chip's picture is of the game before, and so are the pictures it has.
+            set_chip_shows(false)
+            set_chip_asked(false)
+            set_chip_old(0)
             start_game()
+            set_chip_games(chip_games() + 1)
             set_can_change(!replaying())
             let with_others: bool = net_on()
             // The engine ends the program itself when you quit.
@@ -245,6 +252,11 @@ pub fn main() -> u8 {
             let leaves: bool = changed
             while !changed {
                 next_frame()
+                if chip_asked() {
+                    chip.keep()
+                    draw_frame()
+                }
+                if chip_fresh() { set_chip_fresh(false); chip.show() }
                 // Keeping each change at once means none is lost, however the game ends.
                 let now: Settings = current_settings()
                 if can_keep && now != kept { can_keep = save_settings(data, now) }

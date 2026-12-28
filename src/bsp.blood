@@ -20,7 +20,7 @@ pub struct Wall {
 }
 
 /// The sector at `at`, whose floor and ceiling may be on their way.
-priv fn seen_sector(w: World, at: u64) -> Sector needs { std.Unsafe } {
+pub fn seen_sector(w: World, at: u64) -> Sector needs { std.Unsafe } {
     let s: Sector = load<Sector>(at)
     if w.blend == FRACUNIT { return s }
     let i: i32 = ((at - w.sectors) / SECTOR_SIZE).to_i32()
@@ -191,6 +191,11 @@ priv fn draw_subsector(mut r: Render, mut screen: [u8], w: World, n: i32) needs 
     if n >= w.subsector_count { stop_with("R_Subsector: ss $n with numss = ${w.subsector_count}") }
     let sub: Subsector = load_at<Subsector>(w.subsectors, n)
     let s: Sector = seen_sector(w, sub.sector)
+    if r.only_look {
+        add_sprites(mut r, w, sub.sector)
+        for i in 0i32..sub.count { add_wall(mut r, mut screen, w, w.segs + (sub.first + i).to_u64() * std.mem.size_of<Seg>()) }
+        return
+    }
     let floor: i32 = if s.floor < r.z {
         find_plane(mut r, w, s.floor, s.floor_flat.to_i32(), s.light.to_i32())
     } else { -1 }

@@ -15,7 +15,7 @@ tools/build
 ./blibbed
 ```
 
-That needs the version of [Blood](https://github.com/anomalyco/blood) that `package.blood` names under `toolchain`. If you have another, it says how to get that one beside it. The program uses no libraries but the C library.
+That needs the version of [Blood](https://github.com/anomalyco/blood) that `package.blood` names under `toolchain`. If you have another, it says how to get that one beside it. The first build fetches [Ferritin](https://github.com/sithtoast/ferritin), the version that `package.lock` names, from GitHub. The program uses no libraries but the C library, and on a Mac those of the system.
 
 For Windows, run `tools/build-windows` in WSL. It makes a folder, `src\blibbed\app` in your Windows home, with `blibbed.exe`, which needs no other files. The top of the script says what has to be installed.
 
@@ -87,6 +87,7 @@ The FM chip and the music player were also checked against their C originals, ou
 - `src/levels.blood` reads what add-ons say about their levels. `src/play/nodes.blood` has what bigger levels need.
 - `src/bindings.blood`: which keys do what, and `src/controls.blood`, the picker's page to choose them.
 - `src/crispy.blood`: Crispy mode, which draws the level on a finer picture of its own, and works out where things are between the steps. `src/wide.blood` has what a wide window shows beside the screen, `src/extras.blood` the extras, `src/lights.blood` the two of them about light, with the lists of what shines, and `src/choices.blood` the picker's page for all that.
+- `src/chip.blood`: a trial that draws the level with the graphics chip, through Ferritin, on a Mac. `BLIBBED_CHIP=1` turns it on, while Crispy mode is on too. With `BLIBBED_CHIP=both` the processor goes on drawing, and in a replay with `BLIBBED_HASHES` set, `shot FILE` saves its picture and `chipshot FILE` the chip's, to compare them.
 - `src/overlay.blood`: the page of Crispy mode's options while you play.
 - `src/others.blood`: the picker's page for playing with others.
 - `src/net/`: playing with others. `messages.blood` has what goes over the network, `link.blood` one connection, `client.blood` and `server.blood` a player's end and the host's. They don't touch the network, only `net.blood` does, so `trial.blood` can test them in memory. `src/sums.blood` tells whether players have the same WADs.

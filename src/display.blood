@@ -25,6 +25,7 @@ pub fn Display.open(mut d: Display, hidden: bool) {
 
 pub fn Display.draw(mut d: Display) needs { Play } {
     if d.hidden { return }
+    set_chip_level(false)
     if options_open() {
         // The game's own screen waits below, and in a game alone, so does the game.
         catch_up()
@@ -32,6 +33,9 @@ pub fn Display.draw(mut d: Display) needs { Play } {
         show_picture()
         return
     }
+    let melts: bool = gamestate() != wipegamestate()
+    // The melt starts with the picture that shows. If that is the chip's, `main` gets it from there, and calls this again.
+    if melts && chip_shows() { set_chip_asked(true); return }
     // The window can have another shape now.
     if wide_wanted() != screen_wide() { set_view(screenblocks(), detail_level()) }
     if setsizeneeded() {
@@ -40,10 +44,13 @@ pub fn Display.draw(mut d: Display) needs { Play } {
         d.borders = 3
     }
     let state: i32 = gamestate()
-    let melts: bool = state != wipegamestate()
+    // The melt is the processor's, so it draws the new picture too.
+    let whole: bool = chip_only()
     if melts {
+        set_chip_only(false)
         keep_old()
-        if sharp() { flatten(sharp_old_address()) }
+        if sharp() && chip_old() != screen_wide() { flatten(sharp_old_address()) }
+        set_chip_old(0)
     }
 
     prepare_extras()
@@ -98,7 +105,9 @@ pub fn Display.draw(mut d: Display) needs { Play } {
     }
     draw_menu()
     catch_up()
-    if melts { melt() } else { show_screen() }
+    set_chip_level(level && ready && !automapactive())
+    if melts { set_chip_level(false); melt() } else { show_screen() }
+    set_chip_only(whole)
 }
 
 /// Shows the whole melt. The game waits for it.

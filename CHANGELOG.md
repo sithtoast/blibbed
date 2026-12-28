@@ -2,6 +2,10 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
+## Unreleased
+
+- A trial, on a Mac only: with `BLIBBED_CHIP=1` set and Crispy mode on, the graphics chip draws the level, as finely as the window is. It uses [Ferritin](https://github.com/sithtoast/ferritin), which the first build fetches from GitHub. Other players' colours and all the extras show with it too. See-through fireballs and flames mix smoothly there, instead of with the nearest of the game's 256 colours. Without `BLIBBED_CHIP`, nothing changes.
+
 ## 0.26.0 - 2026-12-27
 
 - You can play with others over a network, together or in a deathmatch, with two to four players. One opens a game with `--host`, and the others join it with `--join ADDRESS`. A page shows who is there, and the host starts the game with Enter. [How to play](docs/playing.md#play-with-others) says more.

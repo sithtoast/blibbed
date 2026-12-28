@@ -1,0 +1,1227 @@
+/// Draws the level with the graphics chip, through Ferritin, if `BLIBBED_CHIP` is set and Crispy mode is on. This is a trial.
+///
+/// The renderer still walks through the level, as that is what finds the sprites and marks the lines for the map. It leaves
+/// what the chip has to know in one block of memory, the scene. `ChipView.show` draws that, and over it the screen, wherever
+/// `src/crispy.blood` says that the screen hides the level. So the bar, the menus and the messages are the same as always.
+///
+/// The walls and floors of a level go to the chip once. Heights, light, textures and offsets go there for each picture, and
+/// the shaders work out the rest, with Doom's own colours and shades, and those that the extras of Crispy mode make. Only what's
+/// see-through is mixed in the display's colours, as a shader can't look up what is behind it.
+///
+/// Sprites go by the original's rules: the farthest is drawn first, and a wall only hides one that is behind it. So the chip
+/// gets the walls that a sprite sticks into, its `edges`, and shows or hides it there as the original does.
+namespace doom
+
+/// What `Render.draw` notes for the chip.
+@derive(Copy)
+@repr(C)
+priv struct ChipScene {
+    x: i32, y: i32, z: i32, angle: u32, sine: i32, cosine: i32,
+    extra_light: i32, fixed_shade: i32, blend: i32, sprites: i32, edges: i32, stretches: i32,
+    /// The view's middle and width on the screen, whose left is that of a wide window.
+    middle_x: i32, middle_y: i32, scaled: i32,
+    sky_flat: i32, sky_texture: i32, texture_count: i32, first_flat: i32, first_sprite: i32,
+}
+
+/// A line that a sprite's picture sticks into, and the sides of the part of the screen where that counts. If it `hides` the sprite,
+/// then what is below `low` or above `high` at the line, and the line's bars are in front of the rest. Otherwise it hides nothing.
+@derive(Copy)
+@repr(C)
+priv struct Edge { x1: i32, y1: i32, x2: i32, y2: i32, left: i32, right: i32, low: i32, high: i32, hides: i32 }
+
+/// Above every level, and as far below.
+priv const HIGHEST: i32 = 0x7fff0000
+
+/// A stretch of a wall that shows: its `Seg`, its columns, and how big things look at its nearest and farthest end. It hides things
+/// lower than `bottom` or higher than `top`.
+@derive(Copy)
+@repr(C)
+priv struct Stretch { seg: u64, first: i32, last: i32, nearest: i32, farthest: i32, bottom: i32, top: i32, edge: Edge }
+
+priv const MOST_SPRITES: i32 = 4096
+priv const MOST_EDGES: i32 = 16384
+/// The most edges for one sprite.
+priv const OWN_EDGES: i32 = 16
+priv const MOST_STRETCHES: i32 = 8192
+/// The numbers for each sprite, for each wall, and before the sectors.
+priv const SPRITE_WORDS: i32 = 12
+priv const EDGE_WORDS: i32 = 9
+priv const WALL_WORDS: i32 = 12
+priv const HEAD_WORDS: u64 = 8
+
+priv const FLIPPED: i32 = 1
+priv const IS_BRIGHT: i32 = 2
+priv const SHADOWY: i32 = 4
+priv const HELD: i32 = 8
+priv const CLEAR: i32 = 16
+
+/// The rows of `Works.shades`: all shades of each kind of colours that shine, as in `src/lights.blood`, or only the game's own.
+/// After them come the recolourings: those of the other three players, then green, gold and blue.
+priv const SHADE_ROWS: i32 = SHINE_KINDS * KIND_SIZE / 256
+priv const DYE_ROWS: i32 = 6
+/// Of the shades from 0 to 31, the one that `own_parts` came nearest with, for flames in front of light and dark places.
+priv const BEHIND_SHADE: u64 = 20
+
+priv const PART_MIDDLE: i32 = 0
+priv const PART_UPPER: i32 = 1
+priv const PART_LOWER: i32 = 2
+priv const PART_BARS: i32 = 3
+priv const PART_SKY: i32 = 4
+
+priv fn sprite_words() -> u64 needs { Vars, std.Unsafe } { chip_room() + std.mem.size_of<ChipScene>() }
+priv fn edge_room() -> u64 needs { Vars, std.Unsafe } { sprite_words() + (MOST_SPRITES * SPRITE_WORDS * 4).to_u64() }
+priv fn stretch_room() -> u64 needs { Vars, std.Unsafe } { edge_room() + (MOST_EDGES * EDGE_WORDS * 4).to_u64() }
+
+/// Whether the chip draws the level now, and the processor doesn't.
+pub fn chip_alone() -> bool needs { Vars, std.Unsafe } { chip_only() && sharp() }
+
+/// Starts the scene.
+@overflow(wrap)
+pub fn begin_scene(r: Render, w: World, eye: Eye, hands: bool) needs { Raw } {
+    let side: i32 = (screen_wide() - SCREEN_W) / 2
+    let s: ChipScene = ChipScene {
+        x: eye.x, y: eye.y, z: eye.z, angle: eye.angle, sine: sine(w, eye.angle), cosine: cosine(w, eye.angle),
+        extra_light: eye.extra_light, fixed_shade: eye.fixed_shade, blend: w.blend, sprites: 0, edges: 0, stretches: 0,
+        middle_x: side + r.plain.x + r.plain.scaled / 2, middle_y: r.plain.y + r.plain.height / 2, scaled: r.plain.scaled,
+        sky_flat: w.sky_flat, sky_texture: w.sky_texture, texture_count: w.texture_count, first_flat: w.first_flat, first_sprite: w.first_sprite,
+    }
+    store<ChipScene>(chip_room(), s)
+    if !hands { return }
+    for h in eye.hands {
+        if h.active == 0 { continue }
+        let frame: Frame = find_frame(w, h.sprite, h.frame)
+        let lump: i32 = frame.lumps[0].to_i32()
+        let size: SpriteSize = load_at<SpriteSize>(w.sprite_sizes, lump)
+        let flags: i32 = HELD | (if frame.mirrored[0] != 0 { FLIPPED } else { 0 }) | (if (h.frame & BRIGHT) != 0 { IS_BRIGHT } else { 0 }) | (if eye.shadowed != 0 { SHADOWY } else { 0 })
+        add_note([h.sx - 160 * FRACUNIT - size.left, 0, h.sy - size.top, 0, lump, flags, eye.light, 0, 0, 0, 0, 0])
+    }
+}
+
+/// How a sprite looks different, in one number: its row of the recolourings, from 1 on, then the kind of colours that shine, and
+/// how many rows of it do, or 0 for all.
+priv fn look_of(thing_flags: i32, g: Guise, rows: i32) -> i32 needs { Vars, std.Unsafe } {
+    let player: i32 = (thing_flags & PLAYER_COLOR) >> 26
+    let dye: i32 = if player != 0 { player } else if g.dye != RED_INK { 4 + ((g.dye - dyes_address()) / 256).to_i32() } else { 0 }
+    let kind: i32 = g.shine / KIND_SIZE
+    dye | kind << 4 | (if kind != 0 { rows } else { 0 }) << 8
+}
+
+priv fn add_note(words: [i32; 12]) needs { Vars, std.Unsafe } {
+    let s: ChipScene = load<ChipScene>(chip_room())
+    if s.sprites == MOST_SPRITES { return }
+    for i in 0i32..SPRITE_WORDS { store_at<i32>(sprite_words(), s.sprites * SPRITE_WORDS + i, words[i.to_u64()]) }
+    s.sprites += 1
+    store<ChipScene>(chip_room(), s)
+}
+
+/// Notes a thing in the sector at `sector`.
+@overflow(wrap)
+pub fn note_sprite(r: Render, w: World, at: u64, sector: u64) needs { Engine, Vars, std.Unsafe } {
+    let t: Thing = load<Thing>(at)
+    if w.blend != FRACUNIT { t = seen_thing(at, t, w.blend) }
+    // As in the original: not what is behind the eye, or far to the side.
+    let (dx, dy, sin, cos) = (whole(t.x - r.x), whole(t.y - r.y), whole(r.sin), whole(r.cos))
+    let ahead: f64 = dx * cos + dy * sin
+    let across: f64 = dx * sin - dy * cos
+    if ahead < 4.0 || across > ahead * 4.0 || across < -ahead * 4.0 { return }
+    let frame: Frame = find_frame(w, t.sprite, t.frame)
+    let turn: u64 = if frame.turns != 0 { ((point_to_angle(w.arctan, r.x, r.y, t.x, t.y) - t.angle + 0x90000000) >> 29).to_u64() } else { 0 }
+    let lump: i32 = frame.lumps[turn].to_i32()
+    let size: SpriteSize = load_at<SpriteSize>(w.sprite_sizes, lump)
+    let s: Sector = seen_sector(w, sector)
+    let thing_flags: i32 = load<i32>(at + THING_FLAGS_AT)
+    let guise: Guise = if w.guises { guise_of(Mobj { at }, t.sprite, t.frame) } else { NO_GUISE }
+    let mirrored: bool = guise.mirrored && frame.turns == 0
+    let left: i32 = if mirrored { size.width - size.left } else { size.left }
+    let mixing: i32 = if (thing_flags & IS_SHADOW) != 0 { SHADOWY } else if guise.mixes != 0 { CLEAR } else { 0 }
+    let flags: i32 = mixing | (if (frame.mirrored[turn] != 0) != mirrored { FLIPPED } else { 0 }) | (if (t.frame & BRIGHT) != 0 { IS_BRIGHT } else { 0 })
+    // As `add_sprite` has them.
+    let scale: i32 = div(r.projection, mul(t.x - r.x, r.cos) + mul(t.y - r.y, r.sin))
+    let from: i32 = -(mul(t.y - r.y, r.cos) - mul(t.x - r.x, r.sin)) - left
+    let first: i32 = std.num.clamp((r.center_xf + mul(from, scale)) >> 16, 0, r.view.width - 1)
+    let last: i32 = std.num.clamp(((r.center_xf + mul(from + size.width, scale)) >> 16) - 1, 0, r.view.width - 1)
+    add_note([t.x, t.y, t.z + size.top, std.num.max(s.floor, t.z), lump, flags, s.light.to_i32(), left, s.ceiling, scale << r.low, first | last << 16, look_of(thing_flags, guise, lit_rows(t.sprite, t.frame & 0x7fff))])
+}
+
+/// Notes a piece of a wall, as much of it as shows between two others, for `end_scene`. `bars` says that it has a see-through
+/// texture, which hides what's behind it even where the wall wouldn't.
+@overflow(wrap)
+pub fn note_stretch(r: Render, wall: Wall, ds: DrawSeg, bars: bool) needs { Vars, std.Unsafe } {
+    let (a, b) = (wall.front, wall.back)
+    // All that differs is a floor or a ceiling.
+    if ds.silhouette == 0 && !bars && a.floor == b.floor && a.ceiling == b.ceiling { return }
+    let s: ChipScene = load<ChipScene>(chip_room())
+    if s.stretches == MOST_STRETCHES { return }
+    let l: LineRef = LineRef { at: wall.seg.line }
+    let bottom: i32 = if bars { std.i32.MAX } else if (ds.silhouette & SIL_BOTTOM) != 0 { ds.bottom_height } else { std.i32.MIN }
+    let top: i32 = if bars { std.i32.MIN } else if (ds.silhouette & SIL_TOP) != 0 { ds.top_height } else { std.i32.MAX }
+    store_at<Stretch>(stretch_room(), s.stretches, Stretch {
+        seg: wall.at, first: ds.x1, last: ds.x2, nearest: std.num.max(ds.scale1, ds.scale2), farthest: std.num.min(ds.scale1, ds.scale2),
+        bottom, top,
+        edge: Edge {
+            x1: l.v1().x(), y1: l.v1().y(), x2: l.v2().x(), y2: l.v2().y(),
+            left: (r.view.x + ds.x1) * FRACUNIT / r.fine, right: (r.view.x + ds.x2 + 1) * FRACUNIT / r.fine,
+            low: if wall.open { std.num.max(a.floor, b.floor) } else { HIGHEST }, high: if wall.open { std.num.min(a.ceiling, b.ceiling) } else { -HIGHEST }, hides: 0,
+        },
+    })
+    s.stretches += 1
+    store<ChipScene>(chip_room(), s)
+}
+
+/// What a piece of a wall does to a sprite, by the rules of `draw_sprite`. If the piece is nearer than the thing at both ends, it
+/// hides it. If it's nearer at one end, that depends on which side of the wall the thing is, and if at none, it doesn't. `bottom`
+/// and `top` are the heights of the thing and of the top of its picture, for which it can be too high or too low to be hidden.
+///
+/// `.None` if the distance says it all, as for most: the piece is farther than the thing, or nearer than any of the picture is
+/// moved, where things look `most` big.
+priv fn edge_for(p: Stretch, scale: i32, most: i32, behind: bool, bottom: i32, top: i32) -> Option<Edge> {
+    if p.nearest < scale || p.farthest >= most { return .None }
+    let e: Edge = p.edge
+    let hides: bool = behind || p.farthest >= scale
+    let (below, above) = (hides && bottom < p.bottom, hides && top > p.top)
+    if !below { e.low = -HIGHEST }
+    if !above { e.high = HIGHEST }
+    if below || above { e.hides = 1 }
+    .Some(e)
+}
+
+/// How big things look at the nearest place that a picture is moved to. That is before its own floor, if some of it is below that,
+/// and before the ceiling. The heights are from the eye.
+priv fn nearest_place(scale: i32, bottom: i32, top: i32, floor: i32, ceiling: i32) -> i32 {
+    let much: f64 = 1.0
+    if floor < 0 && bottom < floor { much = bottom.to_f64() / floor.to_f64() }
+    if ceiling > 0 && top > ceiling { much = std.num.max(much, top.to_f64() / ceiling.to_f64()) }
+    std.num.min(scale.to_f64() * much, 2147483647.0).to_i32()
+}
+
+/// Finds the edges of every sprite, once all the pieces of walls that show are known.
+@overflow(wrap)
+pub fn end_scene(w: World) needs { Vars, std.Unsafe } {
+    let s: ChipScene = load<ChipScene>(chip_room())
+    for i in 0i32..s.sprites {
+        let at: u64 = sprite_words() + (i * SPRITE_WORDS * 4).to_u64()
+        if (load_at<i32>(at, 5) & HELD) != 0 { continue }
+        // Until now, these were how big it looks, and its columns.
+        let (scale, columns) = (load_at<i32>(at, 9), load_at<i32>(at, 10))
+        let (first, last) = (columns & 0xffff, columns >> 16)
+        let (top, bottom) = (load_at<i32>(at, 2), load_at<i32>(at, 3))
+        let size: SpriteSize = load_at<SpriteSize>(w.sprite_sizes, load_at<i32>(at, 4))
+        let most: i32 = nearest_place(scale, top - size.height - s.z, top - s.z, bottom - s.z, load_at<i32>(at, 8) - s.z)
+        let n: i32 = 0
+        for k in 0i32..s.stretches {
+            let p: Stretch = load_at<Stretch>(stretch_room(), k)
+            if p.first > last || p.last < first || p.nearest < scale || p.farthest >= most { continue }
+            if n == OWN_EDGES || s.edges + n == MOST_EDGES { break }
+            let behind: bool = is_behind(load_at<i32>(at, 0), load_at<i32>(at, 1), p.seg)
+            if edge_for(p, scale, most, behind, bottom, top) is .Some(e) { store_at<Edge>(edge_room(), s.edges + n, e); n += 1 }
+        }
+        store_at<i32>(at, 9, s.edges)
+        store_at<i32>(at, 10, n)
+        s.edges += n
+    }
+    store<ChipScene>(chip_room(), s)
+}
+
+// The level's shape.
+
+/// The part of `shape`, corners as x and y, that is in front of a line.
+priv fn cut_shape(shape: [f64], x: f64, y: f64, dx: f64, dy: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let n: u64 = shape.len() / 2
+    for i in 0u64..n {
+        let j: u64 = (i + 1) % n
+        let (ax, ay, bx, by) = (shape[i * 2], shape[i * 2 + 1], shape[j * 2], shape[j * 2 + 1])
+        let a: f64 = dy * (ax - x) - dx * (ay - y)
+        let b: f64 = dy * (bx - x) - dx * (by - y)
+        if a >= 0.0 { out.push(ax); out.push(ay) }
+        if (a > 0.0 && b < 0.0) || (a < 0.0 && b > 0.0) {
+            let t: f64 = a / (a - b)
+            out.push(ax + (bx - ax) * t)
+            out.push(ay + (by - ay) * t)
+        }
+    }
+    out
+}
+
+priv fn whole(n: i32) -> f64 { n.to_f64() / 65536.0 }
+priv fn bits(n: f64) -> u32 { (n * 65536.0).to_i64().to_u32() }
+
+/// Adds the floor and the ceiling of what is under node `n`, whose shape is `shape`.
+@overflow(wrap)
+priv fn add_floors(w: World, n: i32, shape: [f64], mut out: Vec<u32>) needs { Engine, std.Unsafe } {
+    if n != -1 && (n & IS_SUBSECTOR) == 0 {
+        let d: Node = load_at<Node>(w.nodes, n)
+        let (x, y, dx, dy) = (whole(d.x), whole(d.y), whole(d.dx), whole(d.dy))
+        add_floors(w, d.children[0], cut_shape(shape, x, y, dx, dy), mut out)
+        add_floors(w, d.children[1], cut_shape(shape, x, y, -dx, -dy), mut out)
+        return
+    }
+    let sub: Subsector = load_at<Subsector>(w.subsectors, if n == -1 { 0 } else { n & 0x7fffffff })
+    let own: Vec<f64> = shape.to_vec()
+    for i in 0i32..sub.count {
+        let s: Seg = load_at<Seg>(w.segs, sub.first + i)
+        let (x, y, dx, dy) = line_of(s)
+        own = cut_shape(own, x, y, dx, dy)
+    }
+    let corners: u64 = own.len() / 2
+    if corners < 3 { return }
+    let sector: u32 = ((sub.sector - w.sectors) / SECTOR_SIZE).to_u32()
+    for up in 0u32..2 {
+        for i in 1u64..corners - 1 {
+            for c in [0u64, i, i + 1] {
+                out.push(bits(own[c * 2]))
+                out.push(bits(own[c * 2 + 1]))
+                out.push(sector)
+                out.push(up)
+            }
+        }
+    }
+}
+
+/// The whole line that a piece of wall is on, in that piece's direction. The pieces' own ends are rounded.
+@overflow(wrap)
+priv fn line_of(s: Seg) -> (f64, f64, f64, f64) needs { std.Unsafe } {
+    let l: LineRef = LineRef { at: s.line }
+    let (a, b) = (load<Vertex>(s.v1), load<Vertex>(s.v2))
+    let (dx, dy) = (whole(l.dx()), whole(l.dy()))
+    let same: bool = whole(b.x - a.x) * dx + whole(b.y - a.y) * dy >= 0.0
+    (whole(l.v1().x()), whole(l.v1().y()), if same { dx } else { -dx }, if same { dy } else { -dy })
+}
+
+/// Adds the parts of a piece of wall that can show.
+@overflow(wrap)
+priv fn add_wall_parts(w: World, s: Seg, mut out: Vec<u32>) needs { std.Unsafe } {
+    let (x, y, dx, dy) = line_of(s)
+    let size: f64 = dx * dx + dy * dy
+    if size == 0.0 { return }
+    let ends: [f64; 4] = [0.0f64; 4]
+    for (i, v) in [(0u64, load<Vertex>(s.v1)), (1u64, load<Vertex>(s.v2))] {
+        let t: f64 = ((whole(v.x) - x) * dx + (whole(v.y) - y) * dy) / size
+        ends[i * 2] = x + dx * t
+        ends[i * 2 + 1] = y + dy * t
+    }
+    let (ax, ay, bx, by) = (ends[0], ends[1], ends[2], ends[3])
+    let long: f64 = ((bx - ax) * (bx - ax) + (by - ay) * (by - ay)).sqrt()
+    let flags: u16 = load<u16>(s.line + LINE_FLAGS_AT)
+    let (v1, v2) = (load<Vertex>(s.v1), load<Vertex>(s.v2))
+    let contrast: i32 = if v1.y == v2.y { -1 } else if v1.x == v2.x { 1 } else { 0 }
+    let front: u32 = ((s.front - w.sectors) / SECTOR_SIZE).to_u32()
+    let back: u32 = if s.back == 0 { 0xffff_ffff } else { ((s.back - w.sectors) / SECTOR_SIZE).to_u32() }
+    let side: u32 = ((s.side - w.sides) / std.mem.size_of<Side>()).to_u32()
+    for part in [PART_MIDDLE, PART_UPPER, PART_LOWER, PART_BARS, PART_SKY] {
+        if part != PART_SKY && (part == PART_MIDDLE) != (s.back == 0) { continue }
+        for n in [bits(ax), bits(ay), bits(bx), bits(by), front, back, side, part.to_u32(), s.offset.to_u32(), bits(long), contrast.to_u32(), (flags & 24).to_u32()] { out.push(n) }
+    }
+}
+
+// The pictures.
+
+/// Where a picture is on the sheet, and how big it is.
+@derive(Copy)
+priv struct SheetSpot { x: u32, y: u32, w: u32, h: u32 }
+
+priv const PAGE_W: u32 = 4096
+
+/// Finds a place for each picture, in rows as high as their highest. Those of about the same height go together.
+priv fn place_all(sizes: Vec<(u32, u32)>) -> (Vec<SheetSpot>, u32) {
+    let spots: Vec<SheetSpot> = std.Vec.filled(sizes.len(), SheetSpot { x: 0, y: 0, w: 0, h: 0 })
+    let by_height: Vec<Vec<u64>> = []
+    for i in 0u64..33 { by_height.push([]) }
+    for i in 0u64..sizes.len() { by_height[std.num.min((sizes[i].1.to_u64() + 7) / 8, 32)].push(i) }
+    let (x, y, high) = (0u32, 0u32, 0u32)
+    for group in by_height {
+        for i in group {
+            let (w, h) = sizes[i]
+            if x + w > PAGE_W { x = 0; y += high; high = 0 }
+            spots[i] = SheetSpot { x, y, w, h }
+            x += w
+            high = std.num.max(high, h)
+        }
+    }
+    (spots, y + high)
+}
+
+/// Draws a patch on the sheet, inside `s` and with its corner at (`x`, `y`) of that. Two bytes a pixel: the colour, and 255.
+priv fn draw_on_sheet(mut sheet: Vec<u8>, s: SheetSpot, patch: u64, x: i32, y: i32, columns: u64) needs { std.Unsafe } {
+    for i in 0i32..lump_i16(patch) {
+        if x + i < 0 || x + i >= s.w.to_i32() { continue }
+        // As in the original, the only patch in a column of a texture starts at its top, wherever it should be.
+        let y: i32 = if columns != 0 && load_at<TexColumn>(columns, x + i).lump >= 0 { 0 } else { y }
+        let post: u64 = patch_column(patch, i)
+        while load<u8>(post) != 0xff {
+            let first: i32 = y + load<u8>(post).to_i32()
+            let count: i32 = load<u8>(post + 1).to_i32()
+            // And a post cut off at the top starts from its first pixel all the same.
+            let cut: i32 = std.num.min(first, 0)
+            for n in 0i32..count + cut {
+                let row: i32 = first - cut + n
+                if row >= s.h.to_i32() { continue }
+                let at: u64 = ((s.y.to_u64() + row.to_u64()) * PAGE_W.to_u64() + s.x.to_u64() + (x + i).to_u64()) * 2
+                sheet[at] = load_at<u8>(post + 3, n)
+                sheet[at + 1] = 255
+            }
+            post += count.to_u64() + 4
+        }
+    }
+}
+
+/// Everything that needs the chip.
+priv linear struct Works {
+    device: ferritin.any.Device
+    walls: ferritin.any.Pipeline
+    floors: ferritin.any.Pipeline
+    sprites: ferritin.any.Pipeline
+    shadows: ferritin.any.Pipeline
+    clears: ferritin.any.Pipeline
+    cover: ferritin.any.Pipeline
+    sheet: ferritin.any.Texture
+    shades: ferritin.any.Texture
+    colours: ferritin.any.Texture
+    /// In place of the colours, this gives a picture their numbers.
+    numbers: ferritin.any.Texture
+    /// What each colour adds when it's see-through.
+    parts: ferritin.any.Texture
+    screen: ferritin.any.Texture
+    covers: ferritin.any.Texture
+    beside: ferritin.any.Texture
+    /// The level's walls and corners, its sectors and sides, where the pictures are, and the sprites.
+    wall_list: ferritin.any.Buffer
+    corner_list: ferritin.any.Buffer
+    sector_list: ferritin.any.Buffer
+    side_list: ferritin.any.Buffer
+    spots: ferritin.any.Buffer
+    notes: ferritin.any.Buffer
+    surface: ferritin.any.Surface
+    target: ferritin.any.Target
+    target_size: (u32, u32)
+}
+
+pub linear struct ChipView {
+    priv works: Option<Works>
+    priv wall_count: u64 = 0
+    priv corner_count: u64 = 0
+    /// Which level the lists are for, and which game the pictures are.
+    priv level: [i64; 6] = [0; 6]
+    priv game: i32 = 0
+    /// Where the pictures are, and which of the shades and recolourings the chip has.
+    priv places: Vec<SheetSpot> = []
+    priv tables: i32 = 0
+    /// What was there last, so that only what changes goes to the chip.
+    priv sides: Vec<u32> = []
+    priv colours: Vec<u32> = []
+    /// Whether `Works.parts` goes with those colours.
+    priv has_parts: bool = false
+    priv sectors: Vec<u32> = []
+    priv notes: Vec<u32> = []
+    priv screen: Vec<u8> = []
+    priv covers: Vec<u8> = []
+    priv beside: Vec<u8> = []
+    /// What the shaders need to know, and the sprites in the order to draw them: `SHADOWY`, `CLEAR` or 0, the first, and how many.
+    priv facts: Vec<f32> = []
+    priv runs: Vec<(i32, u64, u64)> = []
+}
+
+/// Opens the chip, if `how` isn't empty: with "both", the processor goes on drawing as well.
+pub fn open_chip(how: str) -> ChipView needs { ferritin.any.Chip, Engine, Libc, Vars, std.Unsafe } {
+    if how.is_empty() { return ChipView { works: .None } }
+    let made: Option<Works> = try { .Some(open_works()?) } catch { e => { warn("blibbed: ${e.what}\n"); .None } }
+    let c: ChipView = ChipView { works: made }
+    if c.works is .Some(_) {
+        set_chip_room(make_room(std.mem.size_of<ChipScene>() + ((MOST_SPRITES * SPRITE_WORDS + MOST_EDGES * EDGE_WORDS) * 4).to_u64() + MOST_STRETCHES.to_u64() * std.mem.size_of<Stretch>()))
+        set_chip_on(true)
+        set_chip_only(how != "both")
+        warn("blibbed: the graphics chip draws the level\n")
+    }
+    move c
+}
+
+priv fn open_works() -> Works needs { ferritin.any.Chip } fails { ferritin.Error } {
+    let device = ferritin.any.open()?
+    errdefer device.close()
+    let shaders = device.compile(METAL, NO_SPIRV)?
+    defer shaders.close()
+    let near: ferritin.How = ferritin.How { depth: .Some(ferritin.Depth {}) }
+    let walls = device.pipeline_with(shaders, "wall_corner", "wall_dot", .Bgra8, near)?
+    errdefer walls.close()
+    let floors = device.pipeline_with(shaders, "floor_corner", "floor_dot", .Bgra8, near)?
+    errdefer floors.close()
+    // The order of the sprites says which hides which.
+    let sprites = device.pipeline_with(shaders, "sprite_corner", "sprite_dot", .Bgra8, ferritin.How { depth: .Some(ferritin.Depth { keep: false }) })?
+    errdefer sprites.close()
+    let shadows = device.pipeline_with(shaders, "sprite_corner", "shadow_dot", .Bgra8, ferritin.How { mix: .Over, depth: .Some(ferritin.Depth { keep: false }) })?
+    errdefer shadows.close()
+    let clears = device.pipeline_with(shaders, "sprite_corner", "clear_dot", .Bgra8, ferritin.How { mix: .OverMultiplied, depth: .Some(ferritin.Depth { keep: false }) })?
+    errdefer clears.close()
+    let cover = device.pipeline_with(shaders, "cover_corner", "cover_dot", .Bgra8, ferritin.How { depth: .Some(ferritin.Depth { hide: false, keep: false }) })?
+    errdefer cover.close()
+    let sheet = device.texture(1, 1, .Rg8)?
+    errdefer sheet.close()
+    let shades = device.texture(256, (SHADE_ROWS + DYE_ROWS).to_u32(), .R8)?
+    errdefer shades.close()
+    let colours = device.texture(256, 1, .Bgra8)?
+    errdefer colours.close()
+    let numbers = device.texture(256, 1, .Bgra8)?
+    errdefer numbers.close()
+    let parts = device.texture(256, 1, .Bgra8)?
+    errdefer parts.close()
+    let reds: Vec<u32> = []
+    for i in 0u32..256 { reds.push(0xff00_0000 | i << 16) }
+    numbers.write_colors(reds)?
+    let screen = device.texture(SCREEN_W.to_u32(), SCREEN_H.to_u32(), .R8)?
+    errdefer screen.close()
+    let covers = device.texture(SCREEN_W.to_u32(), SCREEN_H.to_u32(), .R8)?
+    errdefer covers.close()
+    let beside = device.texture(WIDEST.to_u32(), SCREEN_H.to_u32(), .R8)?
+    errdefer beside.close()
+    let wall_list = device.buffer(4)?
+    errdefer wall_list.close()
+    let corner_list = device.buffer(4)?
+    errdefer corner_list.close()
+    let sector_list = device.buffer(4)?
+    errdefer sector_list.close()
+    let side_list = device.buffer(4)?
+    errdefer side_list.close()
+    let spots = device.buffer(4)?
+    errdefer spots.close()
+    let notes = device.buffer(4)?
+    errdefer notes.close()
+    let surface = device.surface_with_depth(0)?
+    errdefer surface.close()
+    let target = device.target_with_depth(1, 1)?
+    Works {
+        device, walls, floors, sprites, shadows, clears, cover, sheet, shades, colours, numbers, parts, screen, covers, beside,
+        wall_list, corner_list, sector_list, side_list, spots, notes, surface, target, target_size: (1, 1),
+    }
+}
+
+priv fn Works.close(move k: Works) needs { ferritin.any.Chip } {
+    let Works {
+        device, walls, floors, sprites, shadows, clears, cover, sheet, shades, colours, numbers, parts, screen, covers, beside,
+        wall_list, corner_list, sector_list, side_list, spots, notes, surface, target, ..
+    } = move k
+    walls.close(); floors.close(); sprites.close(); shadows.close(); clears.close(); cover.close()
+    sheet.close(); shades.close(); colours.close(); numbers.close(); parts.close(); screen.close(); covers.close(); beside.close()
+    wall_list.close(); corner_list.close(); sector_list.close(); side_list.close(); spots.close(); notes.close()
+    surface.close(); target.close()
+    device.close()
+}
+
+pub fn ChipView.close(move c: ChipView) needs { ferritin.any.Chip } {
+    let ChipView { works, .. } = move c
+    if move works is .Some(k) { k.close() }
+}
+
+/// Shows the scene and the screen. If the chip can't, the processor draws again from then on.
+pub fn ChipView.show(mut c: ChipView) needs { ferritin.any.Chip, Play } {
+    if !chip_level() || !sharp() { return }
+    let works: Option<Works> = std.mem.replace(mut c.works, .None)
+    if move works is .Some(k) {
+        let ok: bool = try { c.draw(mut k)?; true } catch { e => { warn("blibbed: ${e.what}\n"); false } }
+        if ok { set_chip_shows(chip_only()) } else { set_chip_only(false); set_chip_on(false) }
+        let old: Option<Works> = std.mem.replace(mut c.works, .Some(k))
+        if move old is .Some(o) { o.close() }
+    }
+}
+
+/// Puts the last picture in `sharp_old`, for the melt. The chip still has all that was in it, so it draws it once more, as big
+/// as the processor's are and with the numbers of the colours. What shows through something else has none, so that comes from a
+/// second picture, in colours.
+pub fn ChipView.keep(mut c: ChipView) needs { ferritin.any.Chip, Play } {
+    set_chip_asked(false)
+    set_chip_shows(false)
+    let works: Option<Works> = std.mem.replace(mut c.works, .None)
+    if move works is .Some(k) {
+        try { c.keep_in(k)? } catch { e => warn("blibbed: ${e.what}\n") }
+        let old: Option<Works> = std.mem.replace(mut c.works, .Some(k))
+        if move old is .Some(o) { o.close() }
+    }
+}
+
+priv fn ChipView.keep_in(c: ChipView, k: Works) needs { ferritin.any.Chip, Play } fails { ferritin.Error } {
+    let (wide, high) = (screen_wide().to_u32() * 2, SCREEN_H.to_u32() * 2)
+    if c.facts.is_empty() || c.facts[4] != screen_wide().to_f32() { return }
+    let to = k.device.target_with_depth(wide, high)?
+    defer to.close()
+    let (numbers, colours): (Vec<u8>, Vec<u8>) = ([], [])
+    for of_numbers in [true, false] {
+        let .Some(f) = to.begin(ferritin.Color {})? else { return }
+        c.paint(k, mut f, wide, high, of_numbers)
+        f.finish()?
+        if of_numbers { numbers = to.read() } else { colours = to.read() }
+    }
+    let own: Vec<Rgb> = []
+    for n in c.colours { own.push(Rgb { r: (n >> 16 & 255).to_i32(), g: (n >> 8 & 255).to_i32(), b: (n & 255).to_i32() }) }
+    // As in `prepare_extras`, colours that are almost the same are only looked for once.
+    let known: Vec<i32> = std.Vec.filled(64 * 64 * 64, -1i32)
+    let at: u64 = sharp_old_address()
+    for i in 0u64..wide.to_u64() * high.to_u64() {
+        let n: u8 = numbers[i * 4 + 2]
+        let shown: Rgb = Rgb { r: colours[i * 4 + 2].to_i32(), g: colours[i * 4 + 1].to_i32(), b: colours[i * 4].to_i32() }
+        if shown != own[n.to_u64()] {
+            let cell: u64 = ((shown.r >> 2) * 4096 + (shown.g >> 2) * 64 + (shown.b >> 2)).to_u64()
+            if known[cell] < 0 { known[cell] = nearest(own, shown) }
+            n = known[cell].to_u8()
+        }
+        store<u8>(at + i, n)
+    }
+    set_chip_old(screen_wide())
+}
+
+/// Gives a buffer other contents, and another size if they need that.
+priv fn refill(d: ferritin.any.Device, mut b: ferritin.any.Buffer, words: [u32]) needs { ferritin.any.Chip } fails { ferritin.Error } {
+    if words.is_empty() { return }
+    if b.size() < words.len() * 4 {
+        let new = d.buffer(words.len() * 4)?
+        std.mem.replace(mut b, new).close()
+    }
+    b.write_indices(0, words)?
+}
+
+@overflow(wrap)
+priv fn ChipView.draw(mut c: ChipView, mut k: Works) needs { ferritin.any.Chip, Play } fails { ferritin.Error } {
+    let w: World = world_now()
+    let s: ChipScene = load<ChipScene>(chip_room())
+    w.blend = s.blend
+    if c.game != chip_games() { c.places = load_pictures(mut k, w)?; c.game = chip_games(); c.level = [0; 6]; c.tables = -1; c.has_parts = false }
+    // The extras make theirs once they're first turned on.
+    let tables: i32 = (if has_lights() { 1 } else { 0 }) | (if has_colours() { 2 } else { 0 })
+    if tables != c.tables { load_tables(mut k, w, c.places)?; c.tables = tables }
+    let level: [i64; 6] = [w.segs.to_i64(), numsegs().to_i64(), w.sector_count.to_i64(), w.side_count.to_i64(), gameepisode().to_i64() * 100 + gamemap().to_i64(), chip_games().to_i64()]
+    if level != c.level {
+        let walls: Vec<u32> = []
+        for i in 0i32..numsegs() { add_wall_parts(w, load_at<Seg>(w.segs, i), mut walls) }
+        let corners: Vec<u32> = []
+        let far: f64 = 40000.0
+        add_floors(w, w.node_count - 1, [-far, -far, -far, far, far, far, far, -far], mut corners)
+        c.wall_count = walls.len() / WALL_WORDS.to_u64()
+        c.corner_count = corners.len() / 4
+        refill(k.device, mut k.wall_list, walls)?
+        refill(k.device, mut k.corner_list, corners)?
+        c.sides = []
+        c.level = level
+    }
+
+    // Where the eye is, and then each sector.
+    let sectors: Vec<u32> = [s.x.to_u32(), s.y.to_u32(), s.z.to_u32(), 0, 0, 0, 0, 0]
+    for i in 0i32..w.sector_count {
+        let r: Sector = seen_sector(w, w.sectors + i.to_u64() * SECTOR_SIZE)
+        sectors.push(r.floor.to_u32())
+        sectors.push(r.ceiling.to_u32())
+        sectors.push(flat_spot_of(w, r.floor_flat.to_i32()) | flat_spot_of(w, r.ceiling_flat.to_i32()) << 16)
+        sectors.push(r.light.to_i32().to_u32())
+    }
+    if sectors != c.sectors { refill(k.device, mut k.sector_list, sectors)?; c.sectors = sectors }
+    // Few sides change, and in most pictures none does.
+    let sides: Vec<u32> = []
+    for i in 0i32..w.side_count {
+        let r: Side = load_at<Side>(w.sides, i)
+        sides.push(r.x_offset.to_u32())
+        sides.push(r.y_offset.to_u32())
+        sides.push(load_at<i32>(w.texture_now, r.top.to_i32()).to_u32() | load_at<i32>(w.texture_now, r.bottom.to_i32()).to_u32() << 16)
+        sides.push(load_at<i32>(w.texture_now, r.middle.to_i32()).to_u32())
+    }
+    if sides != c.sides { refill(k.device, mut k.side_list, sides)?; c.sides = sides }
+    let colours: Vec<u32> = []
+    for i in 0i32..256 { colours.push(load_at<u32>(colour_at_address(), i) | 0xff00_0000) }
+    if colours != c.colours { k.colours.write_colors(colours)?; c.colours = colours; c.has_parts = false }
+    if !c.has_parts && extra(EXTRA_CLEAR) && has_colours() {
+        k.parts.write_colors(own_parts(c.colours, bytes_at(mixes_address(), 65536), bytes_at(colormaps() + BEHIND_SHADE * 256, 256)))?
+        c.has_parts = true
+    }
+    let notes: Vec<u32> = []
+    c.runs = []
+    for i in sprite_order(s) {
+        for n in 0i32..SPRITE_WORDS { notes.push(load_at<u32>(sprite_words(), i * SPRITE_WORDS + n)) }
+        let mixing: i32 = load_at<i32>(sprite_words(), i * SPRITE_WORDS + 5) & (SHADOWY | CLEAR)
+        let last: u64 = c.runs.len()
+        if last > 0 && c.runs[last - 1].0 == mixing { c.runs[last - 1].2 += 1 } else { c.runs.push((mixing, notes.len() / SPRITE_WORDS.to_u64() - 1, 1)) }
+    }
+    for i in 0i32..s.edges * EDGE_WORDS { notes.push(load_at<u32>(edge_room(), i)) }
+    if notes != c.notes { refill(k.device, mut k.notes, notes)?; c.notes = notes }
+    // Most pictures have the same status bar and nothing else on the screen.
+    let screen: Vec<u8> = bytes_at(screen_at(), 64000)
+    if screen != c.screen { k.screen.write(screen)?; c.screen = screen }
+    let covers: Vec<u8> = bytes_at(cover_at_address(), 64000)
+    if covers != c.covers { k.covers.write(covers)?; c.covers = covers }
+    if screen_wide() != SCREEN_W {
+        let beside: Vec<u8> = bytes_at(beside_at_address(), BESIDE_SIZE)
+        if beside != c.beside { k.beside.write(beside)?; c.beside = beside }
+    }
+
+    let aims: bool = extra(EXTRA_CROSSHAIR) && viewangleoffset() == 0 && player_at(displayplayer()).health() > 0
+    c.facts = [
+        s.sine.to_f32() / 65536.0, s.cosine.to_f32() / 65536.0, s.angle.to_f32() / 4294967296.0, s.scaled.to_f32() / 2.0,
+        screen_wide().to_f32(), 200.0, s.middle_x.to_f32(), s.middle_y.to_f32(),
+        0.0, 0.0, s.extra_light.to_f32(), if s.fixed_shade != 0 { s.fixed_shade.to_f32() } else { -1.0 },
+        s.sky_texture.to_f32(), (w.texture_count + w.sky_flat).to_f32(), (w.texture_count + w.flat_count).to_f32(), side_rows().to_f32(),
+        (gametic() & 1023).to_f32(), (s.sprites * SPRITE_WORDS).to_f32(),
+        if w.fades { 1.0 } else { 0.0 }, if w.shines { 1.0 } else { 0.0 }, if aims { crosshair().to_f32() } else { -1.0 },
+    ]
+
+    let (wide, high) = c.size_now(mut k)?
+    if wide == 0 || high == 0 { return }
+    let black: ferritin.Color = ferritin.Color {}
+    let begun = if hidden() { k.target.begin(black)? } else { k.surface.begin(black)? }
+    let .Some(f) = move begun else { return }
+    c.paint(k, mut f, wide, high, false)
+    f.finish()?
+    if chip_file() != 0 {
+        if hidden() { save_target(k.target.read(), wide, high) }
+        let _ = Libc.fclose(chip_file())
+        set_chip_file(0)
+    }
+}
+
+/// The numbers of the sprites in the scene, the farthest first, and what is held after all others. Ones equally far stay in the
+/// order they were found.
+priv fn sprite_order(s: ChipScene) -> Vec<i32> needs { Vars, std.Unsafe } {
+    let held: Vec<i32> = []
+    let (order, far): (Vec<i32>, Vec<f64>) = ([], [])
+    // The level was walked from near to far, so from the end there is little to move.
+    for n in 0i32..s.sprites {
+        let i: i32 = s.sprites - 1 - n
+        let at: u64 = sprite_words() + (i * SPRITE_WORDS * 4).to_u64()
+        if (load_at<i32>(at, 5) & HELD) != 0 { held.push(i); continue }
+        let ahead: f64 = whole(load_at<i32>(at, 0).wrapping_sub(s.x)) * whole(s.cosine) + whole(load_at<i32>(at, 1).wrapping_sub(s.y)) * whole(s.sine)
+        let to: u64 = order.len()
+        order.push(i)
+        far.push(ahead)
+        while to > 0 && far[to - 1] <= ahead { order[to] = order[to - 1]; far[to] = far[to - 1]; to -= 1 }
+        order[to] = i
+        far[to] = ahead
+    }
+    for n in 0u64..held.len() { order.push(held[held.len() - 1 - n]) }
+    order
+}
+
+/// Draws all that the chip has now. With `numbers`, red is the number of each colour.
+priv fn ChipView.paint(c: ChipView, k: Works, mut f: ferritin.any.Frame, wide: u32, high: u32, numbers: bool) needs { ferritin.any.Chip } {
+    let facts: Vec<f32> = c.facts.clone()
+    facts[8] = wide.to_f32()
+    facts[9] = high.to_f32()
+    f.set_floats(facts)
+    f.set_texture(0, k.sheet)
+    f.set_texture(1, k.shades)
+    if numbers { f.set_texture(2, k.numbers) } else { f.set_texture(2, k.colours) }
+    f.set_texture(3, k.screen)
+    f.set_texture(4, k.covers)
+    f.set_texture(5, k.beside)
+    f.set_texture(6, k.parts)
+    f.set_buffer(1, k.sector_list)
+    f.set_buffer(2, k.side_list)
+    f.set_buffer(3, k.spots)
+    f.set_buffer(0, k.wall_list)
+    f.use_pipeline(k.walls)
+    f.draw(0, c.wall_count * 6)
+    f.set_buffer(0, k.corner_list)
+    f.use_pipeline(k.floors)
+    f.draw(0, c.corner_count)
+    if !c.runs.is_empty() { f.set_buffer(0, k.notes) }
+    for (mixing, first, count) in c.runs {
+        // Half of one number and half of another would be any colour.
+        if mixing != 0 && numbers { continue }
+        if mixing == SHADOWY { f.use_pipeline(k.shadows) } else if mixing == CLEAR { f.use_pipeline(k.clears) } else { f.use_pipeline(k.sprites) }
+        f.draw(first * 6, count * 6)
+    }
+    f.use_pipeline(k.cover)
+    f.draw(0, 3)
+}
+
+/// How many pixels to draw. Without a window, it's a picture in memory as big as the window would be.
+priv fn ChipView.size_now(c: ChipView, mut k: Works) -> (u32, u32) needs { ferritin.any.Chip, Host, Vars, std.Unsafe } fails { ferritin.Error } {
+    if !hidden() {
+        let (w, h) = show_chip_mac(k.surface.layer())
+        k.surface.resize(w, h)
+        return (w, h)
+    }
+    let (_, _, across, down) = picture_place(if window_wide() > 0 { window_wide() } else { 1280 }, if window_high() > 0 { window_high() } else { 960 })
+    let size: (u32, u32) = (across.to_u32(), down.to_u32())
+    if k.target_size != size {
+        let new = k.device.target_with_depth(size.0, size.1)?
+        std.mem.replace(mut k.target, new).close()
+        k.target_size = size
+    }
+    size
+}
+
+priv fn save_target(pixels: Vec<u8>, w: u32, h: u32) needs { Libc, Vars, std.Unsafe } {
+    for b in std.bytes.of_str("P6\n$w $h\n255\n") { let _ = Libc.fputc(b.to_i32(), chip_file()) }
+    for i in 0u64..w.to_u64() * h.to_u64() { for part in [2u64, 1, 0] { let _ = Libc.fputc(pixels[i * 4 + part].to_i32(), chip_file()) } }
+}
+
+priv fn bytes_at(at: u64, size: u64) -> Vec<u8> needs { Engine } {
+    let out: Vec<u8> = std.Vec.filled(size, 0u8)
+    let _ = Engine.copy_fn()
+    Engine.copy_into(mut out, at, size)
+    out
+}
+
+/// The number of a flat's place on the sheet, as it is now.
+priv fn flat_spot_of(w: World, flat: i32) -> u32 needs { std.Unsafe } { (w.texture_count + load_at<i32>(w.flat_now, flat)).to_u32() }
+
+/// Draws the picture with the number `n` in its place: the textures come first, then the flats and the sprites.
+priv fn put_on_sheet(mut sheet: Vec<u8>, w: World, n: i32, s: SheetSpot) needs { Raw } {
+    if n < w.texture_count {
+        let t: Texture = load_at<Texture>(w.textures, n)
+        for p in 0i32..t.patch_count {
+            let part: TexPatch = load_at<TexPatch>(t.patches, p)
+            draw_on_sheet(mut sheet, s, cache_lump(part.lump, PU_CACHE).raw(), part.x, part.y, t.columns)
+        }
+    } else if n < w.texture_count + w.flat_count {
+        let lump: i32 = w.first_flat + n - w.texture_count
+        // Among them are marks with nothing in them.
+        if lump_at(lump.to_u64()).read().size < 4096 { return }
+        let flat: u64 = cache_lump(lump, PU_CACHE).raw()
+        for y in 0u64..64 { for x in 0u64..64 {
+            let at: u64 = ((s.y.to_u64() + y) * PAGE_W.to_u64() + s.x.to_u64() + x) * 2
+            sheet[at] = load<u8>(flat + y * 64 + x)
+            sheet[at + 1] = 255
+        } }
+    } else {
+        draw_on_sheet(mut sheet, s, cache_lump(w.first_sprite + n - w.texture_count - w.flat_count, PU_CACHE).raw(), 0, 0, 0)
+    }
+}
+
+/// Puts all the game's textures, flats and sprites on one sheet, and says where.
+priv fn load_pictures(mut k: Works, w: World) -> Vec<SheetSpot> needs { ferritin.any.Chip, Raw } fails { ferritin.Error } {
+    let sizes: Vec<(u32, u32)> = []
+    for i in 0i32..w.texture_count { let t: Texture = load_at<Texture>(w.textures, i); sizes.push((t.width.to_u32(), t.height.to_u32())) }
+    for i in 0i32..w.flat_count { sizes.push((64, 64)) }
+    for i in 0i32..w.sprite_lumps {
+        let patch: u64 = cache_lump(w.first_sprite + i, PU_CACHE).raw()
+        sizes.push((lump_i16(patch).to_u32(), lump_i16(patch + 2).to_u32()))
+    }
+    let (spots, high) = place_all(sizes)
+    if high > k.device.most_pixels() { fail ferritin.Error { what: "the game's pictures don't fit on one sheet" } }
+    let new = k.device.texture(PAGE_W, high, .Rg8)?
+    std.mem.replace(mut k.sheet, new).close()
+    // Row by row, as the whole sheet would take its size three times while it's on its way.
+    let rows: Vec<(u32, u32)> = []
+    for s in spots {
+        let at: u64 = 0
+        while at < rows.len() && rows[at].0 != s.y { at += 1 }
+        if at == rows.len() { rows.push((s.y, s.h)) } else { rows[at].1 = std.num.max(rows[at].1, s.h) }
+    }
+    for (top, tall) in rows {
+        if tall == 0 { continue }
+        let sheet: Vec<u8> = std.Vec.filled(PAGE_W.to_u64() * tall.to_u64() * 2, 0u8)
+        for i in 0u64..spots.len() { if spots[i].y == top { put_on_sheet(mut sheet, w, i.to_i32(), SheetSpot { x: spots[i].x, y: 0, w: spots[i].w, h: spots[i].h }) } }
+        k.sheet.write_part(ferritin.Part { x: 0, y: top, w: PAGE_W, h: tall }, sheet, PAGE_W.to_u64() * 2)?
+    }
+    spots
+}
+
+/// Tells the chip where the pictures are and what shines in them, and gives it the shades and recolourings that there are.
+priv fn load_tables(mut k: Works, w: World, places: [SheetSpot]) needs { ferritin.any.Chip, Raw } fails { ferritin.Error } {
+    let words: Vec<u32> = []
+    for i in 0u64..places.len() {
+        let s: SheetSpot = places[i]
+        let n: i32 = i.to_i32()
+        let (shown, lit) = (s.w, 0i32)
+        if n < w.texture_count {
+            let t: Texture = load_at<Texture>(w.textures, n)
+            shown = (t.mask + 1).to_u32()
+            lit = t.lit
+        } else if has_lights() && n < w.texture_count + w.flat_count {
+            lit = shine_of_flat(w.first_flat + n - w.texture_count)
+        }
+        words.push(s.x | s.y << 16); words.push(shown); words.push(s.h); words.push((lit / KIND_SIZE).to_u32())
+    }
+    refill(k.device, mut k.spots, words)?
+    let (at, rows) = if has_lights() { (lit_shades_address(), SHADE_ROWS) } else { (colormaps(), 34i32) }
+    k.shades.write_part(ferritin.Part { w: 256, h: rows.to_u32() }, bytes_at(at, (rows * 256).to_u64()), 256)?
+    k.shades.write_part(ferritin.Part { y: SHADE_ROWS.to_u32(), w: 256, h: 3 }, bytes_at(translations(), 768), 256)?
+    if has_colours() { k.shades.write_part(ferritin.Part { y: SHADE_ROWS.to_u32() + 3, w: 256, h: 3 }, bytes_at(dyes_address(), 768), 256)? }
+}
+
+/// What each colour adds to what's behind it when it's see-through, so that the sum is as near as it can be to what the game
+/// has in `mixes`: what is there on average, less the part from behind. The game has no dark yellow, for one, and mixes gold.
+/// `behind` is one of the game's shades, as most levels are dark.
+priv fn own_parts(colours: [u32], mixes: [u8], behind: [u8]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for over in 0u64..256 {
+        let n: u32 = 0xff00_0000
+        for shift in [0u32, 8, 16] {
+            let sum: i32 = 0
+            for c in behind {
+                let under: u64 = c.to_u64()
+                sum += (colours[mixes[over * 256 + under].to_u64()] >> shift & 255).to_i32() * 256 - (colours[under] >> shift & 255).to_i32() * SHOWS_THROUGH
+            }
+            n = n | std.num.clamp((sum + 32768) / 65536, 0, 255).to_u32() << shift
+        }
+        out.push(n)
+    }
+    out
+}
+
+/// The trial is for macOS only.
+priv const NO_SPIRV: [u32; 0] = []
+
+priv const METAL: str = r"
+#include <metal_stdlib>
+using namespace metal;
+
+struct Look {
+    float sine, cosine, angle, zoom;
+    float2 screen, middle;
+    float2 pixels;
+    float extra, fixed;
+    float sky, sky_flat, sprites, side_rows;
+    float time, edges;
+    float fades, shines, crosshair;
+};
+struct Sector { int floor, ceiling; uint flats; int light; };
+struct Side { int x, y; uint upper_lower, middle; };
+struct Spot { ushort x, y; uint w, h; int lit; };
+struct Wall { int x1, y1, x2, y2; int front, back, side, part; int offset, length, contrast, flags; };
+struct Corner { int x, y, sector, up; };
+struct Note { int x, y, z, floor, lump, flags, light, left, ceiling, first, edges, look; };
+struct Edge { int x1, y1, x2, y2, left, right, low, high, hides; };
+
+typedef texture2d<float, access::read> Sheet;
+
+constant int near_edge = 1;
+constant uint order[6] = {0, 1, 2, 2, 1, 3};
+static float whole(int n) { return float(n) / 65536; }
+
+// Where something is on the screen: how far ahead of the eye, how far to its right, and how far above it.
+static float4 seen(constant Look &k, float ahead, float side, float up) {
+    float2 middle = float2(k.middle.x * 2 / k.screen.x - 1, 1 - k.middle.y * 2 / k.screen.y);
+    const float far = 65536;
+    return float4(middle.x * ahead + side * k.zoom * 2 / k.screen.x, middle.y * ahead + up * k.zoom * 2 / k.screen.y,
+        (ahead - near_edge) * far / (far - near_edge), ahead);
+}
+static float2 turned(constant Look &k, float2 d) { return float2(d.x * k.cosine + d.y * k.sine, d.x * k.sine - d.y * k.cosine); }
+constant float4 nowhere = float4(0, 0, -1, 1);
+
+// Rows of the shades: from one kind of colours that shine to the next, where the smooth ones start, and the recolourings.
+constant int kind_rows = 159, first_fade = 34, dye_rows = 1749;
+
+// How dark: the game's own 32 shades, by light and by distance, or the smooth ones. `src/lights.blood` has the same rules.
+static int fade_shade(int light, int near) { return first_fade + clamp(240 - clamp(light, 0, 240) - near, 0, 124); }
+static int wall_shade(constant Look &k, int light, float ahead) {
+    if (k.fixed >= 0) return int(k.fixed);
+    float scale = k.zoom * 16 / max(ahead, 1.0f);
+    int wide = int(k.zoom * 2);
+    if (k.fades > 0) return fade_shade(light, min(int(scale * 4), 191) * 160 / wide);
+    return clamp((15 - clamp(light >> 4, 0, 15)) * 4 - min(int(scale), 47) * 320 / wide / 2, 0, 31);
+}
+static int floor_shade(constant Look &k, int light, float ahead) {
+    if (k.fixed >= 0) return int(k.fixed);
+    if (k.fades > 0) return fade_shade(light, int(5120 / max(ahead, 1.0f)));
+    int near = 160 / (min(int(ahead / 16), 127) + 1);
+    return clamp((15 - clamp(light >> 4, 0, 15)) * 4 - near / 2, 0, 31);
+}
+// How far down the shades are in which part of this picture shines.
+static int shine(constant Look &k, Spot s) { return k.shines > 0 && k.fixed < 0 ? s.lit * kind_rows : 0; }
+static int number(Sheet from, int x, int y) { return int(from.read(uint2(x, y)).r * 255 + 0.5); }
+static float4 colour(Sheet shades, Sheet colours, int texel, int shade) {
+    return float4(colours.read(uint2(number(shades, texel, shade), 0)).rgb, 1);
+}
+static float4 sky(constant Look &k, float2 at, Sheet sheet, Sheet colours, const device Spot *spots) {
+    float2 p = at / k.pixels * k.screen - k.middle;
+    Spot s = spots[int(k.sky)];
+    float turn = k.angle - atan2(p.x, k.zoom) / (2 * M_PI_F);
+    uint u = uint(int(floor(turn * 1024)) & 1023) % s.w;
+    uint v = uint(max(100 + p.y * 160 / k.zoom, 0.0f)) % s.h;
+    int c = int(sheet.read(uint2(s.x + u, s.y + v)).r * 255 + 0.5);
+    return float4(colours.read(uint2(c, 0)).rgb, 1);
+}
+
+struct WallOut { float4 at [[position]]; float2 uv; float ahead; int texture [[flat]]; int light [[flat]]; };
+
+vertex WallOut wall_corner(uint i [[vertex_id]], const device Wall *walls [[buffer(0)]], const device int *head [[buffer(1)]],
+    const device Side *sides [[buffer(2)]], const device Spot *spots [[buffer(3)]], constant Look &k [[buffer(4)]])
+{
+    WallOut out = { nowhere, float2(0), 0, 0, 0 };
+    Wall w = walls[i / 6];
+    const device Sector *sectors = (const device Sector *)(head + 8);
+    uint c = order[i % 6];
+    bool end = c & 1, low = c & 2;
+    float2 a = float2(whole(w.x1 - head[0]), whole(w.y1 - head[1])), b = float2(whole(w.x2 - head[0]), whole(w.y2 - head[1]));
+    // Seen from behind.
+    if (a.x * (b.y - a.y) - a.y * (b.x - a.x) >= 0) return out;
+    Sector f = sectors[w.front], o = w.back < 0 ? f : sectors[w.back];
+    Side s = sides[w.side];
+    int eye = head[2];
+    bool top_peg = w.flags & 8, bottom_peg = w.flags & 16;
+    uint sky_flat = uint(k.sky_flat);
+    bool front_sky = f.flats >> 16 == sky_flat, back_sky = w.back >= 0 && o.flats >> 16 == sky_flat;
+    int top = 0, bottom = 0, from = 0;
+    if (w.part == 0) {
+        out.texture = s.middle; top = f.ceiling; bottom = f.floor;
+        from = bottom_peg ? f.floor + (int(spots[s.middle].h) << 16) : f.ceiling;
+    } else if (w.part == 1) {
+        if (front_sky && back_sky) return out;
+        out.texture = s.upper_lower & 0xffff; top = f.ceiling; bottom = max(o.ceiling, f.floor);
+        from = top_peg ? f.ceiling : o.ceiling + (int(spots[out.texture].h) << 16);
+    } else if (w.part == 2) {
+        out.texture = s.upper_lower >> 16; top = min(o.floor, front_sky && back_sky ? o.ceiling : f.ceiling); bottom = f.floor;
+        // Between two skies the ceilings count as the back one's, as in the original.
+        from = bottom_peg ? (front_sky && back_sky ? o.ceiling : f.ceiling) : o.floor;
+    } else if (w.part == 3) {
+        out.texture = s.middle;
+        int high = int(spots[s.middle].h) << 16, open = min(f.ceiling, o.ceiling), step = max(f.floor, o.floor);
+        from = (bottom_peg ? step + high : open) + s.y;
+        top = min(from, open); bottom = max(from - high, step);
+        from -= s.y;
+    } else {
+        // As in the original, the sky is nowhere above a sector, only over the walls around all that is open to it: what is
+        // farther and higher shows over a low sky. It also starts between two such sectors if one is closed or not as light.
+        if (!front_sky) return out;
+        out.texture = -1;
+        top = 0x40000000; bottom = f.ceiling;
+        if (back_sky) {
+            if (o.ceiling > f.floor && o.floor < f.ceiling && o.light == f.light) return out;
+            bottom = o.floor >= f.ceiling ? o.floor : o.ceiling;
+        }
+    }
+    if (out.texture == 0 || top <= bottom) return out;
+    float2 p = turned(k, end ? b : a);
+    int z = low ? bottom : top;
+    out.at = seen(k, p.x, p.y, whole(z - eye));
+    out.uv = float2(whole(s.x + w.offset) + (end ? whole(w.length) : 0), whole(from + s.y - z));
+    out.ahead = p.x;
+    out.light = f.light + (int(k.extra) + w.contrast) * 16;
+    return out;
+}
+
+fragment float4 wall_dot(WallOut in [[stage_in]], constant Look &k [[buffer(4)]], const device Spot *spots [[buffer(3)]],
+    Sheet sheet [[texture(0)]], Sheet shades [[texture(1)]], Sheet colours [[texture(2)]])
+{
+    if (in.texture < 0) return sky(k, in.at.xy, sheet, colours, spots);
+    Spot s = spots[in.texture];
+    // Every texture repeats after 128 rows, as in the original, also one that has fewer. Taller ones came later.
+    int u = int(floor(in.uv.x)) & int(s.w - 1), v = int(floor(in.uv.y + 1.0 / 1024)), rows = max(int(s.h), 128);
+    v = min((v % rows + rows) % rows, int(s.h) - 1);
+    float2 t = sheet.read(uint2(s.x + u, s.y + v)).rg;
+    if (t.g == 0) discard_fragment();
+    return colour(shades, colours, int(t.r * 255 + 0.5), wall_shade(k, in.light, in.ahead) + shine(k, s));
+}
+
+struct FloorOut { float4 at [[position]]; float2 where; float ahead; int texture [[flat]]; int light [[flat]]; int2 eye [[flat]]; };
+
+vertex FloorOut floor_corner(uint i [[vertex_id]], const device Corner *corners [[buffer(0)]], const device int *head [[buffer(1)]],
+    constant Look &k [[buffer(4)]])
+{
+    FloorOut out = { nowhere, float2(0), 0, 0, 0, int2(0) };
+    Corner c = corners[i];
+    Sector s = ((const device Sector *)(head + 8))[c.sector];
+    int z = c.up ? s.ceiling : s.floor, flat = c.up ? s.flats >> 16 : s.flats & 0xffff;
+    bool is_sky = flat == int(k.sky_flat);
+    if (c.up ? z <= head[2] || is_sky : z >= head[2]) return out;
+    out.where = float2(whole(c.x - head[0]), whole(c.y - head[1]));
+    float2 p = turned(k, out.where);
+    out.at = seen(k, p.x, p.y, whole(z - head[2]));
+    out.ahead = p.x;
+    out.texture = is_sky ? -1 : flat;
+    out.light = s.light + int(k.extra) * 16;
+    out.eye = int2(head[0], head[1]) & 0x3fffff;
+    return out;
+}
+
+fragment float4 floor_dot(FloorOut in [[stage_in]], constant Look &k [[buffer(4)]], const device Spot *spots [[buffer(3)]],
+    Sheet sheet [[texture(0)]], Sheet shades [[texture(1)]], Sheet colours [[texture(2)]])
+{
+    if (in.texture < 0) return sky(k, in.at.xy, sheet, colours, spots);
+    Spot s = spots[in.texture];
+    float2 p = in.where + float2(whole(in.eye.x), whole(in.eye.y));
+    int2 t = int2(floor(float2(p.x, -p.y))) & 63;
+    int c = int(sheet.read(uint2(s.x + t.x, s.y + t.y)).r * 255 + 0.5);
+    return colour(shades, colours, c, floor_shade(k, in.light, in.ahead) + shine(k, s));
+}
+
+struct SpriteOut { float4 at [[position]]; float2 uv; int spot [[flat]]; int shade [[flat]]; int note [[flat]]; };
+struct SpriteDot { float4 colour [[color(0)]]; float depth [[depth(any)]]; };
+
+vertex SpriteOut sprite_corner(uint i [[vertex_id]], const device Note *notes [[buffer(0)]], const device int *head [[buffer(1)]],
+    const device Spot *spots [[buffer(3)]], constant Look &k [[buffer(4)]])
+{
+    SpriteOut out = { nowhere, float2(0), 0, 0, 0 };
+    Note n = notes[i / 6];
+    uint c = order[i % 6];
+    bool right = c & 1, low = c & 2;
+    out.note = i / 6;
+    out.spot = int(k.sprites) + n.lump;
+    Spot s = spots[out.spot];
+    out.uv = float2((right != bool(n.flags & 1)) ? s.w : 0, low ? s.h : 0);
+    int light = n.light + int(k.extra) * 16;
+    float2 p;
+    if (n.flags & 8) {
+        // The weapon, on the screen.
+        p = k.middle + float2(whole(n.x) + (right ? s.w : 0), whole(n.z) - 100 + (low ? s.h : 0)) * k.zoom / 160;
+        p = float2(p.x * 2 / k.screen.x - 1, 1 - p.y * 2 / k.screen.y);
+        out.shade = n.flags & 2 ? (k.fixed >= 0 ? int(k.fixed) : 0) : wall_shade(k, light, 1);
+    } else {
+        float2 at = turned(k, float2(whole(n.x - head[0]), whole(n.y - head[1])));
+        if (at.x < 4) return out;
+        float4 q = seen(k, at.x, at.y - whole(n.left) + (right ? s.w : 0), whole(n.z - head[2]) - (low ? s.h : 0));
+        p = q.xy / q.w;
+        out.shade = n.flags & 2 ? (k.fixed >= 0 ? int(k.fixed) : 0) : wall_shade(k, light, at.x);
+    }
+    // `sprite_depth` says how far it is.
+    out.at = float4(p, 0.5, 1);
+    return out;
+}
+
+// A sprite is as far as its thing. But a floor that isn't higher than the thing, its own ceiling, and a wall that it is in front
+// of don't hide it, so where those are nearer it is just before them. A wall that the thing is behind hides it all the same where the
+// picture sticks out before that. This is less than 0 where nothing of it shows.
+static float sprite_depth(SpriteOut in, constant Look &k, const device Note *notes, const device int *head) {
+    Note n = notes[in.note];
+    if (n.flags & 8) return 0;
+    float ahead = turned(k, float2(whole(n.x - head[0]), whole(n.y - head[1]))).x;
+    float2 p = (in.at.xy / k.pixels * k.screen - k.middle) / k.zoom;
+    float floor = whole(n.floor - head[2]), ceiling = whole(n.ceiling - head[2]);
+    if (floor < 0 && p.y > 0) ahead = min(ahead, floor / -p.y);
+    if (ceiling > 0 && p.y < 0) ahead = min(ahead, ceiling / -p.y);
+    const device Edge *edges = (const device Edge *)((const device int *)notes + int(k.edges)) + n.first;
+    float x = in.at.x / k.pixels.x * k.screen.x, front = 1e9, behind = 0;
+    for (int i = 0; i < n.edges; i++) {
+        Edge e = edges[i];
+        float2 a = turned(k, float2(whole(e.x1 - head[0]), whole(e.y1 - head[1])));
+        float2 d = turned(k, float2(whole(e.x2 - e.x1), whole(e.y2 - e.y1)));
+        // Where the wall is, in this column.
+        float t = (p.x * a.x - a.y) / (d.y - p.x * d.x), there = a.x + t * d.x;
+        if (t < -0.001 || t > 1.001 || there <= near_edge || x < whole(e.left) - 0.25 || x > whole(e.right) + 0.25) continue;
+        if (!e.hides) { front = min(front, there); continue; }
+        float z = whole(head[2]) - p.y * there;
+        if (z < whole(e.low) || z > whole(e.high)) return -1;
+        behind = max(behind, there);
+    }
+    ahead = min(ahead, front);
+    if (behind > ahead && behind < front) ahead = behind * 1.002;
+    float4 q = seen(k, max(ahead * 0.999, near_edge + 0.001), 0, 0);
+    return q.z / q.w;
+}
+
+static uint2 place(SpriteOut in, Spot s) { return uint2(clamp(int2(floor(in.uv)), int2(0), int2(s.w, s.h) - 1)); }
+
+// The number of a sprite's colour here, or -1 where it has none.
+static int sprite_number(SpriteOut in, const device Note *notes, const device Spot *spots, constant Look &k, Sheet sheet, Sheet shades) {
+    Spot s = spots[in.spot];
+    Note n = notes[in.note];
+    uint2 at = place(in, s);
+    float2 t = sheet.read(uint2(s.x, s.y) + at).rg;
+    if (t.g == 0) return -1;
+    int c = int(t.r * 255 + 0.5), dye = n.look & 15, kind = n.look >> 4 & 15, rows = n.look >> 8, shade = in.shade;
+    if (dye != 0) c = number(shades, c, dye_rows + dye - 1);
+    if (!(n.flags & 2) && k.fixed < 0 && (rows == 0 || int(at.y) < rows)) shade += kind * kind_rows;
+    return number(shades, c, shade);
+}
+
+fragment SpriteDot sprite_dot(SpriteOut in [[stage_in]], const device Note *notes [[buffer(0)]], const device int *head [[buffer(1)]],
+    const device Spot *spots [[buffer(3)]], constant Look &k [[buffer(4)]],
+    Sheet sheet [[texture(0)]], Sheet shades [[texture(1)]], Sheet colours [[texture(2)]])
+{
+    int c = sprite_number(in, notes, spots, k, sheet, shades);
+    if (c < 0) discard_fragment();
+    float depth = sprite_depth(in, k, notes, head);
+    if (depth < 0) discard_fragment();
+    return { float4(colours.read(uint2(max(c, 0), 0)).rgb, 1), depth };
+}
+
+// A see-through one lets as much through as in `src/extras.blood`. `own_parts` made the colours for this.
+fragment SpriteDot clear_dot(SpriteOut in [[stage_in]], const device Note *notes [[buffer(0)]], const device int *head [[buffer(1)]],
+    const device Spot *spots [[buffer(3)]], constant Look &k [[buffer(4)]],
+    Sheet sheet [[texture(0)]], Sheet shades [[texture(1)]], Sheet parts [[texture(6)]])
+{
+    int c = sprite_number(in, notes, spots, k, sheet, shades);
+    if (c < 0) discard_fragment();
+    const float through = 90.0 / 256;
+    float depth = sprite_depth(in, k, notes, head);
+    if (depth < 0) discard_fragment();
+    return { float4(parts.read(uint2(max(c, 0), 0)).rgb, 1 - through), depth };
+}
+
+// Spectres: the game darkens what's behind them, and so does this, with a shimmer as coarse as the screen.
+fragment SpriteDot shadow_dot(SpriteOut in [[stage_in]], const device Note *notes [[buffer(0)]], const device int *head [[buffer(1)]],
+    const device Spot *spots [[buffer(3)]], constant Look &k [[buffer(4)]], Sheet sheet [[texture(0)]])
+{
+    Spot s = spots[in.spot];
+    if (sheet.read(uint2(s.x, s.y) + place(in, s)).g == 0) discard_fragment();
+    float2 p = floor(in.at.xy / k.pixels * k.screen * 2);
+    float n = fract(sin(dot(p, float2(12.9898, 78.233)) + k.time) * 43758.5453);
+    float depth = sprite_depth(in, k, notes, head);
+    if (depth < 0) discard_fragment();
+    return { float4(0, 0, 0, 0.15 + 0.35 * n), depth };
+}
+
+vertex float4 cover_corner(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+
+fragment float4 cover_dot(float4 at [[position]], constant Look &k [[buffer(4)]], Sheet colours [[texture(2)]],
+    Sheet screen [[texture(3)]], Sheet cover [[texture(4)]], Sheet beside [[texture(5)]])
+{
+    int2 p = int2(at.xy / k.pixels * k.screen);
+    int side = (int(k.screen.x) - 320) / 2, x = p.x - side, c;
+    if (x >= 0 && x < 320) {
+        if (cover.read(uint2(x, p.y)).r != 0) c = number(screen, x, p.y);
+        else {
+            // Only the crosshair is over the level: four lines around the middle of the view, as `draw_crosshair` has them.
+            float2 off = abs(at.xy / k.pixels * k.screen - k.middle);
+            float along = max(off.x, off.y), across = min(off.x, off.y);
+            if (k.crosshair < 0 || across >= 0.5 || along < 1.5 || along >= 4.5) discard_fragment();
+            c = int(k.crosshair);
+        }
+    } else {
+        if (p.y < int(k.side_rows)) discard_fragment();
+        c = int(beside.read(uint2((856 - int(k.screen.x)) / 2 + p.x, p.y)).r * 255 + 0.5);
+    }
+    return float4(colours.read(uint2(c, 0)).rgb, 1);
+}
+"
+
+test "the shaders know how the shades are laid out" {
+    for line in [
+        "kind_rows = ${KIND_SIZE / 256}, first_fade = 34, dye_rows = $SHADE_ROWS;",
+        "through = $SHOWS_THROUGH.0 / 256;", "n.flags & $IS_BRIGHT)", "n.flags & $HELD)",
+    ] { assert METAL.contains(line) }
+    assert depth_fade(240, 0x7fffffff) == 34 * 256 && KIND_SIZE == (34 + 125) * 256
+}
+
+test "which walls hide a sprite" {
+    let e: Edge = Edge { x1: 0, y1: 0, x2: 0, y2: 0, left: 0, right: 0, low: 24, high: 128, hides: 0 }
+    let p: Stretch = Stretch { seg: 0, first: 0, last: 9, nearest: 300, farthest: 100, bottom: 24, top: 128, edge: e }
+    // All of it nearer, and all farther. The nearer one counts for a picture that is moved to before it.
+    assert edge_for(p, 100, 100, true, 0, 200) is .None && edge_for(p, 301, 301, true, 0, 200) is .None && edge_for(p, 301, 900, true, 0, 200) is .None
+    let .Some(near) = edge_for(p, 90, 150, false, 0, 200) else { assert false; return }
+    assert near.hides == 1 && near.low == 24 && near.high == 128
+    for (behind, bottom, top, low, high, hides) in [
+        (false, 0i32, 200i32, -HIGHEST, HIGHEST, 0i32), (true, 0, 200, 24, 128, 1), (true, 24, 200, -HIGHEST, 128, 1), (true, 0, 128, 24, HIGHEST, 1),
+        (true, 24, 128, -HIGHEST, HIGHEST, 0),
+    ] {
+        let .Some(g) = edge_for(p, 200, 200, behind, bottom, top) else { assert false; return }
+        assert g.low == low && g.high == high && g.hides == hides
+    }
+    // Up to twice as near, for a picture that ends as far below the floor as that is below the eye.
+    assert nearest_place(100, -80, 10, -40, 90) == 200 && nearest_place(100, -30, 10, -40, 90) == 100 && nearest_place(100, -80, 300, -40, 100) == 300
+    assert nearest_place(100, 10, 30, 20, 90) == 100 && nearest_place(0x100000, -0x7fffffff, 0, -1, 9) == 0x7fffffff
+    assert std.mem.size_of<Edge>() == (EDGE_WORDS * 4).to_u64() && std.mem.size_of<Stretch>() % 8 == 0
+}
+
+test "what shows through" {
+    // Greys, where the nearest to any mix is always near.
+    let (greys, mixes, behind): (Vec<u32>, Vec<u8>, Vec<u8>) = ([], [], [])
+    for i in 0u32..256 { greys.push(0xff00_0000 | i << 16 | i << 8 | i); behind.push((i / 3).to_u8()) }
+    for over in 0u64..256 { for under in 0u64..256 { mixes.push(((over * 166 + under * 90) / 256).to_u8()) } }
+    let parts: Vec<u32> = own_parts(greys, mixes, behind)
+    for over in 0u64..256 {
+        let own: u32 = parts[over] & 255
+        assert parts[over] == 0xff00_0000 | own * 0x10101 && abs(own.to_i32() * 256 - over.to_i32() * 166) <= 384
+    }
+}
+
+test "how a sprite looks different" {
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        assert look_of(0, NO_GUISE, 25) == 0
+        let g: Guise = NO_GUISE
+        g.dye = blue_ink()
+        assert look_of(IS_SHADOW, g, 0) == 6
+        // Another player's colour comes before that of blood.
+        for n in 1i32..4 { assert look_of(n << 26, g, 0) == n }
+        g.dye = green_ink()
+        g.shine = 10 * KIND_SIZE
+        assert look_of(0, g, 25) == 4 + 160 + 25 * 256
+    }
+}

@@ -25,6 +25,17 @@ pub fn open_video() needs { Engine, Vars, std.Unsafe } {
 
 /// Shows what has been drawn.
 pub fn show_screen() needs { Play } {
+    // The chip adds the colours. `main` hands it the picture.
+    if chip_alone() && chip_level() {
+        size_picture(screen_wide() * 2)
+        set_chip_fresh(true)
+        replay_show()
+        feed_sound()
+        collect_events()
+        return
+    }
+    set_chip_shows(false)
+    if chip_on() { set_chip_fresh(true) }
     if sharp() {
         let _ = Engine.colour_fine_fn()
         Engine.colour_fine(

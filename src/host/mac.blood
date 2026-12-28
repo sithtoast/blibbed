@@ -197,7 +197,7 @@ priv fn measure_mac() needs { Host, Vars, std.Unsafe } {
     end_change()
 }
 
-/// Puts the layer that shows the picture where that goes in the window.
+/// Puts the layer that shows the picture where that goes in the window, and the chip's with it.
 priv fn place_mac() needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .MacOs) { return }
     let scale: f64 = fraction_of(window_id(), c"backingScaleFactor")
@@ -206,6 +206,7 @@ priv fn place_mac() needs { Host, Vars, std.Unsafe } {
     let (x, y, across, down) = picture_place(window_wide(), h)
     let place: Area = Area { x: x.to_f64() / scale, y: (h - y - down).to_f64() / scale, w: across.to_f64() / scale, h: down.to_f64() / scale }
     Host.set_area(mac_picture(), Host.message(c"setFrame:"), place)
+    if chip_layer() != 0 { Host.set_area(chip_layer(), Host.message(c"setFrame:"), place) }
 }
 
 /// Between these, layers change at once, and not little by little.
@@ -214,6 +215,30 @@ priv fn begin_change() needs { Host } {
     let _ = tell(kind_of(c"CATransaction"), c"setDisableActions:", 1)
 }
 priv fn end_change() needs { Host } { let _ = ask_mac(kind_of(c"CATransaction"), c"commit") }
+
+/// Puts the layer that the graphics chip draws on over the picture, in the same place, and says how many pixels that is.
+pub fn show_chip_mac(layer: u64) -> (u32, u32) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return (0, 0) }
+    let pool: u64 = Host.open_pool()
+    defer { Host.empty_pool(pool) }
+    let (_, _, across, down) = picture_place(window_wide(), window_high())
+    let first: bool = chip_layer() == 0
+    if first {
+        set_chip_layer(layer)
+        let _ = tell(layer, c"setColorspace:", ask_mac(ask_mac(kind_of(c"NSColorSpace"), c"sRGBColorSpace"), c"CGColorSpace"))
+        let _ = tell(ask_mac(mac_view(), c"layer"), c"addSublayer:", layer)
+    }
+    let hidden: bool = (ask_mac(layer, c"isHidden") & 0xff) != 0
+    if !first && !hidden && !x_stale() { return (across.to_u32(), down.to_u32()) }
+    if fraction_of(window_id(), c"backingScaleFactor") <= 0.0 { return (0, 0) }
+    begin_change()
+    place_mac()
+    set_x_stale(false)
+    let _ = tell(layer, c"setHidden:", 0)
+    end_change()
+    let _ = ask_mac(kind_of(c"CATransaction"), c"flush")
+    (across.to_u32(), down.to_u32())
+}
 
 pub fn name_mac(text: str) needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .MacOs) { return }
@@ -274,6 +299,7 @@ pub fn show_mac() needs { Host, Vars, std.Unsafe } {
     }
     let _ = Host.tell_2(shared, Host.message(c"unlockWithOptions:seed:"), 0, 0)
     begin_change()
+    if chip_layer() != 0 { let _ = tell(chip_layer(), c"setHidden:", 1) }
     // A picture of another width goes elsewhere, and both change at once, so that it never shows stretched.
     if x_stale() { place_mac(); set_x_stale(false) }
     let _ = tell(mac_picture(), c"setContents:", shared)

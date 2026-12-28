@@ -200,6 +200,8 @@ pub struct Render {
     fuzz: u64,
     /// The border around a small view, or 0.
     border: u64,
+    /// Only finds what shows, for the graphics chip to draw.
+    only_look: bool,
 }
 
 /// `DrawSeg` clips that aren't a place in `openings`.
@@ -554,9 +556,13 @@ pub fn Render.draw(mut r: Render, p: Player, mut screen: [u8]) needs { Play } {
     let w: World = world_now()
     w.blend = blend
     begin(mut r, w, eye)
+    r.only_look = chip_alone()
+    if chip_on() && sharp() { begin_scene(r, w, eye, viewangleoffset() == 0) }
     catch_up()
     draw_node(mut r, mut screen, w, w.node_count - 1)
+    if chip_on() && sharp() { end_scene(w) }
     catch_up()
+    if r.only_look { return }
     draw_planes(mut r, mut screen, w)
     catch_up()
     // A view to one side shows no weapon.

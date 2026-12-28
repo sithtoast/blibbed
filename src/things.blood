@@ -31,8 +31,8 @@ pub struct Frame {
 /// Frame numbers have this on when they're always at full brightness.
 pub const BRIGHT: i32 = 0x8000
 /// Thing flags: nearly invisible, and which colours another player wears.
-priv const IS_SHADOW: i32 = 0x40000
-priv const PLAYER_COLOR: i32 = 0xc000000
+pub const IS_SHADOW: i32 = 0x40000
+pub const PLAYER_COLOR: i32 = 0xc000000
 /// Things nearer than this don't show.
 priv const NEAR: i32 = 4 * FRACUNIT
 /// The most frames a sprite can have.
@@ -114,7 +114,7 @@ pub fn find_sprites() needs { Raw } {
 }
 
 /// Frame `frame` of `sprite`; stops with a message when there's none.
-priv fn find_frame(w: World, sprite: i32, frame: i32) -> Frame needs { Engine, std.Unsafe } {
+pub fn find_frame(w: World, sprite: i32, frame: i32) -> Frame needs { Engine, std.Unsafe } {
     if sprite < 0 || sprite >= w.sprite_count { stop_with("R_ProjectSprite: invalid sprite number $sprite ") }
     let def: SpriteDef = load_at<SpriteDef>(w.sprites, sprite)
     let n: i32 = frame & 0x7fff
@@ -185,7 +185,8 @@ pub fn add_sprites(mut r: Render, w: World, sector: u64) needs { Engine, Vars, s
     r.sprite_light = r.light_of(load<Sector>(sector).light.to_i32(), 0).to_i32()
     let thing: u64 = load<u64>(sector + SECTOR_THINGS_AT)
     while thing != 0 {
-        add_sprite(mut r, w, thing)
+        if chip_on() && sharp() { note_sprite(r, w, thing, sector) }
+        if !r.only_look { add_sprite(mut r, w, thing) }
         thing = load<Thing>(thing).next
     }
 }
@@ -283,12 +284,15 @@ priv fn draw_sprite(mut r: Render, mut screen: [u8], w: World, v: Vis) needs { R
 }
 
 /// Whether a sprite is behind the wall at `seg`.
+priv fn behind(v: Vis, seg: u64) -> bool needs { std.Unsafe } { is_behind(v.gx, v.gy, seg) }
+
+/// The same for a thing at (`x`, `y`).
 @overflow(wrap)
-priv fn behind(v: Vis, seg: u64) -> bool needs { std.Unsafe } {
+pub fn is_behind(x: i32, y: i32, seg: u64) -> bool needs { std.Unsafe } {
     let s: Seg = load<Seg>(seg)
     let a: Vertex = load<Vertex>(s.v1)
     let b: Vertex = load<Vertex>(s.v2)
-    side_of(v.gx, v.gy, a.x, a.y, b.x - a.x, b.y - a.y) == 1
+    side_of(x, y, a.x, a.y, b.x - a.x, b.y - a.y) == 1
 }
 
 /// Draws a weapon or its flash.

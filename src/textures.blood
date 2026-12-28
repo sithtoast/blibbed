@@ -27,16 +27,16 @@ pub struct Texture {
 /// `lump` isn't above 0.
 @derive(Copy)
 @repr(C)
-priv struct TexColumn { lump: i32, offset: i32 }
+pub struct TexColumn { lump: i32, offset: i32 }
 
 @derive(Copy)
 @repr(C)
-priv struct TexPatch { x: i32, y: i32, lump: i32 }
+pub struct TexPatch { x: i32, y: i32, lump: i32 }
 
-/// A sprite lump's width and offsets, in fixed point.
+/// A sprite lump's size and offsets, in fixed point.
 @derive(Copy)
 @repr(C)
-pub struct SpriteSize { width: i32, left: i32, top: i32 }
+pub struct SpriteSize { width: i32, left: i32, top: i32, height: i32 }
 
 priv const MADE_AT: u64 = 24
 
@@ -263,7 +263,7 @@ pub fn init_sprite_sizes(mut w: World) needs { Raw } {
         if (i & 63) == 0 { print_text(".") }
         let patch: u64 = cache_lump(w.first_sprite + i, PU_CACHE).raw()
         store_at<SpriteSize>(w.sprite_sizes, i, SpriteSize {
-            width: lump_i16(patch) << 16, left: lump_i16(patch + 4) << 16, top: lump_i16(patch + 6) << 16,
+            width: lump_i16(patch) << 16, left: lump_i16(patch + 4) << 16, top: lump_i16(patch + 6) << 16, height: lump_i16(patch + 2) << 16,
         })
     }
 }
