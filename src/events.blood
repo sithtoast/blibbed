@@ -113,6 +113,23 @@ priv fn edge_at(next: i32, width: i32) -> i32 {
     if next < margin { -1 } else if next >= width - margin { 1 } else { 0 }
 }
 
+/// Whether the menu bar can open the picker while a game is on. One with others would end for this player without a question, so
+/// there it's only F10 and then C.
+pub fn can_open_picker() -> bool needs { Vars, std.Unsafe } { can_change() && !net_on() }
+
+/// The menu bar asks for something while a game is on: see `ASKED`.
+priv fn asked_for(what: i32) needs { Parts, Vars, std.Unsafe } {
+    if what == 'c' { switch_crispy() }
+    else if what == 'x' { if !options_open() { open_options() } }
+    else if can_open_picker() {
+        set_options_open(false)
+        // As after F10 and C, the menu keeps the game waiting, for when you come back without picking.
+        show_menu()
+        set_asked_page(what)
+        set_wants_change(true)
+    }
+}
+
 /// Collects what happened in the window, and what a replay says to do.
 pub fn collect_events() needs { Host, Libc, Parts, Vars, std.Unsafe } {
     grab()
@@ -127,6 +144,7 @@ pub fn collect_events() needs { Host, Libc, Parts, Vars, std.Unsafe } {
             LEFT_FOR => set_mouse_down(0),
             CRISPY => switch_crispy(),
             CRISPY_PAGE => if options_open() { set_options_open(false) } else { open_options() },
+            ASKED => asked_for(what[0]),
             _ => break,
         }
     }
@@ -168,6 +186,17 @@ test "keys and clicks wait for a tic" {
         move_mouse(4, 1)
         assert next_mouse(mut did) && did == [0i32, 8i32, 0i32]
         assert !next_mouse(mut did)
+    }
+}
+
+test "when the menu bar can open the picker" {
+    provide { Vars, std.Unsafe } {
+        let _ = make_memory()
+        assert !can_open_picker()
+        set_can_change(true)
+        assert can_open_picker()
+        set_net_on(true)
+        assert !can_open_picker()
     }
 }
 

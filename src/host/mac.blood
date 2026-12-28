@@ -24,6 +24,8 @@ priv const SIDES: [(i32, u64, u64); 6] = [
 priv const NOTCH: i64 = 30
 /// How many pictures the screen can have at once: one that shows, one that comes next, and some that it may still read.
 priv const PICTURES: i32 = 4
+/// What Help opens.
+priv const HOW_TO_PLAY: str = "https://github.com/sithtoast/blibbed/blob/main/docs/playing.md"
 /// Parts of a step of the mouse.
 priv const PARTS_OF_STEP: f64 = 65536.0
 
@@ -69,7 +71,9 @@ pub fn open_mac(full: bool) -> str needs { Host, Libc, Vars, std.Unsafe } {
     let kind: u64 = Host.new_class(kind_of(c"NSView"), c"BlibbedView", 0)
     for (what, about) in [
         (c"acceptsFirstResponder", c"B@:"), (c"windowShouldClose:", c"B@:@"), (c"applicationShouldTerminate:", c"Q@:@"),
-        (c"blibbedQuit:", c"v@:@"), (c"menuOpens:", c"v@:@"), (c"keyDown:", c"v@:@"),
+        (c"blibbedQuit:", c"v@:@"), (c"menuOpens:", c"v@:@"), (c"boxCloses:", c"v@:@"), (c"keyDown:", c"v@:@"),
+        (c"validateMenuItem:", c"B@:@"), (c"blibbedAbout:", c"v@:@"), (c"blibbedKeys:", c"v@:@"), (c"blibbedGames:", c"v@:@"),
+        (c"blibbedOthers:", c"v@:@"), (c"blibbedCrispy:", c"v@:@"), (c"blibbedOptions:", c"v@:@"), (c"blibbedHelp:", c"v@:@"),
         (c"windowDidBecomeKey:", c"v@:@"), (c"windowDidResignKey:", c"v@:@"),
         (c"windowDidResize:", c"v@:@"), (c"windowDidChangeBackingProperties:", c"v@:@"), (c"windowDidChangeScreen:", c"v@:@"),
         (c"windowWillEnterFullScreen:", c"v@:@"), (c"windowDidEnterFullScreen:", c"v@:@"), (c"windowDidFailToEnterFullScreen:", c"v@:@"),
@@ -123,6 +127,8 @@ pub fn open_mac(full: bool) -> str needs { Host, Libc, Vars, std.Unsafe } {
     // The menu bar takes the keys while a menu is open.
     let center: u64 = ask_mac(kind_of(c"NSNotificationCenter"), c"defaultCenter")
     let _ = Host.tell_4(center, Host.message(c"addObserver:selector:name:object:"), view, Host.message(c"menuOpens:"), mac_text("NSMenuDidBeginTrackingNotification"), 0)
+    // The box about Blibbed has the keyboard until it closes. This program has no loop of AppKit's, which would give it back.
+    let _ = Host.tell_4(center, Host.message(c"addObserver:selector:name:object:"), view, Host.message(c"boxCloses:"), mac_text("NSWindowWillCloseNotification"), 0)
     // Demos play for a long time with nobody touching a key. This also keeps short waits short.
     let _ = ask_mac(Host.tell_2(ask_mac(kind_of(c"NSProcessInfo"), c"processInfo"), Host.message(c"beginActivityWithOptions:reason:"), 0x1ff_00ff_ffff, mac_text("Playing")), c"retain")
 
@@ -151,23 +157,70 @@ pub fn alert_mac(text: str) needs { Host, Vars, std.Unsafe } {
     Host.empty_pool(pool)
 }
 
-/// The menu bar. macOS adds to these what every window has.
+/// The menu bar. macOS adds to these what every window has. While the game has the keyboard, it takes the keys with Option itself,
+/// so here those only show what they are.
 priv fn make_menus(app: u64, view: u64) needs { Host } {
     if !(std.os.target() is .MacOs) { return }
     let bar: u64 = ask_mac(ask_mac(kind_of(c"NSMenu"), c"alloc"), c"init")
     let own: u64 = add_menu(bar, "Blibbed")
+    add_own(own, view, "About Blibbed", c"blibbedAbout:", "", 0)
+    add_space(own)
+    add_own(own, view, "Keys and Options…", c"blibbedKeys:", ",", COMMANDS)
+    add_space(own)
     let _ = add_line(own, "Hide Blibbed", c"hide:", "h")
     let _ = tell(add_line(own, "Hide Others", c"hideOtherApplications:", "h"), c"setKeyEquivalentModifierMask:", ALTS | COMMANDS)
     let _ = add_line(own, "Show All", c"unhideAllApplications:", "")
-    let _ = tell(own, c"addItem:", ask_mac(kind_of(c"NSMenuItem"), c"separatorItem"))
-    let _ = tell(add_line(own, "Quit Blibbed", c"blibbedQuit:", "q"), c"setTarget:", view)
+    add_space(own)
+    add_own(own, view, "Quit Blibbed", c"blibbedQuit:", "q", COMMANDS)
+    let game: u64 = add_menu(bar, "Game")
+    add_own(game, view, "Change Game…", c"blibbedGames:", "", 0)
+    add_own(game, view, "Play with Others…", c"blibbedOthers:", "", 0)
+    let looks: u64 = add_menu(bar, "View")
+    add_own(looks, view, "Crispy Mode", c"blibbedCrispy:", "c", ALTS)
+    add_own(looks, view, "Crispy Options…", c"blibbedOptions:", "x", ALTS)
     let windows: u64 = add_menu(bar, "Window")
     let _ = add_line(windows, "Close", c"performClose:", "w")
     let _ = add_line(windows, "Minimize", c"performMiniaturize:", "m")
     let _ = add_line(windows, "Zoom", c"performZoom:", "")
     let _ = tell(add_line(windows, "Enter Full Screen", c"toggleFullScreen:", "f"), c"setKeyEquivalentModifierMask:", CTRLS | COMMANDS)
+    let help: u64 = add_menu(bar, "Help")
+    add_own(help, view, "How to Play", c"blibbedHelp:", "", 0)
     let _ = tell(app, c"setMainMenu:", bar)
     let _ = tell(app, c"setWindowsMenu:", windows)
+    let _ = tell(app, c"setHelpMenu:", help)
+}
+
+/// Adds a line that sends `does` to the view, with a key and the others to hold with it, if it has one.
+priv fn add_own(menu: u64, view: u64, name: str, does: std.ffi.CStr, key: str, held: u64) needs { Host } {
+    let line: u64 = add_line(menu, name, does, key)
+    let _ = tell(line, c"setTarget:", view)
+    if !key.is_empty() { let _ = tell(line, c"setKeyEquivalentModifierMask:", held) }
+}
+
+priv fn add_space(menu: u64) needs { Host } { let _ = tell(menu, c"addItem:", ask_mac(kind_of(c"NSMenuItem"), c"separatorItem")) }
+
+/// Whether a line of the menu bar can be chosen now. AppKit asks before it shows one, so this also sets its check mark.
+priv fn can_choose(line: u64) -> bool needs { Host, Vars, std.Unsafe } {
+    let does: u64 = ask_mac(line, c"action")
+    if called(does, c"blibbedCrispy:") { let _ = tell(line, c"setState:", if crispy() { 1 } else { 0 }) }
+    else if called(does, c"blibbedKeys:") || called(does, c"blibbedGames:") || called(does, c"blibbedOthers:") { return picking() || can_open_picker() }
+    else if !called(does, c"blibbedOptions:") { return true }
+    // Not while players gather for a game.
+    picking() || can_change()
+}
+
+/// macOS's own box about a program, with the version that the window's title has.
+priv fn show_about() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    let about: u64 = ask_mac(kind_of(c"NSMutableDictionary"), c"dictionary")
+    for (name, text) in [("ApplicationName", "Blibbed"), ("ApplicationVersion", VERSION), ("Version", "build $BUILD")] {
+        let _ = Host.tell_2(about, Host.message(c"setObject:forKey:"), mac_text(text), mac_text(name))
+    }
+    let _ = tell(mac_app(), c"orderFrontStandardAboutPanelWithOptions:", about)
+}
+
+priv fn show_help() needs { Host } {
+    let _ = tell(ask_mac(kind_of(c"NSWorkspace"), c"sharedWorkspace"), c"openURL:", tell(kind_of(c"NSURL"), c"URLWithString:", mac_text(HOW_TO_PLAY)))
 }
 
 priv fn add_menu(bar: u64, name: str) -> u64 needs { Host } {
@@ -370,10 +423,19 @@ priv fn called(message: u64, name: std.ffi.CStr) -> bool needs { Host } {
 pub fn mac_told(me: u64, message: u64, about: u64) -> u64 {
     provide { Host, Vars, std.Unsafe } {
         if called(message, c"acceptsFirstResponder") { return 1 }
+        if called(message, c"validateMenuItem:") { return if can_choose(about) { 1 } else { 0 } }
         // Before the program ends itself, it finishes the demo that it's recording. Otherwise nothing is left to do.
         if called(message, c"applicationShouldTerminate:") { if !demorecording() { return 1 }; happen(CLOSED, 0, 0); return 0 }
         if called(message, c"windowShouldClose:") || called(message, c"blibbedQuit:") { happen(CLOSED, 0, 0) }
         else if called(message, c"menuOpens:") { let_go_keys() }
+        else if called(message, c"boxCloses:") { if ask_mac(about, c"object") != window_id() { let _ = tell(window_id(), c"makeKeyAndOrderFront:", 0) } }
+        else if called(message, c"blibbedAbout:") { show_about() }
+        else if called(message, c"blibbedHelp:") { show_help() }
+        else if called(message, c"blibbedKeys:") { happen(ASKED, 'k', 0) }
+        else if called(message, c"blibbedGames:") { happen(ASKED, 'g', 0) }
+        else if called(message, c"blibbedOthers:") { happen(ASKED, 'n', 0) }
+        else if called(message, c"blibbedCrispy:") { happen(ASKED, 'c', 0) }
+        else if called(message, c"blibbedOptions:") { happen(ASKED, 'x', 0) }
         else if called(message, c"windowDidBecomeKey:") { focus_changed(true); keep_mac() }
         else if called(message, c"windowDidResignKey:") { focus_changed(false); keep_mac() }
         else if called(message, c"windowDidResize:") || called(message, c"windowDidChangeBackingProperties:") || called(message, c"windowDidChangeScreen:") { measure_mac() }

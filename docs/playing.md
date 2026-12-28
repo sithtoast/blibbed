@@ -94,6 +94,7 @@ Esc, Tab, Enter, Pause, F1 to F12, `-`, `=` and 1 to 8 always do what they did. 
 - For F1 to F12, most Mac keyboards need Fn held down too, unless System Settings says otherwise.
 - Two fingers up or down on a trackpad are the wheel.
 - The shortcuts of macOS rest while the game has the pointer, as Ctrl with an arrow would go to another desktop instead of firing. They're back while you hold Command, so Command+Tab goes to another program and Command+Q quits.
+- The menu bar has the picker's pages, Crispy mode and its options too. Press Esc first, which opens Doom's menu and lets go of the pointer. Command and the comma opens the keys. In a game with others, everyone waits while your menu bar is open, and only F10 and then C goes to the picker, as that leaves the game.
 
 ### Under WSL
 
