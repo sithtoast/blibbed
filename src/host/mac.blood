@@ -73,7 +73,7 @@ pub fn open_mac(full: bool) -> str needs { Host, Libc, Vars, std.Unsafe } {
         (c"acceptsFirstResponder", c"B@:"), (c"windowShouldClose:", c"B@:@"), (c"applicationShouldTerminate:", c"Q@:@"),
         (c"blibbedQuit:", c"v@:@"), (c"menuOpens:", c"v@:@"), (c"boxCloses:", c"v@:@"), (c"keyDown:", c"v@:@"),
         (c"validateMenuItem:", c"B@:@"), (c"blibbedAbout:", c"v@:@"), (c"blibbedKeys:", c"v@:@"), (c"blibbedGames:", c"v@:@"),
-        (c"blibbedOthers:", c"v@:@"), (c"blibbedCrispy:", c"v@:@"), (c"blibbedOptions:", c"v@:@"), (c"blibbedHelp:", c"v@:@"),
+        (c"blibbedOthers:", c"v@:@"), (c"blibbedCrispy:", c"v@:@"), (c"blibbedChip:", c"v@:@"), (c"blibbedOptions:", c"v@:@"), (c"blibbedHelp:", c"v@:@"),
         (c"windowDidBecomeKey:", c"v@:@"), (c"windowDidResignKey:", c"v@:@"),
         (c"windowDidResize:", c"v@:@"), (c"windowDidChangeBackingProperties:", c"v@:@"), (c"windowDidChangeScreen:", c"v@:@"),
         (c"windowWillEnterFullScreen:", c"v@:@"), (c"windowDidEnterFullScreen:", c"v@:@"), (c"windowDidFailToEnterFullScreen:", c"v@:@"),
@@ -177,6 +177,7 @@ priv fn make_menus(app: u64, view: u64) needs { Host } {
     add_own(game, view, "Play with Others…", c"blibbedOthers:", "", 0)
     let looks: u64 = add_menu(bar, "View")
     add_own(looks, view, "Crispy Mode", c"blibbedCrispy:", "c", ALTS)
+    add_own(looks, view, "Draw with Graphics Chip", c"blibbedChip:", "g", ALTS)
     add_own(looks, view, "Crispy Options…", c"blibbedOptions:", "x", ALTS)
     let windows: u64 = add_menu(bar, "Window")
     let _ = add_line(windows, "Close", c"performClose:", "w")
@@ -203,6 +204,11 @@ priv fn add_space(menu: u64) needs { Host } { let _ = tell(menu, c"addItem:", as
 priv fn can_choose(line: u64) -> bool needs { Host, Vars, std.Unsafe } {
     let does: u64 = ask_mac(line, c"action")
     if called(does, c"blibbedCrispy:") { let _ = tell(line, c"setState:", if crispy() { 1 } else { 0 }) }
+    else if called(does, c"blibbedChip:") {
+        let _ = tell(line, c"setState:", if crispy_chip() { 1 } else { 0 })
+        // The picker's page of options has it too.
+        return !picking() && can_change() && wants_sharp()
+    }
     else if called(does, c"blibbedKeys:") || called(does, c"blibbedGames:") || called(does, c"blibbedOthers:") { return picking() || can_open_picker() }
     else if !called(does, c"blibbedOptions:") { return true }
     // Not while players gather for a game.
@@ -435,6 +441,7 @@ pub fn mac_told(me: u64, message: u64, about: u64) -> u64 {
         else if called(message, c"blibbedGames:") { happen(ASKED, 'g', 0) }
         else if called(message, c"blibbedOthers:") { happen(ASKED, 'n', 0) }
         else if called(message, c"blibbedCrispy:") { happen(ASKED, 'c', 0) }
+        else if called(message, c"blibbedChip:") { happen(ASKED, 'd', 0) }
         else if called(message, c"blibbedOptions:") { happen(ASKED, 'x', 0) }
         else if called(message, c"windowDidBecomeKey:") { focus_changed(true); keep_mac() }
         else if called(message, c"windowDidResignKey:") { focus_changed(false); keep_mac() }

@@ -188,7 +188,7 @@ pub fn main() -> u8 {
             // There, the window is on Windows' screen.
             set_follows(!on_windows() && (std.sys.Fs.exists("/mnt/wslg") ?? false))
         }
-        let chip: ChipView = open_chip(std.sys.Env.var("BLIBBED_CHIP") ?? "")
+        let chip: ChipView = new_chip(std.sys.Env.var("BLIBBED_CHIP") ?? "")
         defer chip.close()
         let can_keep: bool = true
         // How to play with others, if the picker says so.
@@ -251,6 +251,7 @@ pub fn main() -> u8 {
             let changed: bool = net_missed()
             let leaves: bool = changed
             while !changed {
+                chip.follow()
                 next_frame()
                 if chip_asked() {
                     chip.keep()

@@ -120,6 +120,7 @@ pub fn can_open_picker() -> bool needs { Vars, std.Unsafe } { can_change() && !n
 /// The menu bar asks for something while a game is on: see `ASKED`.
 priv fn asked_for(what: i32) needs { Parts, Vars, std.Unsafe } {
     if what == 'c' { switch_crispy() }
+    else if what == 'd' { switch_chip() }
     else if what == 'x' { if !options_open() { open_options() } }
     else if can_open_picker() {
         set_options_open(false)
@@ -143,6 +144,7 @@ pub fn collect_events() needs { Host, Libc, Parts, Vars, std.Unsafe } {
             WHEEL => if !options_open() { set_mouse_wheel(mouse_wheel() + what[0]) },
             LEFT_FOR => set_mouse_down(0),
             CRISPY => switch_crispy(),
+            CHIP => switch_chip(),
             CRISPY_PAGE => if options_open() { set_options_open(false) } else { open_options() },
             ASKED => asked_for(what[0]),
             _ => break,

@@ -1,4 +1,4 @@
-/// Draws the level with the graphics chip, through Ferritin, if `BLIBBED_CHIP` is set and Crispy mode is on. This is a trial.
+/// Draws the level with the graphics chip, through Ferritin, if that is wanted and Crispy mode is on. This is a trial.
 ///
 /// The renderer still walks through the level, as that is what finds the sprites and marks the lines for the map. It leaves
 /// what the chip has to know in one block of memory, the scene. `ChipView.show` draws that, and over it the screen, wherever
@@ -397,6 +397,8 @@ priv linear struct Works {
 }
 
 pub linear struct ChipView {
+    /// Whether the processor goes on drawing as well.
+    priv both: bool = false
     priv works: Option<Works>
     priv wall_count: u64 = 0
     priv corner_count: u64 = 0
@@ -421,18 +423,49 @@ pub linear struct ChipView {
     priv runs: Vec<(i32, u64, u64)> = []
 }
 
-/// Opens the chip, if `how` isn't empty: with "both", the processor goes on drawing as well.
-pub fn open_chip(how: str) -> ChipView needs { ferritin.any.Chip, Engine, Libc, Vars, std.Unsafe } {
-    if how.is_empty() { return ChipView { works: .None } }
-    let made: Option<Works> = try { .Some(open_works()?) } catch { e => { warn("blibbed: ${e.what}\n"); .None } }
-    let c: ChipView = ChipView { works: made }
-    if c.works is .Some(_) {
-        set_chip_room(make_room(std.mem.size_of<ChipScene>() + ((MOST_SPRITES * SPRITE_WORDS + MOST_EDGES * EDGE_WORDS) * 4).to_u64() + MOST_STRETCHES.to_u64() * std.mem.size_of<Stretch>()))
-        set_chip_on(true)
-        set_chip_only(how != "both")
+/// Whether the chip can draw here: only on a Mac so far.
+pub fn chip_fits() -> bool { on_mac() }
+
+/// Switches between the chip and the processor, as Alt+G does. `ChipView.follow` sees to it before the next frame.
+pub fn switch_chip() needs { Vars, std.Unsafe } {
+    if !chip_fits() { return }
+    let can: bool = wants_sharp()
+    if can { set_crispy_chip(!crispy_chip()) }
+    if gamestate() != GS_LEVEL { return }
+    player_at(consoleplayer()).say(if !crispy() { c"The chip needs Crispy mode" } else if !can { c"The chip needs a sharper picture" } else if crispy_chip() { c"Graphics chip ON" } else { c"Graphics chip OFF" })
+}
+
+/// A view that isn't open yet. If `how` isn't empty, the chip is wanted from the start. With "both", the processor goes on
+/// drawing as well.
+pub fn new_chip(how: str) -> ChipView needs { Vars, std.Unsafe } {
+    if !how.is_empty() && chip_fits() { set_crispy_chip(true) }
+    ChipView { works: .None, both: how == "both" }
+}
+
+/// Has the chip draw from the next frame on, or the processor, whichever is wanted. The chip opens when it's first wanted, and
+/// then stays open, so that switching back is quick.
+pub fn ChipView.follow(mut c: ChipView) needs { ferritin.any.Chip, Play } {
+    let wanted: bool = crispy_chip() && wants_sharp() && chip_fits()
+    if wanted && c.works is .None {
+        let made: Option<Works> = try { .Some(open_works()?) } catch { e => { warn("blibbed: ${e.what}\n"); .None } }
+        let old: Option<Works> = std.mem.replace(mut c.works, move made)
+        if move old is .Some(o) { o.close() }
+        if c.works is .None { chip_fails(); return }
+        if chip_room() == 0 {
+            set_chip_room(make_room(std.mem.size_of<ChipScene>() + ((MOST_SPRITES * SPRITE_WORDS + MOST_EDGES * EDGE_WORDS) * 4).to_u64() + MOST_STRETCHES.to_u64() * std.mem.size_of<Stretch>()))
+        }
         warn("blibbed: the graphics chip draws the level\n")
     }
-    move c
+    set_chip_on(wanted)
+    set_chip_only(wanted && !c.both)
+}
+
+/// The chip can't draw, so the processor does until someone asks for the chip again.
+priv fn chip_fails() needs { Vars, std.Unsafe } {
+    set_crispy_chip(false)
+    set_chip_on(false)
+    set_chip_only(false)
+    if gamestate() == GS_LEVEL { player_at(consoleplayer()).say(c"The graphics chip can't draw") }
 }
 
 priv fn open_works() -> Works needs { ferritin.any.Chip } fails { ferritin.Error } {
@@ -517,7 +550,7 @@ pub fn ChipView.show(mut c: ChipView) needs { ferritin.any.Chip, Play } {
     let works: Option<Works> = std.mem.replace(mut c.works, .None)
     if move works is .Some(k) {
         let ok: bool = try { c.draw(mut k)?; true } catch { e => { warn("blibbed: ${e.what}\n"); false } }
-        if ok { set_chip_shows(chip_only()) } else { set_chip_only(false); set_chip_on(false) }
+        if ok { set_chip_shows(chip_only()) } else { chip_fails() }
         let old: Option<Works> = std.mem.replace(mut c.works, .Some(k))
         if move old is .Some(o) { o.close() }
     }

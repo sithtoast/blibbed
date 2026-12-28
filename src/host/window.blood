@@ -19,9 +19,11 @@ pub const LEFT_FOR: i32 = 6
 pub const CRISPY: i32 = 7
 /// Alt and X were.
 pub const CRISPY_PAGE: i32 = 8
-/// The menu bar of a Mac asks for something: 'c' to turn Crispy mode on or off, or a page. That is 'x' for Crispy mode's options,
+/// The menu bar of a Mac asks for something: 'c' to turn Crispy mode on or off, 'd' for the graphics chip, or a page. That is 'x' for Crispy mode's options,
 /// 'k' for the keys, 'n' for playing with others, and 'g' for the picker's lists of games.
 pub const ASKED: i32 = 9
+/// Alt and G were, where the graphics chip can draw.
+pub const CHIP: i32 = 10
 
 /// How many things that happened can wait. Each is three numbers.
 priv const MOST_HAPPENED: i32 = 1024
@@ -89,7 +91,7 @@ priv fn holder(key: i32) -> i32 needs { Vars, std.Unsafe } {
 pub fn holds(key: i32) -> bool needs { Vars, std.Unsafe } { holder(key) >= 0 }
 
 /// Takes note of a key. Alt and Enter together switch to the whole screen and back, Alt and C to Crispy mode and
-/// back, and Alt and X open the page of its options.
+/// back, and Alt and X open the page of its options. Alt and G switch between the graphics chip and the processor.
 pub fn key_changed(key: i32, down: bool) needs { Host, Vars, std.Unsafe } {
     let at: i32 = holder(key)
     if key == 0 || (!down && at < 0) { return }
@@ -97,8 +99,8 @@ pub fn key_changed(key: i32, down: bool) needs { Host, Vars, std.Unsafe } {
         if at < 0 { hold(key); if on_windows() { switch_windows() } else if on_mac() { switch_mac() } else { switch_x() } }
         return
     }
-    if down && (key == 'c' || key == 'x') && (holds(LEFT_ALT) || holds(RIGHT_ALT)) {
-        if at < 0 { hold(key); happen(if key == 'c' { CRISPY } else { CRISPY_PAGE }, 0, 0) }
+    if down && (key == 'c' || key == 'x' || (key == 'g' && chip_fits())) && (holds(LEFT_ALT) || holds(RIGHT_ALT)) {
+        if at < 0 { hold(key); happen(if key == 'c' { CRISPY } else if key == 'g' { CHIP } else { CRISPY_PAGE }, 0, 0) }
         return
     }
     if down { if at < 0 { hold(key) } } else { set_held_key(at, 0) }
@@ -223,4 +225,25 @@ test "where the picture goes" {
     // A wide one fills the window it is for, and for a moment another, while the window changes.
     assert place_for(424, 1920, 1080) == (0i32, 0i32, 1920i32, 1080i32) && place_for(424, 960, 720) == (0i32, 88i32, 960i32, 543i32)
     assert place_for(856, 4800, 1080) == (474i32, 0i32, 3852i32, 1080i32) && bars_for(856, 4800, 1080)[1] == (4326i32, 0i32, 474i32, 1080i32)
+}
+
+test "Alt with C, X and G" {
+    provide { Host, Vars, std.Unsafe } {
+        let _ = make_memory()
+        // Alone, they are keys like any other.
+        key_changed('g', true)
+        assert happened(0) == KEY && happened(2) == 'g'
+        key_changed('g', false)
+        set_happened_out(happened_in())
+        key_changed(LEFT_ALT, true)
+        let (c, x, g): (i32, i32, i32) = ('c', 'x', 'g')
+        for (key, asks) in [(c, CRISPY), (x, CRISPY_PAGE), (g, if chip_fits() { CHIP } else { KEY })] {
+            set_happened_out(happened_in())
+            key_changed(key, true)
+            assert happened_in() == happened_out() + 1 && happened(happened_out() * 3) == asks
+            // Holding it down doesn't ask again.
+            if asks != KEY { key_changed(key, true); assert happened_in() == happened_out() + 1 }
+            key_changed(key, false)
+        }
+    }
 }

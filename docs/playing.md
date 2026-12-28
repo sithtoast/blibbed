@@ -62,6 +62,7 @@ These are the keys at first, those of 1994. You can [choose others](#your-own-ke
 | Alt+Enter | full screen |
 | Alt+C | Crispy mode, or back |
 | Alt+X | [what Crispy mode does](#crispy-mode), and its extras |
+| Alt+G | on a Mac, in Crispy mode: draw the level with the graphics chip, or back |
 
 | Mouse | Does |
 |---|---|
@@ -90,11 +91,11 @@ Esc, Tab, Enter, Pause, F1 to F12, `-`, `=` and 1 to 8 always do what they did. 
 
 ### On a Mac
 
-- Alt is the Option key, so Option+Enter fills the screen, Option+C is Crispy mode, and Option+X opens its options.
+- Alt is the Option key, so Option+Enter fills the screen, Option+C is Crispy mode, Option+X opens its options, and Option+G switches to the graphics chip and back.
 - For F1 to F12, most Mac keyboards need Fn held down too, unless System Settings says otherwise.
 - Two fingers up or down on a trackpad are the wheel.
 - The shortcuts of macOS rest while the game has the pointer, as Ctrl with an arrow would go to another desktop instead of firing. They're back while you hold Command, so Command+Tab goes to another program and Command+Q quits.
-- The menu bar has the picker's pages, Crispy mode and its options too. Press Esc first, which opens Doom's menu and lets go of the pointer. Command and the comma opens the keys. In a game with others, everyone waits while your menu bar is open, and only F10 and then C goes to the picker, as that leaves the game.
+- The menu bar has the picker's pages, Crispy mode, the graphics chip and Crispy mode's options too. Press Esc first, which opens Doom's menu and lets go of the pointer. Command and the comma opens the keys. In a game with others, everyone waits while your menu bar is open, and only F10 and then C goes to the picker, as that leaves the game.
 
 ### Under WSL
 
@@ -113,6 +114,8 @@ Blibbed looks and moves as Doom did in 1994, unless you turn Crispy mode on, wit
 - In a wide window, and in full screen on a wide display, you see more of the level to the left and right, up to 32:9, where there are black bars otherwise. The middle shows what it did. The map, the melt and the stories fill the window too, and stone goes beside the status bar. So do pictures made for wide screens, which Steam's newer versions of the games have. Others keep their bars, and so does the picker.
 
 The window starts at 16:9 if Crispy mode was on when you last played, and at 4:3 if not. Make it wider, or press Alt+Enter, to see more.
+
+On a Mac, the graphics chip can draw the level, with Alt+G. Then it's as fine as the window has pixels, instead of 640 by 400. The menus, the status bar, the messages and the map stay as they are. This is a trial, so it's off until you turn it on. If the chip can't draw, the processor goes on doing it.
 
 It also has extras, which are all off until you turn them on:
 

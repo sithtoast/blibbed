@@ -525,6 +525,7 @@ priv fn wait_for_player(mut p: Picker) -> Next needs { Host, Vars, std.Unsafe } 
             BUTTON => if what[0] == 1 && what[1] != 0 { if under_pointer() is .Some(l) { return p.click(l.0, l.1) } },
             WHEEL => if what[0] != 0 { if under_pointer() is .Some(l) { p.roll(l.0, what[0] > 0); return .Stay } },
             ASKED => { p.asked(what[0]); return .Stay },
+            CHIP => if p.choosing { return p.press('g') },
             CRISPY => if p.gathering { p.crispy = !p.crispy } else if !p.controlling { return p.press('c') },
             CRISPY_PAGE => if !p.controlling && !p.gathering { return p.press(if p.choosing { 27 } else { 'x' }) },
             0 => wait_for(10),
