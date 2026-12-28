@@ -166,6 +166,26 @@ priv fn Picker.press_again(mut p: Picker, key: i32, again: bool) -> Next {
     .Stay
 }
 
+/// The menu bar asks for something: see `ASKED`. A page that already shows stays as it is.
+priv fn Picker.asked(mut p: Picker, what: i32) {
+    match what {
+        'c' => p.crispy = !p.crispy,
+        'x' => if !p.choosing { p.leave_pages(); p.open_choices() },
+        'k' => if !p.controlling { p.leave_pages(); p.controlling = true },
+        'n' => if !p.gathering { p.leave_pages(); p.open_others("") },
+        _ => p.leave_pages(),
+    }
+}
+
+/// Goes back to the lists from any page.
+priv fn Picker.leave_pages(mut p: Picker) {
+    p.controlling = false
+    p.controls.waiting = false
+    p.controls.note = ""
+    p.choosing = false
+    p.gathering = false
+}
+
 /// Shows the page of Crispy mode's options.
 priv fn Picker.open_choices(mut p: Picker) {
     p.choices.on[0] = p.crispy
@@ -431,6 +451,9 @@ priv fn show_picker(mut p: Picker, playing: Vec<Found>, data: str) -> bool needs
     p.crispy = crispy()
     p.controls = current_controls()
     p.choices = current_choices()
+    if asked_page() != 0 { p.asked(asked_page()); set_asked_page(0) }
+    set_picking(true)
+    defer { set_picking(false) }
     p.draw().show()
     while true {
         let next: Next = wait_for_player(mut p)
@@ -501,6 +524,7 @@ priv fn wait_for_player(mut p: Picker) -> Next needs { Host, Vars, std.Unsafe } 
             } else { p.let_go(what[1]) },
             BUTTON => if what[0] == 1 && what[1] != 0 { if under_pointer() is .Some(l) { return p.click(l.0, l.1) } },
             WHEEL => if what[0] != 0 { if under_pointer() is .Some(l) { p.roll(l.0, what[0] > 0); return .Stay } },
+            ASKED => { p.asked(what[0]); return .Stay },
             CRISPY => if p.gathering { p.crispy = !p.crispy } else if !p.controlling { return p.press('c') },
             CRISPY_PAGE => if !p.controlling && !p.gathering { return p.press(if p.choosing { 27 } else { 'x' }) },
             0 => wait_for(10),
@@ -602,6 +626,30 @@ test "picking with the mouse" {
     assert letter_under(0, 0, 960, 720) == .Some((0, 0)) && letter_under(959, 719, 960, 720) == .Some((79, 24)) && letter_under(960, 0, 960, 720) is .None
     // A wide window has empty sides, and a tall one an empty top and bottom.
     assert letter_under(319, 5, 1600, 720) is .None && letter_under(320, 5, 1600, 720) == .Some((0, 0)) && letter_under(5, 119, 960, 960) is .None && letter_under(5, 120, 960, 960) == .Some((0, 0))
+}
+
+test "what the menu bar asks the picker for" {
+    let p: Picker = new_picker(some_wads(), Picked {}, "/own")
+    p.asked('k')
+    assert p.controlling && p.press(13) == .Stay && p.controls.waiting
+    // Asking for the page that shows changes nothing, and another takes its place.
+    p.asked('k')
+    assert p.controls.waiting
+    p.asked('x')
+    assert p.choosing && !p.controlling && !p.controls.waiting && p.draw().row(0) == "Crispy mode"
+    p.asked('c')
+    assert p.crispy && p.choosing
+    p.asked('n')
+    assert p.gathering && !p.choosing && p.press('a') == .Stay && p.others.party.name == "a"
+    p.asked('n')
+    p.asked('c')
+    assert p.gathering && p.others.party.name == "a" && !p.crispy
+    p.asked('g')
+    assert !p.gathering && p.draw().row(0).starts_with("Blibbed") && p.press(27) == .Leave
+    // Without a game there is nothing to play with others.
+    let none: Picker = new_picker([], Picked {}, "/own")
+    none.asked('n')
+    assert !none.gathering
 }
 
 test "remembering what was picked" {
