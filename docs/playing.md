@@ -66,7 +66,7 @@ To change those, or to give each kind of artifact a key of its own, press K in t
 
 Its saved games are in `games/heretic`, in [the folder of the others](#saved-games-and-settings). They and its demos are the same files as in Chocolate Doom's Heretic, so each can go on with the other's.
 
-Heretic has no [Crispy mode](#crispy-mode) yet, and can't have add-ons or patches.
+[Crispy mode](#crispy-mode) works in Heretic too, but for the graphics chip and three of the extras. Heretic can't have add-ons or patches yet.
 
 ## Keys and mouse
 
@@ -154,6 +154,13 @@ It also has extras, which are all off until you turn them on:
 - **Brightmaps:** lamps, lit switches, exit signs, screens and some monsters' eyes shine in the dark. Which ones goes by the names and colours of the games' own pictures, so an add-on's own don't.
 
 To choose, press Alt+X while you play, or X in the picker. Esc goes back to the game, which waits meanwhile, unless you play with others. That page has the parts above too, so you can have only some of them.
+
+In Heretic:
+
+- The map, the stories and the scores fill a wide window, but for the picture of the way to the next level. That and the other pictures keep their bars.
+- **Numbers without the bar** are armor, ammunition and keys, as your health and the chosen artifact show there anyway.
+- **See-through effects** are what weapons and monsters shoot, but for solid things like axes and the balls of the mace, and explosions and the glitter of teleporters.
+- There are no coloured numbers, coloured blood or brightmaps, and the graphics chip doesn't draw it yet. The page of options leaves those out while you play it.
 
 Crispy mode changes only what you see: the rules, demos and saved games are the same.
 

@@ -6,20 +6,22 @@ priv const WAYS: [(i32, bool, i32); 4] = [(1, true, 0), (4, true, 0), (1, false,
 
 /// What `doom.tour_hash` is for Doom, with what Heretic has besides. The C it's compared with mixes in the same numbers. In a game
 /// with others it leaves out what differs from one player's computer to the next: the list of artifacts, the torch's flicker, what
-/// each reads, and more.
+/// each reads, and more. With `hash_unmapped` it leaves out what goes by when sounds end, as that depends on when frames show: the
+/// number for the pitch of the next sound, which the torch flickers by too.
 pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
     let alone: bool = !doom.net_on()
+    let steady: bool = alone && !doom.hash_unmapped()
     doom.set_hashed_tic(doom.gametic())
     doom.set_state_hash(0xcbf29ce484222325)
     doom.mix_all([
-        doom.gamestate(), doom.gamemap(), if alone { doom.rndindex() } else { 0 }, doom.prndindex(), doom.leveltime(), doom.totalkills(), doom.totalitems(), doom.totalsecret(),
+        doom.gamestate(), doom.gamemap(), if steady { doom.rndindex() } else { 0 }, doom.prndindex(), doom.leveltime(), doom.totalkills(), doom.totalitems(), doom.totalsecret(),
         doom.gameepisode(), doom.gameskill(), doom.bit(doom.respawnmonsters()), doom.paused(), doom.bit(doom.usergame()), doom.bit(doom.viewactive() && alone),
         doom.bit(doom.netgame()), doom.deathmatch(), doom.bit(doom.demoplayback()),
     ])
     if alone { doom.mix_all([
         doom.consoleplayer(), doom.displayplayer(), doom.bit(doom.inventory_open()), doom.inventory_at(), doom.inventory_place(), doom.inventory_tics(),
-        doom.torch(), doom.torch_change(),
     ]) }
+    if steady { doom.mix_all([doom.torch(), doom.torch_change()]) }
     doom.mix_all([
         doom.ambients(), doom.ambient_tics(), doom.ambient_volume(), if doom.level_timer() { doom.level_time_count() } else { 0 },
     ])
@@ -48,7 +50,7 @@ priv fn mix_player(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     for i in 0i32..6 { doom.mix(p.h_ammo(i).to_i64()); doom.mix(p.h_maxammo(i).to_i64()) }
     doom.mix_all([
         p.readyweapon(), p.pendingweapon(), p.attackdown(), p.usedown(), p.cheats(), p.refire(), p.killcount(), p.itemcount(), p.secretcount(),
-        p.damagecount(), p.bonuscount(), p.extralight(), if alone { p.fixedcolormap() } else { 0 }, if p.damagecount() != 0 { trace_of(p.attacker()) } else { 1 },
+        p.damagecount(), p.bonuscount(), p.extralight(), if alone && !doom.hash_unmapped() { p.fixedcolormap() } else { 0 }, if p.damagecount() != 0 { trace_of(p.attacker()) } else { 1 },
     ])
     if p.message() != 0 && alone {
         let i: i32 = 0

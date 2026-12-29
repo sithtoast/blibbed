@@ -108,7 +108,7 @@ priv fn shines(kind: i32, c: Rgb) -> bool {
 }
 
 /// Whether either of the two is on.
-priv fn wants_lights() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_FADE) || extra(EXTRA_SHINE) }
+priv fn wants_lights() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_FADE) || (extra(EXTRA_SHINE) && !is_heretic()) }
 
 /// Makes the shades and finds the pictures, once, if either extra is on.
 pub fn prepare_lights() needs { Raw } {
@@ -125,6 +125,9 @@ pub fn prepare_lights() needs { Raw } {
             for s in 0i32..KIND_SIZE / 256 { set_lit_shades(kind * KIND_SIZE + s * 256 + c, all[(if lit { c } else { s * 256 + c }).to_u64()].to_i32()) }
         }
     }
+    set_has_lights(true)
+    // The lists are of Doom's pictures.
+    if is_heretic() { return }
     for (kind, names) in LIT_WALLS {
         for name in names.split(" ") {
             let n: i32 = find_texture(key_of(name))
@@ -138,7 +141,6 @@ pub fn prepare_lights() needs { Raw } {
         let (_, name) = LIT_FLATS[i.to_u64()]
         set_lit_flat(i, find_lump(key_of(name)))
     }
-    set_has_lights(true)
 }
 
 priv fn colour_at_place(palette: u64, i: i32) -> Rgb needs { std.Unsafe } {
@@ -171,7 +173,7 @@ pub fn shades_at() -> u64 needs { Vars, std.Unsafe } { if wants_lights() && has_
 pub fn has_fades() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_FADE) && has_lights() }
 
 /// Whether parts of some pictures shine.
-pub fn has_shine() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_SHINE) && has_lights() }
+pub fn has_shine() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_SHINE) && has_lights() && !is_heretic() }
 
 /// What to add to the shade of a sprite for parts that shine, or 0.
 pub fn sprite_shine(sprite: i32, frame: i32) -> i32 needs { Vars, std.Unsafe } { if has_shine() { lit_sprite(sprite, frame) * KIND_SIZE } else { 0 } }

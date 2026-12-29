@@ -25,17 +25,17 @@ pub fn Display.open(mut d: Display, hidden: bool) {
 
 pub fn Display.draw(mut d: Display) needs { Play } {
     if d.hidden { return }
-    if is_heretic() {
-        heretic.draw_frame(d.last == -1)
-        d.last = GS_LEVEL
-        return
-    }
     set_chip_level(false)
     if options_open() {
         // The game's own screen waits below, and in a game alone, so does the game.
         catch_up()
         options_sheet().paint()
         show_picture()
+        return
+    }
+    if is_heretic() {
+        heretic.draw_frame(d.last == -1)
+        d.last = GS_LEVEL
         return
     }
     let melts: bool = gamestate() != wipegamestate()

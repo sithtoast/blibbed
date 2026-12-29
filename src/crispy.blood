@@ -12,22 +12,17 @@ namespace doom
 pub const SHARP_SIZE: u64 = 684800
 priv const COVER_SIZE: i32 = 64000
 
-/// Whether Crispy mode is on and there is any: Heretic has none yet, and draws as if it were off.
-pub fn is_crispy() -> bool needs { Vars, std.Unsafe } { crispy() && !is_heretic() }
-
-/// Says that there is no Crispy mode in this game.
-pub fn refuse_crispy() needs { Vars, std.Unsafe } { if gamestate() == GS_LEVEL { heretic.insist(player_at(consoleplayer()), c"CRISPY MODE IS ONLY FOR DOOM SO FAR") } }
-
 /// Turns it on or off, as Alt+C does.
 pub fn switch_crispy() needs { Vars, std.Unsafe } {
-    if is_heretic() { refuse_crispy(); return }
     set_crispy(!crispy())
     set_view(screenblocks(), detail_level())
-    if gamestate() == GS_LEVEL { player_at(consoleplayer()).say(if crispy() { c"Crispy mode ON" } else { c"Crispy mode OFF" }) }
+    if gamestate() != GS_LEVEL { return }
+    if is_heretic() { heretic.insist(player_at(consoleplayer()), if crispy() { c"CRISPY MODE ON" } else { c"CRISPY MODE OFF" }) }
+    else { player_at(consoleplayer()).say(if crispy() { c"Crispy mode ON" } else { c"Crispy mode OFF" }) }
 }
 
 /// Whether the level should be drawn twice as fine. A new size is what makes it so: see `Render.change_size`.
-pub fn wants_sharp() -> bool needs { Vars, std.Unsafe } { is_crispy() && crispy_sharp() && pixel_scale() == 2 }
+pub fn wants_sharp() -> bool needs { Vars, std.Unsafe } { crispy() && crispy_sharp() && pixel_scale() == 2 }
 
 /// Where the renderer draws, and how many pixels that has.
 pub fn view_at() -> u64 needs { Vars, std.Unsafe } { if !sharp() { screen_at() } else if coarse() { sharp_new_address() } else { sharp_at_address() } }
@@ -146,7 +141,7 @@ priv const PLACE_TRIES: u64 = 16
 priv const LEAP: i32 = 64 * FRACUNIT
 
 /// Whether to draw between the tics.
-pub fn wants_smooth() -> bool needs { Vars, std.Unsafe } { is_crispy() && crispy_smooth() && !singletics() }
+pub fn wants_smooth() -> bool needs { Vars, std.Unsafe } { crispy() && crispy_smooth() && !singletics() }
 
 /// Whether anything can move between the tics now. The menu stops a game for one.
 pub fn is_smooth() -> bool needs { Vars, std.Unsafe } {
@@ -185,6 +180,7 @@ pub fn remember_places() needs { Vars, std.Unsafe } {
     if p.mo().some() { set_was_angle(p.mo().angle()) }
     set_was_hand_x(p.psprite(0).sx())
     set_was_hand_y(p.psprite(0).sy())
+    if is_heretic() { set_was_tilt(heretic.tilt_of(p)) }
 }
 
 priv fn find_spot(thing: u64) -> Option<Was> needs { Vars, std.Unsafe } {
@@ -246,6 +242,7 @@ pub fn seen_eye(p: Player, eye: Eye, blend: i32) -> Eye needs { Vars, std.Unsafe
     out.z = between(was_viewz(), eye.z, blend)
     let turned: i32 = (p.mo().angle() - was_angle()).to_i32()
     out.angle = eye.angle - turned.to_u32() + mul(turned, blend).to_u32()
+    if is_heretic() { out.tilt = between(was_tilt(), eye.tilt, blend) }
     // The flash is where the weapon is.
     for i in 0u64..2u64 {
         out.hands[i].sx = between(was_hand_x(), eye.hands[i].sx, blend)

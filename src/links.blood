@@ -168,6 +168,8 @@ pub extern service Parts {
     @c_symbol("part_h_bar_tic") fn h_bar_tic_fn() -> std.ffi.CFn<Kept>
     fn h_draw_bar(at: u64) = "part_h_draw_bar"
     @c_symbol("part_h_draw_bar") fn h_draw_bar_fn() -> std.ffi.CFn<Kept>
+    fn h_draw_secret(at: u64) = "part_h_draw_secret"
+    @c_symbol("part_h_draw_secret") fn h_draw_secret_fn() -> std.ffi.CFn<Kept>
     fn h_cheat(at: u64, a0: u8) = "part_h_cheat"
     @c_symbol("part_h_cheat") fn h_cheat_fn() -> std.ffi.CFn<Kept>
     fn h_open_chat(at: u64) = "part_h_open_chat"
@@ -184,7 +186,7 @@ pub extern service Parts {
     @c_symbol("part_h_map_takes") fn h_map_takes_fn() -> std.ffi.CFn<Kept>
     fn h_map_tic(at: u64) = "part_h_map_tic"
     @c_symbol("part_h_map_tic") fn h_map_tic_fn() -> std.ffi.CFn<Kept>
-    fn h_draw_map(at: u64, a0: u64, n0: u64) = "part_h_draw_map"
+    fn h_draw_map(at: u64, a0: u64, n0: u64, a1: u64, n1: u64) = "part_h_draw_map"
     @c_symbol("part_h_draw_map") fn h_draw_map_fn() -> std.ffi.CFn<Kept>
     fn h_close_map(at: u64) = "part_h_close_map"
     @c_symbol("part_h_close_map") fn h_close_map_fn() -> std.ffi.CFn<Kept>
@@ -853,6 +855,13 @@ pub fn h_draw_bar() needs { Parts, Vars, std.Unsafe } {
     Parts.h_draw_bar(heretic_bar_part())
 }
 
+@c_fn("part_h_draw_secret")
+pub fn part_h_draw_secret(mut p: heretic.Bar) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw_secret() } }
+pub fn h_draw_secret() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.h_draw_secret_fn()
+    Parts.h_draw_secret(heretic_bar_part())
+}
+
 @c_fn("part_h_cheat")
 pub fn part_h_cheat(mut p: heretic.Cheats, a0: u8) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.take(a0) } }
 pub fn h_cheat(a0: u8) needs { Parts, Vars, std.Unsafe } {
@@ -910,10 +919,10 @@ pub fn h_map_tic() needs { Parts, Vars, std.Unsafe } {
 }
 
 @c_fn("part_h_draw_map")
-pub fn part_h_draw_map(mut p: heretic.Map, mut a0: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw(mut a0) } }
+pub fn part_h_draw_map(mut p: heretic.Map, mut a0: [u8], mut a1: [u8]) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw(mut a0, mut a1) } }
 pub fn h_draw_map() needs { Parts, Vars, std.Unsafe } {
     let _ = Parts.h_draw_map_fn()
-    Parts.h_draw_map(heretic_map_part(), screen_at(), 64000)
+    Parts.h_draw_map(heretic_map_part(), screen_at(), 64000, beside_at_address(), BESIDE_SIZE)
 }
 
 @c_fn("part_h_close_map")

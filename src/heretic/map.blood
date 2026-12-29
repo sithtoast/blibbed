@@ -98,6 +98,9 @@ pub struct Map {
     /// Where on the parchment the screen's corner is, in pixels.
     paper_x: i32, paper_y: i32,
 
+    /// What it's drawn on.
+    on: Paper,
+
     /// Whether it stays where you move it, rather than following the player.
     free: bool,
     /// Where the player was when it last followed, and when the parchment did.
@@ -108,6 +111,13 @@ pub struct Map {
     /// The level that all this is for.
     episode: i32, level: i32,
 }
+
+/// What the map is drawn on: how many pixels show on each side of the screen, how long a row is, and where in it the screen starts.
+@derive(Copy)
+@repr(C)
+priv struct Paper { side: i32, row: i32, corner: i32 }
+
+priv const ON_SCREEN: Paper = Paper { side: 0, row: MAP_W, corner: 0 }
 
 priv const NEVER_SEEN: i32 = std.i32.MAX
 
@@ -306,19 +316,33 @@ priv fn Map.release(mut m: Map, key: i32) {
 
 // Drawing.
 
-pub fn Map.draw(mut m: Map, mut screen: [u8]) needs { doom.Raw } {
+/// In a wide window it's drawn on what is beside the screen first, whose middle then goes on the screen.
+pub fn Map.draw(mut m: Map, mut screen: [u8], mut beside: [u8]) needs { doom.Raw } {
     if !m.free {
         // It moves half as far as you do.
         let me: doom.Mobj = my_body()
         m.move_paper((m.pixels(me.x()) - m.pixels(m.seen_paper.x)) >> 1, (m.pixels(m.seen_paper.y) - m.pixels(me.y())) >> 1)
         m.seen_paper = doom.Spot { x: me.x(), y: me.y() }
     }
+    if doom.margin() == 0 { m.on = ON_SCREEN; m.draw_on(mut screen) } else {
+        m.on = Paper { side: doom.margin(), row: doom.WIDEST, corner: doom.BESIDE_AT }
+        m.draw_on(mut beside)
+        for y in 0i32..MAP_H {
+            for x in 0i32..MAP_W { screen[(y * MAP_W + x).to_u64()] = beside[(y * m.on.row + m.on.corner + x).to_u64()] }
+        }
+    }
+    let (episode, map) = (doom.gameepisode(), doom.gamemap())
+    if episode <= (if doom.gamemode() == doom.RETAIL { 5 } else { 3 }) && map < 10 { write(20, 145, "E${episode}M$map:  ${place_name(episode, map)}") }
+}
+
+priv fn Map.draw_on(m: Map, mut screen: [u8]) needs { doom.Raw } {
     let paper: u64 = doom.cache_lump(doom.must_find_named("AUTOPAGE"), doom.PU_CACHE).raw()
     for y in 0i32..MAP_H {
         let row: i32 = (y + m.paper_y) % MAP_H * MAP_W
-        for x in 0i32..MAP_W {
-            let at: i32 = x + m.paper_x
-            screen[(y * MAP_W + x).to_u64()] = doom.load_at<u8>(paper, row + (if at < MAP_W { at } else { at - MAP_W }))
+        let at: i32 = (m.paper_x - m.on.side + MAP_W) % MAP_W
+        for x in -m.on.side..MAP_W + m.on.side {
+            screen[(y * m.on.row + m.on.corner + x).to_u64()] = doom.load_at<u8>(paper, row + at)
+            at = if at + 1 < MAP_W { at + 1 } else { 0 }
         }
     }
     m.draw_walls(mut screen)
@@ -335,8 +359,6 @@ pub fn Map.draw(mut m: Map, mut screen: [u8]) needs { doom.Raw } {
             if s.x() != 0 || s.y() != 0 { m.draw_shape(mut screen, KEY, s.x(), s.y(), 0, colour) }
         }
     }
-    let (episode, map) = (doom.gameepisode(), doom.gamemap())
-    if episode <= (if doom.gamemode() == doom.RETAIL { 5 } else { 3 }) && map < 10 { write(20, 145, "E${episode}M$map:  ${place_name(episode, map)}") }
 }
 
 priv fn Map.draw_walls(m: Map, mut screen: [u8]) needs { doom.Vars, std.Unsafe } {
@@ -395,23 +417,25 @@ priv fn Map.draw_shape(m: Map, mut screen: [u8], shape: [doom.Stroke], x: i32, y
 /// Draws the part of a line that shows. Walls and steps are soft.
 @overflow(wrap)
 priv fn Map.draw_line(m: Map, mut screen: [u8], x1: i32, y1: i32, x2: i32, y2: i32, colour: i32) {
-    if (y1 > m.y + m.h && y2 > m.y + m.h) || (y1 < m.y && y2 < m.y) || (x1 < m.x && x2 < m.x) || (x1 > m.x + m.w && x2 > m.x + m.w) { return }
+    let (left, right) = (m.x - m.units(m.on.side), m.x + m.w + m.units(m.on.side))
+    if (y1 > m.y + m.h && y2 > m.y + m.h) || (y1 < m.y && y2 < m.y) || (x1 < left && x2 < left) || (x1 > right && x2 > right) { return }
     let a: doom.Spot = m.on_screen(x1, y1)
     let b: doom.Spot = m.on_screen(x2, y2)
-    if !doom.clip_line(mut a, mut b, 0, MAP_H) { return }
+    if !doom.clip_line(mut a, mut b, m.on.side, MAP_H) { return }
     match colour {
-        WALL_COLOUR => draw_soft(mut screen, a, b, SHADES[0]),
-        FLOOR_COLOUR => draw_soft(mut screen, a, b, SHADES[1]),
-        CEILING_COLOUR => draw_soft(mut screen, a, b, SHADES[2]),
-        _ => doom.draw_dots(mut screen, 0, MAP_W, a, b, colour.to_u8()),
+        WALL_COLOUR => draw_soft(mut screen, m.on, a, b, SHADES[0]),
+        FLOOR_COLOUR => draw_soft(mut screen, m.on, a, b, SHADES[1]),
+        CEILING_COLOUR => draw_soft(mut screen, m.on, a, b, SHADES[2]),
+        _ => doom.draw_dots(mut screen, m.on.corner, m.on.row, a, b, colour.to_u8()),
     }
 }
 
 /// Draws a dot of a soft line, `off` shades from its own colour, and more of them near the map's edges. `last` is how many it can be.
-priv fn draw_dot(mut screen: [u8], x: i32, y: i32, shades: [u8], off: i32, last: i32) {
-    let at: i32 = y * MAP_W + x
-    if at < 0 { return }
-    let more: i32 = off + fade(x, MAP_W) + fade(y, MAP_H)
+/// On the screen alone, one just past an edge shows in the next row, or on the bar, as in the original.
+priv fn draw_dot(mut screen: [u8], on: Paper, x: i32, y: i32, shades: [u8], off: i32, last: i32) {
+    let at: i32 = y * on.row + on.corner + x
+    if at < 0 || (on.side > 0 && (y < 0 || y >= MAP_H || x < -on.side || x >= MAP_W + on.side)) { return }
+    let more: i32 = off + fade(x + on.side, MAP_W + on.side * 2) + fade(y, MAP_H)
     screen[at.to_u64()] = shades[(if last > 0 && more > last { last } else { std.num.min(more, off + 6) }).to_u64()]
 }
 
@@ -419,17 +443,17 @@ priv fn fade(at: i32, size: i32) -> i32 { if at < FADES { 7 - (at >> 2) } else i
 
 /// Wu's way to draw a line: two dots side by side share each step, by how near the line is to either.
 @overflow(wrap)
-priv fn draw_soft(mut screen: [u8], a: doom.Spot, b: doom.Spot, shades: [u8]) {
+priv fn draw_soft(mut screen: [u8], on: Paper, a: doom.Spot, b: doom.Spot, shades: [u8]) {
     let (x, y, end_x, end_y) = if a.y > b.y { (b.x, b.y, a.x, a.y) } else { (a.x, a.y, b.x, b.y) }
     let step: i32 = if end_x >= x { 1 } else { -1 }
     let wide: i32 = (end_x - x).abs()
     let high: i32 = end_y - y
-    draw_dot(mut screen, x, y, shades, 0, 0)
+    draw_dot(mut screen, on, x, y, shades, 0, 0)
     if wide == 0 || high == 0 || wide == high {
         for _ in 0i32..std.num.max(wide, high) {
             if wide != 0 { x += step }
             if high != 0 { y += 1 }
-            draw_dot(mut screen, x, y, shades, 0, 0)
+            draw_dot(mut screen, on, x, y, shades, 0, 0)
         }
         return
     }
@@ -443,20 +467,20 @@ priv fn draw_soft(mut screen: [u8], a: doom.Spot, b: doom.Spot, shades: [u8]) {
         let over: bool = past <= before
         if tall { if over { x += step }; y += 1 } else { if over { y += 1 }; x += step }
         let off: i32 = past >> 13
-        draw_dot(mut screen, x, y, shades, off, 7)
-        draw_dot(mut screen, if tall { x + step } else { x }, if tall { y } else { y + 1 }, shades, off ^ 7, 7)
+        draw_dot(mut screen, on, x, y, shades, off, 7)
+        draw_dot(mut screen, on, if tall { x + step } else { x }, if tall { y } else { y + 1 }, shades, off ^ 7, 7)
     }
-    draw_dot(mut screen, end_x, end_y, shades, 0, 0)
+    draw_dot(mut screen, on, end_x, end_y, shades, 0, 0)
 }
 
 test "soft lines" {
     let screen: [u8; 64000] = [0; 64000]
     let row: fn(i32) -> u64 = { y => (y * MAP_W + 100).to_u64() }
-    draw_soft(mut screen, doom.Spot { x: 100, y: 50 }, doom.Spot { x: 100, y: 48 }, SHADES[0])
+    draw_soft(mut screen, ON_SCREEN, doom.Spot { x: 100, y: 50 }, doom.Spot { x: 100, y: 48 }, SHADES[0])
     assert screen[row(48)] == 96 && screen[row(49)] == 96 && screen[row(50)] == 96 && screen[row(51)] == 0
-    draw_soft(mut screen, doom.Spot { x: 100, y: 60 }, doom.Spot { x: 104, y: 62 }, SHADES[1])
+    draw_soft(mut screen, ON_SCREEN, doom.Spot { x: 100, y: 60 }, doom.Spot { x: 104, y: 62 }, SHADES[1])
     assert screen[row(60)] == 110 && screen[row(60) + 1] == 106 && screen[row(61) + 1] == 107 && screen[row(62) + 4] == 110
     // They fade towards the corner.
-    draw_dot(mut screen, 0, 0, SHADES[2], 0, 0)
+    draw_dot(mut screen, ON_SCREEN, 0, 0, SHADES[2], 0, 0)
     assert screen[0] == 81
 }

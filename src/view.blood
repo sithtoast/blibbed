@@ -70,7 +70,7 @@ pub struct Eye {
     x: i32, y: i32, z: i32, angle: u32,
     extra_light: i32, fixed_shade: i32, light: i32, shadowed: i32,
     hands: [Hand; 2],
-    /// In Heretic, how many rows below its middle the view looks straight ahead.
+    /// In Heretic, how many of the screen's rows below its middle the view looks straight ahead, in fixed point.
     tilt: i32,
 }
 
@@ -470,7 +470,7 @@ priv fn begin(mut r: Render, w: World, eye: Eye) needs { std.Unsafe } {
     r.extra_light = eye.extra_light
     r.fixed_shade = if eye.fixed_shade != 0 { eye.fixed_shade * 256 } else { -1 }
     r.fades = w.fades
-    let middle: i32 = r.view.height / 2 + eye.tilt * r.fine
+    let middle: i32 = r.view.height / 2 + ((eye.tilt * r.fine) >> 16)
     if middle != r.center_y {
         r.center_y = middle
         r.center_yf = middle << 16

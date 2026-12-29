@@ -84,6 +84,8 @@ priv fn mixed(x: i32, y: i32, p: doom.Picture, shadow: bool) needs { doom.Raw } 
     if left < 0 || top < 0 || left + p.width() > doom.SCREEN_W || top + p.height() > doom.SCREEN_H { doom.stop_with("Bad V_DrawShadowedPatch") }
     let screen: u64 = doom.screen_at()
     let end: i32 = doom.SCREEN_W * doom.SCREEN_H
+    // In Crispy mode, the level is on a finer picture wherever nothing covers it, so that's what shows behind this.
+    let sharp: bool = doom.sharp()
     for i in 0i32..p.width() {
         let post: u64 = doom.patch_column(p.at, i)
         while doom.load<u8>(post) != 255 {
@@ -94,9 +96,10 @@ priv fn mixed(x: i32, y: i32, p: doom.Picture, shadow: bool) needs { doom.Raw } 
                 let c: i32 = doom.load_at<u8>(post + 3, n).to_i32()
                 if shadow {
                     let below: i32 = to + 2 * doom.SCREEN_W + 2
-                    if below < end { doom.store_at<u8>(screen, below, doom.load_at<u8>(mixes, doom.load_at<u8>(screen, below).to_i32())) }
+                    if below < end && sharp && is_open(below) { mix_fine(mixes, below) } else if below < end { doom.store_at<u8>(screen, below, doom.load_at<u8>(mixes, doom.load_at<u8>(screen, below).to_i32())) }
                     doom.store_at<u8>(screen, to, c.to_u8())
-                } else {
+                    if sharp { doom.store_at<u8>(doom.cover_at_address(), to, 1) }
+                } else if sharp && is_open(to) { mix_fine(mixes + (c * 256).to_u64(), to) } else {
                     doom.store_at<u8>(screen, to, doom.load_at<u8>(mixes, c * 256 + doom.load_at<u8>(screen, to).to_i32()))
                 }
             }
@@ -105,16 +108,31 @@ priv fn mixed(x: i32, y: i32, p: doom.Picture, shadow: bool) needs { doom.Raw } 
     }
 }
 
+/// Whether the level shows at a place on the screen, on its fine picture.
+priv fn is_open(at: i32) -> bool needs { doom.Vars, std.Unsafe } { doom.load_at<u8>(doom.cover_at_address(), at) == 0 }
+
+/// Mixes the four fine pixels at a place on the screen with a colour, whose mixes are at `mixes`.
+priv fn mix_fine(mixes: u64, at: i32) needs { doom.Vars, std.Unsafe } {
+    let across: i32 = doom.screen_wide() * 2
+    let to: i32 = at / doom.SCREEN_W * 2 * across + doom.margin() * 2 + at % doom.SCREEN_W * 2
+    for i in [to, to + 1, to + across, to + across + 1] {
+        doom.store_at<u8>(doom.sharp_at_address(), i, doom.load_at<u8>(mixes, doom.load_at<u8>(doom.sharp_at_address(), i).to_i32()))
+    }
+}
+
 /// Shows a whole screen from the WAD, which is just its pixels.
 pub fn show_page(name: str) needs { doom.Raw } { show_lump(doom.must_find_named(name)) }
 
 pub fn show_lump(n: i32) needs { doom.Raw } {
+    // The menu's pages come over a level too.
+    if doom.sharp() { doom.cover_all(true); doom.black_sides() }
     doom.copy_rect(0, 0, doom.cache_lump(n, doom.PU_CACHE).raw(), doom.SCREEN_W, doom.SCREEN_H, 0, 0)
 }
 
-/// Covers the first `rows` rows of the screen with a flat.
+/// Covers the first `rows` rows of the screen with a flat, and in a wide window what is beside it.
 pub fn cover(name: str, rows: i32) needs { doom.Raw } {
     let tile: u64 = doom.cache_lump(doom.must_find_named(name), doom.PU_CACHE).raw()
+    if doom.margin() > 0 { doom.tile_sides(tile, 0) }
     for y in 0i32..rows {
         for x in 0i32..doom.SCREEN_W / 8 {
             doom.store_at<u64>(doom.screen_at(), y * doom.SCREEN_W / 8 + x, doom.load_at<u64>(tile, (y & 63) * 8 + (x & 7)))

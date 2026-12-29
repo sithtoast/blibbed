@@ -134,7 +134,7 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, Vars, std.U
     if w.heretic {
         let m: Mobj = Mobj { at }
         if (m.flags2() & heretic.MF2_DONTDRAW) != 0 { return }
-        if (m.flags2() & heretic.MF2_FEETARECLIPPED) != 0 && t.z <= m.sector().floorheight() { sunk = 10 }
+        if (m.flags2() & heretic.MF2_FEETARECLIPPED) != 0 && m.z() <= m.sector().floorheight() { sunk = 10 }
     }
     let dx: i32 = t.x - r.x
     let dy: i32 = t.y - r.y
@@ -334,9 +334,10 @@ priv fn draw_hand(mut r: Render, mut screen: [u8], w: World, eye: Eye, h: Hand) 
         step: if flip { -r.hand_step } else { r.hand_step },
         mid: 100 * FRACUNIT + FRACUNIT / 2 / r.fine - (h.sy - size.top) - if w.heretic { heretic.hand_lower(r) } else { 0 },
         lump, flags: 0, hand: true, sunk: 0,
-        shade: if eye.shadowed != 0 { if w.heretic { r.scale_light[r.sprite_light.to_u64()][47] } else { SHADOW } }
-            else if r.fixed_shade >= 0 { r.fixed_shade }
-            else if (h.frame & BRIGHT) != 0 { 0 }
+        // In Heretic, a player who is nearly invisible has a weapon as bright as the place, whatever else would light it.
+        shade: if eye.shadowed != 0 && !w.heretic { SHADOW }
+            else if r.fixed_shade >= 0 && eye.shadowed == 0 { r.fixed_shade }
+            else if (h.frame & BRIGHT) != 0 && eye.shadowed == 0 { 0 }
             else if r.fades { r.scale_shade(r.sprite_light.to_u64(), 0x7fffffff) }
             else { r.scale_light[r.sprite_light.to_u64()][47] },
         lit_rows: 0, dye: 0, mixes: if w.heretic && eye.shadowed != 0 { w.ghosts } else { 0 },

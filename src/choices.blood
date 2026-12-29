@@ -25,7 +25,12 @@ pub struct Choices {
     on: [bool; 15],
     /// Which row the keys are at.
     at: u64 = 0,
+    /// Whether this is for a game of Heretic, which hasn't all of them.
+    heretic: bool = false,
 }
+
+/// The rows that do nothing in Heretic: the graphics chip, numbers that change colour, blood in others, and what shines in the dark.
+priv const ONLY_DOOM: [u64; 4] = [CHIP_ROW, 8, 11, 14]
 
 /// What a first game has.
 pub fn usual_choices() -> [bool; 15] {
@@ -55,7 +60,22 @@ pub fn Choices.apply(c: Choices) needs { Vars, std.Unsafe } {
     for i in 0i32..EXTRAS { set_extra_on(i, c.on[FIRST_EXTRA + i.to_u64()]) }
 }
 
-priv fn has_row(row: u64) -> bool { row != CHIP_ROW || chip_fits() }
+priv fn Choices.has_row(c: Choices, row: u64) -> bool {
+    if c.heretic { for r in ONLY_DOOM { if r == row { return false } } }
+    row != CHIP_ROW || chip_fits()
+}
+
+/// Goes up from a row that isn't there.
+pub fn Choices.settle(mut c: Choices) { while !c.has_row(c.at) { c.at -= 1 } }
+
+/// Goes to the next row that is there, or the one before, if there is any.
+priv fn Choices.step(mut c: Choices, down: bool) {
+    let to: u64 = c.at
+    while if down { to + 1 < CHOICE_ROWS } else { to > 0 } {
+        to = if down { to + 1 } else { to - 1 }
+        if c.has_row(to) { c.at = to; return }
+    }
+}
 
 priv fn Choices.change(mut c: Choices, row: u64) { c.on[row] = !c.on[row] }
 
@@ -65,11 +85,11 @@ pub fn Choices.press(mut c: Choices, sym: i32, again: bool) -> bool {
         27 => return false,
         13 | 32 | 0x40000058 => if !again { c.change(c.at) },
         'c' => if !again { c.change(0) },
-        'g' => if !again && has_row(CHIP_ROW) { c.change(CHIP_ROW) },
-        0x40000051 => { c.at = std.num.min(c.at + 1, CHOICE_ROWS - 1); if !has_row(c.at) { c.at += 1 } },
-        0x40000052 => { c.at = std.num.max(c.at, 1) - 1; if !has_row(c.at) { c.at -= 1 } },
+        'g' => if !again && c.has_row(CHIP_ROW) { c.change(CHIP_ROW) },
+        0x40000051 => c.step(true),
+        0x40000052 => c.step(false),
         0x4000004a => c.at = 0,
-        0x4000004d => c.at = CHOICE_ROWS - 1,
+        0x4000004d => { c.at = CHOICE_ROWS - 1; c.settle() },
         _ => (),
     }
     true
@@ -78,7 +98,7 @@ pub fn Choices.press(mut c: Choices, sym: i32, again: bool) -> bool {
 /// The mouse was clicked at this letter.
 pub fn Choices.click(mut c: Choices, x: u64, y: u64) {
     if x < ROW_X - 1 || x >= ROW_X - 1 + ROW_W { return }
-    for i in 0u64..CHOICE_ROWS { if ROW_Y[i] == y && has_row(i) { c.at = i; c.change(i) } }
+    for i in 0u64..CHOICE_ROWS { if ROW_Y[i] == y && c.has_row(i) { c.at = i; c.change(i) } }
 }
 
 pub fn Choices.draw(c: Choices) -> Sheet {
@@ -87,7 +107,7 @@ pub fn Choices.draw(c: Choices) -> Sheet {
     s.write(2, 0, 40, "Crispy mode", BRIGHT_INK)
     s.write(ROW_X, ROW_Y[FIRST_EXTRA] - 1, 40, "Extras", ACCENT)
     for i in 0u64..CHOICE_ROWS {
-        if !has_row(i) { continue }
+        if !c.has_row(i) { continue }
         let here: bool = c.at == i
         if here { s.band(ROW_X - 1, ROW_Y[i], ROW_W, CURSOR) }
         // What's chosen for Crispy mode does nothing without it, nor the chip without the sharper picture.
@@ -95,7 +115,7 @@ pub fn Choices.draw(c: Choices) -> Sheet {
         s.write(ROW_X, ROW_Y[i], ROW_W - 2, "${if c.on[i] { "[x]" } else { "[ ]" }} ${ROW_NAMES[i]}", if here { BRIGHT_INK } else if idle { DIM } else { PLAIN_INK })
     }
     s.write(2, 21, 76, if c.on[0] { "None of this changes how the game plays, only what shows." } else { "These show once Crispy mode is on." }, PLAIN_INK)
-    s.write(2, 22, 76, if chip_fits() { "While you play: Alt+C is Crispy mode, Alt+G the chip, and Alt+X this page." } else { "While you play: Alt+C turns Crispy mode on and off, Alt+X opens this page." }, PLAIN_INK)
+    s.write(2, 22, 76, if c.has_row(CHIP_ROW) { "While you play: Alt+C is Crispy mode, Alt+G the chip, and Alt+X this page." } else { "While you play: Alt+C turns Crispy mode on and off, Alt+X opens this page." }, PLAIN_INK)
     s.band(0, 24, SHEET_W, BAR)
     s.write(2, 24, 76, "Arrows: move   Enter: on or off   Esc: back", PLAIN_INK)
     s
@@ -118,6 +138,13 @@ test "choosing what Crispy mode does" {
     assert c.press('g', false) && c.on[4] == chip_fits() && c.press('g', true) && c.on[4] == chip_fits()
     c.click(ROW_X, 7)
     assert !c.on[4]
+    // Heretic hasn't all of them, and the arrows go past those it hasn't.
+    let h: Choices = Choices { on: usual_choices(), at: 14, heretic: true }
+    h.settle()
+    assert h.at == 13 && h.press(0x40000051, false) && h.at == 13 && h.draw().row(19) == "" && h.draw().row(7) == "" && h.draw().row(13) == "" && h.draw().row(18).contains("Light fades")
+    for to in [12u64, 10, 9, 7, 6, 5, 3] { assert h.press(0x40000052, false) && h.at == to }
+    h.click(ROW_X, 19); h.click(ROW_X, 16)
+    assert h.press('g', false) && h.on == usual_choices() && h.press(0x4000004d, false) && h.at == 13
     for name in ROW_NAMES { assert name.len() + 4 <= ROW_W - 2 }
 }
 

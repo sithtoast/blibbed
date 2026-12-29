@@ -24,7 +24,7 @@ priv fn fitting(w: i32, h: i32) -> i32 { (w.to_i64() * 60 / h.to_i64()).to_i32()
 pub fn fills(wide: i32, w: i32, h: i32) -> bool { wide > SCREEN_W && h > 0 && fitting(w, h) == wide }
 
 /// Whether the player wants the level to fill a wide window.
-pub fn wants_wide() -> bool needs { Vars, std.Unsafe } { is_crispy() && crispy_wide() }
+pub fn wants_wide() -> bool needs { Vars, std.Unsafe } { crispy() && crispy_wide() }
 
 /// How wide the picture should be now.
 pub fn wide_wanted() -> i32 needs { Vars, std.Unsafe } {
@@ -80,8 +80,9 @@ pub fn dress_level() needs { Raw } {
     let widened: bool = scaledviewwidth() == SCREEN_W && !automapactive()
     set_side_rows(if widened { viewheight() } else { 0 })
     if widened && full { return }
-    let bar_y: i32 = SCREEN_H - BAR_H
     let small: bool = !widened && !automapactive()
+    if is_heretic() { heretic.dress_sides(small); return }
+    let bar_y: i32 = SCREEN_H - BAR_H
     tile_sides(cache_lump(must_find_named(border_name()), PU_CACHE).raw(), if small { 0 } else { bar_y })
     if !small {
         // The edge that a small view has below it.

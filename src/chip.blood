@@ -436,7 +436,10 @@ pub fn chip_fits() -> bool { on_mac() || on_windows() }
 /// Switches between the chip and the processor, as Alt+G does. `ChipView.follow` sees to it before the next frame.
 pub fn switch_chip() needs { Vars, std.Unsafe } {
     if !chip_fits() { return }
-    if is_heretic() { refuse_crispy(); return }
+    if is_heretic() {
+        if gamestate() == GS_LEVEL { heretic.insist(player_at(consoleplayer()), c"THE GRAPHICS CHIP ONLY DRAWS DOOM SO FAR") }
+        return
+    }
     let can: bool = wants_sharp()
     if can { set_crispy_chip(!crispy_chip()) }
     if gamestate() != GS_LEVEL { return }
@@ -453,7 +456,7 @@ pub fn new_chip(how: str) -> ChipView needs { Vars, std.Unsafe } {
 /// Has the chip draw from the next frame on, or the processor, whichever is wanted. The chip opens when it's first wanted, and
 /// then stays open, so that switching back is quick.
 pub fn ChipView.follow(mut c: ChipView) needs { ferritin.any.Chip, Play } {
-    let wanted: bool = crispy_chip() && wants_sharp() && chip_fits()
+    let wanted: bool = crispy_chip() && wants_sharp() && chip_fits() && !is_heretic()
     if wanted && c.works is .None {
         let made: Option<Works> = try { .Some(open_works(chip_window())?) } catch { e => { warn("blibbed: ${e.what}\n"); .None } }
         let old: Option<Works> = std.mem.replace(mut c.works, move made)

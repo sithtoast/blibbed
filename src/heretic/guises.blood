@@ -1,0 +1,59 @@
+/// The extras of Crispy mode in Heretic: what looks different, and the counts on the map. See `src/extras.blood`.
+namespace heretic
+
+/// How the thing `m` looks, whose picture is `frame` of `sprite`.
+pub fn guise_of(m: doom.Mobj, sprite: i32, frame: i32) -> doom.Guise needs { doom.Vars, std.Unsafe } {
+    let g: doom.Guise = doom.NO_GUISE
+    if doom.extra(doom.EXTRA_CLEAR) && is_clear(sprite) { g.mixes = doom.mixes_address() }
+    if doom.extra(doom.EXTRA_MIRROR) && m.has(MF_CORPSE) && m.has(MF_COUNTKILL) {
+        let start: doom.MapThing = m.spawnpoint()
+        g.mirrored = doom.falls_mirrored(start.x(), start.y(), m.health())
+    }
+    g
+}
+
+/// Whether a sprite is of fire, magic or smoke. The mace's balls, the axes of the undead warriors and what splashes aren't.
+priv fn is_clear(sprite: i32) -> bool {
+    match sprite {
+        // Explosions, glitter, the fog of a teleporter, and what volcanoes spit.
+        SPR_XPL1 | SPR_TGLT | SPR_TELE | SPR_VFBL | SPR_VTFB => true,
+        // What the player's weapons shoot, and what is left where that hits.
+        SPR_PUF1 | SPR_PUF2 | SPR_PUF3 | SPR_PUF4 | SPR_FX00 | SPR_FX01 | SPR_FX03 | SPR_FX04 | SPR_FX08 | SPR_FX09 | SPR_FX17 | SPR_FX18 => true,
+        SPR_FX20 | SPR_FX21 | SPR_FX22 | SPR_FX23 => true,
+        // And the monsters.
+        SPR_FX05 | SPR_FX06 | SPR_FX07 | SPR_FX10 | SPR_FX11 | SPR_FX12 | SPR_FX13 | SPR_FX14 | SPR_FX15 | SPR_FX16 | SPR_FRB1 | SPR_SNFX => true,
+        _ => false,
+    }
+}
+
+/// Where the counts start on the map, above the level's name, and how far apart they are.
+priv const COUNTS_X: i32 = 20
+priv const COUNTS_Y: i32 = 105
+priv const COUNTS_STEP: i32 = 10
+
+/// Shows how much of the level is done, on the map. In a deathmatch that's only the time.
+pub fn draw_counts() needs { doom.Raw } {
+    let y: i32 = COUNTS_Y
+    if doom.deathmatch() == 0 {
+        // Players who are in it together share what there is.
+        let done: [i32; 3] = [0; 3]
+        for i in 0i32..doom.MAX_PLAYERS {
+            if !doom.playing(i) { continue }
+            let p: doom.Player = doom.player_at(i)
+            done[0] += p.killcount()
+            done[1] += p.itemcount()
+            done[2] += p.secretcount()
+        }
+        let row: u64 = 0
+        for (name, all) in [("KILLS", doom.totalkills()), ("ITEMS", doom.totalitems()), ("SECRETS", doom.totalsecret())] {
+            write(COUNTS_X, y, "$name: ${done[row]}/$all")
+            row += 1
+            y += COUNTS_STEP
+        }
+    } else { y += COUNTS_STEP * 3 }
+    write(COUNTS_X, y, "TIME: ${doom.as_time(doom.leveltime() / doom.TICRATE)}")
+}
+
+test "what is see-through" {
+    assert is_clear(SPR_FX04) && is_clear(SPR_TELE) && !is_clear(SPR_FX02) && !is_clear(SPR_SPAX) && !is_clear(SPR_BLOD) && !is_clear(SPR_PLAY)
+}
