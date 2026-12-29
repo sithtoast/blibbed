@@ -4,12 +4,20 @@ namespace doom
 /// The same as in `package.blood`, which `tools/build` checks.
 pub const VERSION: str = "0.27.1"
 
-/// The version with its build, such as `0.7.0 (build 16, 1a2b3c4)`. `BUILD` is in `src/build.blood`.
+/// The version with its build, such as `0.7.0 (build 16, 1a2b3c4)`. `BUILD` is in `src/build.blood`, as are `FERRITIN` and `BLOOD`.
 pub fn full_version() -> str { "$VERSION (build $BUILD)" }
+
+/// What this build is made with: the package that it uses, and the language.
+pub fn made_with() -> str { "Made with Ferritin $FERRITIN and Blood $BLOOD" }
 
 /// What the window's title says: the game, if there is one, and which build of Blibbed this is.
 pub fn window_name(game: str) -> str { "${if game.is_empty() { "" } else { "$game - " }}Blibbed ${full_version()}" }
 
 test "the window's name" {
     assert window_name("") == "Blibbed $VERSION (build $BUILD)" && window_name("DOOM 2: Hell on Earth") == "DOOM 2: Hell on Earth - Blibbed $VERSION (build $BUILD)"
+}
+
+test "what it's made with" {
+    // `tools/env` leaves one of these empty if it can't find it in `package.blood`.
+    assert !FERRITIN.is_empty() && !BLOOD.is_empty()
 }

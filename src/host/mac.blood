@@ -215,13 +215,23 @@ priv fn can_choose(line: u64) -> bool needs { Host, Vars, std.Unsafe } {
     picking() || can_change()
 }
 
-/// macOS's own box about a program, with the version that the window's title has.
+/// macOS's own box about a program, with the version that the window's title has, and below that what it's made with.
 priv fn show_about() needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .MacOs) { return }
     let about: u64 = ask_mac(kind_of(c"NSMutableDictionary"), c"dictionary")
     for (name, text) in [("ApplicationName", "Blibbed"), ("ApplicationVersion", VERSION), ("Version", "build $BUILD")] {
         let _ = Host.tell_2(about, Host.message(c"setObject:forKey:"), mac_text(text), mac_text(name))
     }
+    // Small and in the middle, as the rest there. Without a color it would be black, on a dark box too.
+    let middle: u64 = ask_mac(ask_mac(ask_mac(kind_of(c"NSMutableParagraphStyle"), c"alloc"), c"init"), c"autorelease")
+    let _ = tell(middle, c"setAlignment:", 1)
+    let look: u64 = ask_mac(kind_of(c"NSMutableDictionary"), c"dictionary")
+    for (name, value) in [
+        ("NSParagraphStyle", middle), ("NSColor", ask_mac(kind_of(c"NSColor"), c"labelColor")),
+        ("NSFont", Host.tell_2(kind_of(c"NSFont"), Host.message(c"preferredFontForTextStyle:options:"), mac_text("UICTFontTextStyleSubhead"), ask_mac(kind_of(c"NSDictionary"), c"dictionary"))),
+    ] { let _ = Host.tell_2(look, Host.message(c"setObject:forKey:"), value, mac_text(name)) }
+    let made: u64 = Host.tell_2(ask_mac(kind_of(c"NSAttributedString"), c"alloc"), Host.message(c"initWithString:attributes:"), mac_text(made_with()), look)
+    let _ = Host.tell_2(about, Host.message(c"setObject:forKey:"), ask_mac(made, c"autorelease"), mac_text("Credits"))
     let _ = tell(mac_app(), c"orderFrontStandardAboutPanelWithOptions:", about)
 }
 

@@ -2,7 +2,7 @@
 # Runs a command with what Blood needs. On Linux that is the Clang in ~/.local/blood-ui/local layered over
 # /usr/local, in a private mount namespace, because Blood wants its compiler there. The real /usr/local is
 # untouched. On a Mac, Blood finds the Clang of the Xcode Command Line Tools by itself.
-# It also writes src/build.blood, which says which build this is and isn't in Git.
+# It also writes src/build.blood, which says which build this is and what it's made with, and isn't in Git.
 here=$(cd "$(dirname "$0")/.." && pwd)
 build=unknown
 if [ -e "$here/.git" ]; then
@@ -10,10 +10,15 @@ if [ -e "$here/.git" ]; then
     [ -z "$(git -C "$here" status --porcelain)" ] || build=$build+
     build="$build, $(git -C "$here" rev-parse --short HEAD)"
 fi
+# The versions in package.blood, or the Blood that tools/try-blood asks for instead.
+ferritin=$(sed -n 's/.*name: "ferritin".*tag: "v\([^"]*\)".*/\1/p' "$here/package.blood")
+blood=${BLOOD_TOOLCHAIN:-$(sed -n 's/^    toolchain: "\(.*\)"$/\1/p' "$here/package.blood")}
 text="/// Written by tools/env.
 namespace doom
 
-pub const BUILD: str = \"$build\""
+pub const BUILD: str = \"$build\"
+pub const FERRITIN: str = \"$ferritin\"
+pub const BLOOD: str = \"$blood\""
 [ "$(cat "$here/src/build.blood" 2>/dev/null)" = "$text" ] || printf '%s\n' "$text" >"$here/src/build.blood"
 # When the version of Blood that package.blood names isn't installed, Blood would download it without asking. With this it
 # stops, and says which one to install.

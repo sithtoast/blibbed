@@ -7,6 +7,7 @@ Versions follow the port's progress: a new minor version for each part of the en
 - Blibbed plays Heretic too, from your own copy: the version for DOS, 1.3, which comes with Steam's Heretic + Hexen. It's in the picker, after the Doom games, and F10 and then C goes from one to the other while you play. It has Heretic's own rules, picture, menus, map, sounds, music, saved games and demos, and up to four can play it over a network. [How to play](docs/playing.md#heretic) has its keys. If you have Heretic, 3 on the picker's page of keys and options opens a second page for what only Heretic has: looking, flying and artifacts, with a key for each kind if you like.
 - Heretic has no Crispy mode yet, and takes no add-ons or patches. The WAD of its newest version doesn't work here, and Blibbed says so.
 - `tools/heretic` compares Heretic with the C it was moved from, tic by tic, pixel by pixel, sample by sample and byte by byte. `tools/compare-net` and `tools/compare-change` play Heretic too.
+- `./blibbed --version` also says which versions of Ferritin and Blood it's made with, and on a Mac so does **About Blibbed**. The first line is as it was.
 
 ## 0.27.1 - 2026-12-28
 

@@ -125,7 +125,7 @@ jobs = [(l.split("|")[0], l) for l in lines]
 jobs += [(n + "-crispy", l) for n, l in jobs if re.search(r"-demo[1-4]$|^(tour|views|melt|map|cast|coop)-", n)]
 # Versions before 0.23.0 don't know that order.
 WIDE = b"crispy_wide" in open(program, "rb").read()
-version = subprocess.run([program, "--version"], env=dict(os.environ, HOME=run), stdout=subprocess.PIPE, text=True).stdout.strip()
+version = subprocess.run([program, "--version"], env=dict(os.environ, HOME=run), stdout=subprocess.PIPE, text=True).stdout.splitlines()[0]
 wads = {os.path.relpath(w, os.environ.get("DOOM_WADS", "/")).lower(): hash_of(w) for w in sorted({l.split("|")[1] for l in lines}) if not w.startswith(run)}
 head = dict(version=version, system=f"{platform.system()} {platform.machine()}", python="%d.%d" % sys.version_info[:2], wads={os.path.basename(n): h for n, h in wads.items()})
 # The saved game of four players, and two spoilt ones: from another version, and with a wrong last byte.
