@@ -132,9 +132,8 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, Vars, std.U
     // Heretic hides some things, and what stands in water shows less of its feet.
     let sunk: i32 = 0
     if w.heretic {
-        let m: Mobj = Mobj { at }
-        if (m.flags2() & heretic.MF2_DONTDRAW) != 0 { return }
-        if (m.flags2() & heretic.MF2_FEETARECLIPPED) != 0 && m.z() <= m.sector().floorheight() { sunk = 10 }
+        if heretic.is_unseen(Mobj { at }) { return }
+        sunk = heretic.sunk_rows(Mobj { at })
     }
     let dx: i32 = t.x - r.x
     let dy: i32 = t.y - r.y

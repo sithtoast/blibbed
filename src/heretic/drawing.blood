@@ -37,12 +37,33 @@ pub fn hand_lower(r: doom.Render) -> i32 needs { doom.Vars, std.Unsafe } {
     if r.plain.height == doom.SCREEN_H { LOWER[doom.player_at(doom.consoleplayer()).readyweapon().to_u64()] * FRACUNIT } else { 0 }
 }
 
+/// Whether a thing never shows.
+pub fn is_unseen(m: doom.Mobj) -> bool needs { std.Unsafe } { (m.flags2() & MF2_DONTDRAW) != 0 }
+
+/// How many rows of a thing's picture are under water, or whatever else it stands in.
+pub fn sunk_rows(m: doom.Mobj) -> i32 needs { std.Unsafe } {
+    if (m.flags2() & MF2_FEETARECLIPPED) != 0 && m.z() <= m.sector().floorheight() { 10 } else { 0 }
+}
+
 /// How far along its picture a floor that carries things has moved by now.
 @overflow(wrap)
 pub fn drift(special: i32) -> u64 needs { doom.Vars, std.Unsafe } {
     let back: i32 = 63 - ((doom.leveltime() >> 1) & 63)
     let by: i32 = if special >= 20 && special <= 24 { back << (special - 20) } else if special == 4 { back << 3 } else { 0 }
     (by & 63).to_u64()
+}
+
+/// The skies, and how many rows of one can show, for who flies or looks down. Row 200 is where who looks straight ahead has the horizon.
+pub const SKIES: [str; 3] = ["SKY1", "SKY2", "SKY3"]
+pub const SKY_ROWS: i32 = 424
+
+/// How much of what is behind it shows through what TINTTAB mixes, of 256. That is what comes nearest to all of its mixes.
+pub const SHOWS_THROUGH: i32 = 155
+
+/// The pixel in row `row` of column `u` of a sky. Below the picture come the pixels of the next columns, and after the last of them, nothing.
+pub fn sky_pixel(w: doom.World, texture: i32, u: i32, row: i32) -> u8 needs { doom.Raw } {
+    let source: u64 = doom.texture_column(w, texture, u)
+    if row < doom.column_room(w, texture, u) { doom.load<u8>(source + row.to_u64()) } else { 0 }
 }
 
 /// Draws column `u` of the sky from row `y1` to row `y2`. Its rows are as high as the screen's, and row 200 is in the middle of the view.
@@ -192,6 +213,7 @@ pub fn draw_frame(first: bool) needs { doom.Play } {
     doom.h_draw_menu()
     doom.catch_up()
     if doom.shows_dots() { draw_dots() }
+    doom.set_chip_level(shows_view)
     doom.show_screen()
 }
 

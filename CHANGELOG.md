@@ -4,7 +4,8 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
-- Heretic has Crispy mode too: a sharper picture, smoother motion, also when you look up and down, and wide windows, which the map, the stories and most scores fill. Seven of the extras work there, and the page of options, Alt+X, shows only those while you play it. Over a view that fills the screen, the numbers are armor, ammunition and keys, as Heretic shows your health there itself. The graphics chip draws only Doom so far. Without Crispy mode, Heretic looks and plays as before. If you have Crispy mode on for Doom, it's on for Heretic now.
+- Heretic has Crispy mode too: a sharper picture, smoother motion, also when you look up and down, and wide windows, which the map, the stories and most scores fill. Seven of the extras work there, and the page of options, Alt+X, shows only those while you play it. Over a view that fills the screen, the numbers are armor, ammunition and keys, as Heretic shows your health there itself. Without Crispy mode, Heretic looks and plays as before. If you have Crispy mode on for Doom, it's on for Heretic now.
+- The graphics chip draws Heretic's levels too, with Alt+G or the page of options, as finely as the window is: also when you look up and down, with its skies, moving floors, ghosts, feet in water and the colours of its artifacts. Ghosts and the boxes over the level mix smoothly there, instead of with the nearest of the game's 256 colours. That was tested on a Mac, and not on Windows. What the chip draws of Doom stays the same.
 - `tools/compare-crispy` plays Heretic too, and takes the names of the games to play.
 
 ## 0.28.0 - 2026-12-28

@@ -29,8 +29,8 @@ pub struct Choices {
     heretic: bool = false,
 }
 
-/// The rows that do nothing in Heretic: the graphics chip, numbers that change colour, blood in others, and what shines in the dark.
-priv const ONLY_DOOM: [u64; 4] = [CHIP_ROW, 8, 11, 14]
+/// The rows that do nothing in Heretic: numbers that change colour, blood in others, and what shines in the dark.
+priv const ONLY_DOOM: [u64; 3] = [8, 11, 14]
 
 /// What a first game has.
 pub fn usual_choices() -> [bool; 15] {
@@ -141,10 +141,11 @@ test "choosing what Crispy mode does" {
     // Heretic hasn't all of them, and the arrows go past those it hasn't.
     let h: Choices = Choices { on: usual_choices(), at: 14, heretic: true }
     h.settle()
-    assert h.at == 13 && h.press(0x40000051, false) && h.at == 13 && h.draw().row(19) == "" && h.draw().row(7) == "" && h.draw().row(13) == "" && h.draw().row(18).contains("Light fades")
-    for to in [12u64, 10, 9, 7, 6, 5, 3] { assert h.press(0x40000052, false) && h.at == to }
+    assert h.at == 13 && h.press(0x40000051, false) && h.at == 13 && h.draw().row(19) == "" && h.draw().row(7) == c.draw().row(7) && h.draw().row(13) == "" && h.draw().row(18).contains("Light fades")
+    for to in [12u64, 10, 9, 7, 6, 5] { assert h.press(0x40000052, false) && h.at == to }
+    assert h.press(0x40000052, false) && h.at == (if chip_fits() { 4u64 } else { 3u64 }) && h.press('g', false) && h.on[4] == chip_fits() && h.press('g', false)
     h.click(ROW_X, 19); h.click(ROW_X, 16)
-    assert h.press('g', false) && h.on == usual_choices() && h.press(0x4000004d, false) && h.at == 13
+    assert h.on == usual_choices() && h.press(0x4000004d, false) && h.at == 13
     for name in ROW_NAMES { assert name.len() + 4 <= ROW_W - 2 }
 }
 

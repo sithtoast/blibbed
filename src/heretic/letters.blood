@@ -96,10 +96,10 @@ priv fn mixed(x: i32, y: i32, p: doom.Picture, shadow: bool) needs { doom.Raw } 
                 let c: i32 = doom.load_at<u8>(post + 3, n).to_i32()
                 if shadow {
                     let below: i32 = to + 2 * doom.SCREEN_W + 2
-                    if below < end && sharp && is_open(below) { mix_fine(mixes, below) } else if below < end { doom.store_at<u8>(screen, below, doom.load_at<u8>(mixes, doom.load_at<u8>(screen, below).to_i32())) }
+                    if below < end && sharp && is_open(below) { mix_level(0, below) } else if below < end { doom.store_at<u8>(screen, below, doom.load_at<u8>(mixes, doom.load_at<u8>(screen, below).to_i32())) }
                     doom.store_at<u8>(screen, to, c.to_u8())
                     if sharp { doom.store_at<u8>(doom.cover_at_address(), to, 1) }
-                } else if sharp && is_open(to) { mix_fine(mixes + (c * 256).to_u64(), to) } else {
+                } else if sharp && is_open(to) { mix_level(c, to) } else {
                     doom.store_at<u8>(screen, to, doom.load_at<u8>(mixes, c * 256 + doom.load_at<u8>(screen, to).to_i32()))
                 }
             }
@@ -111,8 +111,11 @@ priv fn mixed(x: i32, y: i32, p: doom.Picture, shadow: bool) needs { doom.Raw } 
 /// Whether the level shows at a place on the screen, on its fine picture.
 priv fn is_open(at: i32) -> bool needs { doom.Vars, std.Unsafe } { doom.load_at<u8>(doom.cover_at_address(), at) == 0 }
 
-/// Mixes the four fine pixels at a place on the screen with a colour, whose mixes are at `mixes`.
-priv fn mix_fine(mixes: u64, at: i32) needs { doom.Vars, std.Unsafe } {
+/// Mixes the level at a place on the screen with a colour: the four fine pixels there. The graphics chip does that itself.
+priv fn mix_level(c: i32, at: i32) needs { doom.Vars, std.Unsafe } {
+    if doom.chip_on() { doom.add_veil(at, c) }
+    if doom.chip_alone() { return }
+    let mixes: u64 = doom.mixes_address() + (c * 256).to_u64()
     let across: i32 = doom.screen_wide() * 2
     let to: i32 = at / doom.SCREEN_W * 2 * across + doom.margin() * 2 + at % doom.SCREEN_W * 2
     for i in [to, to + 1, to + across, to + across + 1] {
