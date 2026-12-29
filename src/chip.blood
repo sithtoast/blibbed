@@ -501,7 +501,8 @@ pub fn new_chip(how: str) -> ChipView needs { Vars, std.Unsafe } {
 }
 
 /// Has the chip draw from the next frame on, or the processor, whichever is wanted. The chip opens when it's first wanted, and
-/// then stays open, so that switching back is quick.
+/// then stays open, so that switching back is quick. While an edge of the window is dragged, the processor draws: the chip would
+/// need new pictures to draw in for each size on the way, and on Windows some memory of each stays taken.
 pub fn ChipView.follow(mut c: ChipView) needs { ferritin.any.Chip, Play } {
     let wanted: bool = crispy_chip() && wants_sharp() && chip_fits()
     if wanted && c.works is .None {
@@ -514,8 +515,9 @@ pub fn ChipView.follow(mut c: ChipView) needs { ferritin.any.Chip, Play } {
         }
         warn("blibbed: the graphics chip draws the level\n")
     }
-    set_chip_on(wanted)
-    set_chip_only(wanted && !c.both)
+    let now: bool = wanted && !being_sized()
+    set_chip_on(now)
+    set_chip_only(now && !c.both)
 }
 
 /// The chip can't draw, so the processor does until someone asks for the chip again.

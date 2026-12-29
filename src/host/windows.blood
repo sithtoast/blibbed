@@ -8,6 +8,8 @@ priv const INSIDE: u32 = 0x4800_0000
 /// Of a window that can be seen.
 priv const SEEN: i64 = 0x1000_0000
 priv const SCREEN_ARROW: u64 = 32512
+/// Of one that is minimized or fills the screen but for the task bar.
+priv const AWAY_OR_WHOLE: i64 = 0x2100_0000
 /// The number for how to fill with black, and to copy.
 priv const FILL_BLACK: u32 = 0x42
 priv const COPY: u32 = 0xcc_0020
@@ -66,6 +68,15 @@ priv fn measure_window() needs { Host, Vars, std.Unsafe } {
     if r[2] > 0 && r[3] > 0 && (r[2] != window_wide() || r[3] != window_high()) { set_window_wide(r[2]); set_window_high(r[3]); set_x_stale(true) }
 }
 
+/// Whether a picture `wide` of the screen's pixels wide will soon be one that fills the window.
+priv fn fills_soon(wide: i32, w: i32, h: i32) -> bool { let next: i32 = wide_for(w, h); wide > SCREEN_W && next > SCREEN_W && next < WIDEST }
+
+/// Where the picture goes now. While an edge is dragged, the window is a step ahead of a picture that fills it, and shows that
+/// a little too wide or too narrow instead of with bars that come and go.
+priv fn place_now(w: i32, h: i32) -> (i32, i32, i32, i32) needs { Vars, std.Unsafe } {
+    if being_sized() && fills_soon(picture_wide() / 2, w, h) { (0, 0, w, h) } else { picture_place(w, h) }
+}
+
 /// The window that the graphics chip draws in: a part of the game's, where the picture goes. What Vulkan has drawn in once may
 /// never again show what the processor draws, so it's hidden when the chip doesn't draw. 0 if there is none.
 pub fn chip_window() -> u64 needs { Engine, Host, Libc, Vars, std.Unsafe } {
@@ -83,7 +94,7 @@ pub fn chip_window() -> u64 needs { Engine, Host, Libc, Vars, std.Unsafe } {
 /// Puts that window where the picture goes, and says how big it is.
 pub fn place_chip_windows() -> (u32, u32) needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .Windows) { return (0, 0) }
-    let (x, y, across, down) = picture_place(window_wide(), window_high())
+    let (x, y, across, down) = place_now(window_wide(), window_high())
     // Intel's driver loses memory with each picture that is exactly as large as the screen, so there it is a row higher.
     let (all, _) = screen_of(window_id())
     if across == all.2 - all.0 && down == all.3 - all.1 { down += 1 }
@@ -112,7 +123,7 @@ pub fn name_windows(text: str) needs { Host, Vars, std.Unsafe } {
 pub fn draw_windows(painting: bool) needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .Windows) { return }
     let (w, h) = (window_wide(), window_high())
-    let (x, y, across, down) = picture_place(w, h)
+    let (x, y, across, down) = place_now(w, h)
     if painting && chip_seen() { let _ = place_chip_windows() }
     let canvas: u64 = Host.canvas(window_id())
     // Each pixel becomes a block, with nothing mixed.
@@ -121,7 +132,7 @@ pub fn draw_windows(painting: bool) needs { Host, Vars, std.Unsafe } {
     // The size of this, how wide it is, 400 high from the top down, and 32 bits a pixel.
     let info: [u32; 10] = [40, wide, 0xffff_fe70, 1 | 32 << 16, 0, 0, 0, 0, 0, 0]
     if !painting || !chip_seen() { let _ = Host.stretch(canvas, x, y, across, down, 0, 0, picture_wide(), 400, pixel_at_address(), info, 0, COPY) }
-    for (bx, by, bw, bh) in bars(w, h) { if bw > 0 && bh > 0 { let _ = Host.fill(canvas, bx, by, bw, bh, FILL_BLACK) } }
+    if across != w || down != h { for (bx, by, bw, bh) in bars(w, h) { if bw > 0 && bh > 0 { let _ = Host.fill(canvas, bx, by, bw, bh, FILL_BLACK) } } }
     let _ = Host.end_canvas(window_id(), canvas)
 }
 
@@ -130,6 +141,9 @@ pub fn look_windows() needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .Windows) { return }
     let m: [u64; 6] = [0; 6]
     while Host.peek(mut m, 0, 0, 0, 1) != 0 { let _ = Host.dispatch(m) }
+    // The button went up again, and no edge was dragged.
+    if edge_held() < 0 && Host.key_state(1) >= 0 { set_edge_held(0); keep_windows() }
+    drag_edge()
     see_front()
     // Of two Shift keys that are let go one after the other, it only tells of one.
     for (key, number) in [(LEFT_SHIFT, 0xa0i32), (RIGHT_SHIFT, 0xa1i32)] { if holds(key) && Host.key_state(number) >= 0 { key_changed(key, false) } }
@@ -143,6 +157,92 @@ priv fn see_front() needs { Host, Vars, std.Unsafe } {
     if ours == window_focused() { return }
     focus_changed(ours)
     keep_windows()
+}
+
+// Dragging an edge. What Windows usually does for that comes back only once the button is let go, and until then neither the game
+// nor its picture would go on. So this does it instead, a step each time the game looks at the window. Moving the window by its
+// title is still left to Windows, as the picture stays the same then.
+
+/// Starts to drag an edge or a corner. False if there is none with this number, and then it's for Windows.
+priv fn hold_edge(edge: i32) -> bool needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return false }
+    let (at, r): ([i32; 2], [i32; 4]) = ([0; 2], [0; 4])
+    if edge < 1 || edge > 8 || window_full() || Host.cursor_at(mut at) == 0 || Host.outer(window_id(), mut r) == 0 { return false }
+    for i in 0i32..2 { set_edge_pointer(i, at[i.to_u64()]) }
+    for i in 0i32..4 { set_edge_window(i, r[i.to_u64()]) }
+    set_edge_held(edge)
+    // Until the button is let go, the window hears of the mouse wherever that is.
+    let _ = Host.capture(window_id())
+    true
+}
+
+/// Brings the edge to where the pointer is, if one is being dragged.
+priv fn drag_edge() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    if edge_held() <= 0 { return }
+    if window_full() || (Host.get_long(window_id(), -16) & AWAY_OR_WHOLE) != 0 { let_go_edge(); return }
+    let at: [i32; 2] = [0; 2]
+    if Host.cursor_at(mut at) == 0 { return }
+    let dpi: u32 = Host.density(window_id())
+    size_window(edge_moved(
+        edge_held(), [edge_window(0), edge_window(1), edge_window(2), edge_window(3)], at[0] - edge_pointer(0), at[1] - edge_pointer(1),
+        (Host.measure_for(34, dpi), Host.measure_for(35, dpi)), (Host.measure_for(59, dpi), Host.measure_for(60, dpi)),
+    ))
+}
+
+/// Gives the window these sides, and shows the picture there was until the game has one for the new size.
+priv fn size_window(to: [i32; 4]) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    let r: [i32; 4] = [0; 4]
+    let _ = Host.outer(window_id(), mut r)
+    if r == to { return }
+    // Without a copy of what was in it, which would first show in the wrong place.
+    let _ = Host.place(window_id(), 0, to[0], to[1], to[2] - to[0], to[3] - to[1], 0x114)
+    let _ = Host.valid(window_id(), 0)
+    draw_windows(true)
+}
+
+/// The sides of a window that were `r`, once its edge has moved that far. It gets no smaller than `least` and no bigger than `most`.
+priv fn edge_moved(edge: i32, r: [i32; 4], right: i32, down: i32, least: (i32, i32), most: (i32, i32)) -> [i32; 4] {
+    let out: [i32; 4] = [r[0], r[1], r[2], r[3]]
+    match edge {
+        1 | 4 | 7 => out[0] = std.num.clamp(r[0] + right, r[2] - most.0, r[2] - least.0),
+        2 | 5 | 8 => out[2] = std.num.clamp(r[2] + right, r[0] + least.0, r[0] + most.0),
+        _ => (),
+    }
+    match edge {
+        3 | 4 | 5 => out[1] = std.num.clamp(r[1] + down, r[3] - most.1, r[3] - least.1),
+        6 | 7 | 8 => out[3] = std.num.clamp(r[3] + down, r[1] + least.1, r[1] + most.1),
+        _ => (),
+    }
+    out
+}
+
+/// The edge stays where it is now.
+priv fn let_go_edge() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
+    if edge_held() <= 0 { return }
+    // First, as Windows tells of the next while it does it.
+    set_edge_held(0)
+    let _ = Host.release()
+    set_x_stale(true)
+    keep_windows()
+}
+
+/// What the mouse and Esc do while an edge is dragged. False if it's something else.
+priv fn take_edge(kind: u32, w: u64) -> bool needs { Host, Vars, std.Unsafe } {
+    match kind {
+        0x202 => { drag_edge(); let_go_edge() },
+        // The other buttons.
+        0x201 | 0x204 | 0x205 | 0x207 | 0x208 => (),
+        0x100 => {
+            if w != 0x1b { return false }
+            size_window([edge_window(0), edge_window(1), edge_window(2), edge_window(3)])
+            let_go_edge()
+        },
+        _ => return false,
+    }
+    true
 }
 
 /// Windows calls this for all that happens to the window, also while it's being dragged.
@@ -159,20 +259,28 @@ pub fn window_told(window: u64, kind: u32, w: u64, l: i64) -> i64 {
 /// Acts on what Windows tells. False if it should do what it usually does.
 priv fn take_told(kind: u32, w: u64, l: i64) -> bool needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .Windows) { return false }
+    if edge_held() > 0 && take_edge(kind, w) { return true }
     match kind {
         // Its size and place, and that dragging it is over.
         0x05 => { measure_window(); hold_pointer(); return false },
         0x03 | 0x232 => { hold_pointer(); return false },
         0x07 => { see_front(); return false },
-        0x08 => { focus_changed(false); keep_windows(); return false },
+        0x08 => { let_go_edge(); focus_changed(false); keep_windows(); return false },
+        // Something else needs the mouse.
+        0x1f | 0x215 => { let_go_edge(); return false },
         0x0f => { let _ = Host.valid(window_id(), 0); draw_windows(true) },
         0x10 => happen(CLOSED, 0, 0),
         // It needs no other background.
         0x14 => (),
         // The pointer over the picture. Elsewhere it shows what dragging does.
         0x20 => { if (l & 0xffff) != 1 { return false }; let _ = Host.set_cursor(if keeps_pointer() { 0 } else { Host.load_cursor(0, SCREEN_ARROW) }) },
-        // A click that only brings the window to the front does nothing else.
-        0x21 => return !window_focused() && (l & 0xffff) == 1,
+        // A click that only brings the window to the front does nothing else. On an edge it may be the start of dragging that, so
+        // the game doesn't take the pointer yet.
+        0x21 => {
+            let part: i64 = l & 0xffff
+            if !window_focused() && part >= 10 && part <= 17 { set_edge_held(-1) }
+            return !window_focused() && part == 1
+        },
         0x100 | 0x104 => {
             // Alt and F4 close it.
             if kind == 0x104 && w == 0x73 && (l & 0x2000_0000) != 0 { happen(CLOSED, 0, 0) }
@@ -182,7 +290,11 @@ priv fn take_told(kind: u32, w: u64, l: i64) -> bool needs { Host, Vars, std.Uns
         // Letters, which the keys have told already.
         0x102 | 0x103 | 0x106 | 0x107 => (),
         // Alt alone would open the window's menu, and a screen saver would start.
-        0x112 => { let what: u64 = w & 0xfff0; return what == 0xf100 || what == 0xf140 || what == 0xf170 },
+        0x112 => {
+            let what: u64 = w & 0xfff0
+            if what == 0xf000 { return hold_edge((w & 0xf).to_i32()) }
+            return what == 0xf100 || what == 0xf140 || what == 0xf170
+        },
         0x200 => { set_last_x(low(l)); set_last_y(low(l >> 16)) },
         0x201 | 0x202 => button(1, kind == 0x201, w),
         0x204 | 0x205 => button(3, kind == 0x204, w),
@@ -275,7 +387,7 @@ pub fn switch_windows() needs { Host, Vars, std.Unsafe } {
 /// Keeps the pointer in the window or lets go of it, as `wants_pointer` says, while the window has the keyboard.
 pub fn keep_windows() needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .Windows) { return }
-    let want: bool = wants_pointer() && window_focused()
+    let want: bool = wants_pointer() && window_focused() && edge_held() == 0
     if want == keeps_pointer() { return }
     set_keeps_pointer(want)
     // How far the mouse itself moves: of all desktop devices, the second kind, told to this window or to none.
@@ -320,4 +432,25 @@ test "keys on Windows" {
         assert windows_key(0x5b, 0x100_0000) == 0
     }
     assert low(0xffff) == -1 && low(0x12_0005) == 5
+}
+
+test "dragging an edge" {
+    let r: [i32; 4] = [100, 50, 900, 650]
+    let (least, most) = ((136i32, 39i32), (2000i32, 1500i32))
+    let moved: [[i32; 4]; 8] = [
+        [110, 50, 900, 650], [100, 50, 910, 650], [100, 30, 900, 650], [110, 30, 900, 650],
+        [100, 30, 910, 650], [100, 50, 900, 630], [110, 50, 900, 630], [100, 50, 910, 630],
+    ]
+    for i in 0i32..8 { assert edge_moved(i + 1, r, 10, -20, least, most) == moved[i.to_u64()] }
+    // The other side stays where it is, however far the pointer goes.
+    assert edge_moved(4, r, 5000, 5000, least, most) == [764i32, 611i32, 900i32, 650i32]
+    assert edge_moved(8, r, -5000, -5000, least, most) == [100i32, 50i32, 236i32, 89i32]
+    assert edge_moved(4, r, -5000, -5000, least, most) == [-1100i32, -850i32, 900i32, 650i32]
+}
+
+test "a wide picture until the next one" {
+    // From 16:9 to a little wider or narrower, the next picture fills the window again.
+    assert fills_soon(424, 1930, 1080) && fills_soon(424, 1900, 1080)
+    // What will have bars has them now: at 4:3 or narrower, past 32:9, and in the picker.
+    assert !fills_soon(424, 960, 720) && !fills_soon(424, 600, 900) && !fills_soon(856, 4800, 1080) && !fills_soon(320, 1920, 1080)
 }
