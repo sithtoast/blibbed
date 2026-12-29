@@ -138,7 +138,7 @@ Blibbed looks and moves as Doom did in 1994, unless you turn Crispy mode on, wit
 
 The window starts at 16:9 if Crispy mode was on when you last played, and at 4:3 if not. Make it wider, or press Alt+Enter, to see more.
 
-The graphics chip can draw the level, with Alt+G. Then it's as fine as the window has pixels, instead of 640 by 400. The menus, the status bar, the messages and the map stay as they are. This is a trial, so it's off until you turn it on. If the chip can't draw, as on a PC whose driver has no Vulkan 1.1, the processor goes on doing it. On Linux it also needs `libvulkan.so.1` and `libxcb.so.1`. If the only driver there is one that draws with the processor, such as Mesa's `llvmpipe`, Blibbed draws by itself, as that's quicker. No real graphics chip has tried this on Linux yet.
+The graphics chip can draw the level, with Alt+G. Then it's as fine as the window has pixels, instead of 640 by 400. The menus, the status bar, the messages and the map stay as they are. This is a trial, so it's off until you turn it on. If the chip can't draw, as on a PC whose driver has no Vulkan 1.1, the processor goes on doing it. On Linux it also needs `libvulkan.so.1` and `libxcb.so.1`. If the only driver there is one that draws with the processor, such as Mesa's `llvmpipe`, Blibbed draws by itself, as that's quicker. On Linux it was played with a chip from NVIDIA. Those from AMD and Intel haven't been tried there yet.
 
 It also has extras, which are all off until you turn them on:
 
@@ -160,7 +160,7 @@ In Heretic:
 - The map, the stories and the scores fill a wide window, but for the picture of the way to the next level. That and the other pictures keep their bars.
 - **Numbers without the bar** are armor, ammunition and keys, as your health and the chosen artifact show there anyway.
 - **See-through effects** are what weapons and monsters shoot, but for solid things like axes and the balls of the mace, and explosions and the glitter of teleporters.
-- The graphics chip draws its levels too. Ghosts, and the boxes for artifacts and keys over the level, mix smoothly with what's behind them there. This hasn't been tried on Windows or Linux yet.
+- The graphics chip draws its levels too. Ghosts, and the boxes for artifacts and keys over the level, mix smoothly with what's behind them there. This hasn't been tried on Windows yet.
 - There are no coloured numbers, coloured blood or brightmaps. The page of options leaves those out while you play it.
 
 Crispy mode changes only what you see: the rules, demos and saved games are the same.
