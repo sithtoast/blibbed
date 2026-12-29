@@ -160,7 +160,7 @@ In Heretic:
 - The map, the stories and the scores fill a wide window, but for the picture of the way to the next level. That and the other pictures keep their bars.
 - **Numbers without the bar** are armor, ammunition and keys, as your health and the chosen artifact show there anyway.
 - **See-through effects** are what weapons and monsters shoot, but for solid things like axes and the balls of the mace, and explosions and the glitter of teleporters.
-- The graphics chip draws its levels too. Ghosts, and the boxes for artifacts and keys over the level, mix smoothly with what's behind them there. This hasn't been tried on Windows yet.
+- The graphics chip draws its levels too. Ghosts, and the boxes for artifacts and keys over the level, mix smoothly with what's behind them there.
 - There are no coloured numbers, coloured blood or brightmaps. The page of options leaves those out while you play it.
 
 Crispy mode changes only what you see: the rules, demos and saved games are the same.
