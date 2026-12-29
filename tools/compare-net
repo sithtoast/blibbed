@@ -64,8 +64,8 @@ def bad_network(port, to, lost, twice, late, over):
 
 
 def first_difference(states, left):
-    """What is wrong in the players' states of each tic, or None. `left` are those who left a game whose network loses packets.
-    The last moves of who leaves can get lost, and nobody asks for them again. Then the others play on without those moves, but
+    """What is wrong in the players' states of each tic, or None. `left` are those who left a game whose network loses packets
+    or delays them. The last moves of who leaves can get lost, or arrive after the goodbye, and nobody asks for them again. Then the others play on without those moves, but
     who left has seen them. That can only be so for as many tics as moves are sent ahead (MOST_AHEAD in src/loop.blood), up to the
     very last, as the others wait at the first one that's missing. The host's own moves can't get lost."""
     for i, tics in enumerate(states):
@@ -124,7 +124,7 @@ def play(number, name, lasts, options, network=None, wad="doom2.wad", extra={}, 
     states, left = [], set()
     for i in range(len(lasts)):
         tics = dict(line.split() for line in open(f"{folder}/{i + 1}/hashes") if len(line.split()) == 2)
-        if i and network and network[0]: left.add(i)
+        if i and network and (network[0] or network[2]): left.add(i)
         # Who loses the host plays on alone from there.
         for line in open(f"{folder}/{i + 1}/said", errors="replace"):
             if "has ended, at tic" in line: left.discard(i); tics = {t: h for t, h in tics.items() if int(t) <= int(line.split()[-1].strip("."))}
