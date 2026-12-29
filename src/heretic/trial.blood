@@ -4,20 +4,28 @@ namespace heretic
 /// How each level is tried: with how many players, whether there are monsters, and whether it's a deathmatch.
 priv const WAYS: [(i32, bool, i32); 4] = [(1, true, 0), (4, true, 0), (1, false, 0), (4, true, 1)]
 
-/// What `doom.tour_hash` is for Doom, with what Heretic has besides. The C it's compared with mixes in the same numbers.
+/// What `doom.tour_hash` is for Doom, with what Heretic has besides. The C it's compared with mixes in the same numbers. In a game
+/// with others it leaves out what differs from one player's computer to the next: the list of artifacts, the torch's flicker, what
+/// each reads, and more.
 pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
+    let alone: bool = !doom.net_on()
     doom.set_hashed_tic(doom.gametic())
     doom.set_state_hash(0xcbf29ce484222325)
     doom.mix_all([
-        doom.gamestate(), doom.gamemap(), doom.rndindex(), doom.prndindex(), doom.leveltime(), doom.totalkills(), doom.totalitems(), doom.totalsecret(),
-        doom.gameepisode(), doom.gameskill(), doom.bit(doom.respawnmonsters()), doom.paused(), doom.bit(doom.usergame()), doom.bit(doom.viewactive()),
-        doom.bit(doom.netgame()), doom.deathmatch(), doom.bit(doom.demoplayback()), doom.consoleplayer(), doom.displayplayer(),
-        doom.bit(doom.inventory_open()), doom.inventory_at(), doom.inventory_place(), doom.inventory_tics(), doom.torch(), doom.torch_change(),
+        doom.gamestate(), doom.gamemap(), if alone { doom.rndindex() } else { 0 }, doom.prndindex(), doom.leveltime(), doom.totalkills(), doom.totalitems(), doom.totalsecret(),
+        doom.gameepisode(), doom.gameskill(), doom.bit(doom.respawnmonsters()), doom.paused(), doom.bit(doom.usergame()), doom.bit(doom.viewactive() && alone),
+        doom.bit(doom.netgame()), doom.deathmatch(), doom.bit(doom.demoplayback()),
+    ])
+    if alone { doom.mix_all([
+        doom.consoleplayer(), doom.displayplayer(), doom.bit(doom.inventory_open()), doom.inventory_at(), doom.inventory_place(), doom.inventory_tics(),
+        doom.torch(), doom.torch_change(),
+    ]) }
+    doom.mix_all([
         doom.ambients(), doom.ambient_tics(), doom.ambient_volume(), if doom.level_timer() { doom.level_time_count() } else { 0 },
     ])
     if doom.gamestate() != doom.GS_LEVEL || !doom.thinkercap().next().some() { return doom.state_hash() }
     for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { mix_player(doom.player_at(i)) } }
-    doom.mix_level(if doom.hash_unmapped() { doom.ML_MAPPED ^ -1 } else { -1 })
+    doom.mix_level(if doom.hash_unmapped() || !alone { doom.ML_MAPPED ^ -1 } else { -1 })
     let t: doom.Thinker = doom.thinkercap().next()
     while t != doom.thinkercap() {
         if is_thing(t) { mix_thing(doom.Mobj { at: t.at }) } else { doom.mix_thinker(t) }
@@ -28,8 +36,9 @@ pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
 
 priv fn mix_player(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     let c: doom.Command = p.command()
+    let alone: bool = !doom.net_on()
     doom.mix_all([
-        c.forward(), c.side(), c.turn(), c.buttons(), c.letter(), c.consistancy(), trace_of(p.mo()), p.playerstate(), p.viewz(), p.viewheight(),
+        c.forward(), c.side(), c.turn(), c.buttons(), if alone { c.letter() } else { 0 }, c.consistancy(), trace_of(p.mo()), p.playerstate(), p.viewz(), p.viewheight(),
         p.deltaviewheight(), p.bob(), p.health(), p.armorpoints(), p.armortype(), doom.bit(p.backpack()),
     ])
     for i in 0i32..9 { doom.mix(p.h_power(i).to_i64()) }
@@ -39,16 +48,16 @@ priv fn mix_player(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     for i in 0i32..6 { doom.mix(p.h_ammo(i).to_i64()); doom.mix(p.h_maxammo(i).to_i64()) }
     doom.mix_all([
         p.readyweapon(), p.pendingweapon(), p.attackdown(), p.usedown(), p.cheats(), p.refire(), p.killcount(), p.itemcount(), p.secretcount(),
-        p.damagecount(), p.bonuscount(), p.extralight(), p.fixedcolormap(), if p.damagecount() != 0 { trace_of(p.attacker()) } else { 1 },
+        p.damagecount(), p.bonuscount(), p.extralight(), if alone { p.fixedcolormap() } else { 0 }, if p.damagecount() != 0 { trace_of(p.attacker()) } else { 1 },
     ])
-    if p.message() != 0 {
+    if p.message() != 0 && alone {
         let i: i32 = 0
         while doom.load_at<u8>(p.message(), i) != 0 { doom.mix(doom.load_at<i8>(p.message(), i).to_i64()); i += 1 }
     }
     doom.mix_weapons(p)
     doom.mix_all([
-        c.lookfly(), c.artifact(), p.flyheight(), p.lookdir(), doom.bit(p.centering()), p.ready_artifact(), p.artifacts(), p.artifact_kinds(),
-        p.messagetics(), p.flamecount(), p.colormap(), p.chickentics(), p.chickenpeck(), trace_of(p.rain(0)), trace_of(p.rain(1)),
+        c.lookfly(), c.artifact(), p.flyheight(), p.lookdir(), doom.bit(p.centering()), if alone { p.ready_artifact() } else { 0 }, p.artifacts(), p.artifact_kinds(),
+        if alone { p.messagetics() } else { 0 }, p.flamecount(), p.colormap(), p.chickentics(), p.chickenpeck(), trace_of(p.rain(0)), trace_of(p.rain(1)),
     ])
     for i in 0i32..p.artifact_kinds() { doom.mix_all([p.artifact_kind(i), p.artifact_count(i)]) }
 }

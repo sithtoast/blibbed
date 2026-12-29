@@ -97,12 +97,13 @@ pub fn add_text(mut to: std.bytes.Bytes, text: str) {
     to.push_byte(0)
 }
 
-/// What a player does in a tic, as `Command` has it.
+/// What a player does in a tic, as `Command` has it. The last two are only for Heretic: how they look up and fly, and which
+/// artifact they use.
 @derive(Copy, std.Eq)
 @repr(C)
-pub struct Moves { forward: i8, side: i8, turn: i16, buttons: u8, place: u8, letter: u8, none: u8 }
+pub struct Moves { forward: i8, side: i8, turn: i16, buttons: u8, place: u8, letter: u8, look: u8, artifact: u8 }
 
-pub fn no_moves() -> Moves { Moves { forward: 0, side: 0, turn: 0, buttons: 0, place: 0, letter: 0, none: 0 } }
+pub fn no_moves() -> Moves { Moves { forward: 0, side: 0, turn: 0, buttons: 0, place: 0, letter: 0, look: 0, artifact: 0 } }
 
 /// How the moves of a tic differ from those of the one before. Only what is different is sent, and `what` says which that is.
 @derive(Copy, std.Eq)
@@ -115,8 +116,9 @@ priv const NEW_TURN: i32 = 4
 priv const NEW_BUTTONS: i32 = 8
 priv const NEW_PLACE: i32 = 16
 priv const HAS_LETTER: i32 = 32
-/// For Heretic and Hexen, and for Strife. Nobody who plays Doom sends these, but they must be read to get past them.
-priv const FOR_RAVEN: i32 = 64
+/// Both of Heretic's. Nobody who plays Doom sends them.
+priv const FOR_HERETIC: i32 = 64
+/// Nobody here sends this, but it must be read to get past it.
 priv const FOR_STRIFE: i32 = 128
 
 pub fn news_since(before: Moves, now: Moves) -> News {
@@ -128,6 +130,8 @@ pub fn news_since(before: Moves, now: Moves) -> News {
     if now.place != before.place { what |= NEW_PLACE }
     // A letter is only for its own tic.
     if now.letter != 0 { what |= HAS_LETTER }
+    // So is an artifact.
+    if now.look != before.look || now.artifact != 0 { what |= FOR_HERETIC }
     News { what, moves: now }
 }
 
@@ -140,6 +144,8 @@ pub fn News.after(n: News, before: Moves) -> Moves {
     if (n.what & NEW_BUTTONS) != 0 { now.buttons = n.moves.buttons }
     if (n.what & NEW_PLACE) != 0 { now.place = n.moves.place }
     now.letter = if (n.what & HAS_LETTER) != 0 { n.moves.letter } else { 0 }
+    now.artifact = 0
+    if (n.what & FOR_HERETIC) != 0 { now.look = n.moves.look; now.artifact = n.moves.artifact }
     now
 }
 
@@ -154,6 +160,7 @@ pub fn News.write(n: News, mut to: std.bytes.Bytes, coarse: bool) {
     if (n.what & NEW_BUTTONS) != 0 { to.push_byte(n.moves.buttons) }
     if (n.what & NEW_PLACE) != 0 { to.push_byte(n.moves.place) }
     if (n.what & HAS_LETTER) != 0 { to.push_byte(n.moves.letter) }
+    if (n.what & FOR_HERETIC) != 0 { to.push_byte(n.moves.look); to.push_byte(n.moves.artifact) }
 }
 
 pub fn get_news(from: [u8], mut at: u64, coarse: bool) -> News fails { Garbled } {
@@ -165,9 +172,9 @@ pub fn get_news(from: [u8], mut at: u64, coarse: bool) -> News fails { Garbled }
     if (what & NEW_BUTTONS) != 0 { moves.buttons = get_byte(from, mut at)?.to_u8() }
     if (what & NEW_PLACE) != 0 { moves.place = get_byte(from, mut at)?.to_u8() }
     if (what & HAS_LETTER) != 0 { moves.letter = get_byte(from, mut at)?.to_u8() }
-    if (what & FOR_RAVEN) != 0 { let _ = get_two(from, mut at)? }
+    if (what & FOR_HERETIC) != 0 { moves.look = get_byte(from, mut at)?.to_u8(); moves.artifact = get_byte(from, mut at)?.to_u8() }
     if (what & FOR_STRIFE) != 0 { let _ = get_byte(from, mut at)?; let _ = get_two(from, mut at)? }
-    News { what: what & (FOR_RAVEN - 1), moves }
+    News { what: what & (FOR_STRIFE - 1), moves }
 }
 
 /// What the game is and how it's played. The first player to join says, and the server tells the others.
@@ -368,10 +375,11 @@ test "bytes of a packet" {
 }
 
 test "moves and what changes" {
-    let one: Moves = Moves { forward: 50, side: -24, turn: -640, buttons: 3, place: 200, letter: 0, none: 0 }
+    let one: Moves = Moves { forward: 50, side: -24, turn: -640, buttons: 3, place: 200, letter: 0, look: 0, artifact: 0 }
     let two: Moves = Moves { forward: 50, letter: 'x', turn: 1280, ..one }
+    let three: Moves = Moves { look: 0x5f, artifact: 7, ..two }
     for coarse in [false, true] {
-        for (before, now) in [(no_moves(), one), (one, two), (two, one), (one, one)] {
+        for (before, now) in [(no_moves(), one), (one, two), (two, one), (one, one), (two, three), (three, three), (three, two), (three, Moves { artifact: 0, ..three })] {
             let out = std.bytes.Bytes.new()
             news_since(before, now).write(mut out, coarse)
             let at: u64 = 0
@@ -388,9 +396,13 @@ test "moves and what changes" {
     let same = std.bytes.Bytes.new()
     news_since(one, one).write(mut same, false)
     assert same.len() == 1
-    // What other games send is passed over.
+    // An artifact is only sent for the tic it's used in, and looking while it changes.
+    same.clear()
+    news_since(three, Moves { artifact: 0, letter: 0, ..three }).write(mut same, false)
+    assert same.len() == 1
+    // What Strife sends is passed over.
     let at: u64 = 0
-    assert get_news([0xe1, 7, 'a', 1, 2, 3, 4, 5], mut at, false)?.moves == Moves { forward: 7, letter: 'a', ..no_moves() } && at == 8
+    assert get_news([0xe1, 7, 'a', 1, 2, 3, 4, 5], mut at, false)?.moves == Moves { forward: 7, letter: 'a', look: 1, artifact: 2, ..no_moves() } && at == 8
 }
 
 test "terms, guests and who is there" {

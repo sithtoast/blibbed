@@ -3,7 +3,8 @@
 
 Plays pairs of games in one run, changing from the first to the second as pressing C when the menu asks about quitting does, and
 the second by itself. Usage: tools/compare-change [PROGRAM]     (default: ./blibbed; it can be the Windows one)
-Some have add-ons, or a DeHackEd patch. It uses the WADs in DOOM_WADS (default: Steam's). See src/change.blood."""
+Some have add-ons, or a DeHackEd patch. It uses the WADs in DOOM_WADS (default: Steam's), and
+Heretic's DOS version in HERETIC_WAD (default: Steam's), if it's there. See src/change.blood."""
 import concurrent.futures, os, shutil, subprocess, sys, tempfile
 
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -12,6 +13,7 @@ windows = program.endswith(".exe")
 base = os.environ.get("DOOM_WADS", "/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base")
 wads = {n: f"{base}/{p}" for n, p in dict(doom2="doom2/DOOM2.WAD", doom="DOOM.WAD", tnt="tnt/TNT.WAD", plutonia="plutonia/PLUTONIA.WAD",
         teeth="master/wads/TEETH.WAD", attack="master/wads/ATTACK.WAD", sigil="../rerelease/sigil.wad", sigil2="../rerelease/sigil2.wad").items()}
+wads["heretic"] = os.environ.get("HERETIC_WAD", f"{base}/../../Heretic + Hexen/dos/base/heretic/HERETIC.WAD")
 wads = {n: p for n, p in wads.items() if os.path.exists(p)}
 UP, CTRL, F2, F3, LEFT = 0x40000052, 0x400000e0, 0x4000003b, 0x4000003c, 0x40000050
 # Starts a game from the menu, walks, shoots, saves, turns, loads and finishes the level.
@@ -114,14 +116,16 @@ def run(name, games):
     def lines(file):
         split = (l.split(None, 1) for l in open(f"{home}/{file}"))
         return [f"{int(n) - skip} {rest}" for n, rest in split if int(n) > skip]
-    saves = {os.path.relpath(os.path.join(d, f), home): open(os.path.join(d, f), "rb").read() for d, _, fs in os.walk(home) for f in fs if f.endswith(".dsg")}
+    saves = {os.path.relpath(os.path.join(d, f), home): open(os.path.join(d, f), "rb").read() for d, _, fs in os.walk(home) for f in fs if f.endswith((".dsg", ".hsg"))}
     return lines("hashes"), lines("sounds"), saves
 
 
 pairs = [["doom2", "doom"], ["doom", "doom2"], ["tnt", "plutonia"], ["doom2", "doom2+teeth"], ["doom2+teeth", "doom2"],
          ["doom2+teeth+attack", "doom2+attack"], ["doom2", "doom2"], ["doom", "tnt", "doom2+attack", "plutonia", "doom"],
          ["doom2+patch", "doom2"], ["doom2", "doom2+patch"], ["doom+patch", "doom"], ["doom2+patch", "doom+patch"],
-         ["doom+sigil", "doom"], ["doom2", "doom+sigil"], ["doom+sigil+sigil2", "doom+sigil2"]]
+         ["doom+sigil", "doom"], ["doom2", "doom+sigil"], ["doom+sigil+sigil2", "doom+sigil2"],
+         ["doom2", "heretic"], ["heretic", "doom2"], ["heretic", "doom"], ["heretic", "heretic"], ["doom+patch", "heretic"], ["heretic", "tnt", "heretic", "doom2+attack"],
+         ["doom2+teeth", "heretic", "doom", "heretic"]]
 split = lambda games: [g.split("+") for g in games]
 pairs = [p for p in pairs if all(w in wads for g in split(p) for w in g)]
 jobs = {"+".join(g): [g] for p in pairs for g in split(p[-1:])} | {"-".join(p): split(p) for p in pairs}

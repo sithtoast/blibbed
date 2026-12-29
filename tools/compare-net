@@ -1,29 +1,36 @@
 #!/usr/bin/env python3
-"""Plays games of two to four players, each in a program of their own on this computer, and checks that every tic of the
+"""Plays games of two to four players, of Doom and of Heretic, each in a program of their own on this computer, and checks that every tic of the
 game is the same for all of them. They have no window and make no sound, and only listen to this computer. In some games
 the network is bad: packets get lost, arrive twice, late or in another order.
 Usage: tools/compare-net [-e PROGRAM] [NAME...]     (default: builds this tree, and plays all of them at once: a minute and a half)
-The games' WADs are looked for in DOOM_WADS (default: Steam's). What each program said stays in .compare/net."""
-import os, random, select, shutil, socket, subprocess, sys, threading, time
+The games' WADs are looked for in DOOM_WADS (default: Steam's), and Heretic's DOS version is HERETIC_WAD (default: Steam's). What each program said stays in .compare/net."""
+import json, os, random, select, shutil, socket, subprocess, sys, threading, time
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 out = root + "/.compare/net"
 wads = os.environ.get("DOOM_WADS", "/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base")
+heretic = os.environ.get("HERETIC_WAD", wads + "/../../Heretic + Hexen/dos/base/heretic/HERETIC.WAD")
 KEYS = [0x40000052, 0x40000051, 0x40000050, 0x4000004F, 0x400000E0, 0x400000E1, 32, 44, 46, 49, 50, 51]
+# In Heretic, also the rest of the weapons, keys to look and to fly, and those for the artifacts: the list, using one, and one for
+# each of them, which has none at first.
+QUICK = dict(quartz_flask="z", mystic_urn="x", time_bomb="c", tome_of_power="v", ring_of_invincibility="n", chaos_device="s", shadowsphere="d",
+    wings_of_wrath="f", torch="h", morph_ovum="a")
+HERETIC_KEYS = KEYS + [52, 53, 54, 55, 0x4000004B, 0x4000004B, 0x40000049, 0x4000004A, 0x4000004E, 127, 0x4000004D, 91, 93, 93, 13, 13] + [ord(k) for k in QUICK.values()]
 
 
 def find(name):
+    if name == "heretic.wad" and os.path.exists(heretic): return heretic
     for folder, _, files in os.walk(wads):
         for f in files:
             if f.lower() == name: return os.path.join(folder, f)
     sys.exit(f"There is no {name} in {wads}. Set DOOM_WADS to the folder that has it.")
 
 
-def keys(seed, last, extra):
+def keys(seed, last, extra, some=KEYS):
     """Keys at random, always the same for a seed, until frame `last`."""
     r, orders, frame = random.Random(seed), list(extra), 70
     while frame < last - 20:
-        key = r.choice(KEYS)
+        key = r.choice(some)
         orders += [(frame, f"down {key}"), (frame + r.randint(2, 40), f"up {key}")]
         frame += r.randint(3, 25)
     return ", ".join(f"{at} {what}" for at, what in sorted(orders, key=lambda o: o[0])) + f", {last} quit"
@@ -68,11 +75,30 @@ def first_difference(states, left):
         return f"player {i + 1} has another state at tic {wrong[0]}"
 
 
+def data_in(home):
+    """Where the game keeps things in this home."""
+    return home + ("/Library/Application Support/Blibbed" if sys.platform == "darwin" else "/.local/share/blibbed")
+
+
+def supply(folder, players):
+    """Makes a saved game of Heretic for so many players, who have all the weapons and artifacts, and a home with it for each."""
+    shutil.rmtree(folder, ignore_errors=True)
+    for i in range(1, players + 1): os.makedirs(f"{folder}/{i}")
+    home = folder + "/1"
+    orders = f"60 join {players - 1}, 62 supply 5, " + ", ".join(f"{at - 200} {what}" for at, what in save) + ", 200 quit"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BLIBBED")} | dict(HOME=home, BLIBBED_HASHES=home + "/hashes", BLIBBED_REPLAY=orders, BLIBBED_HERETIC="-solo-net")
+    subprocess.run([program, "--wad", heretic, "--warp", "1 3", "--skill", "4"], cwd=home, env=env, stdin=subprocess.DEVNULL, stdout=open(home + "/said", "w"), stderr=subprocess.STDOUT, timeout=60)
+    for i in range(2, players + 1): shutil.copytree(home, f"{folder}/{i}", dirs_exist_ok=True)
+    return folder
+
+
 def play(number, name, lasts, options, network=None, wad="doom2.wad", extra={}, guests=[], again=None, homes=None):
     """Plays one game, where player i stops at frame lasts[i]. With `again`, they then go on with the game they saved, with those
     options. Returns whether all was well, and what to say about it."""
     folder, over, programs = f"{out}/{name}", threading.Event(), []
     port, *ways = free_ports(len(lasts))
+    magic = wad == "heretic.wad"
+    if homes == "supplies": homes = supply(folder + "-supplies", len(lasts))
     shutil.rmtree(folder, ignore_errors=True)
     if network:
         for i in range(1, len(lasts)): threading.Thread(target=bad_network, args=(ways[i - 1], port, *network, over), daemon=True).start()
@@ -82,8 +108,11 @@ def play(number, name, lasts, options, network=None, wad="doom2.wad", extra={}, 
         os.makedirs(home)
         # All that the game wrote, which isn't in the same place on every system.
         if homes: shutil.copytree(f"{homes}/{i + 1}", home, dirs_exist_ok=True, ignore=shutil.ignore_patterns("hashes", "said"))
+        if magic:
+            os.makedirs(data_in(home), exist_ok=True)
+            with open(data_in(home) + "/keys.json", "w") as f: json.dump({"heretic": {name: [key] for name, key in QUICK.items()}}, f)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED", "DISPLAY", "WAYLAND", "XDG", "PULSE"))}
-        env.update(HOME=home, BLIBBED_LISTEN="127.0.0.1", BLIBBED_HASHES=home + "/hashes", BLIBBED_REPLAY=keys(number * 10 + i, last, extra.get(i, [])))
+        env.update(HOME=home, BLIBBED_LISTEN="127.0.0.1", BLIBBED_HASHES=home + "/hashes", BLIBBED_REPLAY=keys(number * 10 + i, last, extra.get(i, []), HERETIC_KEYS if magic else KEYS))
         ask = ["--host", "--port", str(port), "--players", str(len(lasts)), *options] if i == 0 else ["--join", f"127.0.0.1:{ways[i - 1] if network else port}", *guests]
         programs.append(subprocess.Popen([program, "--wad", path, *ask], cwd=home, env=env, stdin=subprocess.DEVNULL, stdout=open(home + "/said", "w"), stderr=subprocess.STDOUT))
         if i == 0: time.sleep(0.5)
@@ -106,7 +135,7 @@ def play(number, name, lasts, options, network=None, wad="doom2.wad", extra={}, 
     if codes != [0] * len(lasts): return False, f"exits {codes}"
     if together < 300: return False, f"only {together} tics together"
     if again:
-        fine, why = play(number, name + "-loaded", [600] * len(lasts), again, homes=folder)
+        fine, why = play(number, name + "-loaded", [600] * len(lasts), again, wad=wad, homes=folder)
         if not fine or "Can't" in why: return False, "after loading, " + why
         # With the same options, it would start just as before if it didn't load.
         if states[0].get("1") == dict(line.split() for line in open(f"{folder}-loaded/1/hashes") if len(line.split()) == 2).get("1"): return False, "it didn't load"
@@ -128,7 +157,13 @@ games = {
     "death": ([1400] * 4, ["--warp", "7", "--altdeath"], (0.02, 0, 0.03)),
     "lossy": ([1300, 1250, 1200], ["--warp", "8", "--skill", "4"], (0.1, 0.1, 0.06)),
     "awful": ([1300] * 4, ["--warp", "15", "--skill", "4"], (0.25, 0.05, 0.12)),
+    "heretic": ([1300, 1250, 1200, 1300], ["--warp", "1 2", "--skill", "5"], None, "heretic.wad", {1: talk, 2: talk}),
+    "artifacts": ([1300] * 4, ["--load", "1"], (0.02, 0, 0.03), "heretic.wad", {}, [], None, "supplies"),
+    "heretic-death": ([2330, 2300, 2330], ["--warp", "1 1", "--deathmatch", "--timer", "1"], (0.1, 0.1, 0.06), "heretic.wad"),
+    "heretic-save": ([1000] * 2, ["--warp", "2 1", "--skill", "3"], None, "heretic.wad", {0: save + pause, 1: talk}, [], ["--warp", "2 1", "--skill", "3", "--load", "1"]),
+    "heretic-fast": ([1300] * 3, ["--warp", "1 3", "--skill", "4", "--fast", "--respawn"], (0, 0, 0.03), "heretic.wad"),
 }
+if not os.path.exists(heretic): games = {name: game for name, game in games.items() if "heretic.wad" not in game}
 asked = sys.argv[1:]
 program = None
 if asked[:1] == ["-e"]: program, asked = os.path.abspath(asked[1]), asked[2:]

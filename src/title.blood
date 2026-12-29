@@ -105,6 +105,8 @@ pub fn miss_players() -> i32 needs { Play } {
 /// Player `i` has left.
 pub fn miss(i: i32) needs { Play } {
     set_playing(i, false)
+    // The original never shows it in Heretic, as it doesn't say for how long.
+    if is_heretic() && net_on() { heretic.insist_on(player_at(consoleplayer()), c_text("PLAYER ${i + 1} LEFT THE GAME").raw()); return }
     player_at(consoleplayer()).set_message(c_text(if is_heretic() { "PLAYER ${i + 1} LEFT THE GAME" } else { "Player ${i + 1} left the game" }).raw())
 }
 

@@ -298,7 +298,8 @@ priv fn join_others(asked: Place, slot: i32) -> (Place, i32) needs { Play } {
     set_timelimit(net_term(TERM_MINUTES))
     set_lowres_turn(net_term(TERM_COARSE) != 0)
     let program: i32 = program_numbered(net_term(TERM_PROGRAM))
-    if program < 0 { stop_with("The host plays by the rules of a version of Doom that isn't known here.") }
+    if program < 0 { stop_with("The host plays by the rules of a version of the game that isn't known here.") }
+    if (program == EXE_HERETIC) != is_heretic() { stop_with("The host plays another game.") }
     set_gameversion(program)
     set_consoleplayer(net_term(TERM_ME))
     for i in 0i32..MAX_PLAYERS { set_playing(i, i < net_term(TERM_PLAYERS)) }
@@ -318,12 +319,15 @@ priv fn say_minutes() needs { Play } {
     }
 }
 
-/// The rest of `start_up`, for Heretic. Only a test comes here so far, to load the levels or to play.
+/// The rest of `start_up`, for Heretic.
 priv fn Demo.start_heretic(mut d: Demo, mut t: Title) -> bool needs { Play } {
-    set_netgame(option("-solo-net", 0) > 0)
+    name_window()
+    print_title(game_name())
+    set_netgame(option("-solo-net", 0) > 0 || wants_others())
     // It has one kind of deathmatch.
     if deathmatch() == 2 { set_deathmatch(0) }
     let asked: Place = choose_place()
+    let saved: i32 = option("-loadgame", 1)
     let demo: Option<[u8; 8]> = add_demo()
     heretic.open_tables()
     make_hash()
@@ -338,18 +342,19 @@ priv fn Demo.start_heretic(mut d: Demo, mut t: Title) -> bool needs { Play } {
     start_level_music()
     if level_file() != 0 { heretic.try_levels(); quit_game() }
     h_open_menu()
-    let (to, _) = join(asked, -1)
+    let (to, slot) = join(asked, if saved != 0 { to_number(argument(saved + 1)) } else { -1 })
+    if net_missed() { return true }
     h_open_chat()
     h_open_bar()
-    let (record, saved) = (option("-record", 1), option("-loadgame", 1))
+    let record: i32 = option("-record", 1)
     if record != 0 {
         begin_game(to.skill, to.episode, to.map)
         d.record(argument(record + 1))
         d.begin()
     } else if demo is .Some(name) {
         return d.play_only(name)
-    } else if saved != 0 {
-        load_first(to_number(argument(saved + 1)))
+    } else if slot >= 0 {
+        load_first(slot)
     } else if to.at_once || netgame() {
         begin_game(to.skill, to.episode, to.map)
     } else {

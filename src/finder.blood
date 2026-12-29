@@ -29,11 +29,13 @@ pub struct Found {
     size: i64 = 0,
 }
 
-/// Where Steam puts games with WADs, inside a library's `steamapps/common`. The original versions come first.
-priv const STEAM_FOLDERS: [str; 14] = [
+/// Where Steam puts games with WADs, inside a library's `steamapps/common`. The original versions come first. Of Heretic there is
+/// only the one for DOS, version 1.3: what else is in the newest one's folder isn't for this.
+priv const STEAM_FOLDERS: [str; 16] = [
     "Ultimate Doom/base/doom2", "Ultimate Doom/base", "Ultimate Doom/base/tnt", "Ultimate Doom/base/plutonia", "Ultimate Doom/base/master/wads",
     "Doom 2/base", "Doom 2/masterbase/doom2", "Doom 2/finaldoombase", "Final Doom/base", "Master Levels of Doom/doom2", "Master Levels of Doom/master/wads",
     "Ultimate Doom/rerelease", "Doom 2/rerelease", "Doom 2/rerelease/DOOM II_Data/StreamingAssets",
+    "Heretic + Hexen/dos/base/heretic", "Heretic Shadow of the Serpent Riders/base",
 ]
 
 /// Where Steam itself can be, in a home folder on Linux: on its own, or from Flatpak or Snap.
@@ -174,7 +176,10 @@ pub fn find_wads(own: str) -> Vec<Found> needs { std.sys.Env, std.sys.Fs } {
         let .Some(wad) = look_into(path) else { continue }
         // Two copies of a game are one, and so are two of an add-on.
         if wad.whole {
-            if !games.any({ g => g.file == wad.file }) { games.push(wad) }
+            let new: bool = true
+            // One that can't be played makes room for one that can.
+            for i in 0u64..games.len() { if games[i].file == wad.file { new = false; if !games[i].trouble.is_empty() && wad.trouble.is_empty() { games[i] = wad.clone() } } }
+            if new { games.push(wad) }
         } else if !others.any({ o => o.file == wad.file && o.size == wad.size }) { others.push(wad) }
     }
     games.sort_by { a, b => rank_of(a).cmp(rank_of(b)) }
@@ -183,8 +188,9 @@ pub fn find_wads(own: str) -> Vec<Found> needs { std.sys.Env, std.sys.Fs } {
     games
 }
 
-/// Doom II comes first, as it did before there was a choice.
+/// Doom II comes first, as it did before there was a choice, and Heretic after everything that's Doom.
 priv fn rank_of(w: Found) -> i32 {
+    if w.goes_with == HERETIC_GAME { return TITLES.len().to_i32() + 1 }
     let i: i32 = 0
     for (file, _) in TITLES { if w.file == file { return i }; i += 1 }
     i
@@ -322,6 +328,7 @@ priv fn describe(path: str, whole: bool, list: [u8]) -> Found {
     let newer: bool = false
     let heretic: bool = false
     let extended: bool = false
+    let newest: bool = false
     for i in 0u64..list.len() / 16 {
         let key: u64 = entry_key(list, i)
         let map: i32 = map_number(key)
@@ -333,6 +340,7 @@ priv fn describe(path: str, whole: bool, list: [u8]) -> Found {
         for other in ["ETTNA1", "AGRDA1"] { if whole && key == key_of(other) { w.trouble = "not a Doom game" } }
         if whole && key == key_of(HERETIC_LUMP) { heretic = true }
         if key == key_of("extended") { extended = true }
+        if key == key_of(NEWEST_LUMP) { newest = true }
         for name in NEWER { if key == key_of(name) { newer = true } }
     }
     if whole && !(palette && (second.len() > 0 || first.len() > 0)) { w.whole = false }
@@ -345,7 +353,7 @@ priv fn describe(path: str, whole: bool, list: [u8]) -> Found {
         w.goes_with = HERETIC_GAME
         w.shareware = !first.any { p => p > 20 }
         w.title = if w.shareware { "Heretic (first episode)" } else if extended { "Heretic: Shadow of the Serpent Riders" } else { "Heretic" }
-        w.trouble = "can't be played yet"
+        if newest { w.trouble = "the newest version; only the one for DOS works" }
         return w
     }
     if w.whole {
@@ -445,7 +453,7 @@ test "what a WAD is" {
     let .Some(half) = look_at_made("IWAD", ["MAP01"]) else { assert false; return }
     assert !half.whole
     let .Some(heretic) = look_at_made("IWAD", ["PLAYPAL", "E1M1", "IMPXA1"]) else { assert false; return }
-    assert heretic.whole && heretic.goes_with == HERETIC_GAME && heretic.title == "Heretic (first episode)" && heretic.trouble == "can't be played yet"
+    assert heretic.whole && heretic.goes_with == HERETIC_GAME && heretic.title == "Heretic (first episode)" && heretic.shareware && heretic.trouble.is_empty()
     let .Some(whole_heretic) = look_at_made("IWAD", ["PLAYPAL", "E1M1", "E2M1", "E6M3", "IMPXA1", "EXTENDED"]) else { assert false; return }
     assert whole_heretic.title == "Heretic: Shadow of the Serpent Riders" && !whole_heretic.shareware && whole_heretic.levels == "E1M1-E6M3"
     let .Some(hexen) = look_at_made("IWAD", ["PLAYPAL", "MAP01", "ETTNA1"]) else { assert false; return }
@@ -486,6 +494,16 @@ test "finding WADs" {
         let found: Vec<Found> = find_wads("/own")
         assert found.len() == 3
         assert found[0].path == "/other/doom2.wad" && found[0].title == "Doom II: Hell on Earth" && found[1].file == "tnt.wad" && found[2].path == "/own/packs/new.wad"
+        // Heretic comes after the others. The one for DOS counts, and nothing in the folder of the newest.
+        let newest: str = "/big disk/lib/steamapps/common/Heretic + Hexen"
+        std.sys.Fs.make_dir_all("$newest/dos/base/heretic")?
+        let heretic: Vec<u8> = made_wad("IWAD", ["PLAYPAL", "E1M1", "E2M1", "IMPXA1"])
+        for path in ["$newest/heretic.wad", "$newest/dos/base/heretic/HERETIC.WAD"] { std.sys.Fs.write(path, heretic)? }
+        std.sys.Fs.write("/other/another.wad", doom2)?
+        std.sys.Fs.write("/own/heretic.wad", made_wad("IWAD", ["PLAYPAL", "E1M1", "E2M1", "IMPXA1", "KEX_MAPS"]))?
+        let more: Vec<Found> = find_wads("/own")
+        assert more.len() == 5 && more[2].file == "another.wad" && more[3].path == "$newest/dos/base/heretic/HERETIC.WAD" && more[3].goes_with == HERETIC_GAME
+        assert usual_game(more, []) is .Some(g) && g.file == "doom2.wad"
         std.sys.Env.Test.set("DOOMWADDIR", "/none")
         assert find_wads("/own")[0].path == "/big disk/lib/steamapps/common/Ultimate Doom/Base/doom2/DOOM2.WAD"
     }

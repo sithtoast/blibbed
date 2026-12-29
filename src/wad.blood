@@ -355,16 +355,17 @@ priv fn replace_lump(mut lumps: Vec<Lump>, between: (i64, i64), lump: Lump) -> b
 
 /// A lump that only Heretic has.
 pub const HERETIC_LUMP: str = "IMPXA1"
+/// One that only its newest version has. That has wider pictures than the original could draw, and more.
+pub const NEWEST_LUMP: str = "KEX_MAPS"
 
 /// Stops with a message when the WAD belongs to a game that can't be played here.
 pub fn check_iwad() needs { Engine, Vars, std.Unsafe } {
     // Each with a lump only it has.
-    let others: [(str, u64); 3] = [("Heretic", key_of(HERETIC_LUMP)), ("Hexen", key_of("ETTNA1")), ("Strife", key_of("AGRDA1"))]
+    let others: [(str, u64); 2] = [("Hexen", key_of("ETTNA1")), ("Strife", key_of("AGRDA1"))]
     for (game, key) in others {
-        // The first steps with Heretic: a test can load its levels, and play them without a picture.
-        if key == key_of(HERETIC_LUMP) && (level_file() != 0 || heretic_words() != 0) { continue }
         if find_lump(key) >= 0 { stop_with("\nThis is a $game IWAD file, and this is doom.\nThis isn't going to work.") }
     }
+    if find_lump(key_of(HERETIC_LUMP)) >= 0 && find_lump(key_of(NEWEST_LUMP)) >= 0 { stop_with("\nThis is the newest version of Heretic, which can't be played here yet.\nThe one for DOS can. Steam puts it in Heretic + Hexen/dos/base/heretic.") }
 }
 
 test "lump names" {

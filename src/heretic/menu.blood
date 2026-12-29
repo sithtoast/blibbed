@@ -147,6 +147,13 @@ priv fn Menu.turn_page(mut m: Menu, key: i32) needs { doom.Parts, doom.Vars, std
 }
 
 priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { doom.Play } {
+    if key == 'c' && doom.asking() == ASKS_QUIT && doom.can_change() {
+        // The main loop opens the picker. The menu keeps the game waiting, for when you come back without picking.
+        doom.set_asking(0)
+        m.show()
+        doom.set_wants_change(true)
+        return true
+    }
     if key == 'y' {
         match doom.asking() {
             ASKS_QUIT => { doom.end_demo(); doom.quit_game() },
@@ -466,6 +473,8 @@ priv fn Menu.draw_question(m: Menu) needs { doom.Raw } {
         ASKS_SAVE => "DO YOU WANT TO QUICKSAVE THE GAME NAMED",
         _ => "DO YOU WANT TO QUICKLOAD THE GAME NAMED",
     })
+    // The original can't change to another game.
+    if doom.asking() == ASKS_QUIT && doom.can_change() { write_middle(90, "PRESS C TO CHANGE GAME, Y TO QUIT.") }
     if doom.asking() < ASKS_SAVE { return }
     let slot: i32 = (if doom.asking() == ASKS_SAVE { m.quick_save } else { m.quick_load }) - 1
     write_middle(90, m.name(slot))

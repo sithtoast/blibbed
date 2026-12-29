@@ -15,8 +15,12 @@ priv const COVER_SIZE: i32 = 64000
 /// Whether Crispy mode is on and there is any: Heretic has none yet, and draws as if it were off.
 pub fn is_crispy() -> bool needs { Vars, std.Unsafe } { crispy() && !is_heretic() }
 
+/// Says that there is no Crispy mode in this game.
+pub fn refuse_crispy() needs { Vars, std.Unsafe } { if gamestate() == GS_LEVEL { heretic.insist(player_at(consoleplayer()), c"CRISPY MODE IS ONLY FOR DOOM SO FAR") } }
+
 /// Turns it on or off, as Alt+C does.
 pub fn switch_crispy() needs { Vars, std.Unsafe } {
+    if is_heretic() { refuse_crispy(); return }
     set_crispy(!crispy())
     set_view(screenblocks(), detail_level())
     if gamestate() == GS_LEVEL { player_at(consoleplayer()).say(if crispy() { c"Crispy mode ON" } else { c"Crispy mode OFF" }) }

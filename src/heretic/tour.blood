@@ -300,6 +300,7 @@ priv fn start_at(n: i32) -> doom.MapThing needs { doom.Vars, std.Unsafe } { if n
 ///   block START           puts a pod there       aim ANGLE      turns every start that way
 ///   crowd NUMBER          adds that many things
 ///   give ARTIFACT COUNT   to the player          use ARTIFACT   if they have it
+///   supply COUNT          gives every player so many of each artifact, and all the weapons. Only here, not in the reference
 ///   power KIND TICS       sets it, so that 1 makes it run out
 ///   harm PLAYER AMOUNT    cheat NUMBER       turns one on or off, by its number in `Player.cheats`
 ///   turn TICS             into a chicken for so long, back with 0, or as if hit by an egg with -1
@@ -323,6 +324,15 @@ pub fn tour_do(verb: str, a: i32, b: i32) -> bool needs { doom.Play } {
         "crowd" => if there { for _ in 0i32..a { let _ = doom.spawn_mobj(me.mo().x(), me.mo().y(), doom.ON_FLOOR, MT_MISC10) } },
         "give" => if there { for _ in 0i32..b { let _ = give_artifact(me, a, doom.NO_MOBJ) } },
         "use" => if there { use_artifact(me, a) },
+        "supply" => if there {
+            for i in 0i32..doom.MAX_PLAYERS {
+                if !doom.playing(i) { continue }
+                let p: doom.Player = doom.player_at(i)
+                for kind in ARTI_INVULNERABILITY..ARTI_TELEPORT + 1 { for _ in 0i32..a { let _ = give_artifact(p, kind, doom.NO_MOBJ) } }
+                for w in 0i32..WP_BEAK { p.set_owns(w, true) }
+                for n in 0i32..6 { p.set_h_ammo(n, p.h_maxammo(n)) }
+            }
+        },
         "turn" => if there {
             if a < 0 { let _ = turn_player(me) } else if a == 0 { if me.chickentics() != 0 && me.health() > 0 { let _ = turn_player_back(me) } }
             else {

@@ -446,8 +446,9 @@ pub fn game_tic(mut t: Loop) needs { Play } {
         }
     }
 
-    // The last player's use of an artifact is lost when the list closes, as in the original.
-    if is_heretic() && heretic.list_tic() { for n in 0i32..MAX_PLAYERS { if playing(3 - n) { player_at(3 - n).command().set_artifact(0); break } } }
+    // The last player's use of an artifact is lost when the list closes, as in the original. But in a game with others, the list is
+    // only open on one computer, and the original's players weren't in step after that.
+    if is_heretic() && heretic.list_tic() && !net_on() { for n in 0i32..MAX_PLAYERS { if playing(3 - n) { player_at(3 - n).command().set_artifact(0); break } } }
 
     match gamestate() {
         GS_LEVEL => if is_heretic() { play_tic(); h_bar_tic(); h_map_tic(); h_chat_tic() } else { play_tic(); bar_tic(); map_tic(); messages_tic() },

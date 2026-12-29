@@ -121,11 +121,11 @@ pub fn can_open_picker() -> bool needs { Vars, std.Unsafe } { can_change() && !n
 priv fn asked_for(what: i32) needs { Parts, Vars, std.Unsafe } {
     if what == 'c' { switch_crispy() }
     else if what == 'd' { switch_chip() }
-    else if what == 'x' { if !options_open() { open_options() } }
+    else if what == 'x' { if !options_open() { switch_options() } }
     else if can_open_picker() {
         set_options_open(false)
         // As after F10 and C, the menu keeps the game waiting, for when you come back without picking.
-        show_menu()
+        if is_heretic() { set_asking(0); h_show_menu() } else { show_menu() }
         set_asked_page(what)
         set_wants_change(true)
     }
@@ -145,7 +145,7 @@ pub fn collect_events() needs { Host, Libc, Parts, Vars, std.Unsafe } {
             LEFT_FOR => set_mouse_down(0),
             CRISPY => switch_crispy(),
             CHIP => switch_chip(),
-            CRISPY_PAGE => if options_open() { set_options_open(false) } else { open_options() },
+            CRISPY_PAGE => switch_options(),
             ASKED => asked_for(what[0]),
             _ => break,
         }

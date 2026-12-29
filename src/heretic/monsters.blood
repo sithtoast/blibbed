@@ -98,10 +98,11 @@ pub fn watch(m: doom.Mobj) needs { doom.Play } {
 @overflow(wrap)
 pub fn chase(m: doom.Mobj) needs { doom.Play } {
     let info: doom.MobjInfo = m.info()
-    let nightmare: bool = doom.gameskill() == doom.SK_NIGHTMARE
+    // The original only has fast monsters in a nightmare.
+    let fast: bool = doom.gameskill() == doom.SK_NIGHTMARE || doom.fastparm()
     if m.reactiontime() != 0 { m.set_reactiontime(m.reactiontime() - 1) }
     if m.threshold() != 0 { m.set_threshold(m.threshold() - 1) }
-    if nightmare { m.set_tics(std.num.max(m.tics() - m.tics() / 2, 3)) }
+    if fast { m.set_tics(std.num.max(m.tics() - m.tics() / 2, 3)) }
     doom.turn_to_way(m)
     if !m.target().some() || !m.target().has(MF_SHOOTABLE) {
         if !find_player(m, true) { set_state(m, info.spawnstate()) }
@@ -110,7 +111,7 @@ pub fn chase(m: doom.Mobj) needs { doom.Play } {
     // Don't attack twice in a row.
     if m.has(MF_JUSTATTACKED) {
         m.turn_off(MF_JUSTATTACKED)
-        if !nightmare { doom.choose_way(m) }
+        if !fast { doom.choose_way(m) }
         return
     }
     if info.meleestate() != 0 && in_reach(m) {
@@ -118,7 +119,7 @@ pub fn chase(m: doom.Mobj) needs { doom.Play } {
         set_state(m, info.meleestate())
         return
     }
-    if info.missilestate() != 0 && (nightmare || m.movecount() == 0) && wants_to_fire(m) {
+    if info.missilestate() != 0 && (fast || m.movecount() == 0) && wants_to_fire(m) {
         set_state(m, info.missilestate())
         m.turn_on(MF_JUSTATTACKED)
         return
