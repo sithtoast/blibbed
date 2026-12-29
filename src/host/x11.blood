@@ -428,7 +428,7 @@ pub fn switch_x() needs { Host, Vars, std.Unsafe } {
     ask(25, 0, b)
 }
 
-/// Gives the display the picture, and has it drawn.
+/// Gives the display the picture, and has it drawn, in place of the chip's.
 pub fn show_x() needs { Host, Vars, std.Unsafe } {
     let wide: u32 = picture_wide().to_u32()
     let size: u64 = (wide * ROWS * 4).to_u64()
@@ -440,20 +440,60 @@ pub fn show_x() needs { Host, Vars, std.Unsafe } {
         set_x_have(have)
         if !good { lose_x() }
     }
+    // Only now, so that nothing else shows in between.
+    if x_chip() { ask(10, 0, words([chip_layer().to_u32()])); set_x_chip(false); set_x_stale(true) }
     draw_x()
 }
 
-/// Has the display draw the picture that it was given last, as big as fits.
+/// The window that the graphics chip draws in: a part of the game's, where the picture goes. It's hidden while the processor draws, as
+/// what Vulkan draws in is no place for anything else. It asks for no events, so the game's own window gets those of the keys and
+/// the mouse. 0 if the game has no window.
+pub fn chip_window_x() -> u64 needs { Host, Vars, std.Unsafe } {
+    if window_id() == 0 || x_file() < 0 { return 0 }
+    if chip_layer() == 0 {
+        set_chip_layer(new_id().to_u64())
+        // No background, so what was there stays until the chip has drawn something.
+        ask(1, 0, words([chip_layer().to_u32(), window_id().to_u32(), 0, 0x1_0001, 1 << 16, 0, 0]))
+        wait_x()
+    }
+    chip_layer()
+}
+
+/// Waits until the display has done all that it was asked for. Ferritin asks it over a connection of its own.
+priv fn wait_x() needs { Host, Vars, std.Unsafe } { ask(43, 0, []); let _ = answer_x() }
+
+/// Shows the chip's window where the picture goes, and says how big it is.
+pub fn place_chip_x() -> (u32, u32) needs { Host, Vars, std.Unsafe } {
+    if x_file() < 0 || chip_layer() == 0 { return (0, 0) }
+    let (w, h) = (window_wide(), window_high())
+    let (x, y, across, down) = picture_place(w, h)
+    if !x_chip() || x_stale() {
+        // Before the wait, as the window may get another size meanwhile.
+        set_x_stale(false)
+        ask(12, 0, words([chip_layer().to_u32(), 0xf, x.to_u32(), y.to_u32(), across.to_u32(), down.to_u32()]))
+        if !x_chip() { ask(8, 0, words([chip_layer().to_u32()])); set_x_chip(true) }
+        draw_bars_x(w, h)
+        wait_x()
+    }
+    (across.to_u32(), down.to_u32())
+}
+
+priv fn draw_bars_x(w: i32, h: i32) needs { Host, Vars, std.Unsafe } {
+    for (bx, by, bw, bh) in bars(w, h) {
+        if bw > 0 && bh > 0 { ask(70, 0, words([window_id().to_u32(), x_black(), bx.to_u32() | by.to_u32() << 16, bw.to_u32() | bh.to_u32() << 16])) }
+    }
+}
+
+/// Has the display draw the picture that it was given last, as big as fits. If the chip's shows, that only goes where it belongs now.
 priv fn draw_x() needs { Host, Vars, std.Unsafe } {
+    if x_chip() { let _ = place_chip_x(); return }
     let (w, h) = (window_wide(), window_high())
     let (x, y, across, down) = picture_place(w, h)
     let render: u8 = x_render().to_u8()
     if x_stale() {
         // Where each of the window's pixels comes from, in parts of 65536. Rounded down, none is past the edge.
         ask(render, 28, words([x_from(), picture_wide().to_u32() * 65536 / across.to_u32(), 0, 0, 0, SENT_H * 65536 / down.to_u32(), 0, 0, 0, 65536]))
-        for (bx, by, bw, bh) in bars(w, h) {
-            if bw > 0 && bh > 0 { ask(70, 0, words([window_id().to_u32(), x_black(), bx.to_u32() | by.to_u32() << 16, bw.to_u32() | bh.to_u32() << 16])) }
-        }
+        draw_bars_x(w, h)
         set_x_stale(false)
     }
     ask(render, 8, words([1, x_from(), 0, x_to(), 0, 0, x.to_u32() | y.to_u32() << 16, across.to_u32() | down.to_u32() << 16]))

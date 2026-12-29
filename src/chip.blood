@@ -427,7 +427,8 @@ priv linear struct Works {
     side_list: ferritin.any.Buffer
     spots: ferritin.any.Buffer
     notes: ferritin.any.Buffer
-    surface: ferritin.any.Surface
+    /// What shows in the window. A replay on Linux has none, so that it needs no display.
+    surface: Vec<ferritin.any.Surface>
     target: ferritin.any.Target
     target_size: (u32, u32)
 }
@@ -435,6 +436,8 @@ priv linear struct Works {
 pub linear struct ChipView {
     /// Whether the processor goes on drawing as well.
     priv both: bool = false
+    /// Whether a driver for Vulkan that draws with the processor will do, as tests want on a computer without a chip.
+    priv any_driver: bool = false
     priv works: Option<Works>
     priv wall_count: u64 = 0
     /// How many of those are drawn before the floors. The rest run on to the edge of the screen behind everything.
@@ -463,8 +466,8 @@ pub linear struct ChipView {
     priv runs: Vec<(i32, u64, u64)> = []
 }
 
-/// Whether the chip can draw here: on a Mac and on Windows.
-pub fn chip_fits() -> bool { on_mac() || on_windows() }
+/// Whether the chip can draw on this system. Whether there is a chip and a driver shows when it's first wanted.
+pub fn chip_fits() -> bool { on_mac() || on_windows() || on_linux() }
 
 /// Switches between the chip and the processor, as Alt+G does. `ChipView.follow` sees to it before the next frame.
 pub fn switch_chip() needs { Vars, std.Unsafe } {
@@ -491,10 +494,10 @@ pub fn add_veil(at: i32, c: i32) needs { Vars, std.Unsafe } {
 }
 
 /// A view that isn't open yet. If `how` isn't empty, the chip is wanted from the start. With "both", the processor goes on
-/// drawing as well.
+/// drawing as well. Either way, a driver that draws with the processor will do.
 pub fn new_chip(how: str) -> ChipView needs { Vars, std.Unsafe } {
     if !how.is_empty() && chip_fits() { set_crispy_chip(true) }
-    ChipView { works: .None, both: how == "both" }
+    ChipView { works: .None, both: how == "both", any_driver: !how.is_empty() }
 }
 
 /// Has the chip draw from the next frame on, or the processor, whichever is wanted. The chip opens when it's first wanted, and
@@ -502,7 +505,7 @@ pub fn new_chip(how: str) -> ChipView needs { Vars, std.Unsafe } {
 pub fn ChipView.follow(mut c: ChipView) needs { ferritin.any.Chip, Play } {
     let wanted: bool = crispy_chip() && wants_sharp() && chip_fits()
     if wanted && c.works is .None {
-        let made: Option<Works> = try { .Some(open_works(chip_window())?) } catch { e => { warn("blibbed: ${e.what}\n"); .None } }
+        let made: Option<Works> = try { .Some(open_works(if on_linux() { chip_window_x() } else { chip_window() }, c.any_driver)?) } catch { e => { warn("blibbed: ${e.what}\n"); .None } }
         let old: Option<Works> = std.mem.replace(mut c.works, move made)
         if move old is .Some(o) { o.close() }
         if c.works is .None { chip_fails(); return }
@@ -523,10 +526,15 @@ priv fn chip_fails() needs { Vars, std.Unsafe } {
     tell_player(c"The graphics chip can't draw", c"THE GRAPHICS CHIP CAN'T DRAW")
 }
 
-/// `window` is what the chip draws in on Windows. On a Mac there is a layer for that.
-priv fn open_works(window: u64) -> Works needs { ferritin.any.Chip } fails { ferritin.Error } {
+/// What drivers for Vulkan that draw with the processor call themselves: Mesa's, and SwiftShader.
+priv fn draws_by_itself(name: str) -> bool { name.starts_with("llvmpipe") || name.starts_with("SwiftShader") }
+
+/// `window` is what the chip draws in on Windows and Linux. On a Mac there is a layer for that.
+priv fn open_works(window: u64, any_driver: bool) -> Works needs { ferritin.any.Chip } fails { ferritin.Error } {
     let device = ferritin.any.open()?
     errdefer device.close()
+    // The game's own way is much quicker then.
+    if !any_driver && draws_by_itself(device.name()) { fail ferritin.Error { what: "there's no driver for a graphics chip, only ${device.name()}, which draws with the processor" } }
     let shaders = device.compile_once(METAL)?
     defer shaders.close()
     let near: ferritin.How = ferritin.How { depth: .Some(ferritin.Depth {}) }
@@ -578,14 +586,17 @@ priv fn open_works(window: u64) -> Works needs { ferritin.any.Chip } fails { fer
     errdefer spots.close()
     let notes = device.buffer(4)?
     errdefer notes.close()
-    let surface = device.surface_with_depth(window)?
-    errdefer surface.close()
+    let surface: Vec<ferritin.any.Surface> = []
+    errdefer close_all(move surface)
+    if window != 0 || !on_linux() { surface.push(device.surface_with_depth(window)?) }
     let target = device.target_with_depth(1, 1)?
     Works {
         device, walls, floors, sprites, shadows, clears, cover, veils, sheet, shades, colours, numbers, parts, screen, covers, beside, veil,
         wall_list, corner_list, sector_list, side_list, spots, notes, surface, target, target_size: (1, 1),
     }
 }
+
+priv fn close_all(move list: Vec<ferritin.any.Surface>) needs { ferritin.any.Chip } { for s in move list { s.close() } }
 
 priv fn Works.close(move k: Works) needs { ferritin.any.Chip } {
     let Works {
@@ -595,7 +606,7 @@ priv fn Works.close(move k: Works) needs { ferritin.any.Chip } {
     walls.close(); floors.close(); sprites.close(); shadows.close(); clears.close(); cover.close(); veils.close()
     sheet.close(); shades.close(); colours.close(); numbers.close(); parts.close(); screen.close(); covers.close(); beside.close(); veil.close()
     wall_list.close(); corner_list.close(); sector_list.close(); side_list.close(); spots.close(); notes.close()
-    surface.close(); target.close()
+    close_all(move surface); target.close()
     device.close()
 }
 
@@ -769,9 +780,8 @@ priv fn ChipView.draw(mut c: ChipView, mut k: Works) needs { ferritin.any.Chip, 
     let (wide, high) = c.size_now(mut k)?
     if wide == 0 || high == 0 { return }
     let black: ferritin.Color = ferritin.Color {}
-    let begun = if hidden() { k.target.begin(black)? } else { k.surface.begin(black)? }
-    let .Some(f) = move begun else { return }
-    // On Windows the picture can still have the size from before.
+    let .Some(f) = k.begin(black)? else { return }
+    // With Vulkan the picture can still have the size from before.
     let (wide, high) = f.size()
     c.paint(k, mut f, wide, high, false)
     f.finish()?
@@ -781,6 +791,13 @@ priv fn ChipView.draw(mut c: ChipView, mut k: Works) needs { ferritin.any.Chip, 
         let _ = Libc.fclose(chip_file())
         set_chip_file(0)
     }
+}
+
+/// Starts the next picture, if there can be one now.
+priv fn Works.begin(mut k: Works, clear: ferritin.Color) -> Option<ferritin.any.Frame> needs { ferritin.any.Chip, Vars, std.Unsafe } fails { ferritin.Error } {
+    if hidden() { return k.target.begin(clear)? }
+    if k.surface.is_empty() { return .None }
+    k.surface[0].begin(clear)?
 }
 
 /// The numbers of the sprites in the scene, the farthest first, and what is held after all others. Ones equally far stay in the
@@ -847,8 +864,11 @@ priv fn ChipView.paint(c: ChipView, k: Works, mut f: ferritin.any.Frame, wide: u
 /// How many pixels to draw. Without a window, it's a picture in memory as big as the window would be.
 priv fn ChipView.size_now(c: ChipView, mut k: Works) -> (u32, u32) needs { ferritin.any.Chip, Host, Vars, std.Unsafe } fails { ferritin.Error } {
     if !hidden() {
-        let (w, h) = if on_windows() { place_chip_windows() } else { show_chip_mac(k.surface.layer()) }
-        k.surface.resize(w, h)
+        if on_windows() { return place_chip_windows() }
+        if on_linux() { return place_chip_x() }
+        if k.surface.is_empty() { return (0, 0) }
+        let (w, h) = show_chip_mac(k.surface[0].layer())
+        k.surface[0].resize(w, h)
         return (w, h)
     }
     let (_, _, across, down) = picture_place(if window_wide() > 0 { window_wide() } else { 1280 }, if window_high() > 0 { window_high() } else { 960 })
@@ -1384,6 +1404,11 @@ fragment float4 veil_dot(float4 at [[position]], constant Look &k [[buffer(4)]],
     return float4(v.rgb, 1 - v.a);
 }
 "
+
+test "drivers without a chip" {
+    assert draws_by_itself("llvmpipe (LLVM 22.1.2, 128 bits)") && draws_by_itself("SwiftShader Device (LLVM 10.0.0)")
+    assert !draws_by_itself("AMD Radeon RX 7800 XT (RADV NAVI32)") && !draws_by_itself("Intel(R) Graphics (ADL GT2)")
+}
 
 test "the shaders work with Vulkan too" { assert !(ferritin.shading.spirv(METAL)?).is_empty() }
 
