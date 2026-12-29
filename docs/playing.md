@@ -3,6 +3,7 @@
 Blibbed finds the games you have from Steam, on Windows, on a Mac and on Linux (also Steam from Flatpak or Snap, and other library folders), and lets you pick one. `./blibbed --help` lists the options, and `--list` the WADs it finds. On a Mac, the program is inside the app: `Blibbed.app/Contents/MacOS/Blibbed --help`.
 
 - [Pick a game and add-ons](#pick-a-game-and-add-ons)
+- [Heretic](#heretic)
 - [Keys and mouse](#keys-and-mouse)
 - [Saved games and settings](#saved-games-and-settings)
 - [Crispy mode](#crispy-mode)
@@ -44,6 +45,28 @@ Sigil and Sigil II work, with the Ultimate Doom, and so do other add-ons with mo
 ### DeHackEd patches
 
 DeHackEd patches work too. They change the rules: monsters, items, weapons, ammunition, sounds, cheats, par times and the game's texts. They come inside an add-on, or as a file whose name ends in `.deh` or `.bex`, which you put with the WADs and choose in the picker like any other add-on. With several, the later one wins. What Boom added to them works: texts, par times and actions by name. Where a patch says something the game doesn't understand or can't do, it prints which line, and does the rest. It can't do things and frames beyond the 137 and 967 of the original, as in patches for MBF21 or DSDHacked, or `INCLUDE`, which reads another file. A demo or a saved game needs the patches it was made with.
+
+## Heretic
+
+Blibbed plays Heretic's version for DOS, 1.3, also called Shadow of the Serpent Riders. It comes with Steam's Heretic + Hexen, and the picker finds it there. If you have it from elsewhere, put its `HERETIC.WAD` with [your own WADs](#your-own-wads). The WAD of the newest version doesn't work here.
+
+It has the [keys below](#keys-and-mouse), and these:
+
+| Key | Does |
+|---|---|
+| Page Down, Delete | look up, look down |
+| End | look ahead |
+| Page Up, Insert | fly up, fly down, with the Wings of Wrath |
+| Home | stop flying |
+| `[` and `]` | go along the artifacts you carry |
+| Enter | use the chosen artifact |
+| Backspace | use a Tome of Power |
+
+To change those, or to give each kind of artifact a key of its own, press K in the picker and then 3.
+
+Its saved games are in `games/heretic`, in [the folder of the others](#saved-games-and-settings). They and its demos are the same files as in Chocolate Doom's Heretic, so each can go on with the other's.
+
+Heretic has no [Crispy mode](#crispy-mode) yet, and can't have add-ons or patches.
 
 ## Keys and mouse
 
@@ -155,11 +178,11 @@ Everyone needs the same game, with the same add-ons in the same order. You're to
 The host's options say how it's played:
 
 - `--warp`, `--skill`, `--fast`, `--respawn` and `--no-monsters` work as they do alone. Without `--warp`, it starts on the first level.
-- `--deathmatch` has the players fight each other instead of the monsters. With `--altdeath`, items come back too. `--timer 10` ends each level after ten minutes.
+- `--deathmatch` has the players fight each other instead of the monsters. With `--altdeath`, items come back too. `--timer 10` ends each level after ten minutes. Heretic has only one kind of deathmatch, so there `--altdeath` does the same as `--deathmatch`.
 - `--players 3` starts by itself once three are there.
 - `--port 2343` uses another UDP port than 2342. Then the others add it to the address, as in `--join 192.168.1.20:2343`.
 
-`--name Ann` is what the others see on that page. In the game, players go by their colours: green, indigo, brown and red. Press T to write to all of them. Everyone can have Crispy mode as they like it, as it doesn't change the game.
+`--name Ann` is what the others see on that page. In the game, players go by their colours: green, indigo, brown and red, or in Heretic green, yellow, red and blue. Press T to write to all of them. Everyone can have Crispy mode as they like it, as it doesn't change the game.
 
 Some things to know:
 
@@ -168,10 +191,10 @@ Some things to know:
 - Saving in such a game saves it on everyone's computer, in the same place of the list, over what was there. To go on with one, the host adds `--load 1`, for the first place in the list, and everyone needs that file there.
 - F10 and then C leaves the game and opens the picker. The others go on without you.
 
-Players with [Chocolate Doom](https://www.chocolate-doom.org/) 3 or [Crispy Doom](https://github.com/fabiangreffrath/crispy-doom) can join too, with `-connect` and the address, and Blibbed can join a game on their server. There, whoever joins first has the options above and starts the game.
+Players with [Chocolate Doom](https://www.chocolate-doom.org/) 3 or [Crispy Doom](https://github.com/fabiangreffrath/crispy-doom) can join too, with `-connect` and the address, and Blibbed can join a game on their server. There, whoever joins first has the options above and starts the game. Heretic should work with Chocolate Doom's too, but that hasn't been tried yet.
 
 ## Demos and other rules
 
-`./blibbed --record FILE` records what you do to `FILE.lmp`, in the folder you start it from, until you press Q or quit. It starts on the first level at once, or where `--warp` and `--skill` say. If you play with Q, quit instead. It never writes over a file. `--demo FILE` plays it again. It has to be the same game, with the same add-ons. The files are in the format of Doom 1.9.
+`./blibbed --record FILE` records what you do to `FILE.lmp`, in the folder you start it from, until you press Q or quit. It starts on the first level at once, or where `--warp` and `--skill` say. If you play with Q, quit instead. It never writes over a file. `--demo FILE` plays it again. It has to be the same game, with the same add-ons. The files are in the format of Doom 1.9, or of Heretic 1.3. As in the original, a demo of Heretic ends with the level, or when you start again after dying.
 
-`--fast` makes monsters faster, `--respawn` brings them back and `--no-monsters` leaves them out, in every game you start or load until you quit or change to another in the picker.
+`--fast` makes monsters faster, `--respawn` brings them back and `--no-monsters` leaves them out, in every game you start or load until you quit or change to another in the picker. You can't record a demo of Heretic with `--fast`, as its format has no place for that.

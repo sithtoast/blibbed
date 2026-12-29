@@ -4,7 +4,9 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
-- First steps towards Heretic: the picker says what a Heretic WAD is, and that it can't be played yet. All its rules are there: levels, movement, flying, items, artifacts, weapons, monsters, bosses, chickens and its demos. So is all it shows: the view, the bar, the menus, the map, the chat, the cheats, the scores, the stories and the title pages. And so are its sounds and music, with Heretic's own rules for what is heard, where from and how high. It saves and loads games and records demos, in files that go back and forth between Blibbed and the C. `tools/heretic` compares all that with the C, tic by tic, pixel by pixel, sample by sample and byte by byte. If you have Heretic, 3 on the picker's page of keys and options opens a second page for what only Heretic has: looking, flying and artifacts, with a key for each kind if you like.
+- Blibbed plays Heretic too, from your own copy: the version for DOS, 1.3, which comes with Steam's Heretic + Hexen. It's in the picker, after the Doom games, and F10 and then C goes from one to the other while you play. It has Heretic's own rules, picture, menus, map, sounds, music, saved games and demos, and up to four can play it over a network. [How to play](docs/playing.md#heretic) has its keys. If you have Heretic, 3 on the picker's page of keys and options opens a second page for what only Heretic has: looking, flying and artifacts, with a key for each kind if you like.
+- Heretic has no Crispy mode yet, and takes no add-ons or patches. The WAD of its newest version doesn't work here, and Blibbed says so.
+- `tools/heretic` compares Heretic with the C it was moved from, tic by tic, pixel by pixel, sample by sample and byte by byte. `tools/compare-net` and `tools/compare-change` play Heretic too.
 
 ## 0.27.0 - 2026-12-28
 

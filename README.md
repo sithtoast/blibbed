@@ -12,7 +12,7 @@
 
 </div>
 
-Blibbed (blood and gibbed) plays Doom, Doom II and Final Doom from your own copy of the games. No game data is included. It's the Doom engine, moved from C to [Blood](https://github.com/anomalyco/blood) piece by piece, until no C was left.
+Blibbed (blood and gibbed) plays Doom, Doom II, Final Doom and [Heretic](docs/playing.md#heretic) from your own copy of the games. No game data is included. It's the Doom engine, moved from C to [Blood](https://github.com/anomalyco/blood) piece by piece, until no C was left.
 
 - **As in 1994.** It looks and plays like the original, and every step was checked against the C engine, frame by frame.
 - **[Crispy mode](docs/playing.md#crispy-mode).** Alt+C gives you a sharper picture, smoother motion and wide screens. Ten extras, from a crosshair to lamps that shine in the dark, are off until you turn them on.
