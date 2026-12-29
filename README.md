@@ -47,5 +47,6 @@ GPL-2.0, like the Doom source it comes from. See [LICENSE](LICENSE).
 
 - `src/sound/music.blood` follows `i_oplmusic.c` from [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom) by Simon Howard and others, GPL-2.0 or later.
 - `src/net/` and `src/sums.blood` follow Chocolate Doom's network code, GPL-2.0 or later.
+- `src/heretic/`, and what Heretic changes elsewhere, follow the source of Heretic by Raven Software, as it is in Chocolate Doom, GPL-2.0 or later.
 - The letters of the picker, in `src/letters.blood`, are from font8x8 by Daniel Hepper and Marcel Sondaar, which is in the public domain.
 - `src/sound/opl.blood` follows [Nuked OPL3](https://github.com/nukeykt/Nuked-OPL3) 1.8 by Nuke.YKT, LGPL-2.1 or later.
