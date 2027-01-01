@@ -10,6 +10,7 @@ Versions follow the port's progress: a new minor version for each part of the en
 - On Windows, the picture follows while you drag an edge or a corner of the window, and the game goes on. Before, black bars grew or part of the picture was cut off, and the game stood still until you let go, also for the others in a network game. With the graphics chip, the processor draws until you let go. Esc puts the window back as it was. Dragging an edge no longer makes the window as high as the screen, or sizes a window that is snapped beside it. A double click on the top or bottom edge, and the keys for snapping, are still Windows' own. This was made on a Mac and hasn't been tried on Windows.
 - `tools/compare-crispy` plays Heretic too, and takes the names of the games to play.
 - The graphics chip can draw the level on Linux too, as a trial: Alt+G in Crispy mode, or the page of its options. It needs a driver with Vulkan 1.1, `libvulkan.so.1` and `libxcb.so.1`. Without those, or if the only driver draws with the processor, everything goes on as before. It was played with one real chip, an NVIDIA GeForce RTX 5070 Ti, on KDE with Wayland. Chips from AMD and Intel haven't been tried there.
+- Every system builds with Blood 0.0.30 now. Nothing in the game changes. On a Mac, that needs Apple's Clang 17 or newer, from Xcode's Command Line Tools.
 
 ## 0.28.0 - 2026-12-28
 
