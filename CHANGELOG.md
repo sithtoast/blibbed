@@ -2,7 +2,7 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
-## Unreleased
+## 0.29.0 - 2027-01-01
 
 - Heretic has Crispy mode too: a sharper picture, smoother motion, also when you look up and down, and wide windows, which the map, the stories and most scores fill. Seven of the extras work there, and the page of options, Alt+X, shows only those while you play it. Over a view that fills the screen, the numbers are armor, ammunition and keys, as Heretic shows your health there itself. Without Crispy mode, Heretic looks and plays as before. If you have Crispy mode on for Doom, it's on for Heretic now.
 - The graphics chip draws Heretic's levels too, with Alt+G or the page of options, as finely as the window is: also when you look up and down, with its skies, moving floors, ghosts, feet in water and the colours of its artifacts. Ghosts and the boxes over the level mix smoothly there, instead of with the nearest of the game's 256 colours. That was tested on a Mac, and on Windows with a chip from AMD and one from Intel, and played on Linux.
