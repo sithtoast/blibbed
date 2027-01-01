@@ -2,6 +2,10 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
+## Unreleased
+
+- Every system builds with Blood 0.0.30 now. Nothing in the game changes. On a Mac, that needs Apple's Clang 17 or newer, from Xcode's Command Line Tools.
+
 ## 0.28.0 - 2026-12-28
 
 - Blibbed plays Heretic too, from your own copy: the version for DOS, 1.3, which comes with Steam's Heretic + Hexen. It's in the picker, after the Doom games, and F10 and then C goes from one to the other while you play. It has Heretic's own rules, picture, menus, map, sounds, music, saved games and demos, and up to four can play it over a network. [How to play](docs/playing.md#heretic) has its keys. If you have Heretic, 3 on the picker's page of keys and options opens a second page for what only Heretic has: looking, flying and artifacts, with a key for each kind if you like.
