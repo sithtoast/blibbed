@@ -4,7 +4,7 @@ game is the same for all of them. They have no window and make no sound, and onl
 the network is bad: packets get lost, arrive twice, late or in another order.
 Usage: tools/compare-net [-e PROGRAM] [NAME...]     (default: builds this tree, and plays all of them at once: a minute and a half)
 The games' WADs are looked for in DOOM_WADS (default: Steam's), and Heretic's DOS version is HERETIC_WAD (default: Steam's). What each program said stays in .compare/net."""
-import json, os, random, select, shutil, socket, subprocess, sys, threading, time
+import json, os, random, select, shutil, socket, struct, subprocess, sys, threading, time
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 out = root + "/.compare/net"
@@ -92,6 +92,18 @@ def supply(folder, players):
     return folder
 
 
+def make_add_on(path, wad, place, other):
+    """Writes an add-on that has the level `other` of `wad` in the place of `place`."""
+    data = open(wad, "rb").read()
+    count, at = struct.unpack("<ii", data[4:12])
+    lumps = [(n, data[a:a + s]) for a, s, n in struct.iter_unpack("<ii8s", data[at:at + 16 * count])]
+    first = [n.rstrip(b"\0") for n, _ in lumps].index(other.encode())
+    lumps = [(place.encode(), b"")] + lumps[first + 1:first + 11]
+    body, entries = b"", b""
+    for n, d in lumps: entries += struct.pack("<ii8s", 12 + len(body), len(d), n); body += d
+    with open(path, "wb") as f: f.write(b"PWAD" + struct.pack("<ii", len(lumps), 12 + len(body)) + body + entries)
+
+
 def play(number, name, lasts, options, network=None, wad="doom2.wad", extra={}, guests=[], again=None, homes=None):
     """Plays one game, where player i stops at frame lasts[i]. With `again`, they then go on with the game they saved, with those
     options. Returns whether all was well, and what to say about it."""
@@ -146,6 +158,7 @@ F2, ENTER = 0x4000003B, 13
 save = [(300, f"down {F2}"), (301, f"up {F2}"), (310, "down 13"), (311, "up 13"), (320, "down 97"), (321, "up 97"), (330, "down 13"), (331, "up 13")]
 pause = [(600, "down 0x40000048"), (602, "up 0x40000048"), (700, "down 0x40000048"), (702, "up 0x40000048")]
 talk = [(400, "down 116"), (402, "up 116"), (410, "down 104"), (412, "up 104"), (420, "down 13"), (422, "up 13")]
+add_on = ["--add", out + "/add-on.wad"]
 games = {
     "two": ([1300, 1200], ["--warp", "7", "--skill", "4"]),
     "four": ([1300, 900, 1100, 1200], ["--warp", "1", "--skill", "5"]),
@@ -162,6 +175,7 @@ games = {
     "heretic-death": ([2330, 2300, 2330], ["--warp", "1 1", "--deathmatch", "--timer", "1"], (0.1, 0.1, 0.06), "heretic.wad"),
     "heretic-save": ([1000] * 2, ["--warp", "2 1", "--skill", "3"], None, "heretic.wad", {0: save + pause, 1: talk}, [], ["--warp", "2 1", "--skill", "3", "--load", "1"]),
     "heretic-fast": ([1300] * 3, ["--warp", "1 3", "--skill", "4", "--fast", "--respawn"], (0, 0, 0.03), "heretic.wad"),
+    "heretic-add-on": ([1300, 1250, 1200], ["--warp", "1 2", "--skill", "4", *add_on], (0.02, 0, 0.03), "heretic.wad", {}, add_on),
 }
 if not os.path.exists(heretic): games = {name: game for name, game in games.items() if "heretic.wad" not in game}
 asked = sys.argv[1:]
@@ -170,6 +184,7 @@ if asked[:1] == ["-e"]: program, asked = os.path.abspath(asked[1]), asked[2:]
 for name in asked:
     if name not in games: sys.exit(f"The games are {', '.join(games)}.")
 os.makedirs(out, exist_ok=True)
+if "heretic-add-on" in games: make_add_on(add_on[1], heretic, "E1M2", "E3M4")
 if not program:
     program = out + "/blibbed"
     built = subprocess.run([root + "/tools/build", program], capture_output=True, text=True)

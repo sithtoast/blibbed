@@ -328,6 +328,12 @@ priv fn Demo.start_heretic(mut d: Demo, mut t: Title) -> bool needs { Play } {
     if deathmatch() == 2 { set_deathmatch(0) }
     let asked: Place = choose_place()
     let saved: i32 = option("-loadgame", 1)
+    let added: bool = add_files("-file", false)
+    let merged: bool = add_files("-merge", true)
+    set_modifiedgame(added || merged)
+    if merged { find_first_maps() }
+    if modifiedgame() && gamemode() == SHAREWARE { stop_with("\nYou cannot -file with the shareware version. Register!") }
+    for name in ["UMAPINFO", "DEHACKED"] { if modifiedgame() && has_lump(name) { print_text(" leaving out $name, which Heretic can't use here yet\n") } }
     let demo: Option<[u8; 8]> = add_demo()
     heretic.open_tables()
     make_hash()

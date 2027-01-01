@@ -87,7 +87,7 @@ pub fn new_picker(found: Vec<Found>, last: Picked, folder: str) -> Picker {
 pub fn Picker.has_choice(p: Picker) -> bool { p.games.len() != 1 || p.add_ons.any({ a => goes_with_game(p.games[0], a) && a.trouble.is_empty() }) }
 
 /// Whether an add-on is for this game, whether it works or not.
-priv fn goes_with_game(game: Found, add_on: Found) -> bool { !game.shareware && game.goes_with != HERETIC_GAME && (add_on.goes_with == ANY_GAME || add_on.goes_with == game.goes_with) }
+priv fn goes_with_game(game: Found, add_on: Found) -> bool { !game.shareware && (add_on.goes_with == ANY_GAME || add_on.goes_with == game.goes_with || (add_on.goes_with == DOOM_GAMES && game.goes_with != HERETIC_GAME)) }
 
 /// Which add-ons are for the chosen game.
 priv fn Picker.shown(p: Picker) -> Vec<u64> {
@@ -291,7 +291,7 @@ pub fn Picker.draw(p: Picker) -> Sheet {
     let shown: Vec<u64> = p.shown()
     let picked: Vec<Found> = p.picked()
     if shown.is_empty() {
-        s.write(ADDS_X, LIST_Y, ADDS_W, if game.goes_with == HERETIC_GAME { "Heretic can't have any here yet." } else if game.shareware { "The first episode alone can't have any." } else { "None for this game." }, DIM)
+        s.write(ADDS_X, LIST_Y, ADDS_W, if game.shareware { "The first episode alone can't have any." } else { "None for this game." }, DIM)
     }
     for row in 0u64..LIST_ROWS {
         let i: u64 = p.top + row
@@ -644,9 +644,14 @@ test "Heretic's page of keys" {
     wads.push(Found { path: "/heretic.wad", title: "Heretic", file: "heretic.wad", whole: true, goes_with: HERETIC_GAME })
     p = new_picker(wads, Picked {}, "/own")
     assert p.press('k') == .Stay && p.press('3') == .Stay && p.draw().row(0) == "Heretic's keys"
-    // It takes no add-ons, not even those for any game, and has levels of its own.
-    p = new_picker(wads, Picked { game: "/heretic.wad", add_ons: ["/songs"] }, "/own")
-    assert p.picked().is_empty() && p.draw().row(LIST_Y).ends_with("Heretic can't have any here yet.") && p.press(13) == .Play
+    // It takes its own add-ons and those for any game, but none that are for Doom.
+    wads.push(Found { path: "/h", title: "Keep", file: "h.wad", goes_with: HERETIC_GAME, levels: "E1M1" })
+    wads.push(Found { path: "/d", title: "Imps", file: "d.wad", goes_with: DOOM_GAMES })
+    p = new_picker(wads, Picked { game: "/heretic.wad", add_ons: ["/songs", "/d", "/h"] }, "/own")
+    assert paths_of(p.picked()) == "/songs /h " && p.shown().len() == 2 && p.press(13) == .Play
+    p = new_picker(wads, Picked { game: "/doom.wad", add_ons: ["/songs", "/d", "/h"] }, "/own")
+    assert paths_of(p.picked()) == "/songs /d "
+    p = new_picker(wads, Picked { game: "/heretic.wad" }, "/own")
     assert p.press('n') == .Stay && p.others.heretic && !p.others.second
     provide { Vars, std.Unsafe } {
         let _ = make_memory()

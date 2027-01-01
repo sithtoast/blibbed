@@ -7,6 +7,8 @@ pub const ANY_GAME: i32 = 0
 pub const FIRST_GAME: i32 = 1
 pub const SECOND_GAME: i32 = 2
 pub const HERETIC_GAME: i32 = 3
+/// Doom and Doom II, but not Heretic.
+pub const DOOM_GAMES: i32 = 4
 
 /// A WAD that was found, or a patch.
 @derive(std.Eq, std.Show)
@@ -18,7 +20,7 @@ pub struct Found {
     file: str,
     /// Whether it's a whole game rather than an add-on.
     whole: bool = false,
-    /// `FIRST_GAME` for Doom and what's made from it, `SECOND_GAME` for Doom II, `HERETIC_GAME`, or `ANY_GAME`.
+    /// `FIRST_GAME` for Doom and what's made from it, `SECOND_GAME` for Doom II, `HERETIC_GAME`, `DOOM_GAMES`, or `ANY_GAME`.
     goes_with: i32 = ANY_GAME,
     /// The levels it has, such as "MAP01-09", or nothing.
     levels: str = "",
@@ -64,6 +66,9 @@ priv const NEWER: [str; 4] = ["TEXTMAP", "BEHAVIOR", "COMPLVL", "SBARDEF"]
 /// Lists that work here, but that are mostly in WADs with more kinds of lines than Doom has, up to `LAST_SPECIAL`.
 priv const OFTEN_NEWER: [str; 2] = ["ANIMATED", "SWITCHES"]
 priv const LAST_SPECIAL: u32 = 141
+/// And Heretic's last. Lists that its add-ons for newer engines have, as it has none of its own.
+priv const HERETIC_LAST_SPECIAL: u32 = 107
+priv const HERETIC_OFTEN_NEWER: [str; 3] = ["ANIMATED", "SWITCHES", "UMAPINFO"]
 priv const LINE_BYTES: u64 = 14
 
 /// The longest patch to read. The longest there are have a fifth of this.
@@ -228,7 +233,7 @@ priv fn look_into_patch(path: str) -> Option<Found> needs { std.sys.Fs } {
     let patch: Patch = read_patch(piece_of(path, 0, LONGEST_PATCH).view_of())
     if patch.changes.is_empty() && !patch.newer() { return .None }
     let name: str = file_name(path)
-    .Some(Found { path: path.clone(), title: name, file: small(name), trouble: if patch.newer() { NEEDS_NEWER } else { "" }, size: size_of_file(path) })
+    .Some(Found { path: path.clone(), title: name, file: small(name), goes_with: DOOM_GAMES, trouble: if patch.newer() { NEEDS_NEWER } else { "" }, size: size_of_file(path) })
 }
 
 /// What the WAD or patch at `path` is, or nothing if it isn't one.
@@ -243,30 +248,120 @@ pub fn look_into(path: str) -> Option<Found> needs { std.sys.Fs } {
     if list.len() < count * 16 { return .None }
     let wad: Found = describe(path, h[0] == 'I', list.view_of())
     wad.size = size_of_file(path)
-    if !wad.whole && wad.trouble.is_empty() {
+    if !wad.whole && wad.goes_with != SECOND_GAME {
+        let (doom, heretic) = signs_of(path, list.view_of())
+        if heretic > doom { wad.goes_with = HERETIC_GAME } else if doom > heretic && wad.goes_with == ANY_GAME { wad.goes_with = DOOM_GAMES }
+    }
+    let for_heretic: bool = wad.goes_with == HERETIC_GAME
+    if !wad.whole && !for_heretic && wad.trouble.is_empty() {
         if find_entry(list.view_of(), "DEHACKED") is .Some(e) { if read_patch(piece_of(path, e.0, std.num.min(e.1, LONGEST_PATCH)).view_of()).newer() { wad.trouble = NEEDS_NEWER } }
     }
-    if !wad.whole && wad.trouble.is_empty() && OFTEN_NEWER.any({ n => find_entry(list.view_of(), n) is .Some(_) }) && has_newer_lines(path, list.view_of()) { wad.trouble = NEEDS_NEWER }
+    let lists: [str] = if for_heretic { HERETIC_OFTEN_NEWER } else { OFTEN_NEWER }
+    let last: u32 = if for_heretic { HERETIC_LAST_SPECIAL } else { LAST_SPECIAL }
+    if !wad.whole && wad.trouble.is_empty() && lists.any({ n => find_entry(list.view_of(), n) is .Some(_) }) && has_newer_lines(path, list.view_of(), last) { wad.trouble = NEEDS_NEWER }
     // Newer ones say what they're called.
     if !wad.whole { if find_entry(list.view_of(), "GAMECONF") is .Some(e) { if title_in(piece_of(path, e.0, std.num.min(e.1, 65536)).view_of()) is .Some(t) { wad.title = t } } }
     .Some(wad)
 }
 
-/// Whether a level in the WAD has a line that does something Doom can't.
-priv fn has_newer_lines(path: str, list: [u8]) -> bool needs { std.sys.Fs } {
+/// How much in an add-on is only in Doom, and how much only in Heretic: their levels have the same names. What tells them apart is
+/// the names of its music, sounds and sprites, the things in its levels, and most of all their floors.
+priv fn signs_of(path: str, list: [u8]) -> (u64, u64) needs { std.sys.Fs } {
+    let doom: u64 = 0
+    let theirs: u64 = 0
+    let dooms: Vec<u64> = []
+    let heretics: Vec<u64> = []
+    for name in SPRITE_NAMES { dooms.push(key_of(name)) }
+    for name in heretic.SPRITE_NAMES { heretics.push(key_of(name)) }
+    let sounds: Vec<u64> = []
+    for (name, _, _, _) in heretic.SOUNDS { if !name.is_empty() { sounds.push(key_of(name)) } }
+    for i in 0u64..list.len() / 16 {
+        let key: u64 = entry_key(list, i)
+        let size: u64 = std.num.min(std.bytes.load_u32_le(list, i * 16 + 4).to_u64(), LONGEST_PATCH)
+        let level: bool = key == key_of("THINGS") || key == key_of("SECTORS")
+        if level {
+            let part = piece_of(path, std.bytes.load_u32_le(list, i * 16).to_u64(), size)
+            let (d, h) = if key == key_of("THINGS") { signs_in_things(part.view_of()) } else { signs_in_sectors(part.view_of()) }
+            doom += d
+            theirs += h
+        } else if (key & 0xffff) == key_of("d_") || (key & 0xffff) == key_of("ds") || key == key_of("titlepic") { doom += 1 }
+        else if (key & 0xffffffff) == key_of("mus_") || key == key_of("title") || sounds.any({ s => s == key }) { theirs += 1 }
+        else if is_sprite(key) {
+            let kind: u64 = key & 0xffffffff
+            let (d, h) = (dooms.any({ k => k == kind }), heretics.any({ k => k == kind }))
+            if d && !h { doom += 1 }
+            if h && !d { theirs += 1 }
+        }
+    }
+    (doom, theirs)
+}
+
+/// Whether a name is like a sprite's, such as TROOA1 or TROOA2A8.
+priv fn is_sprite(key: u64) -> bool {
+    let (frame, side) = ((key >> 32) & 255, (key >> 40) & 255)
+    // A letter, or one of the three signs after Z.
+    let fits: bool = ((frame >= 'a' && frame <= 'z') || (frame >= '[' && frame <= ']')) && side >= '0' && side <= '8'
+    fits && ((key >> 48) == 0 || (key >> 56) != 0)
+}
+
+/// Things with numbers that the other game doesn't have. Most are in both, as something else.
+priv fn signs_in_things(things: [u8]) -> (u64, u64) {
+    let doom: u64 = 0
+    let heretic: u64 = 0
+    for i in 0u64..things.len() / 10 {
+        let n: u16 = std.bytes.load_u16_le(things, i * 10 + 6)
+        if (n >= 2006 && n <= 2028) || (n >= 2045 && n <= 2049) || (n >= 3001 && n <= 3006) { doom += 1 }
+        if (n >= 90 && n <= 96) || (n >= 1200 && n <= 1299) { heretic += 1 }
+    }
+    (doom, heretic)
+}
+
+priv fn signs_in_sectors(sectors: [u8]) -> (u64, u64) {
+    let doom: u64 = 0
+    let heretic: u64 = 0
+    for i in 0u64..sectors.len() / 26 {
+        for at in [4u64, 12] {
+            let from: u64 = i * 26 + at
+            let (d, h) = signs_in_flat(key_in_list(sectors, from))
+            if d { doom += 1 }
+            if h { heretic += 1 }
+        }
+    }
+    (doom, heretic)
+}
+
+/// Whether a floor has a name as in Doom, or as in Heretic: FLOOR0_1, CEIL5_1, FLAT14 and NUKAGE1, or FLOOR01, FLAT503 and FLTWAWA1.
+priv fn signs_in_flat(key: u64) -> (bool, bool) {
+    let name: str = key_text(key)
+    let digits: u64 = 0
+    while digits < name.len() && name.byte(name.len() - 1 - digits) >= '0' && name.byte(name.len() - 1 - digits) <= '9' { digits += 1 }
+    if name.starts_with("flt") || (name.starts_with("flat5") && digits == 3) || name == "flathuh1" || (name.starts_with("floor") && name.len() == 7 && digits == 2) { return (false, true) }
+    for start in ["floor", "ceil", "flat", "nukage", "fwater", "slime", "rrock", "mflr8", "step", "tlite6", "blood", "dem1", "gate", "cons1", "comp01"] { if name.starts_with(start) { return (true, false) } }
+    (false, false)
+}
+
+/// `key_of` a name of up to eight letters at `at`.
+priv fn key_in_list(bytes: [u8], at: u64) -> u64 {
+    let n: u64 = 0
+    while n < 8 && bytes[at + n] != 0 { n += 1 }
+    key_of(bytes[at..at + n])
+}
+
+/// Whether a level in the WAD has a line that does something the game can't, which goes up to `last`.
+priv fn has_newer_lines(path: str, list: [u8], last: u32) -> bool needs { std.sys.Fs } {
     for i in 0u64..list.len() / 16 {
         if entry_key(list, i) != key_of("LINEDEFS") { continue }
         let size: u64 = std.num.min(std.bytes.load_u32_le(list, i * 16 + 4).to_u64(), 65536 * LINE_BYTES)
-        if newer_lines(piece_of(path, std.bytes.load_u32_le(list, i * 16).to_u64(), size).view_of()) { return true }
+        if newer_lines(piece_of(path, std.bytes.load_u32_le(list, i * 16).to_u64(), size).view_of(), last) { return true }
     }
     false
 }
 
-priv fn newer_lines(lines: [u8]) -> bool {
+priv fn newer_lines(lines: [u8], last: u32) -> bool {
     for n in 0u64..lines.len() / LINE_BYTES {
         let special: u32 = std.bytes.load_u16_le(lines, n * LINE_BYTES + 6).to_u32()
         // One of Doom's own levels has 65535, which does nothing.
-        if special > LAST_SPECIAL && special != 65535 { return true }
+        if special > last && special != 65535 { return true }
     }
     false
 }
@@ -382,7 +477,7 @@ priv fn two(n: i32) -> str { if n < 10 { "0$n" } else { "$n" } }
 /// The game to play when nothing says which: the first that goes with the add-ons.
 pub fn usual_game(found: Vec<Found>, add_ons: Vec<Found>) -> Option<Found> {
     let kind: i32 = SECOND_GAME
-    for a in add_ons { if a.goes_with != ANY_GAME { kind = a.goes_with; break } }
+    for a in add_ons { if a.goes_with != ANY_GAME && a.goes_with != DOOM_GAMES { kind = a.goes_with; break } }
     for w in found { if w.whole && w.trouble.is_empty() && w.goes_with == kind && !w.shareware { return .Some(w.clone()) } }
     if !add_ons.is_empty() { return .None }
     for w in found { if w.whole && w.trouble.is_empty() { return .Some(w.clone()) } }
@@ -442,13 +537,15 @@ test "what a WAD is" {
     let .Some(fifth) = look_at_made("PWAD", ["E5M1", "ANIMATED"]) else { assert false; return }
     assert fifth.trouble == "" && fifth.levels == "E5M1"
     let line: [u8; 14] = [0; 14]
-    assert !newer_lines(line)
+    assert !newer_lines(line, LAST_SPECIAL)
+    line[6] = 108
+    assert !newer_lines(line, LAST_SPECIAL) && newer_lines(line, HERETIC_LAST_SPECIAL)
     line[6] = 142
-    assert newer_lines(line)
+    assert newer_lines(line, LAST_SPECIAL)
     let .Some(newer) = look_at_made("PWAD", ["MAP01", "TEXTMAP"]) else { assert false; return }
     assert newer.trouble == "needs a newer engine"
     let .Some(music) = look_at_made("PWAD", ["D_RUNNIN"]) else { assert false; return }
-    assert music.goes_with == ANY_GAME && music.trouble == "" && music.levels == ""
+    assert music.goes_with == DOOM_GAMES && music.trouble == "" && music.levels == ""
     // One called a game that has no levels or colours is only an add-on, and other games aren't Doom.
     let .Some(half) = look_at_made("IWAD", ["MAP01"]) else { assert false; return }
     assert !half.whole
@@ -461,6 +558,25 @@ test "what a WAD is" {
     assert look_at_made("ZWAD", ["MAP01"]) is .None
 }
 
+test "which game an add-on is for" {
+    let goes_with: fn(Vec<str>) -> i32 = { names => match look_at_made("PWAD", names) { .Some(w) => w.goes_with, .None => -1 } }
+    assert goes_with(["E1M1"]) == FIRST_GAME && goes_with(["E1M1", "MUS_E1M1"]) == HERETIC_GAME && goes_with(["E1M1", "D_E1M1"]) == FIRST_GAME
+    assert goes_with(["MAP01", "MUS_E1M1"]) == SECOND_GAME
+    // Sprites that only one of them has, one that both have, a sound, and what could be for either.
+    assert goes_with(["S_START", "IMPXA1", "S_END"]) == HERETIC_GAME && goes_with(["SS_START", "TROOA2A8"]) == DOOM_GAMES && goes_with(["PLAYA1"]) == ANY_GAME
+    assert goes_with(["GLDHIT"]) == HERETIC_GAME && goes_with(["DSPISTOL"]) == DOOM_GAMES && goes_with(["PLAYPAL"]) == ANY_GAME
+    for name in ["FLOOR01", "FLOOR30", "FLAT503", "FLTWAWA1", "FLATHUH1"] { assert signs_in_flat(key_of(name)) == (false, true) }
+    for name in ["FLOOR0_1", "FLOOR7_2", "FLAT5", "FLAT5_4", "FLAT14", "CEIL5_1", "NUKAGE1"] { assert signs_in_flat(key_of(name)) == (true, false) }
+    assert signs_in_flat(key_of("F_SKY1")) == (false, false) && signs_in_flat(0) == (false, false)
+    let thing: [u8; 10] = [0; 10]
+    thing[6] = 0xb0
+    thing[7] = 4
+    assert signs_in_things(thing) == (0, 1)
+    thing[6] = 0xbc
+    thing[7] = 0xb
+    assert signs_in_things(thing) == (1, 0)
+}
+
 test "patches among the WADs" {
     provide { std.sys.MemFs } {
         try {
@@ -469,7 +585,7 @@ test "patches among the WADs" {
             std.sys.Fs.write("/shop.deh", b"milk and bread\n")?
         } catch { _ => () }
         let .Some(fix) = look_into("/Fix.DEH") else { assert false; return }
-        assert !fix.whole && fix.title == "Fix.DEH" && fix.file == "fix.deh" && fix.goes_with == ANY_GAME && fix.trouble == ""
+        assert !fix.whole && fix.title == "Fix.DEH" && fix.file == "fix.deh" && fix.goes_with == DOOM_GAMES && fix.trouble == ""
         let .Some(new) = look_into("/new.bex") else { assert false; return }
         assert new.trouble == NEEDS_NEWER
         assert look_into("/shop.deh") is .None

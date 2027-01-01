@@ -122,13 +122,15 @@ priv fn give_some(p: doom.Player, kind: i32, count: i32) -> bool needs { doom.Va
 }
 
 /// Whether the WAD has a level there.
-pub fn is_place(episode: i32, map: i32) -> bool needs { doom.Vars, std.Unsafe } {
+pub fn is_place(episode: i32, map: i32) -> bool needs { doom.Engine, doom.Vars, std.Unsafe } {
     let maps: i32 = match (doom.gamemode(), episode) {
         (doom.RETAIL, 6) => 3,
         (doom.REGISTERED, 4) => 1,
         _ => if episode >= 1 && episode <= episodes() { 9 } else { 0 },
     }
-    map >= 1 && map <= maps
+    if map >= 1 && map <= maps { return true }
+    // An add-on can have more.
+    episode >= 1 && map >= 1 && map <= 9 && doom.modifiedgame() && doom.has_lump("E${episode}M$map")
 }
 
 /// How many episodes there are, but for the last few levels, which nothing leads to.

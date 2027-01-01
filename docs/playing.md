@@ -66,7 +66,9 @@ To change those, or to give each kind of artifact a key of its own, press K in t
 
 Its saved games are in `games/heretic`, in [the folder of the others](#saved-games-and-settings). They and its demos are the same files as in Chocolate Doom's Heretic, so each can go on with the other's.
 
-[Crispy mode](#crispy-mode) works in Heretic too, with the graphics chip and all the extras. Heretic can't have add-ons or patches yet.
+[Crispy mode](#crispy-mode) works in Heretic too, with the graphics chip and all the extras.
+
+Add-ons for Heretic work too: levels, pictures, sprites, floors, sounds and music. Choose them in the picker, which shows those that are for Heretic, or use `--add`. What they say in `UMAPINFO` is left out for now, such as names of levels and which one comes next, so levels are called and follow each other as in the game. DeHackEd patches for Heretic, also called HHE, don't work yet: one that is a file of its own is refused, and one in an add-on is left out. As in Doom, levels with Boom's or Hexen's kinds of lines don't work, and walls taller than 128 repeat after that. An add-on that only has pictures with names that Doom has too can show up under Doom. `--add` works for it all the same.
 
 ## Keys and mouse
 

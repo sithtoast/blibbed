@@ -58,6 +58,16 @@ pub fn must_find_named(name: str) -> i32 needs { Engine, Vars, std.Unsafe } {
     n
 }
 
+/// The lump that is `by` places after the one called `name` in the game's own WAD, or what an add-on has in place of it. Heretic finds
+/// its letters and some more pictures that way.
+pub fn find_beside(name: str, by: i32) -> i32 needs { Engine, Vars, std.Unsafe } {
+    let first: i32 = must_find_named(name)
+    if !modifiedgame() { return first + by }
+    let own: i32 = find_own_lump(key_of(name))
+    if own < 0 { return first + by }
+    find_lump(key_of(lump_at((own + by).to_u64()).read().name))
+}
+
 /// The address in a patch of its column `x`. The zone lines patches up, so this number can be read in one go.
 @inline
 pub fn patch_column(patch: u64, x: i32) -> u64 needs { std.Unsafe } { patch + load<i32>(patch + 8 + x.to_u64() * 4).to_u64() }
@@ -210,6 +220,23 @@ pub fn sky_column(w: World, u: i32) -> (u64, bool) needs { Raw } {
     if t.width == t.mask + 1 { return (texture_column(w, w.sky_texture, u), t.height > 128) }
     let times: i32 = std.num.max((1024 + t.width / 2) / t.width, 1)
     (column_at(w, w.sky_texture, (u & 1023) * times * t.width / 1024 % t.width), t.height > 128)
+}
+
+/// Whether column `x` of texture `n` isn't just a column of one patch.
+pub fn in_pieces(w: World, n: i32, x: i32) -> bool needs { std.Unsafe } {
+    let t: Texture = load_at<Texture>(w.textures, n)
+    load_at<TexColumn>(t.columns, x & t.mask).lump <= 0
+}
+
+pub fn patches_in(w: World, n: i32) -> i32 needs { std.Unsafe } { load_at<Texture>(w.textures, n).patch_count }
+
+/// The address of the posts that patch `p` of texture `n` has in column `x`, and how far down they are, or 0 if it isn't there.
+pub fn piece_of_column(w: World, n: i32, p: i32, x: i32) -> (u64, i32) needs { Raw } {
+    let t: Texture = load_at<Texture>(w.textures, n)
+    let part: TexPatch = load_at<TexPatch>(t.patches, p)
+    let patch: u64 = cache_lump(part.lump, PU_CACHE).raw()
+    let at: i32 = (x & t.mask) - part.x
+    if at < 0 || at >= lump_i16(patch) { (0, 0) } else { (patch_column(patch, at), part.y) }
 }
 
 /// The address of column `x` of texture `n`.

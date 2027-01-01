@@ -4,6 +4,7 @@
     tools/heretic levels [PROGRAM]      compares the tables, and every level as it starts, in PROGRAM (default: ./blibbed) and the reference
     tools/heretic states [PROGRAM] [NAME...]   compares every picture and sound, and the state of the game after every tic, in all scripts
     tools/heretic swap [PROGRAM] [NAME...]     goes on with each other's saved games and plays each other's demos, from the scripts that make some
+    tools/heretic add-ons [PROGRAM] [NAME...]  the same as states and levels, with add-ons that it makes from the game's own WAD
     tools/heretic repeat [NAME...]      plays every script in both builds of the reference, and says what isn't the same
     tools/heretic save FILE [NAME...]   plays them once, and writes the hashes of what came out to FILE
     tools/heretic cover [NAME...]       says how much of the C the scripts reach, and lists what they never do
@@ -14,7 +15,7 @@ isn't the same in both comes from such memory, and is no rule of the game.
 The reference is C, so it isn't here: HERETIC_REFERENCE is its folder (default: heretic-reference, next to this repository), and
 its README says how to build it. HERETIC_WAD is version 1.3 of the game's WAD (default: the one for DOS in Steam's Heretic + Hexen).
 FILE has nothing of the game itself. Nothing is played aloud, and each game has a scratch HOME."""
-import concurrent.futures, gzip, hashlib, json, os, random, shutil, subprocess, sys, tempfile
+import concurrent.futures, gzip, hashlib, json, os, random, shutil, struct, subprocess, sys, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
 reference = os.environ.get("HERETIC_REFERENCE", os.path.join(here, "../../heretic-reference"))
@@ -398,6 +399,10 @@ def play(program, game, folder, profile=None, ours=False, given={}):
             at = rest.index(word)
             command += [ours_too] + ([" ".join(rest[at + 1:at + 1 + count])] if count else [])
             del rest[at:at + 1 + count]
+        if "-merge" in rest:
+            at = rest.index("-merge")
+            command += ["--add", rest[at + 1]]
+            del rest[at:at + 2]
         if "-config" in rest:
             # Its keys are in a file of its own, with the settings.
             data = f"{home}/Library/Application Support/Blibbed" if sys.platform == "darwin" else f"{home}/.local/share/blibbed"
@@ -470,23 +475,28 @@ def cover(profiles, names):
     print(f"In all {done} of {total} lines, {100 * done / total:.1f}%")
 
 
-def levels(program, folder):
-    """Compares what src/heretic/trial.blood writes with what the reference does."""
+def levels(program, folder, add_on=None, numbered=True):
+    """Compares what src/heretic/trial.blood writes with what the reference does. Without `numbered`, only the tables but for the one of pictures."""
     found = []
-    for name, command, variable in (("reference", [f"{reference}/reference", "-iwad", wad], "REF_LEVELS"), ("blibbed", [os.path.abspath(program), "--wad", wad], "BLIBBED_LEVELS")):
+    for name, command, variable in (("reference", [f"{reference}/reference", "-iwad", wad] + (["-merge", add_on] if add_on else []), "REF_LEVELS"),
+            ("blibbed", [os.path.abspath(program), "--wad", wad] + (["--add", add_on] if add_on else []), "BLIBBED_LEVELS")):
         home = f"{folder}/{name}"
         os.makedirs(home)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED_", "DOOM", "REF_"))}
         env.update({"HOME": home, "REF_HOME": home, variable: f"{home}/levels"})
         r = subprocess.run(command, env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-        if r.returncode or not os.path.exists(f"{home}/levels"): sys.exit(f"heretic: {name} stopped with {r.returncode}: {r.stdout.decode(errors='replace')[-300:]}")
+        said = r.stdout.decode(errors="replace")
+        # The C's last words come somewhere among the others, after its name.
+        if r.returncode or not os.path.exists(f"{home}/levels"): sys.exit(f"heretic: {name} stopped with {r.returncode}: {next((l for l in said.splitlines() if l.startswith('Chocolate Doom ')), said[-300:])}")
         found.append(dict(l.rsplit(" ", 1) for l in open(f"{home}/levels").read().splitlines()))
     ours, theirs = found[1], found[0]
+    if not numbered: ours, theirs = ({k: v for k, v in f.items() if " " not in k and k != "pictures"} for f in (ours, theirs))
     wrong = [k for k in {**theirs, **ours} if ours.get(k) != theirs.get(k)]
     for k in wrong[:20]: print(f"{k}: {ours.get(k, 'missing')} and not {theirs.get(k, 'missing')}")
     # A level's name comes with how hard it is, how many play, whether there are monsters, and whether it's a deathmatch.
     games = [k for k in theirs if " " in k]
-    print(f"Compared {len(theirs) - len(games)} tables and {len({k.split()[0] for k in games})} levels, each started in {len(games) // len({k.split()[0] for k in games})} ways. {len(wrong)} differ.")
+    started = len({k.split()[0] for k in games})
+    print(f"Compared {len(theirs) - len(games)} tables" + (f" and {started} levels, each started in {len(games) // started} ways" if started else "") + f". {len(wrong)} differ.")
     if wrong: sys.exit(1)
 
 
@@ -523,6 +533,145 @@ def states(program, wanted):
     judge(results)
 
 
+LUMPS = "THINGS LINEDEFS SIDEDEFS VERTEXES SEGS SSECTORS NODES SECTORS REJECT BLOCKMAP".split()
+OLD_LINES = 107
+
+
+def read_wad(path):
+    data = open(path, "rb").read()
+    count, at = struct.unpack("<ii", data[4:12])
+    return [(n.split(b"\0")[0].decode("latin1"), data[a:a + s]) for a, s, n in struct.iter_unpack("<ii8s", data[at:at + 16 * count])]
+
+
+def write_wad(path, lumps):
+    body, entries = b"", b""
+    for name, data in lumps:
+        entries += struct.pack("<ii8s", 12 + len(body), len(data), name.encode())
+        body += data
+    with open(path, "wb") as f: f.write(b"PWAD" + struct.pack("<ii", len(lumps), 12 + len(body)) + body + entries)
+    return path
+
+
+def level_in(lumps, name):
+    at = [n for n, _ in lumps].index(name) + 1
+    assert [n for n, _ in lumps[at:at + 10]] == LUMPS
+    return lumps[at:at + 10]
+
+
+def between(lumps, first, last):
+    names = [n for n, _ in lumps]
+    return [l for l in lumps[names.index(first) + 1:names.index(last)] if l[1]]
+
+
+def flipped(picture):
+    """A picture with its columns the other way round."""
+    width, height, left, top = struct.unpack("<4h", picture[:8])
+    columns = struct.unpack(f"<{width}I", picture[8:8 + 4 * width])
+    return struct.pack("<4h", width, height, width - left, top) + struct.pack(f"<{width}I", *columns[::-1]) + picture[8 + 4 * width:]
+
+
+def low_walls(textures):
+    """A list of walls where none is taller than the C can draw: it shows what's between a tall picture's posts too, and stops at 64 KB."""
+    out = bytearray(textures)
+    for at, in struct.iter_unpack("<I", textures[4:4 + 4 * struct.unpack("<I", textures[:4])[0]]):
+        height, = struct.unpack("<h", textures[at + 14:at + 16])
+        if height > 128: out[at + 14:at + 16] = struct.pack("<h", 128)
+    return bytes(out)
+
+
+def make_add_ons(folder):
+    """Add-ons made from the game's own WAD: each one's name, its path, and the levels to play with it."""
+    own = read_wad(wad)
+    lump, out = dict(own), []
+    def add(name, lumps, places): out.append((name, write_wad(f"{folder}/{name}.wad", lumps), places))
+    # Every level in the place of another, which changes its sky, its music, who ends it and what is next.
+    moved = []
+    for i, (e, m) in enumerate(LEVELS): moved += [(f"E{e}M{m}", b""), *level_in(own, "E%dM%d" % LEVELS[(i * 7 + 5) % len(LEVELS)])]
+    add("moved", moved, LEVELS)
+    # Sprites, floors and walls, between markers, as the C leaves out loose sprites. It puts the floors at the end of its list, where here
+    # they stay in their places, so the numbers of floors differ. An animation goes by those, so only floors after the last one are replaced.
+    # The sky's floor is only a name: it has no picture.
+    sprites, floors = between(own, "S_START", "S_END"), [l for l in between(own, "F_START", "F_END") if len(l[1]) >= 4096]
+    turned = [(n, flipped(d)) for n, d in sprites]
+    swapped = [(n, floors[(i + 9) % len(floors)][1]) for i, (n, _) in enumerate(floors) if i > [n for n, _ in floors].index("FLATHUH4")]
+    walls = [(n, flipped(d)) for n, d in between(own, "P_START", "P_END")]
+    look = [("SS_START", b""), *turned[::2], ("SS_END", b""), ("FF_START", b""), *swapped[::2], ("NEWFLOOR", floors[0][1]), ("FF_END", b"")]
+    add("pictures", look + walls[::3] + [(n, lump[n]) for n in ("TEXTURE1", "PNAMES")], [(1, 1), (2, 3), (3, 7), (4, 4), (5, 2)])
+    # A new floor and a new wall in a level of its own, which has no first level before it.
+    level, size = dict(level_in(own, "E2M4")), 26
+    level["SECTORS"] = b"".join(s[:4] + b"NEWFLOOR" + s[12:] if i % 3 == 0 else s for i, s in enumerate(level["SECTORS"][k:k + size] for k in range(0, len(level["SECTORS"]), size)))
+    add("floor", [("E2M4", b""), *[(n, level[n]) for n in LUMPS], ("F_START", b""), ("NEWFLOOR", floors[3][1]), ("F_END", b"")], [(2, 4)])
+    # Each sound and song in the place of the next.
+    songs = [n for n, _ in own if n.startswith("MUS_")]
+    first = [n for n, _ in own].index("GFRAG")
+    sounds = [n for n, d in own[first:first + 200] if d[:2] == b"\3\0"]
+    add("sounds", [(n, lump[all_[(i + 1) % len(all_)]]) for all_ in (songs, sounds) for i, n in enumerate(all_)], [(1, 1), (1, 8), (2, 5), (3, 2), (4, 9), (5, 8)])
+    # Levels that others made: the Enhanced Maps of the newest version, if it's there, but for those that need a newer engine. Their new walls
+    # and floors are in the WAD of that version.
+    newest = os.path.join(os.path.dirname(wad), "../../..")
+    if os.path.exists(f"{newest}/heretic_ex.wad"):
+        maps, more = read_wad(f"{newest}/heretic_ex.wad"), read_wad(f"{newest}/heretic.wad")
+        names, places, lumps = {n for n, _ in own}, [], []
+        known = {l[3] for e, m in LEVELS for l in struct.iter_unpack("<5H", level_in(own, f"E{e}M{m}")[0][1])}
+        for e, m in LEVELS:
+            level = level_in(maps, f"E{e}M{m}")
+            things = [l[3] for l in struct.iter_unpack("<5H", level[0][1])]
+            # Both stop at a thing they don't know, and at a deathmatch without places for four.
+            if not known.issuperset(things) or things.count(11) < 4: continue
+            # That version leaves a wall open if it has no such picture, which is so in one level.
+            if any(l[3] > OLD_LINES for l in struct.iter_unpack("<7H", level[1][1])) or b"TEETH9" in level[2][1]: continue
+            places.append((e, m)); lumps += [(f"E{e}M{m}", b""), *level]
+        lists = [(n, dict(more)[n]) for n in ("TEXTURE1", "TEXTURE2", "PNAMES")]
+        lumps += [l for l in between(more, "P_START", "P_END") if l[0] not in names]
+        lumps += [("FF_START", b""), *[l for l in between(more, "F_START", "F_END") if l[0] not in names], ("FF_END", b"")]
+        # The games without the original's limits have the walls as they are.
+        write_wad(f"{folder}/enhanced-tall.wad", lists + lumps)
+        add("enhanced", [(n, low_walls(d) if n != "PNAMES" else d) for n, d in lists] + lumps, places)
+    return out
+
+
+def add_ons(program, wanted):
+    """Compares how levels start, and every frame, with add-ons."""
+    with tempfile.TemporaryDirectory(prefix="heretic.") as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        folder = os.path.realpath(folder)
+        some = []
+        for name, path, places in make_add_ons(folder):
+            if wanted and not any(w.startswith(name) or name.startswith(w) for w in wanted): continue
+            print(f"{name}: ", end="", flush=True)
+            os.makedirs(f"{folder}/levels-{name}")
+            levels(program, f"{folder}/levels-{name}", path, name != "pictures")
+            for i, (e, m) in enumerate(places):
+                args = ["-merge", path, "-cramped", "-warp", str(e), str(m), "-skill"]
+                some.append((f"{name}-{e}{m}", args + [str(i % 5 + 1)], tour(0, 700, i).text()))
+                some.append((f"{name}-{e}{m}-all", args + [str((i + 2) % 5 + 1)], tour(1727 if i % 3 else 1727 & ~KINDS["pain"], 1500, i).text()))
+        some = [g for g in some if not wanted or g[0].startswith(tuple(wanted))]
+        # Levels that others made can need more room for drawing than the C has, and can show what was in memory before. So they're also played in
+        # the other build of the C: a picture that isn't the same in both was never decided, and a game that stops the C can't be compared.
+        odd = {g[0]: pool.submit(play, os.path.abspath(f"{reference}/reference-odd"), g, folder) for g in some if g[0].startswith("enhanced-")}
+        results = play_both(pool, program, folder, [(g, {}, {}) for g in some])
+        # And without the limits, as people play: each must go on to its end.
+        free = [pool.submit(play, os.path.abspath(program), (f"{n}-free", [a.replace("/enhanced.wad", "/enhanced-tall.wad") for a in args if a != "-cramped"], script), folder, ours=True) for n, args, script in some]
+        unknown, left_out, kept = 0, [], []
+        for theirs, ours in results:
+            if theirs["game"] not in odd: kept.append((theirs, ours)); continue
+            other = odd[theirs["game"]].result()
+            if trouble(theirs) or trouble(other): left_out.append(theirs["game"]); continue
+            a, b, c = ([l.split() for l in r["frames"].splitlines()] for r in (theirs, ours, other))
+            for x, y, z in zip(a, b, c):
+                if x[1] != z[1]: unknown += 1; x[1] = y[1] = "unknown"
+            for r, lines in (theirs, a), (ours, b): r["frames"] = "".join(" ".join(l) + "\n" for l in lines)
+            kept.append((theirs, ours))
+        if odd: print(f"Left out {unknown} pictures that differ between the two builds of the C, and {len(left_out)} games that stop it: {' '.join(left_out) or 'none'}.")
+        results = kept
+        bad = [(f.result()["game"], trouble(f.result(), True)) for f in free if trouble(f.result(), True)]
+        for name, why in bad: print(f"{name}: {why}")
+        print(f"Played {len(free)} games without the original's limits. {len(bad)} went wrong.")
+        for r in (r for both in results for r in both if r["game"].startswith("pictures-")):
+            r["frames"] = "".join(" ".join(l.split()[:2]) + "\n" for l in r["frames"].splitlines())
+        judge(results)
+        if bad: sys.exit(1)
+
+
 def judge(results):
     """Says which games differ between the reference and Blibbed, and where. Then it ends the program, if any do."""
     bad = frames = notes = written = 0
@@ -547,11 +696,11 @@ def judge(results):
 
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else ""
-    if what not in ("levels", "states", "swap", "repeat", "save", "cover", "list") or (what == "save" and len(sys.argv) < 3): sys.exit(__doc__)
+    if what not in ("levels", "states", "swap", "add-ons", "repeat", "save", "cover", "list") or (what == "save" and len(sys.argv) < 3): sys.exit(__doc__)
     wanted = sys.argv[3 if what == "save" else 2:]
-    if what in ("states", "swap"):
+    if what in ("states", "swap", "add-ons"):
         names = [w for w in wanted if "/" not in w and not os.path.isfile(w)]
-        {"states": states, "swap": swap}[what](next((w for w in wanted if w not in names), os.path.join(here, "../blibbed")), names); return
+        {"states": states, "swap": swap, "add-ons": add_ons}[what](next((w for w in wanted if w not in names), os.path.join(here, "../blibbed")), names); return
     folder = os.path.realpath(tempfile.mkdtemp(prefix="heretic."))
     try:
         if what == "levels":

@@ -52,7 +52,7 @@ priv const SECRET_TEXT: str = "A SECRET IS REVEALED!"
 pub fn spoil_bar() needs { doom.Vars, std.Unsafe } { doom.set_bar_shows(SHOWS_NOTHING) }
 
 pub fn Bar.open(mut b: Bar) needs { doom.Engine, doom.Vars, std.Unsafe } {
-    b.gem = if doom.netgame() { doom.must_find_named("LIFEGEM0") + doom.consoleplayer() } else { doom.must_find_named("LIFEGEM2") }
+    b.gem = if doom.netgame() { doom.find_beside("LIFEGEM0", doom.consoleplayer()) } else { doom.must_find_named("LIFEGEM2") }
     b.death = doom.deathmatch() != 0
 }
 
@@ -206,7 +206,7 @@ priv fn Bar.draw_usual(mut b: Bar, p: doom.Player) needs { doom.Raw } {
     let count: i32 = count_chosen(p)
     if doom.bar_flash() != 0 {
         put(180, 161, "BLACKSQ")
-        picture(doom.must_find_named("USEARTIA") + doom.bar_flash() - 1).draw(182, 161)
+        picture(doom.find_beside("USEARTIA", doom.bar_flash() - 1)).draw(182, 161)
         // With smooth motion there are more frames, so then it only goes on once in a tic.
         if !doom.wants_smooth() || b.flashed_at != doom.gametic() { doom.set_bar_flash(doom.bar_flash() - 1) }
         b.flashed_at = doom.gametic()
@@ -310,14 +310,14 @@ priv fn Bar.draw_powers(mut b: Bar, p: doom.Player) needs { doom.Raw } {
             // They turn while you fly, and otherwise come to rest at the next chance.
             let at_rest: bool = frame == 15 || frame == 0
             let folds: bool = if flies(p.mo()) { b.folded && !at_rest } else { b.folded || at_rest }
-            picture(doom.must_find_named("SPFLY0") + if folds { 15 } else { frame }).draw(20, 17)
+            picture(doom.find_beside("SPFLY0", if folds { 15 } else { frame })).draw(20, 17)
             b.folded = folds
         }
     }
     let tome: i32 = p.h_power(PW_WEAPONLEVEL2)
     if tome == 0 || p.chickentics() != 0 { return }
     doom.set_border_top_stale(true)
-    if tome > BLINKS_BELOW || (tome & 16) == 0 { picture(doom.must_find_named("SPINBK0") + frame).draw(300, 17) }
+    if tome > BLINKS_BELOW || (tome & 16) == 0 { picture(doom.find_beside("SPINBK0", frame)).draw(300, 17) }
 }
 
 /// A list of the sounds that play, which a cheat shows.

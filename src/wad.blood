@@ -113,6 +113,20 @@ pub fn find_lump(key: u64) -> i32 needs { Engine, Vars, std.Unsafe } {
     -1
 }
 
+/// The same in the game's own WAD, whatever add-ons have. -1 too if an add-on's has taken its place in the list.
+pub fn find_own_lump(key: u64) -> i32 needs { Engine, Vars, std.Unsafe } {
+    let n: i32 = find_lump(key)
+    if n < 0 { return -1 }
+    let game: u64 = lump_at(0).read().file
+    let at: u64 = lump_at(n.to_u64()).raw()
+    while at != 0 {
+        let p = std.ffi.MutPtr.from_raw<Lump>(at)
+        if p.read().file == game && name_key(name_of(p)) == key { return ((at - lump_list()) / std.mem.size_of<Lump>()).to_i32() }
+        at = p.read().next
+    }
+    -1
+}
+
 /// Reads up to `len` bytes from `offset`; returns how many there were.
 priv fn read_file(file: u64, offset: u64, into: std.ffi.MutPtr<u8>, len: u64) -> u64 needs { Libc, std.Unsafe } {
     let stream: u64 = std.ffi.MutPtr.from_raw<WadFile>(file).read().stream

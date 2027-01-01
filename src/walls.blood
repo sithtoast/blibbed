@@ -323,6 +323,19 @@ priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Ra
     }
 }
 
+/// Draws a see-through column of a texture that several patches make up, one patch after another. Once they're put together, nothing says
+/// where such a column has holes or ends, so the original drew on through whatever came next in memory, or stopped. Add-ons have such walls.
+@overflow(wrap)
+priv fn draw_pieces(mut r: Render, mut screen: [u8], w: World, c: Column, texture: i32, u: i32, scale: i32, top_clip: i32, bottom_clip: i32) needs { Raw } {
+    for p in 0i32..patches_in(w, texture) {
+        let (post, y) = piece_of_column(w, texture, p, u)
+        if post == 0 { continue }
+        let mid: i32 = c.mid - (y << 16)
+        let piece: Column = Column { x: c.x, y1: 0, y2: 0, step: c.step, mid, source: post, shade: c.shade, dye: c.dye, mixes: c.mixes }
+        draw_posts(mut r, mut screen, w, piece, scale, r.center_yf - mul(mid, scale), top_clip, bottom_clip)
+    }
+}
+
 /// Draws the see-through columns from `x1` to `x2` of wall `n`, unless they are already.
 @overflow(wrap)
 pub fn draw_see_through(mut r: Render, mut screen: [u8], w: World, n: u64, x1: i32, x2: i32) needs { Raw } {
@@ -340,12 +353,14 @@ pub fn draw_see_through(mut r: Render, mut screen: [u8], w: World, n: u64, x1: i
         let i: u64 = (ds.masked + x).to_u64()
         let u: i16 = r.openings[i]
         if u != DONE {
+            let pieces: bool = w.added && in_pieces(w, texture, u.to_i32())
             let c: Column = Column {
                 x, y1: 0, y2: 0, step: (0xffffffffu32 / scale.to_u32()).to_i32(), mid,
-                source: texture_column(w, texture, u.to_i32()) - 3,
+                source: if pieces { 0 } else { texture_column(w, texture, u.to_i32()) - 3 },
                 shade: r.scale_shade(light, scale) + shine, dye: 0, mixes: 0,
             }
-            draw_posts(mut r, mut screen, w, c, scale, r.center_yf - mul(mid, scale), ds.top_clip, ds.bottom_clip)
+            if pieces { draw_pieces(mut r, mut screen, w, c, texture, u.to_i32(), scale, ds.top_clip, ds.bottom_clip) }
+            else { draw_posts(mut r, mut screen, w, c, scale, r.center_yf - mul(mid, scale), ds.top_clip, ds.bottom_clip) }
             r.openings[i] = DONE
         }
         scale += ds.step

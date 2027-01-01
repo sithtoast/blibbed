@@ -285,7 +285,7 @@ priv fn Menu.choose(mut m: Menu) needs { doom.Play } {
             m.episode = n + 1
             m.go(SKILLS)
         },
-        (SKILLS, n) => { doom.plan_game(n, m.episode, 1); m.close() },
+        (SKILLS, n) => { doom.plan_game(n, m.episode, std.num.max(doom.first_map(m.episode), 1)); m.close() },
         (OPTIONS, 0) => end_game(),
         (OPTIONS, 1) => change_messages(),
         (OPTIONS, _) => m.go(MORE_OPTIONS),
@@ -434,7 +434,7 @@ pub fn Menu.draw(mut m: Menu) needs { doom.Raw } {
     if !doom.menuactive() { if doom.asking() != 0 { m.draw_question() }; return }
     if m.info != 0 {
         doom.use_palette(0)
-        show_lump(doom.must_find_named("TITLE") + m.info)
+        show_lump(doom.find_beside("TITLE", m.info))
         return
     }
     if doom.screenblocks() < 10 { doom.set_border_stale(true) }
@@ -445,8 +445,8 @@ pub fn Menu.draw(mut m: Menu) needs { doom.Raw } {
         MAIN => {
             let frame: i32 = m.time / 3 % 18
             named("M_HTIC").draw(88, 0)
-            picture(doom.must_find_named("M_SKL00") + 17 - frame).draw(40, 10)
-            picture(doom.must_find_named("M_SKL00") + frame).draw(232, 10)
+            picture(doom.find_beside("M_SKL00", 17 - frame)).draw(40, 10)
+            picture(doom.find_beside("M_SKL00", frame)).draw(232, 10)
         },
         FILES => { m.quick_save = NOT_YET; m.quick_load = NOT_YET; drop_message(player()) },
         LOADING => m.draw_slots("LOAD GAME"),
