@@ -1,0 +1,98 @@
+/// What shines in the dark in Heretic, an extra of Crispy mode: see `src/lights.blood`. The lists are Blibbed's own, made by looking at the
+/// pictures. Keys, torches and much of what monsters throw are always bright, so they aren't here.
+namespace heretic
+
+/// The colours that shine. There is room for ten kinds.
+priv const RED_GLOW: i32 = 1
+priv const GREEN_GLOW: i32 = 2
+/// Runes and lightning.
+priv const BLUE_GLOW: i32 = 3
+priv const WHITE_GLOW: i32 = 4
+/// Gems in a wall with rusty spots, which don't.
+priv const AMBER_GLOW: i32 = 5
+priv const VIOLET_GLOW: i32 = 6
+/// All but greys and what's nearly black, for glass and lava.
+priv const COLOURS_GLOW: i32 = 7
+priv const FLAMES: i32 = 8
+/// Red eyes, with the orange flash in them.
+priv const EYES: i32 = 9
+
+pub const LIT_WALLS: [(i32, str); 5] = [
+    (WHITE_GLOW, "SW1ON"),
+    // The other switch, and the runes on the way out.
+    (BLUE_GLOW, "SW2ON DOOREXIT"),
+    (RED_GLOW, "GRSKULL3"),
+    (AMBER_GLOW, "GRSTNPBV GRSTNPBW"),
+    (COLOURS_GLOW, "STNGLS1 STNGLS2 STNGLS3 LAVAFL1 LAVAFL2 LAVAFL3"),
+]
+
+/// Lava, and where teleporters are. There's room for 14.
+pub const LIT_FLATS: [(i32, str); 12] = [
+    (COLOURS_GLOW, "FLATHUH1"), (COLOURS_GLOW, "FLATHUH2"), (COLOURS_GLOW, "FLATHUH3"), (COLOURS_GLOW, "FLATHUH4"),
+    (RED_GLOW, "FLTLAVA1"), (RED_GLOW, "FLTLAVA2"), (RED_GLOW, "FLTLAVA3"), (RED_GLOW, "FLTLAVA4"),
+    (RED_GLOW, "FLTTELE1"), (RED_GLOW, "FLTTELE2"), (RED_GLOW, "FLTTELE3"), (RED_GLOW, "FLTTELE4"),
+]
+
+/// Which kind of colours of a sprite shine, or 0.
+pub fn lit_sprite(sprite: i32, frame: i32) -> i32 {
+    match sprite {
+        // An Iron Lich's eyes until it cracks, and a weredragon's until it bleeds.
+        SPR_HEAD => if frame < 2 { EYES } else { 0 },
+        SPR_BEAS => if frame < 9 { GREEN_GLOW } else { 0 },
+        // The fire of an undead warrior, and a Disciple's magic.
+        SPR_KNIG => GREEN_GLOW,
+        SPR_WZRD => VIOLET_GLOW,
+        // D'Sparil's lightning.
+        SPR_SRCR | SPR_SOR2 | SPR_SDTH => BLUE_GLOW,
+        SPR_SRTC | SPR_CHDL | SPR_VLCO => FLAMES,
+        // Ammunition, but for the wand's.
+        SPR_AMB1 | SPR_AMB2 => BLUE_GLOW,
+        SPR_AMC1 | SPR_AMC2 => GREEN_GLOW,
+        SPR_AMS1 | SPR_AMS2 => EYES,
+        SPR_AMP1 | SPR_AMP2 => FLAMES,
+        _ => 0,
+    }
+}
+
+/// Whether this colour stays bright, for a kind of colours.
+pub fn shines(kind: i32, c: doom.Rgb) -> bool {
+    let most: i32 = std.num.max(std.num.max(c.r, c.g), c.b)
+    let least: i32 = std.num.min(std.num.min(c.r, c.g), c.b)
+    match kind {
+        RED_GLOW => c.r >= 75 && c.g * 4 <= c.r && c.b * 4 <= c.r,
+        GREEN_GLOW => c.g >= 75 && c.g * 3 > c.r * 4 && c.g * 3 > c.b * 4,
+        BLUE_GLOW => c.b >= 96 && c.b - c.r >= 40 && c.b - c.g >= 20,
+        WHITE_GLOW => least >= 120,
+        AMBER_GLOW => c.r >= 110 && c.r > c.g && c.b * 3 <= c.r,
+        VIOLET_GLOW => c.r >= 70 && c.b >= 70 && c.g * 2 <= c.r && c.g * 2 <= c.b,
+        COLOURS_GLOW => most >= 60 && most - least >= 40,
+        FLAMES => c.r >= 150 && c.b * 2 <= c.r,
+        EYES => c.r >= 110 && c.g * 4 <= c.r && c.b * 4 <= c.r || c.r >= 230 && c.g <= 150 && c.b <= 60,
+        _ => false,
+    }
+}
+
+test "what shines in Heretic" {
+    // Heretic's own colours: bright and dark runes, a gem and the rust beside it, a red eye, brown, a warrior's fire and the grey of a skull.
+    assert shines(BLUE_GLOW, doom.Rgb { r: 32, g: 40, b: 200 }) && !shines(BLUE_GLOW, doom.Rgb { r: 2, g: 5, b: 79 }) && !shines(BLUE_GLOW, doom.Rgb { r: 124, g: 124, b: 152 })
+    assert shines(AMBER_GLOW, doom.Rgb { r: 125, g: 63, b: 6 }) && !shines(AMBER_GLOW, doom.Rgb { r: 103, g: 75, b: 38 })
+    assert shines(RED_GLOW, doom.Rgb { r: 167, g: 0, b: 0 }) && !shines(RED_GLOW, doom.Rgb { r: 131, g: 83, b: 47 })
+    assert shines(GREEN_GLOW, doom.Rgb { r: 83, g: 175, b: 71 }) && !shines(COLOURS_GLOW, doom.Rgb { r: 184, g: 184, b: 184 }) && !shines(0, doom.Rgb { r: 255, g: 0, b: 0 })
+    assert lit_sprite(SPR_HEAD, 1) == EYES && lit_sprite(SPR_HEAD, 2) == 0 && lit_sprite(SPR_IMPX, 0) == 0
+    // Every kind has its shades, and every name is there once and is one.
+    let seen: Vec<u64> = []
+    for (kind, names) in LIT_WALLS {
+        assert kind > 0 && kind < doom.SHINE_KINDS
+        for name in names.split(" ") {
+            assert name.len() > 0 && name.len() <= 8
+            for key in seen { assert key != doom.key_of(name) }
+            seen.push(doom.key_of(name))
+        }
+    }
+    for (kind, name) in LIT_FLATS {
+        assert kind > 0 && kind < doom.SHINE_KINDS && name.len() == 8
+        for key in seen { assert key != doom.key_of(name) }
+        seen.push(doom.key_of(name))
+    }
+    assert EYES < doom.SHINE_KINDS
+}

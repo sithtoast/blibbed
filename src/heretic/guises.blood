@@ -4,7 +4,9 @@ namespace heretic
 /// How the thing `m` looks, whose picture is `frame` of `sprite`.
 pub fn guise_of(m: doom.Mobj, sprite: i32, frame: i32) -> doom.Guise needs { doom.Vars, std.Unsafe } {
     let g: doom.Guise = doom.NO_GUISE
+    if doom.has_shine() { g.shine = lit_sprite(sprite, frame) * doom.KIND_SIZE }
     if doom.extra(doom.EXTRA_CLEAR) && is_clear(sprite) { g.mixes = doom.mixes_address() }
+    if doom.extra(doom.EXTRA_BLOOD) && sprite == SPR_BLOD { g.dye = blood_of(doom.whose_blood(m.at)) }
     if doom.extra(doom.EXTRA_MIRROR) && m.has(MF_CORPSE) && m.has(MF_COUNTKILL) {
         let start: doom.MapThing = m.spawnpoint()
         g.mirrored = doom.falls_mirrored(start.x(), start.y(), m.health())
@@ -24,6 +26,50 @@ priv fn is_clear(sprite: i32) -> bool {
         SPR_FX05 | SPR_FX06 | SPR_FX07 | SPR_FX10 | SPR_FX11 | SPR_FX12 | SPR_FX13 | SPR_FX14 | SPR_FX15 | SPR_FX16 | SPR_FRB1 | SPR_SNFX => true,
         _ => false,
     }
+}
+
+/// The recolouring for a kind of thing's blood, which is that of its death: green fire, violet sparks or blue lightning. What else isn't
+/// red when it dies doesn't bleed.
+priv fn blood_of(kind: i32) -> u64 needs { doom.Vars, std.Unsafe } {
+    match kind {
+        MT_KNIGHT | MT_KNIGHTGHOST => doom.green_ink(),
+        MT_WIZARD => doom.violet_ink(),
+        // D'Sparil, once he's off his serpent.
+        MT_SORCERER2 => doom.blue_ink(),
+        _ => doom.RED_INK,
+    }
+}
+
+// Numbers on the bar.
+
+/// The colours of numbers, by their places after the other recolourings. Heretic's own are gold on the bar, and green over a full view.
+pub const NUMBER_INKS: i32 = 4
+priv const RED: i32 = 0
+pub const GOLD: i32 = 1
+pub const GREEN: i32 = 2
+priv const BLUE: i32 = 3
+
+/// Whether it's the shadow of a number, which stays.
+pub fn is_shadow(c: doom.Rgb) -> bool { std.num.max(std.num.max(c.r, c.g), c.b) < 20 }
+
+/// What a colour of a number turns into, which is as bright.
+pub fn as_number(c: doom.Rgb, ink: i32) -> doom.Rgb {
+    let most: i32 = std.num.max(std.num.max(c.r, c.g), c.b)
+    match ink {
+        RED => doom.Rgb { r: most, g: 0, b: 0 },
+        GOLD => doom.Rgb { r: most, g: most * 2 / 3, b: most / 8 },
+        GREEN => doom.Rgb { r: most * 2 / 5, g: most, b: most * 2 / 5 },
+        _ => doom.Rgb { r: most / 3, g: most / 3, b: most },
+    }
+}
+
+/// Which colour a number has when there's `amount` percent of something, as in Doom's `amount_ink`.
+priv fn ink_for(amount: i32) -> i32 { if amount < 25 { RED } else if amount < 50 { GOLD } else if amount <= 100 { GREEN } else { BLUE } }
+
+/// The recolouring for that, or `doom.RED_INK` to leave it, as when the number is of that colour by itself: `own`.
+pub fn amount_ink(amount: i32, own: i32) -> u64 needs { doom.Vars, std.Unsafe } {
+    let ink: i32 = ink_for(amount)
+    if !doom.extra(doom.EXTRA_COLOURS) || ink == own { doom.RED_INK } else { doom.dyes_address() + ((doom.INKS + ink) * 256).to_u64() }
 }
 
 /// Where the counts start on the map, above the level's name, and how far apart they are.
@@ -56,4 +102,19 @@ pub fn draw_counts() needs { doom.Raw } {
 
 test "what is see-through" {
     assert is_clear(SPR_FX04) && is_clear(SPR_TELE) && !is_clear(SPR_FX02) && !is_clear(SPR_SPAX) && !is_clear(SPR_BLOD) && !is_clear(SPR_PLAY)
+}
+
+test "colours of blood and numbers" {
+    provide { doom.Vars, std.Unsafe } {
+        let _ = doom.make_memory()
+        assert blood_of(MT_KNIGHTGHOST) == doom.green_ink() && blood_of(MT_WIZARD) == doom.violet_ink() && blood_of(MT_REDAXE) == doom.RED_INK && blood_of(-1) == doom.RED_INK
+        assert amount_ink(10, GOLD) == doom.RED_INK
+        doom.set_crispy(true)
+        doom.set_extra_on(doom.EXTRA_COLOURS, true)
+        assert amount_ink(24, GOLD) == doom.dyes_address() + 1024 && amount_ink(25, GOLD) == doom.RED_INK && amount_ink(50, GOLD) == doom.dyes_address() + 1536
+        assert amount_ink(100, GREEN) == doom.RED_INK && amount_ink(49, GREEN) == doom.dyes_address() + 1280 && amount_ink(101, GREEN) == doom.dyes_address() + 1792
+    }
+    assert is_shadow(doom.Rgb { r: 2, g: 2, b: 2 }) && !is_shadow(doom.Rgb { r: 23, g: 51, b: 15 })
+    let gold: doom.Rgb = doom.Rgb { r: 244, g: 172, b: 47 }
+    assert as_number(gold, RED) == doom.Rgb { r: 244, g: 0, b: 0 } && as_number(gold, BLUE).b == 244
 }

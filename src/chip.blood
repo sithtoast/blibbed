@@ -66,9 +66,9 @@ priv const PLACE_LIT: i32 = 32
 priv const SUNK_SHIFT: u32 = 8
 
 /// The rows of `Works.shades`: all shades of each kind of colours that shine, as in `src/lights.blood`, or only the game's own.
-/// After them come the recolourings: those of the other three players, then green, gold and blue.
+/// After them come the recolourings: those of the other three players, then green, gold, blue and violet.
 priv const SHADE_ROWS: i32 = SHINE_KINDS * KIND_SIZE / 256
-priv const DYE_ROWS: i32 = 6
+priv const DYE_ROWS: i32 = 3 + INKS
 /// Of the shades from 0 to 31, the one that `own_parts` came nearest with, for flames in front of light and dark places.
 priv const BEHIND_SHADE: u64 = 20
 
@@ -158,7 +158,7 @@ pub fn note_sprite(r: Render, w: World, at: u64, sector: u64) needs { Engine, Va
     let from: i32 = -(mul(t.y - r.y, r.cos) - mul(t.x - r.x, r.sin)) - left
     let first: i32 = std.num.clamp((r.center_xf + mul(from, scale)) >> 16, 0, r.view.width - 1)
     let last: i32 = std.num.clamp(((r.center_xf + mul(from + size.width, scale)) >> 16) - 1, 0, r.view.width - 1)
-    add_note([t.x, t.y, t.z + size.top, std.num.max(s.floor, t.z), lump, flags, s.light.to_i32(), left, s.ceiling, scale << r.low, first | last << 16, look_of(thing_flags, guise, lit_rows(t.sprite, t.frame & 0x7fff))])
+    add_note([t.x, t.y, t.z + size.top, std.num.max(s.floor, t.z), lump, flags, s.light.to_i32(), left, s.ceiling, scale << r.low, first | last << 16, look_of(thing_flags, guise, if w.heretic { 0 } else { lit_rows(t.sprite, t.frame & 0x7fff) })])
 }
 
 /// Notes a piece of a wall, as much of it as shows between two others, for `end_scene`. `bars` says that it has a see-through
@@ -995,7 +995,7 @@ priv fn load_tables(mut k: Works, w: World, places: [SheetSpot]) needs { ferriti
     let (at, rows) = if has_lights() { (lit_shades_address(), SHADE_ROWS) } else { (colormaps(), 34i32) }
     k.shades.write_part(ferritin.Part { w: 256, h: rows.to_u32() }, bytes_at(at, (rows * 256).to_u64()), 256)?
     k.shades.write_part(ferritin.Part { y: SHADE_ROWS.to_u32(), w: 256, h: 3 }, bytes_at(translations(), 768), 256)?
-    if has_colours() { k.shades.write_part(ferritin.Part { y: SHADE_ROWS.to_u32() + 3, w: 256, h: 3 }, bytes_at(dyes_address(), 768), 256)? }
+    if has_colours() { k.shades.write_part(ferritin.Part { y: SHADE_ROWS.to_u32() + 3, w: 256, h: INKS.to_u32() }, bytes_at(dyes_address(), (INKS * 256).to_u64()), 256)? }
 }
 
 /// What each colour adds to what's behind it when it's see-through, so that the sum is as near as it can be to what the game
@@ -1477,6 +1477,8 @@ test "how a sprite looks different" {
         let g: Guise = NO_GUISE
         g.dye = blue_ink()
         assert look_of(IS_SHADOW, g, 0) == 6
+        g.dye = violet_ink()
+        assert look_of(0, g, 0) == 7
         // Another player's colour comes before that of blood.
         for n in 1i32..4 { assert look_of(n << 26, g, 0) == n }
         g.dye = green_ink()

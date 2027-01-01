@@ -66,7 +66,7 @@ To change those, or to give each kind of artifact a key of its own, press K in t
 
 Its saved games are in `games/heretic`, in [the folder of the others](#saved-games-and-settings). They and its demos are the same files as in Chocolate Doom's Heretic, so each can go on with the other's.
 
-[Crispy mode](#crispy-mode) works in Heretic too, also with the graphics chip, but for three of the extras. Heretic can't have add-ons or patches yet.
+[Crispy mode](#crispy-mode) works in Heretic too, with the graphics chip and all the extras. Heretic can't have add-ons or patches yet.
 
 ## Keys and mouse
 
@@ -161,7 +161,9 @@ In Heretic:
 - **Numbers without the bar** are armor, ammunition and keys, as your health and the chosen artifact show there anyway.
 - **See-through effects** are what weapons and monsters shoot, but for solid things like axes and the balls of the mace, and explosions and the glitter of teleporters.
 - The graphics chip draws its levels too. Ghosts, and the boxes for artifacts and keys over the level, mix smoothly with what's behind them there.
-- There are no coloured numbers, coloured blood or brightmaps. The page of options leaves those out while you play it.
+- **Coloured numbers** go by the 30 that a chicken has at most, while you are one.
+- **Coloured blood** goes by how they die: undead warriors bleed green, Disciples of D'Sparil violet, and D'Sparil blue once he's off his serpent.
+- **Brightmaps** are runes at the exit, lit switches, gems and a skull's eyes in walls, stained glass, lava, teleporters, torches, chandeliers and volcanoes, most ammunition, the eyes of Iron Liches and weredragons, and the fire and magic of undead warriors, Disciples and D'Sparil.
 
 Crispy mode changes only what you see: the rules, demos and saved games are the same.
 

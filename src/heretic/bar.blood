@@ -39,6 +39,8 @@ pub struct Bar {
     secrets: i32, secrets_at: i32, secret_tics: i32,
     /// The tic in which the flash of an artifact went on.
     flashed_at: i32,
+    /// The colours that the numbers for health, ammunition and armor have: see `amount_ink`.
+    health_ink: u64, ammo_ink: u64, armor_ink: u64,
 }
 
 /// For how many tics it says that you found a secret, where, and what.
@@ -87,13 +89,21 @@ pub fn Bar.draw_secret(b: Bar) needs { doom.Raw } {
 priv fn put(x: i32, y: i32, name: str) needs { doom.Raw } { named(name).draw(x, y) }
 
 /// Draws a number of up to three digits. There's no room for less than -9.
-priv fn draw_number(value: i32, x: i32, y: i32) needs { doom.Raw } {
+priv fn draw_number(value: i32, x: i32, y: i32, ink: u64) needs { doom.Raw } {
     if value < -9 { put(x + 1, y + 1, "LAME"); return }
-    if value < 0 { put(x + 18, y, "IN${-value}"); put(x + 9, y, "NEGNUM"); return }
-    if value > 99 { put(x, y, "IN${value / 100}") }
-    if value > 9 { put(x + 9, y, "IN${value % 100 / 10}") }
-    put(x + 18, y, "IN${value % 10}")
+    if value < 0 { put_dyed(x + 18, y, "IN${-value}", ink); put_dyed(x + 9, y, "NEGNUM", ink); return }
+    if value > 99 { put_dyed(x, y, "IN${value / 100}", ink) }
+    if value > 9 { put_dyed(x + 9, y, "IN${value % 100 / 10}", ink) }
+    put_dyed(x + 18, y, "IN${value % 10}", ink)
 }
+priv fn put_dyed(x: i32, y: i32, name: str, ink: u64) needs { doom.Raw } { doom.draw_dyed(x, y, named(name).at, ink) }
+
+/// The colours for how much health, ammunition and armor there is.
+priv fn health_ink(p: doom.Player, health: i32, own: i32) -> u64 needs { doom.Vars, std.Unsafe } {
+    amount_ink(doom.percent_of(health, if p.chickentics() != 0 { MOST_CHICKEN_HEALTH } else { MOST_HEALTH }), own)
+}
+priv fn ammo_ink(p: doom.Player, kind: i32) -> u64 needs { doom.Vars, std.Unsafe } { amount_ink(doom.percent_of(p.h_ammo(kind), p.h_maxammo(kind)), GOLD) }
+priv fn armor_ink(p: doom.Player) -> u64 needs { doom.Vars, std.Unsafe } { amount_ink(p.armorpoints(), GOLD) }
 
 /// Draws how many there are of something, unless it's just one.
 priv fn draw_small(value: i32, x: i32, y: i32) needs { doom.Raw } {
@@ -103,13 +113,14 @@ priv fn draw_small(value: i32, x: i32, y: i32) needs { doom.Raw } {
 }
 
 /// Draws a number in the large font, with a shadow.
-priv fn draw_large(value: i32, x: i32, y: i32) needs { doom.Raw } {
+priv fn draw_large(value: i32, x: i32, y: i32, ink: u64) needs { doom.Raw } {
     let digits: i32 = doom.must_find_named("FONTB16")
     let v: i32 = std.num.max(value, 0)
     for (part, place, shows) in [(v / 100, 0i32, v > 99), (v % 100 / 10, 12, v > 9), (v % 10, 24, true)] {
         if !shows { continue }
         let p: doom.Picture = picture(digits + part)
         shadowed(x + place + 6 - p.width() / 2, y, p)
+        if ink != doom.RED_INK { doom.draw_dyed(x + place + 6 - p.width() / 2, y, p.at, ink) }
     }
 }
 
@@ -213,10 +224,11 @@ priv fn Bar.draw_usual(mut b: Bar, p: doom.Player) needs { doom.Raw } {
 
     if doom.deathmatch() != 0 {
         let frags: i32 = frags_of(p, false)
-        if b.frags != frags { put(57, 171, "ARMCLEAR"); draw_number(frags, 61, 170); b.frags = frags }
+        if b.frags != frags { put(57, 171, "ARMCLEAR"); draw_number(frags, 61, 170, doom.RED_INK); b.frags = frags }
     } else {
         let health: i32 = std.num.clamp(b.life, 0, 100)
-        if b.health != health { put(57, 171, "ARMCLEAR"); draw_number(health, 61, 170); b.health = health }
+        let ink: u64 = health_ink(p, health, GOLD)
+        if b.health != health || b.health_ink != ink { put(57, 171, "ARMCLEAR"); draw_number(health, 61, 170, ink); b.health = health; b.health_ink = ink }
     }
 
     if b.keys != doom.bar_keys() {
@@ -228,13 +240,21 @@ priv fn Bar.draw_usual(mut b: Bar, p: doom.Player) needs { doom.Raw } {
     // The staff, the gauntlets and the beak need none.
     let needs: bool = weapon > WP_STAFF && weapon < WP_GAUNTLETS
     let ammo: i32 = if needs { p.h_ammo(doom.weapon_at(weapon).ammo()) } else { 0 }
-    if b.ammo != ammo || b.weapon != weapon {
+    let ink: u64 = if needs { ammo_ink(p, doom.weapon_at(weapon).ammo()) } else { doom.RED_INK }
+    if b.ammo != ammo || b.weapon != weapon || b.ammo_ink != ink {
         put(108, 161, "BLACKSQ")
-        if ammo != 0 { draw_number(ammo, 109, 162); put(111, 172, AMMO[(weapon - 1).to_u64()]) }
+        if ammo != 0 { draw_number(ammo, 109, 162, ink); put(111, 172, AMMO[(weapon - 1).to_u64()]) }
         b.ammo = ammo
         b.weapon = weapon
+        b.ammo_ink = ink
     }
-    if b.armor != p.armorpoints() { put(224, 171, "ARMCLEAR"); draw_number(p.armorpoints(), 228, 170); b.armor = p.armorpoints() }
+    let ink: u64 = armor_ink(p)
+    if b.armor != p.armorpoints() || b.armor_ink != ink {
+        put(224, 171, "ARMCLEAR")
+        draw_number(p.armorpoints(), 228, 170, ink)
+        b.armor = p.armorpoints()
+        b.armor_ink = ink
+    }
 }
 
 /// Draws up to seven of the artifacts you carry from row `y` on, with a mark on the one that is chosen. `back` is what is behind them all,
@@ -258,8 +278,8 @@ priv fn draw_carried(p: doom.Player, y: i32, back: str) needs { doom.Raw } {
 
 /// What shows of the bar when the view fills the screen.
 priv fn draw_over_view(p: doom.Player) needs { doom.Raw } {
-    draw_large(p.mo().health(), 5, 180)
-    if doom.deathmatch() != 0 { draw_number(frags_of(p, true), 45, 185) }
+    draw_large(p.mo().health(), 5, 180, health_ink(p, p.mo().health(), GREEN))
+    if doom.deathmatch() != 0 { draw_number(frags_of(p, true), 45, 185, doom.RED_INK) }
     if doom.inventory_open() { draw_carried(p, 168, ""); return }
     if doom.extra(doom.EXTRA_BARE) { draw_bare(p) }
     if p.ready_artifact() <= 0 { return }
@@ -271,11 +291,12 @@ priv fn draw_over_view(p: doom.Player) needs { doom.Raw } {
 /// What the original leaves out there, for an extra of Crispy mode: armor, keys and ammunition, with the bar's own pictures.
 priv fn draw_bare(p: doom.Player) needs { doom.Raw } {
     write(8, 158, "ARMOR")
-    draw_number(p.armorpoints(), 8, 167)
+    draw_number(p.armorpoints(), 8, 167, armor_ink(p))
     for i in 0i32..3 { if p.card(i) { let (name, _) = KEYS[i.to_u64()]; put(228, 172 + i * 8, name) } }
     let weapon: i32 = p.readyweapon()
     if weapon <= WP_STAFF || weapon >= WP_GAUNTLETS { return }
-    draw_number(p.h_ammo(doom.weapon_at(weapon).ammo()), 250, 174)
+    let kind: i32 = doom.weapon_at(weapon).ammo()
+    draw_number(p.h_ammo(kind), 250, 174, ammo_ink(p, kind))
     put(252, 184, AMMO[(weapon - 1).to_u64()])
 }
 

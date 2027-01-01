@@ -68,19 +68,21 @@ pub fn check_missile(m: doom.Mobj) -> bool needs { doom.Play } {
 @overflow(wrap)
 pub fn splatter(x: i32, y: i32, z: i32, from: doom.Mobj) needs { doom.Play } {
     let m: doom.Mobj = doom.spawn_mobj(x, y, z, MT_BLOODSPLATTER)
+    doom.note_blood(m, from.kind())
     m.set_target(from)
     m.set_momx(spread(9))
     m.set_momy(spread(9))
     m.set_momz(2 * FRACUNIT)
 }
 
-/// The blood of something that a missile goes on through.
+/// The blood of `from`, which a missile goes on through.
 @overflow(wrap)
-pub fn bleed_through(missile: doom.Mobj) needs { doom.Play } {
+pub fn bleed_through(missile: doom.Mobj, from: doom.Mobj) needs { doom.Play } {
     let x: i32 = missile.x() + spread(12)
     let y: i32 = missile.y() + spread(12)
     let z: i32 = missile.z() + spread(12)
     let m: doom.Mobj = doom.spawn_mobj(x, y, z, MT_BLOOD)
+    doom.note_blood(m, from.kind())
     m.turn_on(MF_NOGRAVITY)
     m.set_momx(missile.momx() >> 1)
     m.set_momy(missile.momy() >> 1)

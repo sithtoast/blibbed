@@ -2,6 +2,11 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
+## Unreleased
+
+- Heretic has the last three extras of Crispy mode too, so it has all ten, also with the graphics chip. Health, armor and ammunition change colour as they get low or high. Undead warriors bleed green, Disciples of D'Sparil violet, and D'Sparil blue once he's off his serpent. Runes, lit switches, gems, stained glass, lava, torches, some monsters' eyes and magic, and more shine in the dark. If you have those extras on for Doom, they're on for Heretic now.
+- On the page of Crispy mode's options, two extras have names that fit both games.
+
 ## 0.29.0 - 2027-01-01
 
 - Heretic has Crispy mode too: a sharper picture, smoother motion, also when you look up and down, and wide windows, which the map, the stories and most scores fill. Seven of the extras work there, and the page of options, Alt+X, shows only those while you play it. Over a view that fills the screen, the numbers are armor, ammunition and keys, as Heretic shows your health there itself. Without Crispy mode, Heretic looks and plays as before. If you have Crispy mode on for Doom, it's on for Heretic now.

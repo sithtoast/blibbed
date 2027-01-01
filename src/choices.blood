@@ -9,8 +9,8 @@ priv const ROW_NAMES: [str; 15] = [
     "Draw the level with the graphics chip",
     "Crosshair in the middle of the view", "Kills, items, secrets and time on the map", "Say when you find a secret",
     "Health, armor and ammo change colour as they get low or high", "Numbers without the status bar, when the view fills the screen",
-    "See-through fireballs, explosions and the like", "Barons, Hell Knights and Cacodemons bleed in their own colours", "Some monsters fall the other way round",
-    "Light fades smoothly with distance", "Lamps, switches, screens and some eyes shine in the dark",
+    "See-through fireballs, explosions and the like", "Some monsters bleed in their own colours", "Some monsters fall the other way round",
+    "Light fades smoothly with distance", "Lamps, lit switches and some eyes shine in the dark",
 ]
 /// The row of the first extra.
 priv const FIRST_EXTRA: u64 = 5
@@ -25,12 +25,7 @@ pub struct Choices {
     on: [bool; 15],
     /// Which row the keys are at.
     at: u64 = 0,
-    /// Whether this is for a game of Heretic, which hasn't all of them.
-    heretic: bool = false,
 }
-
-/// The rows that do nothing in Heretic: numbers that change colour, blood in others, and what shines in the dark.
-priv const ONLY_DOOM: [u64; 3] = [8, 11, 14]
 
 /// What a first game has.
 pub fn usual_choices() -> [bool; 15] {
@@ -60,13 +55,7 @@ pub fn Choices.apply(c: Choices) needs { Vars, std.Unsafe } {
     for i in 0i32..EXTRAS { set_extra_on(i, c.on[FIRST_EXTRA + i.to_u64()]) }
 }
 
-priv fn Choices.has_row(c: Choices, row: u64) -> bool {
-    if c.heretic { for r in ONLY_DOOM { if r == row { return false } } }
-    row != CHIP_ROW || chip_fits()
-}
-
-/// Goes up from a row that isn't there.
-pub fn Choices.settle(mut c: Choices) { while !c.has_row(c.at) { c.at -= 1 } }
+priv fn Choices.has_row(c: Choices, row: u64) -> bool { row != CHIP_ROW || chip_fits() }
 
 /// Goes to the next row that is there, or the one before, if there is any.
 priv fn Choices.step(mut c: Choices, down: bool) {
@@ -89,7 +78,7 @@ pub fn Choices.press(mut c: Choices, sym: i32, again: bool) -> bool {
         0x40000051 => c.step(true),
         0x40000052 => c.step(false),
         0x4000004a => c.at = 0,
-        0x4000004d => { c.at = CHOICE_ROWS - 1; c.settle() },
+        0x4000004d => c.at = CHOICE_ROWS - 1,
         _ => (),
     }
     true
@@ -138,14 +127,6 @@ test "choosing what Crispy mode does" {
     assert c.press('g', false) && c.on[4] == chip_fits() && c.press('g', true) && c.on[4] == chip_fits()
     c.click(ROW_X, 7)
     assert !c.on[4]
-    // Heretic hasn't all of them, and the arrows go past those it hasn't.
-    let h: Choices = Choices { on: usual_choices(), at: 14, heretic: true }
-    h.settle()
-    assert h.at == 13 && h.press(0x40000051, false) && h.at == 13 && h.draw().row(19) == "" && h.draw().row(7) == c.draw().row(7) && h.draw().row(13) == "" && h.draw().row(18).contains("Light fades")
-    for to in [12u64, 10, 9, 7, 6, 5] { assert h.press(0x40000052, false) && h.at == to }
-    assert h.press(0x40000052, false) && h.at == (if chip_fits() { 4u64 } else { 3u64 }) && h.press('g', false) && h.on[4] == chip_fits() && h.press('g', false)
-    h.click(ROW_X, 19); h.click(ROW_X, 16)
-    assert h.on == usual_choices() && h.press(0x4000004d, false) && h.at == 13
     for name in ROW_NAMES { assert name.len() + 4 <= ROW_W - 2 }
 }
 

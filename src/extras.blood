@@ -35,6 +35,9 @@ pub const RED_INK: u64 = 0
 pub fn green_ink() -> u64 needs { Vars, std.Unsafe } { dyes_address() }
 pub fn gold_ink() -> u64 needs { Vars, std.Unsafe } { dyes_address() + 256 }
 pub fn blue_ink() -> u64 needs { Vars, std.Unsafe } { dyes_address() + 512 }
+pub fn violet_ink() -> u64 needs { Vars, std.Unsafe } { dyes_address() + 768 }
+/// How many there are. What comes after them in `dyes` is for Heretic's numbers: see `heretic.amount_ink`.
+pub const INKS: i32 = 4
 
 /// How much of what's behind a see-through thing shows, of 256.
 pub const SHOWS_THROUGH: i32 = 90
@@ -50,7 +53,8 @@ pub fn prepare_extras() needs { Raw } {
     for i in 0i32..256 { colours.push(Rgb { r: load_at<u8>(palette, i * 3).to_i32(), g: load_at<u8>(palette, i * 3 + 1).to_i32(), b: load_at<u8>(palette, i * 3 + 2).to_i32() }) }
     for i in 0i32..256 {
         let c: Rgb = colours[i.to_u64()]
-        for (n, to) in [(0i32, as_green(c)), (1, as_gold(c)), (2, as_blue(c))] { set_dyes(n * 256 + i, if is_red(c) { nearest(colours, to) } else { i }) }
+        for (n, to) in [(0i32, as_green(c)), (1, as_gold(c)), (2, as_blue(c)), (3, as_violet(c))] { set_dyes(n * 256 + i, if is_red(c) { nearest(colours, to) } else { i }) }
+        if is_heretic() { for n in 0i32..heretic.NUMBER_INKS { set_dyes((INKS + n) * 256 + i, if heretic.is_shadow(c) { i } else { nearest(colours, heretic.as_number(c, n)) }) } }
     }
     set_crosshair(nearest(colours, Rgb { r: 120, g: 255, b: 110 }))
     set_has_colours(true)
@@ -87,6 +91,7 @@ priv fn is_red(c: Rgb) -> bool { c.r > 30 && c.r > c.g * 2 && c.r > c.b * 2 }
 priv fn as_green(c: Rgb) -> Rgb { Rgb { r: c.r * 2 / 5, g: c.r * 9 / 10, b: c.r / 3 } }
 priv fn as_gold(c: Rgb) -> Rgb { Rgb { r: c.r, g: c.r * 4 / 5, b: c.r / 5 } }
 priv fn as_blue(c: Rgb) -> Rgb { Rgb { r: c.r / 3, g: c.r / 3, b: c.r } }
+priv fn as_violet(c: Rgb) -> Rgb { Rgb { r: c.r * 4 / 5, g: c.r / 8, b: c.r } }
 
 /// What `over` looks like in front of `under`.
 priv fn mixed(over: Rgb, under: Rgb) -> Rgb {
@@ -165,7 +170,7 @@ pub fn note_blood(blood: Mobj, kind: i32) needs { Vars, std.Unsafe } {
 }
 
 /// Whose blood it is, or -1. The newest is the right one, as things take the places of others that are gone.
-priv fn whose_blood(blood: u64) -> i32 needs { Vars, std.Unsafe } {
+pub fn whose_blood(blood: u64) -> i32 needs { Vars, std.Unsafe } {
     for i in 1i32..SPLASHES + 1 {
         let at: i32 = (bled_next() + SPLASHES - i) % SPLASHES
         if bled_thing(at) == blood { return bled_kind(at) }
