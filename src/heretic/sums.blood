@@ -28,11 +28,16 @@ pub fn table_sums() -> Vec<(str, u64)> needs { doom.Vars, std.Unsafe } {
         let w: doom.Weapon = doom.weapon_at(i)
         doom.mix_all([w.ammo(), w.up(), w.down(), w.ready(), w.attack(), w.hold(), w.flash()])
     }
-    for i in 0i32..AMMO_KINDS { doom.mix(most_ammo(i).to_i64()) }
+    for i in 0i32..AMMO_KINDS { doom.mix(doom.ammo_most(i).to_i64()) }
     all.push(("weapons", doom.state_hash()))
     doom.set_state_hash(FIRST)
-    for (name, priority, most, link) in SOUNDS { mix_name(name); doom.mix_all([priority, most, link]) }
+    for id in 0i32..SOUND_COUNT { mix_name(name_of(id).lower()); doom.mix_all([doom.sound_matters(id), doom.sound_most(id), SOUNDS[id.to_u64()].3]) }
     all.push(("sounds", doom.state_hash()))
+    // All 0, and what comes with each weapon, until a patch changes them.
+    doom.set_state_hash(FIRST)
+    for i in 0i32..STATES.len().to_i32() { doom.mix_all([doom.state_at(i).misc1(), doom.state_at(i).misc2()]) }
+    for i in 0i32..WEAPONS_OF_EACH { doom.mix(doom.weapon_brings(i).to_i64()) }
+    all.push(("rest", doom.state_hash()))
     doom.set_state_hash(FIRST)
     for name in SONGS { mix_name(name) }
     all.push(("songs", doom.state_hash()))
@@ -72,12 +77,13 @@ test "Heretic's tables are those of the C" {
         let _ = doom.make_memory()
         open_tables()
         // From the reference: see `tools/heretic levels`.
-        let wanted: [(str, u64); 7] = [
+        let wanted: [(str, u64); 8] = [
             ("sprites", 0x4dc60ffc846443d6),
             ("states", 0x4d3db91cde7e6226),
             ("kinds", 0xcf47720a55e621f9),
             ("weapons", 0x550473ccd2fb1c5d),
             ("sounds", 0x9157140a156c6127),
+            ("rest", 0xda43de78e55beece),
             ("songs", 0x6a165cc454a94f00),
             ("ambient", 0xfcaa3426daddb52b),
         ]

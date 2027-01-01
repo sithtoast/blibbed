@@ -30,6 +30,7 @@ pub fn open_tables() needs { doom.Vars, std.Unsafe } {
     open_states()
     open_kinds()
     open_weapons()
+    open_sounds()
 }
 
 /// Works out what each flat is to stand in.
@@ -92,7 +93,7 @@ pub fn begin_game(skill: i32, episode: i32, map: i32) needs { doom.Play } {
     doom.set_gamemap(number)
     doom.set_gameskill(level)
     doom.set_border_stale(true)
-    doom.set_skytexture(doom.texture_named(sky(chapter)))
+    doom.set_skytexture(doom.texture_named(doom.worded(sky(chapter))))
     doom.start_level()
 }
 
@@ -106,7 +107,7 @@ pub fn reborn(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     p.set_owns(WP_STAFF, true)
     p.set_owns(WP_GOLDWAND, true)
     p.set_h_ammo(AM_GOLDWAND, 50)
-    for i in 0i32..MOST_AMMO.len().to_i32() { p.set_h_maxammo(i, most_ammo(i)) }
+    for i in 0i32..MOST_AMMO.len().to_i32() { p.set_h_maxammo(i, doom.ammo_most(i)) }
     p.set_didsecret(doom.gamemap() == 9 || secret)
     if p.index() == doom.consoleplayer() {
         spoil_bar()

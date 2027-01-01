@@ -41,9 +41,9 @@ pub fn open_weapons() needs { doom.Vars, std.Unsafe } {
         w.set_flash(flash)
         i += 1
     }
+    for kind in 0i32..AMMO_KINDS { doom.set_ammo_most(kind, MOST_AMMO[kind.to_u64()]) }
+    for kind in 0i32..WEAPONS_OF_EACH { doom.set_weapon_brings(kind, NEW_WEAPONS[kind.to_u64()].0) }
 }
-
-pub fn most_ammo(kind: i32) -> i32 { MOST_AMMO[kind.to_u64()] }
 
 /// A weapon as this player has it: with the Tome of Power, each is another.
 priv fn weapon_of(p: doom.Player, kind: i32) -> doom.Weapon needs { doom.Vars, std.Unsafe } {
@@ -110,6 +110,9 @@ priv fn use_of(p: doom.Player, weapon: i32) -> i32 needs { doom.Vars, std.Unsafe
     (if p.h_power(PW_WEAPONLEVEL2) != 0 && doom.deathmatch() == 0 { TOME_USES } else { USES })[weapon.to_u64()]
 }
 
+/// What a weapon's own shots take. A patch that gives it another kind changes what it needs to fire, and what the bar shows, but not this.
+priv fn ammo_for(weapon: i32) -> i32 { WEAPONS[weapon.to_u64()].0 }
+
 /// Whether there's enough ammunition for a shot. If not, starts changing to the best weapon that has some.
 priv fn check_ammo(p: doom.Player) -> bool needs { doom.Play } {
     let ready: i32 = p.readyweapon()
@@ -119,7 +122,7 @@ priv fn check_ammo(p: doom.Player) -> bool needs { doom.Play } {
     for w in BEST {
         // Everyone has a wand, and the gauntlets need nothing.
         if w != WP_GOLDWAND && !p.owns(w) { continue }
-        if w == WP_GAUNTLETS || p.h_ammo(doom.weapon_at(w).ammo()) > use_of(p, w) { best = w; break }
+        if w == WP_GAUNTLETS || p.h_ammo(ammo_for(w)) > use_of(p, w) { best = w; break }
     }
     p.set_pendingweapon(best)
     drop_weapon(p)
@@ -265,7 +268,7 @@ priv fn claw(p: doom.Player, w: doom.Psp) needs { doom.Play } {
 /// Uses ammunition for a shot with the Tome of Power, which in a deathmatch takes no more than one without.
 @overflow(wrap)
 priv fn use_ammo(p: doom.Player, weapon: i32, tome: bool) needs { doom.Vars, std.Unsafe } {
-    let kind: i32 = doom.weapon_at(weapon).ammo()
+    let kind: i32 = ammo_for(weapon)
     let count: i32 = (if tome && doom.deathmatch() == 0 { TOME_USES } else { USES })[weapon.to_u64()]
     p.set_h_ammo(kind, p.h_ammo(kind) - count)
 }
@@ -453,6 +456,7 @@ pub fn act_weapon(n: i32, p: doom.Player, w: doom.Psp) needs { doom.Play } {
         ACT_SHUTDOWNPHOENIXPL2 => use_ammo(p, WP_PHOENIXROD, true),
         ACT_FIREMACEPL1 => fire_mace(p, w),
         ACT_FIREMACEPL2 => fire_great_mace(p),
-        _ => doom.stop_with("Heretic's weapon action $n isn't known."),
+        // A thing's, which a patch put here. It's the player who does it.
+        _ => act(n, p.mo()),
     }
 }

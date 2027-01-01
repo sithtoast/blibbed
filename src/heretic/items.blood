@@ -14,7 +14,7 @@ pub const BLINKS_BELOW: i32 = 4 * 32
 priv const MOST_ALIKE: i32 = 16
 
 /// How much each weapon comes with, by the numbers that start with `WP_`, and how good it is: a player only changes to a better one.
-priv const NEW_WEAPONS: [(i32, i32); 9] = [(0, 1), (25, 3), (10, 4), (30, 5), (50, 6), (2, 7), (50, 8), (0, 2), (0, 0)]
+pub const NEW_WEAPONS: [(i32, i32); 9] = [(0, 1), (25, 3), (10, 4), (30, 5), (50, 6), (2, 7), (50, 8), (0, 2), (0, 0)]
 
 /// The weapon for each kind of ammunition.
 priv const FOR_AMMO: [i32; 6] = [WP_GOLDWAND, WP_CROSSBOW, WP_BLASTER, WP_SKULLROD, WP_PHOENIXROD, WP_MACE]
@@ -23,11 +23,11 @@ pub fn is_me(p: doom.Player) -> bool needs { doom.Vars, std.Unsafe } { p == doom
 
 /// Shows a message for a while, unless you want none, or one shows that must stay.
 pub fn show_message(p: doom.Player, message: std.ffi.CStr) needs { doom.Vars, std.Unsafe } {
-    if !doom.message_stays() && doom.show_messages() != 0 { show_text(p, message.as_ptr()) }
+    if !doom.message_stays() && doom.show_messages() != 0 { show_text(p, doom.worded_at(message)) }
 }
 
 /// Shows a message whatever you want, and no other comes over it.
-pub fn insist(p: doom.Player, message: std.ffi.CStr) needs { doom.Vars, std.Unsafe } { insist_on(p, message.as_ptr()) }
+pub fn insist(p: doom.Player, message: std.ffi.CStr) needs { doom.Vars, std.Unsafe } { insist_on(p, doom.worded_at(message)) }
 
 pub fn insist_on(p: doom.Player, text: u64) needs { doom.Vars, std.Unsafe } {
     show_text(p, text)
@@ -64,7 +64,8 @@ priv fn give_ammo(p: doom.Player, kind: i32, count: i32) -> bool needs { doom.Pl
 @overflow(wrap)
 priv fn give_weapon(p: doom.Player, weapon: i32) -> bool needs { doom.Play } {
     let ammo: i32 = doom.weapon_at(weapon).ammo()
-    let (count, worth) = NEW_WEAPONS[weapon.to_u64()]
+    let count: i32 = doom.weapon_brings(weapon)
+    let worth: i32 = NEW_WEAPONS[weapon.to_u64()].1
     let new: bool = !p.owns(weapon)
     if doom.netgame() && doom.deathmatch() == 0 {
         if !new { return false }

@@ -30,14 +30,25 @@ pub struct Heard {
     song: i32, any_song: bool, silent: bool,
 }
 
-/// How much a sound matters, how many of it can play at once, or -1 for any number, and the name of its recording in the WAD.
-priv fn matters(id: i32) -> i32 { let (_, much, _, _) = SOUNDS[id.to_u64()]; much }
-priv fn at_once(id: i32) -> i32 { let (_, _, count, _) = SOUNDS[id.to_u64()]; count }
-priv fn recording(id: i32) -> str {
-    let (name, _, _, other) = SOUNDS[id.to_u64()]
-    if other == 0 { return name.clone() }
-    let (name, _, _, _) = SOUNDS[other.to_u64()]
-    name.clone()
+/// Puts what matters about the sounds where patches can change it.
+pub fn open_sounds() needs { doom.Vars, std.Unsafe } {
+    for id in 0i32..SOUND_COUNT {
+        let (_, much, count, _) = SOUNDS[id.to_u64()]
+        doom.set_sound_matters(id, much)
+        doom.set_sound_most(id, count)
+    }
+}
+
+/// How much a sound matters, how many of it can play at once, or -1 for any number, its name, and that of its recording in the WAD.
+priv fn matters(id: i32) -> i32 needs { doom.Vars, std.Unsafe } { doom.sound_matters(id) }
+priv fn at_once(id: i32) -> i32 needs { doom.Vars, std.Unsafe } { doom.sound_most(id) }
+pub fn name_of(id: i32) -> str needs { doom.Vars, std.Unsafe } {
+    let now: u64 = if doom.patched() { doom.find_words("sound $id") } else { 0 }
+    if now != 0 { doom.text_at(std.ffi.Ptr.from_raw<u8>(now)) } else { SOUNDS[id.to_u64()].0.clone() }
+}
+priv fn recording(id: i32) -> str needs { doom.Vars, std.Unsafe } {
+    let (_, _, _, other) = SOUNDS[id.to_u64()]
+    name_of(if other == 0 { id } else { other })
 }
 
 /// Loads every sound, and sets the volumes from the menu.
@@ -258,9 +269,8 @@ pub fn list_made(s: doom.Sound) needs { doom.Raw } {
     for i in 0i32..doom.SOUND_SLOTS {
         let m: Made = s.heretic.made[i.to_u64()]
         let y: i32 = 40 + i * 10
-        if m.from == 0 { write(1, y, "------"); continue }
-        let (name, _, _, _) = SOUNDS[m.id.to_u64()]
-        write(1, y, name.upper())
+        if m.from == 0 { write(1, y, doom.worded("------")); continue }
+        write(1, y, name_of(m.id).upper())
         let (x, there_y) = place_of(m.from)
         let nothing: bool = m.from == NOBODY || is_area(m.from)
         let kind: i32 = if nothing { 0 } else { doom.Mobj { at: m.from }.kind() }

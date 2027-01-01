@@ -17,6 +17,8 @@ pub enum Change {
     Rule(i32, i32),
     /// How little a sound matters.
     Sound(i32, i32),
+    /// How much one of Heretic's sounds matters, or how many of it can play at once: which sound, which of the two, and what to.
+    Noise(i32, i32, i32),
     /// What a state does.
     Act(i32, i32),
     /// A text of the game's, and what to say instead.
@@ -243,7 +245,7 @@ priv const TEXT_NAMES: [(str, str); 121] = [
 ]
 
 /// The number at the start of a text, or nothing if there's none.
-priv fn number_at(text: str) -> Option<i32> {
+pub fn number_at(text: str) -> Option<i32> {
     let i: u64 = 0
     let minus: bool = text.len() > 1 && text.byte(0) == '-'
     if minus || (text.len() > 1 && text.byte(0) == '+') { i = 1 }
@@ -258,7 +260,7 @@ priv fn number_at(text: str) -> Option<i32> {
 }
 
 /// The part of the text from `from` until one of the letters in `ends`, and where that is.
-priv fn until(text: str, from: u64, ends: str) -> (str, u64) {
+pub fn until(text: str, from: u64, ends: str) -> (str, u64) {
     let i: u64 = from
     while i < text.len() {
         for j in 0u64..ends.len() { if text.byte(i) == ends.byte(j) { return (text[from..i].clone(), i) } }
@@ -268,7 +270,7 @@ priv fn until(text: str, from: u64, ends: str) -> (str, u64) {
 }
 
 /// The words of a line.
-priv fn words_in(line: str) -> Vec<str> {
+pub fn words_in(line: str) -> Vec<str> {
     let out: Vec<str> = []
     let at: u64 = 0
     while at < line.len() {
@@ -313,7 +315,7 @@ priv fn unescaped(text: str) -> str { text.replace("\\n", "\n") }
 priv enum Section { Nowhere, Thing(i32), Frame(i32), Weapon(i32), Ammo(i32), Rules, Sound(i32), Cheats, Pointer(i32), Strings, Pars, Pointers, Names, Skipped }
 
 /// A patch while it's read.
-priv struct Reader {
+pub struct Reader {
     text: str,
     at: u64 = 0,
     line: i32 = 0,
@@ -322,14 +324,14 @@ priv struct Reader {
 }
 
 /// The next line, without the spaces around it.
-priv fn Reader.next(mut r: Reader) -> str {
+pub fn Reader.next(mut r: Reader) -> str {
     let (line, end) = until(r.text, r.at, "\n")
     r.at = end + 1
     r.line += 1
     line.trim().clone()
 }
 
-priv fn Reader.note(mut r: Reader, text: str) { r.patch.notes.push("line ${r.line}: $text") }
+pub fn Reader.note(mut r: Reader, text: str) { r.patch.notes.push("line ${r.line}: $text") }
 
 /// Notes that something is past the end of Doom's own.
 priv fn Reader.miss(mut r: Reader, what: str, n: i32) {
@@ -338,7 +340,7 @@ priv fn Reader.miss(mut r: Reader, what: str, n: i32) {
 }
 
 /// `n` characters as they are, for a text to replace. Line ends count as one.
-priv fn Reader.take(mut r: Reader, n: i32) -> str {
+pub fn Reader.take(mut r: Reader, n: i32) -> str {
     let end: u64 = std.num.min(r.at + std.num.max(n, 0).to_u64(), r.text.len())
     if r.at >= end { return "" }
     let out: str = r.text[r.at..end].clone()
@@ -496,16 +498,25 @@ priv fn Reader.takes(mut r: Reader, line: str) {
     }
 }
 
-/// Reads a patch.
-pub fn read_patch(text: [u8]) -> Patch {
+/// Starts to read a patch.
+pub fn reader_of(text: [u8]) -> Reader {
     let clean = std.bytes.Bytes.new()
     for i in 0u64..text.len() {
         let c: u8 = text[i]
         // The game has no letters above these, and leaves a space for each.
         if c != 13 && c != 0 { clean.push_byte(if c < 128 { c } else { ' ' }) }
     }
-    let r: Reader = Reader { text: std.text.from_utf8_lossy(clean.view_of()), patch: Patch {} }
-    while r.at < r.text.len() {
+    Reader { text: std.text.from_utf8_lossy(clean.view_of()), patch: Patch {} }
+}
+
+/// Whether there are more lines.
+pub fn Reader.more(r: Reader) -> bool { r.at < r.text.len() }
+
+/// Reads a patch for Doom. Those for Heretic are for `heretic.read_hhe`.
+pub fn read_patch(text: [u8]) -> Patch {
+    let r: Reader = reader_of(text)
+    if heretic.is_hhe(text) { r.patch.notes.push("it's for Heretic"); return r.patch }
+    while r.more() {
         let line: str = r.next()
         if line.is_empty() || line.byte(0) == '#' { continue }
         if !r.begins(line) { r.takes(line) }
@@ -514,7 +525,7 @@ pub fn read_patch(text: [u8]) -> Patch {
 }
 
 /// Whether a file is a patch, by its name.
-pub fn is_patch(path: str) -> bool { let p: str = small(path); ends_with(p, ".deh") || ends_with(p, ".bex") }
+pub fn is_patch(path: str) -> bool { let p: str = small(path); ends_with(p, ".deh") || ends_with(p, ".bex") || ends_with(p, ".hhe") }
 
 /// Has the game say `to` where it said `from`. In memory: the address of the one before, that of `to`, and then `from`.
 priv fn reword(from: str, to: str) needs { Engine, Vars, std.Unsafe } {
@@ -571,7 +582,10 @@ priv fn Patch.apply(p: Patch) needs { Engine, Vars, std.Unsafe } {
                 let s: State = state_at(n)
                 match field { 0 => s.set_sprite(v), 1 => s.set_frame(v), 2 => s.set_tics(v), 3 => s.set_next(v), 4 => s.set_misc1(v), _ => s.set_misc2(v) }
             },
-            .Ammo(n, field, v) => if field == 0 { set_maxammo(n, v) } else { set_clipammo(n, v) },
+            // In Heretic, what comes with a weapon belongs to the weapon, and those are in the order of their ammunition, after the staff.
+            .Ammo(n, field, v) => if is_heretic() { if field == 0 { set_ammo_most(n, v) } else { set_weapon_brings(n + 1, v) } }
+                else if field == 0 { set_maxammo(n, v) } else { set_clipammo(n, v) },
+            .Noise(id, field, v) => if field == 0 { set_sound_matters(id, v) } else { set_sound_most(id, v) },
             .Rule(which, v) => set_rule(which, v),
             .Sound(id, least) => set_patched_least(id, std.num.min(least, 0x7ffffffe) + 1),
             .Act(n, action) => state_at(n).set_action(action.to_u64()),
@@ -596,7 +610,7 @@ pub fn apply_patches() needs { Play } {
         let at: u64 = cache_lump(i.to_i32(), PU_STATIC).raw()
         for j in 0i32..size { text.push(load_at<u8>(at, j)) }
         release_lump(i.to_i32())
-        let patch: Patch = read_patch(text)
+        let patch: Patch = if is_heretic() { heretic.read_for_game(text) } else { read_patch(text) }
         print_text(" DEHACKED: ${patch.changes.len()} changes\n")
         for j in 0u64..std.num.min(patch.notes.len(), MOST_NOTES) { print_text("  ${patch.notes[j]}\n") }
         if patch.notes.len() > MOST_NOTES { print_text("  and ${patch.notes.len() - MOST_NOTES} more\n") }

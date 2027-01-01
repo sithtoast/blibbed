@@ -20,7 +20,7 @@ priv const ARTIFACTS: [str; 11] = [
 ]
 priv const AMMO: [str; 6] = ["INAMGLD", "INAMBOW", "INAMBST", "INAMRAM", "INAMPNX", "INAMLOB"]
 /// The keys, by their places in `Player.card`, and how far down each is.
-priv const KEYS: [(str, i32); 3] = [("YKEYICON", 164), ("GKEYICON", 172), ("BKEYICON", 180)]
+priv const KEYS: [(str, i32); 3] = [("ykeyicon", 164), ("gkeyicon", 172), ("bkeyicon", 180)]
 
 /// Something that no number on the bar is.
 priv const NOT_SHOWN: i32 = -9999
@@ -91,25 +91,30 @@ priv fn put(x: i32, y: i32, name: str) needs { doom.Raw } { named(name).draw(x, 
 /// Draws a number of up to three digits. There's no room for less than -9.
 priv fn draw_number(value: i32, x: i32, y: i32, ink: u64) needs { doom.Raw } {
     if value < -9 { put(x + 1, y + 1, "LAME"); return }
-    if value < 0 { put_dyed(x + 18, y, "IN${-value}", ink); put_dyed(x + 9, y, "NEGNUM", ink); return }
-    if value > 99 { put_dyed(x, y, "IN${value / 100}", ink) }
-    if value > 9 { put_dyed(x + 9, y, "IN${value % 100 / 10}", ink) }
-    put_dyed(x + 18, y, "IN${value % 10}", ink)
+    if value < 0 { put_dyed(x + 18, y, digit(-value), ink); put_dyed(x + 9, y, doom.must_find_named("NEGNUM"), ink); return }
+    if value > 99 { put_dyed(x, y, digit(value / 100), ink) }
+    if value > 9 { put_dyed(x + 9, y, digit(value % 100 / 10), ink) }
+    put_dyed(x + 18, y, digit(value % 10), ink)
 }
-priv fn put_dyed(x: i32, y: i32, name: str, ink: u64) needs { doom.Raw } { doom.draw_dyed(x, y, named(name).at, ink) }
+priv fn put_dyed(x: i32, y: i32, lump: i32, ink: u64) needs { doom.Raw } { doom.draw_dyed(x, y, picture(lump).at, ink) }
+priv fn digit(n: i32) -> i32 needs { doom.Raw } { doom.find_beside("IN0", n) }
 
 /// The colours for how much health, ammunition and armor there is.
 priv fn health_ink(p: doom.Player, health: i32, own: i32) -> u64 needs { doom.Vars, std.Unsafe } {
     amount_ink(doom.percent_of(health, if p.chickentics() != 0 { MOST_CHICKEN_HEALTH } else { MOST_HEALTH }), own)
 }
-priv fn ammo_ink(p: doom.Player, kind: i32) -> u64 needs { doom.Vars, std.Unsafe } { amount_ink(doom.percent_of(p.h_ammo(kind), p.h_maxammo(kind)), GOLD) }
+priv fn ammo_ink(p: doom.Player, kind: i32) -> u64 needs { doom.Vars, std.Unsafe } {
+    // A patch can have a weapon that needs none.
+    if kind >= AMMO_KINDS { return doom.RED_INK }
+    amount_ink(doom.percent_of(p.h_ammo(kind), p.h_maxammo(kind)), GOLD)
+}
 priv fn armor_ink(p: doom.Player) -> u64 needs { doom.Vars, std.Unsafe } { amount_ink(p.armorpoints(), GOLD) }
 
 /// Draws how many there are of something, unless it's just one.
 priv fn draw_small(value: i32, x: i32, y: i32) needs { doom.Raw } {
     if value == 1 { return }
-    if value > 9 { put(x, y, "SMALLIN${value / 10}") }
-    put(x + 4, y, "SMALLIN${value % 10}")
+    if value > 9 { picture(doom.find_beside("SMALLIN0", value / 10)).draw(x, y) }
+    picture(doom.find_beside("SMALLIN0", value % 10)).draw(x + 4, y)
 }
 
 /// Draws a number in the large font, with a shadow.
@@ -206,7 +211,7 @@ priv fn Bar.draw_usual(mut b: Bar, p: doom.Player) needs { doom.Raw } {
     let count: i32 = count_chosen(p)
     if doom.bar_flash() != 0 {
         put(180, 161, "BLACKSQ")
-        picture(doom.find_beside("USEARTIA", doom.bar_flash() - 1)).draw(182, 161)
+        picture(doom.find_beside("useartia", doom.bar_flash() - 1)).draw(182, 161)
         // With smooth motion there are more frames, so then it only goes on once in a tic.
         if !doom.wants_smooth() || b.flashed_at != doom.gametic() { doom.set_bar_flash(doom.bar_flash() - 1) }
         b.flashed_at = doom.gametic()
@@ -322,8 +327,8 @@ priv fn Bar.draw_powers(mut b: Bar, p: doom.Player) needs { doom.Raw } {
 
 /// A list of the sounds that play, which a cheat shows.
 priv fn list_sounds() needs { doom.Play } {
-    if (doom.leveltime() & 16) != 0 { write(1, 20, "*** SOUND DEBUG INFO ***") }
-    for (x, name) in [(1i32, "NAME"), (75, "MO.T"), (112, "MO.X"), (156, "MO.Y"), (200, "ID"), (230, "PRI"), (260, "DIST")] { write(x, 30, name) }
+    if (doom.leveltime() & 16) != 0 { write(1, 20, doom.worded("*** SOUND DEBUG INFO ***")) }
+    for (x, name) in [(1i32, "NAME"), (75, "MO.T"), (112, "MO.X"), (156, "MO.Y"), (200, "ID"), (230, "PRI"), (260, "DIST")] { write(x, 30, doom.worded(name)) }
     doom.list_sounds()
     doom.set_border_stale(true)
 }

@@ -127,8 +127,8 @@ priv fn chapter_name(c: doom.ChapterInfo) -> str needs { doom.Vars, std.Unsafe }
 priv fn key_for(page: i32, i: i32) -> i32 needs { doom.Vars, std.Unsafe } {
     let c: doom.ChapterInfo = chapter(page, i)
     if c.some() && c.letter() != 0 { return doom.capital(c.letter()) }
-    let text: str = if c.some() { chapter_name(c) } else { text_of(page, i) }
-    if text.is_empty() { 0 } else { text.byte(0).to_i32() }
+    let text: str = if c.some() { chapter_name(c) } else { doom.worded(text_of(page, i)) }
+    if text.is_empty() { 0 } else { doom.capital(text.byte(0).to_i32()) }
 }
 
 /// What line `i` says. Those for saved games say nothing.
@@ -466,7 +466,7 @@ pub fn Menu.draw(mut m: Menu) needs { doom.Raw } {
     if !doom.menuactive() { if doom.asking() != 0 { m.draw_question() }; return }
     if m.info != 0 {
         doom.use_palette(0)
-        show_lump(doom.find_beside("TITLE", m.info))
+        show_lump(doom.find_beside_called("TITLE", m.info))
         return
     }
     if doom.screenblocks() < 10 { doom.set_border_stale(true) }
@@ -481,10 +481,10 @@ pub fn Menu.draw(mut m: Menu) needs { doom.Raw } {
             picture(doom.find_beside("M_SKL00", frame)).draw(232, 10)
         },
         FILES => { m.quick_save = NOT_YET; m.quick_load = NOT_YET; drop_message(player()) },
-        LOADING => m.draw_slots("LOAD GAME"),
-        SAVING => m.draw_slots("SAVE GAME"),
+        LOADING => m.draw_slots(doom.worded("LOAD GAME")),
+        SAVING => m.draw_slots(doom.worded("SAVE GAME")),
         OPTIONS => {
-            write_large(196, 50, if doom.show_messages() != 0 { "ON" } else { "OFF" }, false)
+            write_large(196, 50, doom.worded(if doom.show_messages() != 0 { "ON" } else { "OFF" }), false)
             draw_slider(x, y + 3 * LINE_H, 10, doom.mouse_sensitivity())
         },
         MORE_OPTIONS => {
@@ -496,7 +496,7 @@ pub fn Menu.draw(mut m: Menu) needs { doom.Raw } {
     }
     for i in 0i32..count_of(m.page) {
         let c: doom.ChapterInfo = chapter(m.page, i)
-        if c.some() { draw_chapter(c, x, y + i * LINE_H) } else { write_large(x, y + i * LINE_H, text_of(m.page, i), false) }
+        if c.some() { draw_chapter(c, x, y + i * LINE_H) } else { write_large(x, y + i * LINE_H, doom.worded(text_of(m.page, i)), false) }
     }
     named(if (m.time & 16) != 0 { "M_SLCTR1" } else { "M_SLCTR2" }).draw(x - 28, y + m.line * LINE_H - 1)
 }
@@ -510,18 +510,18 @@ priv fn draw_chapter(c: doom.ChapterInfo, x: i32, y: i32) needs { doom.Raw } {
 }
 
 priv fn Menu.draw_question(m: Menu) needs { doom.Raw } {
-    write_middle(80, match doom.asking() {
+    write_middle(80, doom.worded(match doom.asking() {
         ASKS_QUIT => "ARE YOU SURE YOU WANT TO QUIT?",
         ASKS_END => "ARE YOU SURE YOU WANT TO END THE GAME?",
         ASKS_SAVE => "DO YOU WANT TO QUICKSAVE THE GAME NAMED",
         _ => "DO YOU WANT TO QUICKLOAD THE GAME NAMED",
-    })
+    }))
     // The original can't change to another game.
     if doom.asking() == ASKS_QUIT && doom.can_change() { write_middle(90, "PRESS C TO CHANGE GAME, Y TO QUIT.") }
     if doom.asking() < ASKS_SAVE { return }
     let slot: i32 = (if doom.asking() == ASKS_SAVE { m.quick_save } else { m.quick_load }) - 1
     write_middle(90, m.name(slot))
-    write(160 + width_of(m.name(slot)) / 2, 90, "?")
+    write(160 + width_of(m.name(slot)) / 2, 90, doom.worded("?"))
 }
 
 priv fn Menu.draw_slots(mut m: Menu, title: str) needs { doom.Raw } {

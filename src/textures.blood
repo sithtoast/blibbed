@@ -52,16 +52,22 @@ pub fn lump_i32(at: u64) -> i32 needs { std.Unsafe } {
 }
 
 /// The lump called `name`; stops with a message when there's none.
-pub fn must_find_named(name: str) -> i32 needs { Engine, Vars, std.Unsafe } {
-    let n: i32 = find_lump(key_of(worded(name)))
-    if n < 0 { stop_with("W_GetNumForName: ${worded(name)} not found!") }
+pub fn must_find_named(name: str) -> i32 needs { Engine, Vars, std.Unsafe } { must_find_called(worded(name)) }
+
+/// The same for a name that is no text of the game's, or that a patch has had its say about, so that it isn't replaced twice.
+pub fn must_find_called(name: str) -> i32 needs { Engine, Vars, std.Unsafe } {
+    let n: i32 = find_lump(key_of(name))
+    if n < 0 { stop_with("W_GetNumForName: $name not found!") }
     n
 }
 
 /// The lump that is `by` places after the one called `name` in the game's own WAD, or what an add-on has in place of it. Heretic finds
 /// its letters and some more pictures that way.
-pub fn find_beside(name: str, by: i32) -> i32 needs { Engine, Vars, std.Unsafe } {
-    let first: i32 = must_find_named(name)
+pub fn find_beside(name: str, by: i32) -> i32 needs { Engine, Vars, std.Unsafe } { find_beside_called(worded(name), by) }
+
+/// The same, for a name that a patch doesn't change.
+pub fn find_beside_called(name: str, by: i32) -> i32 needs { Engine, Vars, std.Unsafe } {
+    let first: i32 = must_find_called(name)
     if !modifiedgame() { return first + by }
     let own: i32 = find_own_lump(key_of(name))
     if own < 0 { return first + by }

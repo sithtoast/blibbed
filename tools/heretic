@@ -5,6 +5,7 @@
     tools/heretic states [PROGRAM] [NAME...]   compares every picture and sound, and the state of the game after every tic, in all scripts
     tools/heretic swap [PROGRAM] [NAME...]     goes on with each other's saved games and plays each other's demos, from the scripts that make some
     tools/heretic add-ons [PROGRAM] [NAME...]  the same as states and levels, with add-ons that it makes from the game's own WAD
+    tools/heretic patches [PROGRAM] [NAME...]  the same as states and levels, with patches that it makes up for each version of Heretic
     tools/heretic repeat [NAME...]      plays every script in both builds of the reference, and says what isn't the same
     tools/heretic save FILE [NAME...]   plays them once, and writes the hashes of what came out to FILE
     tools/heretic cover [NAME...]       says how much of the C the scripts reach, and lists what they never do
@@ -378,6 +379,12 @@ def games(folder):
     return out + worlds()
 
 
+def in_add_on(patch):
+    """The add-on that has a patch in it, or the patch itself if there's none."""
+    own = patch.replace(".hhe", "-inside.wad")
+    return own if os.path.exists(own) else patch
+
+
 def play(program, game, folder, profile=None, ours=False, given={}):
     """Plays a script, in a build of the reference or in Blibbed (`ours`), and records what the speakers would play. `given` are
     files to have there: their paths in the game's home, and what is in them."""
@@ -399,6 +406,12 @@ def play(program, game, folder, profile=None, ours=False, given={}):
             at = rest.index(word)
             command += [ours_too] + ([" ".join(rest[at + 1:at + 1 + count])] if count else [])
             del rest[at:at + 1 + count]
+        if "-deh" in rest:
+            at = rest.index("-deh")
+            # Some are in an add-on for Blibbed, which also says which version they're for.
+            command += ["--add", in_add_on(rest[at + 1])]
+            if command[-1] != rest[at + 1]: del rest[rest.index("-hhever"):rest.index("-hhever") + 2]
+            del rest[at:at + 2]
         if "-merge" in rest:
             at = rest.index("-merge")
             # What UMAPINFO says can have another file for the C, which has the same in another way.
@@ -477,11 +490,19 @@ def cover(profiles, names):
     print(f"In all {done} of {total} lines, {100 * done / total:.1f}%")
 
 
-def levels(program, folder, add_on=None, numbered=True):
-    """Compares what src/heretic/trial.blood writes with what the reference does. Without `numbered`, only the tables but for the one of pictures."""
+def levels(program, folder, add_on=None, numbered=True, patch=None):
+    """Prints what `compare_levels` finds, and ends the program if anything differs."""
+    words, wrong = compare_levels(program, folder, add_on, numbered, patch)
+    print(words)
+    if wrong: sys.exit(1)
+
+
+def compare_levels(program, folder, add_on=None, numbered=True, patch=None):
+    """Compares what src/heretic/trial.blood writes with what the reference does. Without `numbered`, only the tables but for the one of pictures.
+    A `patch` is a file, and the version of Heretic it's for. Where one stops the reference, that leaves the tables. Returns what to say, and whether anything differs."""
     found = []
-    for name, command, variable in (("reference", [f"{reference}/reference", "-iwad", wad] + (["-merge", add_on] if add_on else []), "REF_LEVELS"),
-            ("blibbed", [os.path.abspath(program), "--wad", wad] + (["--add", add_on] if add_on else []), "BLIBBED_LEVELS")):
+    for name, command, variable in (("reference", [f"{reference}/reference", "-iwad", wad] + (["-merge", add_on] if add_on else []) + (["-deh", patch[0], "-hhever", patch[1]] if patch else []), "REF_LEVELS"),
+            ("blibbed", [os.path.abspath(program), "--wad", wad] + (["--add", add_on] if add_on else []) + (["--add", in_add_on(patch[0])] if patch else []), "BLIBBED_LEVELS")):
         home = f"{folder}/{name}"
         os.makedirs(home)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED_", "DOOM", "REF_"))}
@@ -489,17 +510,19 @@ def levels(program, folder, add_on=None, numbered=True):
         r = subprocess.run(command, env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
         said = r.stdout.decode(errors="replace")
         # The C's last words come somewhere among the others, after its name.
-        if r.returncode or not os.path.exists(f"{home}/levels"): sys.exit(f"heretic: {name} stopped with {r.returncode}: {next((l for l in said.splitlines() if l.startswith('Chocolate Doom ')), said[-300:])}")
-        found.append(dict(l.rsplit(" ", 1) for l in open(f"{home}/levels").read().splitlines()))
+        stopped = bool(r.returncode) and bool(patch) and os.path.exists(f"{home}/levels")
+        if stopped: numbered = False
+        elif r.returncode or not os.path.exists(f"{home}/levels"): sys.exit(f"heretic: {name} stopped with {r.returncode}: {next((l for l in said.splitlines() if l.startswith('Chocolate Doom ')), said[-300:])}")
+        found.append(dict(l.rsplit(" ", 1) for l in open(f"{home}/levels").read().splitlines() if " " in l))
     ours, theirs = found[1], found[0]
     if not numbered: ours, theirs = ({k: v for k, v in f.items() if " " not in k and k != "pictures"} for f in (ours, theirs))
     wrong = [k for k in {**theirs, **ours} if ours.get(k) != theirs.get(k)]
-    for k in wrong[:20]: print(f"{k}: {ours.get(k, 'missing')} and not {theirs.get(k, 'missing')}")
+    words = [f"{k}: {ours.get(k, 'missing')} and not {theirs.get(k, 'missing')}" for k in wrong[:20]]
     # A level's name comes with how hard it is, how many play, whether there are monsters, and whether it's a deathmatch.
     games = [k for k in theirs if " " in k]
     started = len({k.split()[0] for k in games})
-    print(f"Compared {len(theirs) - len(games)} tables" + (f" and {started} levels, each started in {len(games) // started} ways" if started else "") + f". {len(wrong)} differ.")
-    if wrong: sys.exit(1)
+    words.append(f"Compared {len(theirs) - len(games)} tables" + (f" and {started} levels, each started in {len(games) // started} ways" if started else "") + f". {len(wrong)} differ.")
+    return "\n".join(words), bool(wrong)
 
 
 def play_both(pool, program, folder, some):
@@ -753,6 +776,213 @@ def add_ons(program, wanted):
         if bad: sys.exit(1)
 
 
+def evaluate(path, known):
+    """Adds the numbers that a file of Blibbed's gives names to."""
+    for name, value in re.findall(r"(?m)^pub const (\w+): [iu]32 = (.+)$", open(f"{here}/../{path}").read()):
+        try: known[name] = eval(value.replace("doom.", ""), {}, known)
+        except (NameError, SyntaxError): pass
+
+
+def tables():
+    """Heretic's tables, from Blibbed's source: the numbers by name, the states, the kinds of things, the weapons, and where the actions and texts are in each version."""
+    known = {}
+    for path in "src/play/numbers.blood", "src/play/layout.blood", "src/heretic/numbers.blood", "src/heretic/layout.blood": evaluate(path, known)
+    known.setdefault("FRACUNIT", 65536)
+    def rows(path, name):
+        body = open(f"{here}/../src/heretic/{path}").read().split(f"const {name}:", 1)[1].split("= [", 1)[1].split("\n]", 1)[0]
+        return eval("[" + re.sub(r"//.*", "", body) + "]", {"BRIGHT": 32768}, known)
+    states, weapons, actions = rows("states.blood", "STATES"), rows("weapons.blood", "WEAPONS"), rows("patches.blood", "ACTIONS")
+    texts = [(a, b, c, t) for a, b, c, t in rows("patches.blood", "TEXTS")]
+    kinds = []
+    for body in re.findall(r"doom\.Kind \{ // \w+\n(.+?),? \.\.doom\.NOTHING", open(f"{here}/../src/heretic/kinds.blood").read(), re.S):
+        kinds.append({k: eval(v, {}, known) for k, v in re.findall(r"(\w+): ([^,]+)", body)})
+    assert len(states) == 1208 and len(kinds) == 161 and len(weapons) == 18
+    # The sounds that can be heard: one is empty, and the two programs don't tell of its end alike.
+    lumps = {n.lower(): d for n, d in read_wad(wad)}
+    heard = [n for n, s in enumerate(rows("names.blood", "SOUNDS")) if len(lumps.get(s[0].lower(), b"")) > 56]
+    return known, states, kinds, weapons, actions, texts, heard
+
+
+VERSIONS = ["1.0", "1.2", "1.3"]
+# What HHE calls each field of a thing, and its name here.
+THING = [("ID #", "number"), ("Initial frame", "start"), ("Hit points", "health"), ("First moving frame", "see"), ("Alert sound", "see_sound"), ("Reaction time", "reaction"),
+    ("Attack sound", "attack_sound"), ("Injury frame", "pain"), ("Pain chance", "pain_chance"), ("Pain sound", "pain_sound"), ("Close attack frame", "melee"), ("Far attack frame", "missile"),
+    ("Burning frame", "crash"), ("Death frame", "death"), ("Exploding frame", "burst"), ("Death sound", "death_sound"), ("Speed", "speed"), ("Width", "radius"), ("Height", "height"),
+    ("Mass", "mass"), ("Missile damage", "damage"), ("Action sound", "active_sound"), ("Bits 1", "flags"), ("Bits 2", "flags2")]
+FRAMES = ("Initial frame", "First moving frame", "Injury frame", "Close attack frame", "Far attack frame", "Burning frame", "Death frame", "Exploding frame")
+WEAPON = ["Ammo type", "Deselect frame", "Select frame", "Bobbing frame", "Shooting frame", "Firing frame", "Unknown frame"]
+# What things and weapons can do in another's place. The others count on what only their own kind remembers.
+FOR_THINGS = """FACETARGET PAIN SCREAM NOBLOCKING EXPLODE CONTMOBJSOUND KNIGHTATTACK IMPMEATTACK IMPMSATTACK2 MUMMYATTACK MUMMYATTACK2 SNAKEATTACK SNAKEATTACK2 BEASTATTACK
+    WIZATK1 WIZATK2 WIZATK3 CLINKATTACK BEASTPUFF FLAMEEND FLOATPUFF GHOSTOFF BLUESPARK FEATHERS SORZAP SORRISE HIDETHING UNHIDETHING FLAMESND""".split()
+FOR_WEAPONS = """FIREGOLDWANDPL1 FIREGOLDWANDPL2 FIRECROSSBOWPL1 FIRECROSSBOWPL2 FIREBLASTERPL1 FIREBLASTERPL2 FIRESKULLRODPL1 FIRESKULLRODPL2 FIREPHOENIXPL1 FIREMACEPL1 FIREMACEPL2
+    STAFFATTACKPL1 STAFFATTACKPL2 GAUNTLETATTACK BEAKATTACKPL1 BEAKATTACKPL2 LIGHT0 REFIRE""".split()
+# Pictures that can take each other's place.
+PICTURES = [["SKY1", "SKY2", "SKY3"], ["FLOOR25", "FLTWAWA2", "FLOOR28", "FLOOR08", "FLOOR16", "FLAT513"], ["LTFACE", "RTFACE"], ["STATBAR", "LIFEBAR"], ["GOD1", "GOD2"],
+    ["M_SLCTR1", "M_SLCTR2"], ["M_SLDMD1", "M_SLDMD2"], ["ykeyicon", "gkeyicon", "bkeyicon"], ["bordt", "bordb"], ["bordl", "bordr"], ["bordtl", "bordtr", "bordbl", "bordbr"], ["MAPE1", "MAPE2", "MAPE3"],
+    ["IN_X", "IN_YAH"], ["TITLE", "E2END"], ["FINAL1", "FINAL2"], ["INVGEML1", "INVGEML2", "INVGEMR1", "INVGEMR2"], ["FONTB13", "FONTB15", "FONTB05"], ["FACEA0", "FACEB0"]]
+
+
+# What a patch can change in the original but not in the reference, which forgets to look whether one did.
+FORGOTTEN = ["CHOOSE A QUICKSAVE SLOT", "CHOOSE A QUICKLOAD SLOT", "QUICKSAVING....", "QUICKLOADING....", "YOU CAN'T START A NEW GAME IN NETPLAY!", "YOU CAN'T LOAD A GAME IN NETPLAY!",
+    "ONLY AVAILABLE IN THE REGISTERED VERSION", "FOLLOW MODE ON", "FOLLOW MODE OFF", "CREDIT", "ORDER"]
+
+
+def make_patch(version, seed, wild, parts):
+    """A patch for one of the versions. A `wild` one puts anything anywhere. The others leave a game that can be played."""
+    known, states, kinds, weapons, actions, texts, heard = parts
+    r, out, v = random.Random(f"patch {version} {seed} {wild}"), [], VERSIONS.index(version)
+    named = {t[3]: t[v] for t in reversed(texts) if t[v] > 0}
+    places = {a: p for *at, a in actions if (p := at[v])}
+    def head(s): out.append("\n" + s)
+    def line(k, n): out.append(r.choice(["%s = %s", "%s=%s", "%s = %s  "]) % (k if r.random() < .9 else k.lower(), n))
+    def frame(n):
+        """The number a state had in that version, or nothing if it didn't have it."""
+        last, after, gap = (known["S_PLAY_FDTH19"], known["S_BLOODYSKULL1"], 2) if v == 0 else (known["S_PHOENIXFXIX_1"], known["S_PHOENIXPUFF1"], 3)
+        return n if n < last else n - gap if n >= after else None
+    def thing(n):
+        gone = known["MT_PHOENIXFX_REMOVED"]
+        return n + 1 if v == 0 or n < gone else n if n > gone else None
+    def some_frame(): return r.choice([f for f in (frame(r.randrange(1206)) for _ in range(20)) if f is not None])
+    def reword(was, now):
+        # The program had room for it up to the next whole 4 letters, and the C takes no more.
+        if was in named and was not in FORGOTTEN and len(now) < (300 if "TEXT" in was else (len(was) + 4) // 4 * 4): out.append(f"\nText {named[was]} {len(now)}\n{now}")
+    monsters = [n for n, k in enumerate(kinds) if k.get("flags", 0) & known["MF_COUNTKILL"]]
+    simple = [n for n in monsters if n not in (known["MT_MINOTAUR"], known["MT_SORCERER1"], known["MT_SORCERER2"], known["MT_HEAD"], known["MT_CHICKEN"])]
+    for n, k in enumerate(kinds[:159]):
+        if thing(n) is None or not wild and (n in (known["MT_PLAYER"], known["MT_CHICPLAYER"]) or r.random() > .6): continue
+        some = []
+        for name, field in THING:
+            was = k.get(field, 0)
+            if r.random() > (.5 if wild else .35): continue
+            if wild:
+                if name == "ID #" and was != -1: continue
+                some.append((name, 20000 + n if name == "ID #" else some_frame() if name in FRAMES else r.randrange(142) if "sound" in name else r.choice([0, -1, r.randrange(1 << 31), r.randrange(300)]))); continue
+            now = None
+            if name in FRAMES:
+                if n in simple and was and name != "Initial frame": now = frame(r.choice([x for x in (kinds[m].get(field, 0) for m in simple) if x]))
+            elif "sound" in name: now = r.choice(heard) if was else None
+            elif name == "Hit points" and n in monsters: now = r.choice([1, 20, 90, 300, 2000])
+            elif name == "Pain chance" and n in monsters: now = r.randrange(257)
+            elif name == "Reaction time": now = r.randrange(1, 20)
+            elif name == "Speed" and was: now = r.randrange(5, 30) if n in monsters else r.randrange(5, 30) << 16 if was > 65535 else None
+            elif name == "Mass" and was: now = r.choice([10, 100, 400, 5000])
+            elif name == "Missile damage" and was: now = r.randrange(1, 20)
+            elif name == "Height" and n in monsters: now = r.randrange(20, 80) << 16
+            elif name == "Width" and n in monsters: now = r.randrange(12, 34) << 16
+            elif name == "Bits 1" and n in monsters: now = was ^ r.choice([known["MF_SHADOW"], known["MF_NOBLOOD"], known["MF_AMBUSH"], known["MF_DROPOFF"]])
+            elif name == "Bits 2": now = was ^ r.choice([known["MF2_LOGRAV"], known["MF2_FOOTCLIP"], known["MF2_FLOATBOB"], known["MF2_WINDTHRUST"]])
+            if now is not None: some.append((name, now))
+        if some:
+            head(f"Thing {thing(n)}" + r.choice(["", " (Some name)"]))
+            for f in some: line(*f)
+    # Which states belong to a weapon, and which to something to take, which is known by how it looks.
+    def reached(firsts):
+        found, rest = set(), list(firsts)
+        while rest:
+            n = rest.pop()
+            if n and n not in found: found.add(n); rest.append(states[n][4])
+        return found
+    # Version 1.3 has no pictures for three that it never shows.
+    missing = [states[n][:2] for n in range(known["S_PHOENIXFXIX_1"], known["S_PHOENIXFXIX_1"] + 3)]
+    hands = reached(s for w in weapons for s in w[1:])
+    items = reached(k["start"] for k in kinds if k.get("flags", 0) & known["MF_SPECIAL"])
+    for n, (sprite, picture, tics, action, after) in enumerate(states[:1206]):
+        f = frame(n)
+        if f is None or n == 0 or r.random() > .35: continue
+        some = []
+        if wild:
+            some = [(name, value()) for name, value in (("Sprite number", lambda: r.randrange(128)), ("Sprite subnumber", lambda: r.choice([r.randrange(29), 32768 + r.randrange(9), -1])), ("Duration", lambda: r.randrange(-1, 2000)),
+                ("Next frame", some_frame), ("Unknown 1", lambda: r.randrange(-9, 99)), ("Unknown 2", lambda: r.randrange(-9, 99)), ("Action pointer", lambda: r.choice([0, *places.values()]))) if r.random() < .5]
+        else:
+            if tics > 0 and r.random() < .7: some.append(("Duration", r.randrange(1, 13)))
+            own = hands if n in hands else items if n in items else None
+            others = [s for m, s in enumerate(states) if s[0:2] not in missing and (m in own if own else m not in hands and m not in items) and m]
+            if n not in items and r.random() < .3: s = r.choice(others); some += [("Sprite number", s[0]), ("Sprite subnumber", s[1])]
+            if n in hands and r.random() < .1: some += [("Unknown 1", r.randrange(1, 40)), ("Unknown 2", r.randrange(20, 60))]
+            can = [known["ACT_" + a] for a in (FOR_WEAPONS if n in hands else FOR_THINGS)]
+            if action in can and r.random() < .4: some.append(("Action pointer", places[r.choice([a for a in can if a in places])]))
+            # The same as it was, in that version's words.
+            elif action in places and r.random() < .5: head(f"Frame {f}"); line("Action pointer", 0); some.append(("Action pointer", places[action]))
+        if some:
+            head(f"Frame {f}")
+            for s in some: line(*s)
+    for n, w in enumerate(weapons):
+        if r.random() > .5: continue
+        head(f"Weapon {n}")
+        if wild:
+            for name in WEAPON: line(name, some_frame() if "frame" in name else r.choice([0, 1, 2, 3, 4, 5, 7]))
+        else:
+            line("Ammo type", r.choice([0, 1, 2, 3, 4, 5, 7]))
+            if r.random() < .5: w = r.choice(weapons); line("Shooting frame", frame(w[4])); line("Firing frame", frame(w[5]))
+    for n in range(6): head(f"Ammo {n}"); line("Max ammo", r.randrange(1, 450)); line("Per ammo", r.randrange(1, 60))
+    for n in range(1, 142):
+        if r.random() > .3: continue
+        head(f"Sound {n}"); line("Value", r.randrange(1, 250)); line("One/Two", r.choice([-1, 1, 2, 3])); line("Unknown 1", 5)
+        if r.random() < .3: line("Name", r.choice(["impsit", "MUMPAI", "keyup", "switch"]))
+    # What the game says, in as many letters as there was room for. A text that isn't a name of something has a space or is one of these.
+    short = "FINISHED KILLS ITEMS SECRETS TIME BONUS SECRET TOTAL VICTIMS ON OFF OPTIONS INFO TORCH FIREMACE HELLSTAFF SHADOWSPHERE CATAFALQUE MORE... NAME MO.T MO.X MO.Y ID PRI DIST ------ MASSACRE".split()
+    for was in named:
+        story = re.fullmatch("E([1-5])TEXT", was)
+        if not (story or was in short or " " in was and was == was.upper() and "%" not in was and "\n" not in was) or r.random() > .6: continue
+        room = 300 if story else (len(was) + 4) // 4 * 4 - 1
+        now = "".join(r.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!?'.,-    ") for _ in range(room if r.random() < .5 else r.randrange(1, room + 1)))
+        if story: now = "\n".join(now[i:i + 30] for i in range(0, len(now), 30))[:room]
+        reword(was, now)
+    lumps = [n for n, _ in read_wad(wad)]
+    alike = {}
+    for t in named:
+        if re.fullmatch("[A-Z0-9]{4}", t) and (looks := tuple(sorted(n[4:] for n in lumps if n.startswith(t) and len(n) > 5))): alike.setdefault(looks, []).append(t)
+    for group in PICTURES + [["demo1", "demo2", "demo3"]] + [g for g in alike.values() if len(g) > 1]:
+        to = r.sample(group, len(group))
+        for a, b in zip(group, to):
+            if a != b and r.random() < .7: reword(a, b)
+    ends = r.choice(["\n", "\r\n"])
+    text = "Patch File for HHE v1." + r.choice("01") + "\n# made by tools/heretic\n\nNote: neither of these says which Heretic it's for.\n\nHeretic version = 10\nPatch format = 1\n" + "\n".join(out) + "\n"
+    return text.replace("\n", ends).encode()
+
+
+def patches(program, wanted):
+    """Compares the tables, how levels start, and every frame, with patches. For the tables, Blibbed finds out by itself which version each patch is for."""
+    with tempfile.TemporaryDirectory(prefix="heretic.") as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        folder, parts, some, starts = os.path.realpath(folder), tables(), [], []
+        for version in VERSIONS:
+            for seed in range(12):
+                wild, name = seed >= 8, f"patch-{version}-{seed}"
+                if wanted and not any(f"{w}-".startswith(f"{name}-") or name.startswith(w) for w in wanted): continue
+                path = f"{folder}/{name}.hhe"
+                with open(path, "wb") as f: f.write(make_patch(version, seed, wild, parts))
+                if seed % 3 == 2: write_wad(path.replace(".hhe", "-inside.wad"), [("HHEVER", version.encode()), ("DEHACKED", open(path, "rb").read())])
+                if os.environ.get("HERETIC_KEEP"): shutil.copy(path, os.environ["HERETIC_KEEP"])
+                os.makedirs(f"{folder}/levels-{name}")
+                starts.append((name, pool.submit(compare_levels, program, f"{folder}/levels-{name}", patch=(path, version))))
+                if wild: continue
+                args, e = ["-deh", path, "-hhever", version], seed % 5 + 1
+                def add(what, script, *more): some.append((f"{name}-{what}", args + list(more), script.text()))
+                add("tour", tour(1727, 1500, f"{name}"), "-warp", str(e), str(seed + 1), "-skill", str(seed % 5 + 1), *([], ["-solo-net"], ["-deathmatch"])[seed % 3])
+                add("fight", tour(KINDS["weapons"] | KINDS["monsters"], 1200, f"{name} fight"), "-warp", str((seed + 2) % 5 + 1), str(seed + 2), "-skill", "4")
+                add("menus", mash(name, 90, fresh_keys() + CHEATS), "-warp", str(e), "2", "-skill", "3")
+                s = Script().tap(TAB).wait(40).tap(TAB).do("finish 0 0").wait(330).tap(USE).wait(40).tap(USE).wait(40).tap(USE).wait(40).tap(USE).wait(60)
+                s.tap(TAB).wait(20).tap(TAB).spell("massacre").wait(400).do("finish 0 0").wait(1200)
+                add("end", s, "-warp", str(e), "7", "-skill", "3")
+        for name, job in starts: print(f"{name}: {job.result()[0]}", flush=True)
+        # The titles and the game's own demos, whose players soon do something else.
+        for version in VERSIONS:
+            name = f"patch-{version}-{VERSIONS.index(version)}"
+            if os.path.exists(f"{folder}/{name}.hhe"): some.append((f"{name}-title", ["-deh", f"{folder}/{name}.hhe", "-hhever", version], Script(4000).text()))
+        some = [g for g in some if not wanted or g[0].startswith(tuple(wanted))]
+        if os.environ.get("HERETIC_KEEP"):
+            with open(os.environ["HERETIC_KEEP"] + "/games.json", "w") as f: json.dump(some, f)
+        odd = [pool.submit(play, os.path.abspath(f"{reference}/reference-odd"), g, folder) for g in some]
+        results, kept, left_out = play_both(pool, program, folder, [(g, {}, {}) for g in some]), [], []
+        # A patch can ask for what the C can't do. A game that stops it can't be compared, nor one that goes another way in each build of it.
+        for (theirs, ours), other in zip(results, odd):
+            if trouble(theirs) or trouble(other.result()) or theirs["frames"] != other.result()["frames"]: left_out.append(f"{theirs['game']} ({trouble(theirs) or trouble(other.result()) or 'its two builds differ'})" + (f", and Blibbed {trouble(ours, True)}" if trouble(ours, True) else ""))
+            else: kept.append((theirs, ours))
+        print(f"Left out {len(left_out)} games that can't be compared" + "".join("\n    " + n for n in left_out))
+    judge(kept)
+    if any(job.result()[1] for _, job in starts): sys.exit(1)
+
+
 def judge(results):
     """Says which games differ between the reference and Blibbed, and where. Then it ends the program, if any do."""
     bad = frames = notes = written = 0
@@ -777,11 +1007,11 @@ def judge(results):
 
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else ""
-    if what not in ("levels", "states", "swap", "add-ons", "repeat", "save", "cover", "list") or (what == "save" and len(sys.argv) < 3): sys.exit(__doc__)
+    if what not in ("levels", "states", "swap", "add-ons", "patches", "repeat", "save", "cover", "list") or (what == "save" and len(sys.argv) < 3): sys.exit(__doc__)
     wanted = sys.argv[3 if what == "save" else 2:]
-    if what in ("states", "swap", "add-ons"):
+    if what in ("states", "swap", "add-ons", "patches"):
         names = [w for w in wanted if "/" not in w and not os.path.isfile(w)]
-        {"states": states, "swap": swap, "add-ons": add_ons}[what](next((w for w in wanted if w not in names), os.path.join(here, "../blibbed")), names); return
+        {"states": states, "swap": swap, "add-ons": add_ons, "patches": patches}[what](next((w for w in wanted if w not in names), os.path.join(here, "../blibbed")), names); return
     folder = os.path.realpath(tempfile.mkdtemp(prefix="heretic."))
     try:
         if what == "levels":

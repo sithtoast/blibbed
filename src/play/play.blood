@@ -63,8 +63,13 @@ pub fn SectorRef.sound(s: SectorRef, sound: i32) needs { Parts, Vars, std.Unsafe
 
 /// Shows a message at the top of the player's screen.
 pub fn Player.say(p: Player, message: std.ffi.CStr) needs { Vars, std.Unsafe } {
+    p.set_message(worded_at(message))
+}
+
+/// The address of a message, or of what a patch says instead.
+pub fn worded_at(message: std.ffi.CStr) -> u64 needs { Vars, std.Unsafe } {
     let changed: u64 = if patched_words() == 0 { 0 } else { find_words(text_at(std.ffi.Ptr.from_raw<u8>(message.as_ptr()))) }
-    p.set_message(if changed != 0 { changed } else { message.as_ptr() })
+    if changed != 0 { changed } else { message.as_ptr() }
 }
 
 /// The sine and cosine of angle `i` of 8192.

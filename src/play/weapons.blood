@@ -48,6 +48,15 @@ priv const AIM_RANGE: i32 = 1024 * FRACUNIT
 /// Starts a state of a weapon or its flash: its picture, and what it does.
 @overflow(wrap)
 pub fn set_sprite_state(p: Player, place: i32, first: i32) needs { Play } {
+    if !patched() { run_sprite_states(p, place, first); return }
+    // As for things: with a patch a weapon can fire again before its shot has ended, for ever.
+    set_states_deep(states_deep() + 1)
+    if states_deep() > MOST_DEEP { stop_with("P_SetPsprite: the patch has a frame that starts itself again and again") }
+    run_sprite_states(p, place, first)
+    set_states_deep(states_deep() - 1)
+}
+
+priv fn run_sprite_states(p: Player, place: i32, first: i32) needs { Play } {
     let w: Psp = p.psprite(place)
     let n: i32 = first
     let turns: i32 = 0

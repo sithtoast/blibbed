@@ -1,0 +1,440 @@
+/// Patches for Heretic. They are made with HHE, which is DeHackEd for Heretic, and change its rules: things, states, weapons, ammunition,
+/// sounds and texts. This reads them, and `src/dehacked.blood` makes the changes. Once its `deh_*.c`.
+///
+/// HHE wrote down where in the program a text or an action is, and no more. So what a patch means depends on which version of
+/// Heretic it was made for, and it doesn't say. `made_for` works that out.
+namespace heretic
+
+/// How a patch starts. HHE wrote nothing else in the first line.
+priv const SIGNATURES: [str; 2] = ["Patch File for HHE v1.0", "Patch File for HHE v1.1"]
+
+/// The versions of Heretic, as indexes: 1.0, 1.2 and 1.3.
+pub const HERETIC_1_0: i32 = 0
+pub const HERETIC_1_2: i32 = 1
+pub const HERETIC_1_3: i32 = 2
+priv const VERSIONS: [str; 3] = ["1.0", "1.2", "1.3"]
+
+/// What a field holds: any number, a state, a sound, a picture, or a kind of ammunition.
+priv const NUMBER: i32 = 0
+priv const FRAME: i32 = 1
+priv const NOISE: i32 = 2
+priv const SPRITE: i32 = 3
+priv const AMMUNITION: i32 = 4
+
+/// The fields of a part by name, and where each is in memory, counted in numbers of 4 bytes. HHE calls the two flags "Bits".
+priv const THING_FIELDS: [(str, i32, i32); 24] = [
+    ("ID #", 0, NUMBER), ("Initial frame", 1, FRAME), ("Hit points", 2, NUMBER), ("First moving frame", 3, FRAME), ("Alert sound", 4, NOISE),
+    ("Reaction time", 5, NUMBER), ("Attack sound", 6, NOISE), ("Injury frame", 7, FRAME), ("Pain chance", 8, NUMBER), ("Pain sound", 9, NOISE),
+    ("Close attack frame", 10, FRAME), ("Far attack frame", 11, FRAME), ("Burning frame", 23, FRAME), ("Death frame", 12, FRAME),
+    ("Exploding frame", 13, FRAME), ("Death sound", 14, NOISE), ("Speed", 15, NUMBER), ("Width", 16, NUMBER), ("Height", 17, NUMBER),
+    ("Mass", 18, NUMBER), ("Missile damage", 19, NUMBER), ("Action sound", 20, NOISE), ("Bits 1", 21, NUMBER), ("Bits 2", 24, NUMBER),
+]
+/// These go by the numbers that `doom.Change` has for them.
+priv const FRAME_FIELDS: [(str, i32, i32); 6] = [
+    ("Sprite number", 0, SPRITE), ("Sprite subnumber", 1, NUMBER), ("Duration", 2, NUMBER), ("Next frame", 3, FRAME), ("Unknown 1", 4, NUMBER),
+    ("Unknown 2", 5, NUMBER),
+]
+/// As in Doom, what is called "Deselect" is where the weapon comes up.
+priv const WEAPON_FIELDS: [(str, i32, i32); 7] = [
+    ("Ammo type", 0, AMMUNITION), ("Deselect frame", 1, FRAME), ("Select frame", 2, FRAME), ("Bobbing frame", 3, FRAME),
+    ("Shooting frame", 4, FRAME), ("Firing frame", 6, FRAME), ("Unknown frame", 5, FRAME),
+]
+priv const AMMO_FIELDS: [(str, i32, i32); 2] = [("Max ammo", 0, NUMBER), ("Per ammo", 1, NUMBER)]
+priv const SOUND_FIELDS: [(str, i32, i32); 2] = [("Value", 0, NUMBER), ("One/Two", 1, NUMBER)]
+
+/// How many states there are. HHE knows neither the last two nor the last two kinds of things.
+priv const STATE_COUNT: i32 = 1208
+priv const KNOWN_STATES: i32 = STATE_COUNT - 2
+priv const KNOWN_KINDS: i32 = MOBJ_KINDS - 2
+
+/// Where each action is in versions 1.0, 1.2 and 1.3, or 0 in one that doesn't have it.
+priv const ACTIONS: [(i32, i32, i32, i32); 126] = [
+    (77680, 80144, 80208, ACT_ACCTELEGLITTER), (78608, 81104, 81168, ACT_ADDPLAYERCORPSE), (115808, 118000, 118240, ACT_ADDPLAYERRAIN),
+    (112272, 114480, 114720, ACT_BEAKATTACKPL1), (112448, 114656, 114896, ACT_BEAKATTACKPL2), (111856, 114176, 114416, ACT_BEAKRAISE),
+    (111568, 113888, 114128, ACT_BEAKREADY), (74640, 77120, 77184, ACT_BEASTATTACK), (70480, 72992, 73056, ACT_BEASTPUFF),
+    (73120, 75600, 75664, ACT_BLUESPARK), (115456, 117648, 117888, ACT_BOLTSPARK), (77344, 79808, 79872, ACT_BOSSDEATH),
+    (69328, 71856, 71920, ACT_CHASE), (0, 80976, 81040, ACT_CHECKBURNGONE), (78480, 80944, 81008, ACT_CHECKSKULLDONE),
+    (78448, 80912, 80976, ACT_CHECKSKULLFLOOR), (71376, 73888, 73952, ACT_CHICATTACK), (71488, 74000, 74064, ACT_CHICCHASE),
+    (71456, 73968, 74032, ACT_CHICLOOK), (71520, 74032, 74096, ACT_CHICPAIN), (75792, 78208, 78272, ACT_CLINKATTACK),
+    (108432, 110816, 111056, ACT_CONTMOBJSOUND), (114752, 116944, 117184, ACT_DEATHBALLIMPACT), (70016, 72528, 72592, ACT_DRIPBLOOD),
+    (77472, 79936, 80000, ACT_ESOUND), (76784, 79248, 79312, ACT_EXPLODE), (69872, 72400, 72464, ACT_FACETARGET), (71568, 74080, 74144, ACT_FEATHERS),
+    (112928, 115136, 115376, ACT_FIREBLASTERPL1), (113072, 115280, 115520, ACT_FIREBLASTERPL2), (115232, 117424, 117664, ACT_FIRECROSSBOWPL1),
+    (115312, 117504, 117744, ACT_FIRECROSSBOWPL2), (113152, 115360, 115600, ACT_FIREGOLDWANDPL1), (113296, 115504, 115744, ACT_FIREGOLDWANDPL2),
+    (113760, 115968, 116208, ACT_FIREMACEPL1), (114624, 116816, 117056, ACT_FIREMACEPL2), (116368, 118544, 118784, ACT_FIREPHOENIXPL1),
+    (116736, 118896, 119136, ACT_FIREPHOENIXPL2), (115568, 117760, 118000, ACT_FIRESKULLRODPL1), (115648, 117840, 118080, ACT_FIRESKULLRODPL2),
+    (117120, 119280, 119520, ACT_FLAMEEND), (78704, 81200, 81264, ACT_FLAMESND), (117152, 119312, 119552, ACT_FLOATPUFF),
+    (78512, 81008, 81072, ACT_FREETARGMOBJ), (117184, 119344, 119584, ACT_GAUNTLETATTACK), (73232, 75712, 75776, ACT_GENWIZARD),
+    (75872, 78304, 78368, ACT_GHOSTOFF), (74752, 77232, 77296, ACT_HEADATTACK), (75488, 77984, 78048, ACT_HEADFIREGROW),
+    (75328, 77824, 77888, ACT_HEADICEIMPACT), (116336, 118512, 118752, ACT_HIDEINCEILING), (78736, 81232, 81296, ACT_HIDETHING),
+    (70976, 73488, 73552, ACT_IMPDEATH), (70304, 72816, 72880, ACT_IMPEXPLODE), (70592, 73104, 73168, ACT_IMPMEATTACK),
+    (70672, 73184, 73248, ACT_IMPMSATTACK), (70880, 73392, 73456, ACT_IMPMSATTACK2), (71024, 73536, 73600, ACT_IMPXDEATH1),
+    (71072, 73584, 73648, ACT_IMPXDEATH2), (77728, 80192, 80256, ACT_INITKEYGIZMO), (116720, 118880, 119120, ACT_INITPHOENIXPL2),
+    (70160, 72672, 72736, ACT_KNIGHTATTACK), (117648, 119824, 120064, ACT_LIGHT0), (69200, 71728, 71792, ACT_LOOK),
+    (111760, 114080, 114320, ACT_LOWER), (114032, 116224, 116464, ACT_MACEBALLIMPACT), (114192, 116384, 116624, ACT_MACEBALLIMPACT2),
+    (113904, 116112, 116352, ACT_MACEPL1CHECK), (77104, 79568, 79632, ACT_MAKEPOD), (73648, 76128, 76192, ACT_MINOTAURATK1),
+    (74112, 76592, 76656, ACT_MINOTAURATK2), (74352, 76832, 76896, ACT_MINOTAURATK3), (74032, 76512, 76576, ACT_MINOTAURCHARGE),
+    (73760, 76240, 76304, ACT_MINOTAURDECIDE), (74528, 77008, 77072, ACT_MNTRFLOORFIRE), (71808, 74288, 74352, ACT_MUMMYATTACK),
+    (71920, 74400, 74464, ACT_MUMMYATTACK2), (72016, 74496, 74560, ACT_MUMMYFX1SEEK), (72048, 74528, 74592, ACT_MUMMYSOUL),
+    (76400, 78832, 78896, ACT_NOBLOCKING), (69984, 72496, 72560, ACT_PAIN), (116496, 118656, 118896, ACT_PHOENIXPUFF),
+    (76896, 79360, 79424, ACT_PODPAIN), (116272, 118448, 118688, ACT_RAINIMPACT), (111920, 114240, 114480, ACT_RAISE),
+    (111696, 114016, 114256, ACT_REFIRE), (77056, 79520, 79584, ACT_REMOVEPOD), (116480, 0, 0, ACT_REMOVEDPHOENIXFUNC),
+    (81952, 84464, 84528, ACT_RESTOREARTIFACT), (82048, 84544, 84608, ACT_RESTORESPECIALTHING1), (82128, 84592, 84656, ACT_RESTORESPECIALTHING2),
+    (76144, 78576, 78640, ACT_SCREAM), (117104, 119264, 119504, ACT_SHUTDOWNPHOENIXPL2), (78288, 80752, 80816, ACT_SKULLPOP),
+    (115776, 117968, 118208, ACT_SKULLRODPL2SEEK), (115984, 118176, 118416, ACT_SKULLRODSTORM), (75632, 78048, 78112, ACT_SNAKEATTACK),
+    (75712, 78128, 78192, ACT_SNAKEATTACK2), (72144, 74624, 74688, ACT_SOR1CHASE), (72096, 74576, 74640, ACT_SOR1PAIN),
+    (73392, 75872, 75936, ACT_SOR2DTHINIT), (73424, 75904, 75968, ACT_SOR2DTHLOOP), (73584, 76064, 76128, ACT_SORDBON),
+    (73552, 76032, 76096, ACT_SORDEXP), (73520, 76000, 76064, ACT_SORDSPH), (73488, 75968, 76032, ACT_SORRISE),
+    (73616, 76096, 76160, ACT_SORSIGHTSND), (73456, 75936, 76000, ACT_SORZAP), (72480, 74960, 75024, ACT_SORCERERRISE),
+    (115088, 117280, 117520, ACT_SPAWNRIPPERS), (77520, 79984, 80048, ACT_SPAWNTELEGLITTER), (77600, 80064, 80128, ACT_SPAWNTELEGLITTER2),
+    (72192, 74672, 74736, ACT_SRCR1ATTACK), (72896, 75376, 75440, ACT_SRCR2ATTACK), (72816, 75296, 75360, ACT_SRCR2DECIDE),
+    (112640, 114848, 115088, ACT_STAFFATTACKPL1), (112784, 114992, 115232, ACT_STAFFATTACKPL2), (78752, 81248, 81312, ACT_UNHIDETHING),
+    (78080, 80544, 80608, ACT_VOLCBALLIMPACT), (77856, 80320, 80384, ACT_VOLCANOBLAST), (77824, 80288, 80352, ACT_VOLCANOSET),
+    (111168, 113488, 113728, ACT_WEAPONREADY), (75168, 77664, 77728, ACT_WHIRLWINDSEEK), (75888, 78320, 78384, ACT_WIZATK1),
+    (75920, 78352, 78416, ACT_WIZATK2), (75952, 78384, 78448, ACT_WIZATK3),
+]
+
+/// Where each text is in versions 1.0, 1.2 and 1.3, or 0. `E1TEXT` and the like are the stories. Some are never shown here.
+priv const TEXTS: [(i32, i32, i32, str); 480] = [
+    (228, 228, 228, "PLAYPAL"), (1240, 1252, 1252, "E1M1:  THE DOCKS"), (1260, 1272, 1272, "E1M2:  THE DUNGEONS"),
+    (1280, 1292, 1292, "E1M3:  THE GATEHOUSE"), (1304, 1316, 1316, "E1M4:  THE GUARD TOWER"), (1328, 1340, 1340, "E1M5:  THE CITADEL"),
+    (1348, 1360, 1360, "E1M6:  THE CATHEDRAL"), (1372, 1384, 1384, "E1M7:  THE CRYPTS"), (1392, 1404, 1404, "E1M8:  HELL'S MAW"),
+    (1412, 1424, 1424, "E1M9:  THE GRAVEYARD"), (1436, 1448, 1448, "E2M1:  THE CRATER"), (1456, 1468, 1468, "E2M2:  THE LAVA PITS"),
+    (1480, 1492, 1492, "E2M3:  THE RIVER OF FIRE"), (1508, 1520, 1520, "E2M4:  THE ICE GROTTO"), (1532, 1544, 1544, "E2M5:  THE CATACOMBS"),
+    (1556, 1568, 1568, "E2M6:  THE LABYRINTH"), (1580, 1592, 1592, "E2M7:  THE GREAT HALL"), (1604, 1616, 1616, "E2M8:  THE PORTALS OF CHAOS"),
+    (1632, 1644, 1644, "E2M9:  THE GLACIER"), (1652, 1664, 1664, "E3M1:  THE STOREHOUSE"), (1676, 1688, 1688, "E3M2:  THE CESSPOOL"),
+    (1696, 1708, 1708, "E3M3:  THE CONFLUENCE"), (1720, 1732, 1732, "E3M4:  THE AZURE FORTRESS"), (1748, 1760, 1760, "E3M5:  THE OPHIDIAN LAIR"),
+    (1776, 1788, 1788, "E3M6:  THE HALLS OF FEAR"), (1804, 1816, 1816, "E3M7:  THE CHASM"), (1824, 1836, 1836, "E3M8:  D'SPARIL'S KEEP"),
+    (1848, 1860, 1860, "E3M9:  THE AQUIFER"), (0, 1880, 1880, "E4M1:  CATAFALQUE"), (0, 1900, 1900, "E4M2:  BLOCKHOUSE"),
+    (0, 1920, 1920, "E4M3:  AMBULATORY"), (0, 1940, 1940, "E4M4:  SEPULCHER"), (0, 1960, 1960, "E4M5:  GREAT STAIR"),
+    (0, 1980, 1980, "E4M6:  HALLS OF THE APOSTATE"), (0, 2012, 2012, "E4M7:  RAMPARTS OF PERDITION"), (0, 2044, 2044, "E4M8:  SHATTERED BRIDGE"),
+    (0, 2068, 2068, "E4M9:  MAUSOLEUM"), (0, 2088, 2088, "E5M1:  OCHRE CLIFFS"), (0, 2108, 2108, "E5M2:  RAPIDS"), (0, 2124, 2124, "E5M3:  QUAY"),
+    (0, 2136, 2136, "E5M4:  COURTYARD"), (0, 2156, 2156, "E5M5:  HYDRATYR"), (0, 2172, 2172, "E5M6:  COLONNADE"),
+    (0, 2192, 2192, "E5M7:  FOETID MANSE"), (0, 2212, 2212, "E5M8:  FIELD OF JUDGEMENT"), (0, 2240, 2240, "E5M9:  SKEIN OF D'SPARIL"),
+    (1868, 2268, 2268, "AUTOPAGE"), (1880, 2280, 2280, "FOLLOW MODE ON"), (1896, 2296, 2296, "FOLLOW MODE OFF"), (1924, 2324, 2324, "GREEN:  "),
+    (1936, 2336, 2336, "YELLOW:  "), (1948, 2348, 2348, "RED:  "), (1956, 2356, 2356, "BLUE:  "), (1964, 2364, 2364, "FONTA_S"),
+    (1972, 2372, 2372, "-MESSAGE SENT-"), (1988, 2388, 2388, "THERE ARE NO OTHER PLAYERS IN THE GAME!"), (2028, 2428, 2428, "FONTA59"),
+    (2036, 2504, 2504, "PAUSED"), (2072, 2540, 2540, "ADVISOR"), (2080, 2548, 2548, "TITLE"), (2088, 2556, 2556, "demo1"),
+    (2096, 2564, 2564, "CREDIT"), (2104, 2572, 2572, "demo2"), (2112, 2580, 2580, "ORDER"), (2120, 2588, 2588, "demo3"),
+    (2304, 2696, 2696, "Exited from HERETIC.\n"), (2412, 2800, 2800, "c:\\heretic.cd"), (2528, 2916, 2916, "Playing demo %s.lmp.\n"),
+    (2592, 2980, 2980, "V_Init: allocate screens.\n"), (2620, 3008, 3008, "M_LoadDefaults: Load system defaults.\n"),
+    (2660, 3048, 3048, "Z_Init: Init zone memory allocation daemon.\n"), (2708, 3096, 3096, "W_Init: Init WADfiles.\n"), (2732, 3120, 3120, "E2M1"),
+    (0, 3128, 3128, "EXTENDED"), (2740, 3140, 3140, "LOADING"), (2748, 3148, 3148, "DeathMatch..."), (2764, 3164, 3164, "No Monsters..."),
+    (2780, 3180, 3180, "Respawning..."), (2796, 3196, 3196, "Warp to Episode %d, Map %d, Skill %d "),
+    (2836, 3236, 3236, "MN_Init: Init menu system.\n"), (2864, 3264, 3264, "R_Init: Init Heretic refresh daemon."),
+    (2904, 3304, 3304, "Loading graphics"), (2924, 3324, 3324, "P_Init: Init Playloop state."), (2956, 3356, 3356, "Init game engine."),
+    (2976, 3376, 3376, "I_Init: Setting up machine state.\n"), (3012, 3412, 3412, "D_CheckNetGame: Checking network game status.\n"),
+    (3060, 3460, 3460, "Checking network game status."), (3092, 3492, 3492, "SB_Init: Loading patches.\n"), (0, 3752, 3752, "PLAYER 1 LEFT THE GAME"),
+    (3508, 3932, 3932, "Network game synchronization aborted."), (0, 3972, 3972, "Different DOOM versions cannot play a net game!"),
+    (3908, 4132, 4132, "SKY1"), (3916, 4140, 4140, "SKY2"), (3924, 4148, 4148, "SKY3"), (3736, 4196, 4196, "NET GAME"),
+    (3748, 4208, 4208, "SAVE GAME"), (3760, 4220, 4220, "Only %i deathmatch spots, 4 required"), (3800, 4260, 4260, "version %i"),
+    (3828, 4372, 4372, "c:\\heretic.cd\\hticsav%d.hsg"), (3856, 4400, 4400, "hticsav%d.hsg"), (3896, 4416, 4416, "GAME SAVED"),
+    (4016, 4456, 4456, "E1TEXT"), (4536, 4976, 4976, "E2TEXT"), (5068, 5508, 5508, "E3TEXT"), (0, 6072, 6072, "E4TEXT"), (0, 6780, 6780, "E5TEXT"),
+    (5632, 7468, 7468, "FLOOR25"), (5640, 7476, 7476, "FLATHUH1"), (5652, 7488, 7488, "FLTWAWA2"), (0, 7500, 7500, "FLOOR28"),
+    (0, 7508, 7508, "FLOOR08"), (5664, 7516, 7516, "FONTA_S"), (5704, 7524, 7524, "PLAYPAL"), (5672, 7532, 7532, "FINAL1"),
+    (5680, 7540, 7540, "FINAL2"), (5688, 7548, 7548, "E2PAL"), (5696, 7556, 7556, "E2END"), (7884, 7564, 7564, "TITLE"), (5712, 7572, 7572, "ORDER"),
+    (0, 7580, 7580, "CREDIT"), (5720, 7588, 7588, "IMPX"), (5728, 7596, 7596, "ACLO"), (5736, 7604, 7604, "PTN1"), (5744, 7612, 7612, "SHLD"),
+    (5752, 7620, 7620, "SHD2"), (5760, 7628, 7628, "BAGH"), (5768, 7636, 7636, "SPMP"), (5776, 7644, 7644, "INVS"), (5784, 7652, 7652, "PTN2"),
+    (5792, 7660, 7660, "SOAR"), (5800, 7668, 7668, "INVU"), (5808, 7676, 7676, "PWBK"), (5816, 7684, 7684, "EGGC"), (5824, 7692, 7692, "EGGM"),
+    (5832, 7700, 7700, "FX01"), (5840, 7708, 7708, "SPHL"), (5848, 7716, 7716, "TRCH"), (5856, 7724, 7724, "FBMB"), (5864, 7732, 7732, "XPL1"),
+    (5872, 7740, 7740, "ATLP"), (5880, 7748, 7748, "PPOD"), (5888, 7756, 7756, "AMG1"), (5896, 7764, 7764, "SPSH"), (5904, 7772, 7772, "LVAS"),
+    (5912, 7780, 7780, "SLDG"), (5920, 7788, 7788, "SKH1"), (5928, 7796, 7796, "SKH2"), (5936, 7804, 7804, "SKH3"), (5944, 7812, 7812, "SKH4"),
+    (5952, 7820, 7820, "CHDL"), (5960, 7828, 7828, "SRTC"), (5968, 7836, 7836, "SMPL"), (5976, 7844, 7844, "STGS"), (5984, 7852, 7852, "STGL"),
+    (5992, 7860, 7860, "STCS"), (6000, 7868, 7868, "STCL"), (6008, 7876, 7876, "KFR1"), (6016, 7884, 7884, "BARL"), (6024, 7892, 7892, "BRPL"),
+    (6032, 7900, 7900, "MOS1"), (6040, 7908, 7908, "MOS2"), (6048, 7916, 7916, "WTRH"), (6056, 7924, 7924, "HCOR"), (6064, 7932, 7932, "KGZ1"),
+    (6072, 7940, 7940, "KGZB"), (6080, 7948, 7948, "KGZG"), (6088, 7956, 7956, "KGZY"), (6096, 7964, 7964, "VLCO"), (6104, 7972, 7972, "VFBL"),
+    (6112, 7980, 7980, "VTFB"), (6120, 7988, 7988, "SFFI"), (6128, 7996, 7996, "TGLT"), (6136, 8004, 8004, "TELE"), (6144, 8012, 8012, "STFF"),
+    (6152, 8020, 8020, "PUF3"), (6160, 8028, 8028, "PUF4"), (6168, 8036, 8036, "BEAK"), (6176, 8044, 8044, "WGNT"), (6184, 8052, 8052, "GAUN"),
+    (6192, 8060, 8060, "PUF1"), (6200, 8068, 8068, "WBLS"), (6208, 8076, 8076, "BLSR"), (6216, 8084, 8084, "FX18"), (6224, 8092, 8092, "FX17"),
+    (6232, 8100, 8100, "WMCE"), (6240, 8108, 8108, "MACE"), (6248, 8116, 8116, "FX02"), (6256, 8124, 8124, "WSKL"), (6264, 8132, 8132, "HROD"),
+    (6272, 8140, 8140, "FX00"), (6280, 8148, 8148, "FX20"), (6288, 8156, 8156, "FX21"), (6296, 8164, 8164, "FX22"), (6304, 8172, 8172, "FX23"),
+    (6312, 8180, 8180, "GWND"), (6320, 8188, 8188, "PUF2"), (6328, 8196, 8196, "WPHX"), (6336, 8204, 8204, "PHNX"), (6344, 8212, 8212, "FX04"),
+    (6352, 8220, 8220, "FX08"), (6360, 8228, 8228, "FX09"), (6368, 8236, 8236, "WBOW"), (6376, 8244, 8244, "CRBW"), (6384, 8252, 8252, "FX03"),
+    (6392, 8260, 8260, "BLOD"), (6400, 8268, 8268, "PLAY"), (6408, 8276, 8276, "FDTH"), (6416, 8284, 8284, "BSKL"), (6424, 8292, 8292, "CHKN"),
+    (6432, 8300, 8300, "MUMM"), (6440, 8308, 8308, "FX15"), (6448, 8316, 8316, "BEAS"), (6456, 8324, 8324, "FRB1"), (6464, 8332, 8332, "SNKE"),
+    (6472, 8340, 8340, "SNFX"), (6480, 8348, 8348, "HEAD"), (6488, 8356, 8356, "FX05"), (6496, 8364, 8364, "FX06"), (6504, 8372, 8372, "FX07"),
+    (6512, 8380, 8380, "CLNK"), (6520, 8388, 8388, "WZRD"), (6528, 8396, 8396, "FX11"), (6536, 8404, 8404, "FX10"), (6544, 8412, 8412, "KNIG"),
+    (6552, 8420, 8420, "SPAX"), (6560, 8428, 8428, "RAXE"), (6568, 8436, 8436, "SRCR"), (6576, 8444, 8444, "FX14"), (6584, 8452, 8452, "SOR2"),
+    (6592, 8460, 8460, "SDTH"), (6600, 8468, 8468, "FX16"), (6608, 8476, 8476, "MNTR"), (6616, 8484, 8484, "FX12"), (6624, 8492, 8492, "FX13"),
+    (6632, 8500, 8500, "AKYY"), (6640, 8508, 8508, "BKYY"), (6648, 8516, 8516, "CKYY"), (6656, 8524, 8524, "AMG2"), (6664, 8532, 8532, "AMM1"),
+    (6672, 8540, 8540, "AMM2"), (6680, 8548, 8548, "AMC1"), (6688, 8556, 8556, "AMC2"), (6696, 8564, 8564, "AMS1"), (6704, 8572, 8572, "AMS2"),
+    (6712, 8580, 8580, "AMP1"), (6720, 8588, 8588, "AMP2"), (6728, 8596, 8596, "AMB1"), (6736, 8604, 8604, "AMB2"), (6744, 8612, 8612, "K"),
+    (6748, 8616, 8616, "I"), (6752, 8620, 8620, "L"), (6756, 8624, 8624, "E"), (6760, 8628, 8628, "R"), (6764, 8632, 8632, "S"),
+    (6768, 8636, 8636, "PLAYPAL"), (6776, 8644, 8644, "MAPE1"), (6784, 8652, 8652, "MAPE2"), (6792, 8660, 8660, "MAPE3"), (6800, 8668, 8668, "IN_X"),
+    (6808, 8676, 8676, "IN_YAH"), (6816, 8684, 8684, "FONTB16"), (6824, 8692, 8692, "FONTB_S"), (6832, 8700, 8700, "FONTB13"),
+    (6840, 8708, 8708, "FONTB15"), (6848, 8716, 8716, "FONTB05"), (6856, 8724, 8724, "FACEA0"), (6864, 8732, 8732, "FACEB0"),
+    (6940, 8808, 8808, "FLOOR16"), (6948, 8816, 8816, "FINISHED"), (6960, 8828, 8828, "NOW ENTERING:"), (6976, 8844, 8844, "KILLS"),
+    (6984, 8852, 8852, "ITEMS"), (6992, 8860, 8860, "SECRETS"), (7000, 8868, 8868, "TIME"), (7008, 8876, 8876, "BONUS"), (7016, 8884, 8884, "SECRET"),
+    (7024, 8892, 8892, "TOTAL"), (7032, 8900, 8900, "VICTIMS"), (7040, 8908, 8908, ":"), (7044, 8912, 8912, "NEW GAME"),
+    (7056, 8924, 8924, "OPTIONS"), (7064, 8932, 8932, "GAME FILES"), (7076, 8944, 8944, "INFO"), (7084, 8952, 8952, "QUIT GAME"),
+    (7096, 8964, 8964, "CITY OF THE DAMNED"), (7116, 8984, 8984, "HELL'S MAW"), (7128, 8996, 8996, "THE DOME OF D'SPARIL"),
+    (0, 9020, 9020, "THE OSSUARY"), (0, 9032, 9032, "THE STAGNANT DEMESNE"), (7152, 9056, 9056, "LOAD GAME"), (7164, 9068, 9068, "SAVE GAME"),
+    (7176, 9080, 9080, "THOU NEEDETH A WET-NURSE"), (7204, 9108, 9108, "YELLOWBELLIES-R-US"), (7224, 9128, 9128, "BRINGEST THEM ONETH"),
+    (7244, 9148, 9148, "THOU ART A SMITE-MEISTER"), (7272, 9176, 9176, "BLACK PLAGUE POSSESSES THEE"), (7300, 9204, 9204, "END GAME"),
+    (7312, 9216, 9216, "MESSAGES : "), (7324, 9228, 9228, "MOUSE SENSITIVITY"), (7344, 9248, 9248, "MORE..."), (7352, 9256, 9256, "SCREEN SIZE"),
+    (7364, 9268, 9268, "SFX VOLUME"), (7376, 9280, 9280, "MUSIC VOLUME"), (7416, 9296, 9296, "ARE YOU SURE YOU WANT TO QUIT?"),
+    (7448, 9328, 9328, "ARE YOU SURE YOU WANT TO END THE GAME?"), (7488, 9368, 9368, "DO YOU WANT TO QUICKSAVE THE GAME NAMED"),
+    (7528, 9408, 9408, "DO YOU WANT TO QUICKLOAD THE GAME NAMED"), (7392, 9448, 9448, "M_SKL00"), (7400, 9456, 9456, "FONTA_S"),
+    (7408, 9464, 9464, "FONTB_S"), (7568, 9472, 9472, "?"), (7572, 9476, 9476, "M_SLCTR1"), (7584, 9488, 9488, "M_SLCTR2"),
+    (7596, 9500, 9500, "M_HTIC"), (7604, 9508, 9508, "c:\\heretic.cd\\hticsav%d.hsg"), (7632, 9536, 9536, "hticsav%d.hsg"),
+    (7652, 9556, 9556, "M_FSLOT"), (7660, 9564, 9564, "ON"), (7664, 9568, 9568, "OFF"), (0, 9572, 9572, "YOU CAN'T START A NEW GAME IN NETPLAY!"),
+    (0, 9612, 9612, "YOU CAN'T LOAD A GAME IN NETPLAY!"), (7668, 9648, 9648, "MESSAGES ON"), (7680, 9660, 9660, "MESSAGES OFF"),
+    (7748, 9676, 9676, "ONLY AVAILABLE IN THE REGISTERED VERSION"), (7792, 9720, 9720, "PLAYPAL"), (7800, 9728, 9728, "QUICKSAVING...."),
+    (7816, 9744, 9744, "QUICKLOADING...."), (7836, 9764, 9764, "CHOOSE A QUICKSAVE SLOT"), (7860, 9788, 9788, "CHOOSE A QUICKLOAD SLOT"),
+    (0, 9812, 9812, "TITLE"), (7892, 9820, 9820, "M_SLDLT"), (7900, 9828, 9828, "M_SLDMD1"), (7912, 9840, 9840, "M_SLDMD2"),
+    (7924, 9852, 9852, "M_SLDRT"), (7932, 9860, 9860, "M_SLDKB"), (9016, 10944, 10944, "SCREEN SHOT"),
+    (9028, 10956, 10956, "YOU NEED A BLUE KEY TO OPEN THIS DOOR"), (9068, 10996, 10996, "YOU NEED A YELLOW KEY TO OPEN THIS DOOR"),
+    (9108, 11036, 11036, "YOU NEED A GREEN KEY TO OPEN THIS DOOR"), (9244, 11172, 11172, "CRYSTAL VIAL"), (9260, 11188, 11188, "SILVER SHIELD"),
+    (9276, 11204, 11204, "ENCHANTED SHIELD"), (9296, 11224, 11224, "BAG OF HOLDING"), (9312, 11240, 11240, "MAP SCROLL"),
+    (9324, 11252, 11252, "BLUE KEY"), (9336, 11264, 11264, "YELLOW KEY"), (9348, 11276, 11276, "GREEN KEY"), (9360, 11288, 11288, "QUARTZ FLASK"),
+    (9376, 11304, 11304, "WINGS OF WRATH"), (9392, 11320, 11320, "RING OF INVINCIBILITY"), (9416, 11344, 11344, "TOME OF POWER"),
+    (9432, 11360, 11360, "SHADOWSPHERE"), (9448, 11376, 11376, "MORPH OVUM"), (9460, 11388, 11388, "MYSTIC URN"), (9472, 11400, 11400, "TORCH"),
+    (9480, 11408, 11408, "TIME BOMB OF THE ANCIENTS"), (9508, 11436, 11436, "CHAOS DEVICE"), (9524, 11452, 11452, "WAND CRYSTAL"),
+    (9540, 11468, 11468, "CRYSTAL GEODE"), (9556, 11484, 11484, "MACE SPHERES"), (9572, 11500, 11500, "PILE OF MACE SPHERES"),
+    (9596, 11524, 11524, "ETHEREAL ARROWS"), (9612, 11540, 11540, "QUIVER OF ETHEREAL ARROWS"), (9640, 11568, 11568, "CLAW ORB"),
+    (9652, 11580, 11580, "ENERGY ORB"), (9664, 11592, 11592, "LESSER RUNES"), (9680, 11608, 11608, "GREATER RUNES"),
+    (9696, 11624, 11624, "FLAME ORB"), (9708, 11636, 11636, "INFERNO ORB"), (9720, 11648, 11648, "FIREMACE"),
+    (9732, 11660, 11660, "ETHEREAL CROSSBOW"), (9752, 11680, 11680, "DRAGON CLAW"), (9764, 11692, 11692, "HELLSTAFF"),
+    (9776, 11704, 11704, "PHOENIX ROD"), (9788, 11716, 11716, "GAUNTLETS OF THE NECROMANCER"), (10088, 12016, 12016, "FLTWAWA1"),
+    (10100, 12028, 12028, "FLTFLWW1"), (10112, 12040, 12040, "FLTLAVA1"), (10124, 12052, 12052, "FLATHUH1"), (10136, 12064, 12064, "FLTSLUD1"),
+    (10148, 12076, 12076, "END"), (10236, 12164, 12164, "texture2"), (10444, 12372, 12372, "PLAYPAL"), (10596, 12488, 12488, "PNAMES"),
+    (10604, 12496, 12496, "TEXTURE1"), (10616, 12508, 12508, "TEXTURE2"), (10628, 12520, 12520, "S_END"), (10636, 12528, 12528, "S_START"),
+    (10728, 12620, 12620, "F_START"), (10736, 12628, 12628, "F_END"), (10744, 12636, 12636, "COLORMAP"), (10756, 12648, 12648, "\nR_InitTextures "),
+    (10776, 12668, 12668, "R_InitFlats\n"), (10792, 12684, 12684, "R_InitSpriteLumps "), (10948, 12772, 12772, "TINTTAB"),
+    (10984, 12780, 12780, "FLOOR04"), (10992, 12788, 12788, "FLAT513"), (11000, 12796, 12796, "bordt"), (11008, 12804, 12804, "bordb"),
+    (11016, 12812, 12812, "bordl"), (11024, 12820, 12820, "bordr"), (11032, 12828, 12828, "bordtl"), (11040, 12836, 12836, "bordtr"),
+    (11048, 12844, 12844, "bordbr"), (11056, 12852, 12852, "bordbl"), (11064, 12860, 12860, "R_InitData "),
+    (11076, 12872, 12872, "R_InitPointToAngle\n"), (11096, 12892, 12892, "R_InitTables "), (11112, 12908, 12908, "R_InitPlanes\n"),
+    (11128, 12924, 12924, "R_InitLightTables "), (11148, 12944, 12944, "R_InitSkyMap\n"), (11164, 12960, 12960, "F_SKY1"),
+    (12120, 13484, 13484, "LTFACE"), (12128, 13492, 13492, "RTFACE"), (12136, 13500, 13500, "BARBACK"), (12144, 13508, 13508, "INVBAR"),
+    (12152, 13516, 13516, "CHAIN"), (12160, 13524, 13524, "STATBAR"), (12168, 13532, 13532, "LIFEBAR"), (12176, 13540, 13540, "LIFEGEM2"),
+    (12188, 13552, 13552, "LIFEGEM0"), (12200, 13564, 13564, "LTFCTOP"), (12208, 13572, 13572, "RTFCTOP"), (12224, 13580, 13580, "SELECTBOX"),
+    (12236, 13592, 13592, "INVGEML1"), (12248, 13604, 13604, "INVGEML2"), (12260, 13616, 13616, "INVGEMR1"), (12272, 13628, 13628, "INVGEMR2"),
+    (12284, 13640, 13640, "BLACKSQ"), (12292, 13648, 13648, "ARMCLEAR"), (12304, 13660, 13660, "CHAINBACK"), (12316, 13672, 13672, "IN0"),
+    (12320, 13676, 13676, "NEGNUM"), (12328, 13684, 13684, "FONTB16"), (12336, 13692, 13692, "SMALLIN0"), (12348, 13704, 13704, "PLAYPAL"),
+    (12356, 13712, 13712, "SPINBK0"), (12364, 13720, 13720, "SPFLY0"), (12372, 13728, 13728, "LAME"),
+    (12380, 13736, 13736, "*** SOUND DEBUG INFO ***"), (12408, 13764, 13764, "NAME"), (12416, 13772, 13772, "MO.T"), (12424, 13780, 13780, "MO.X"),
+    (12432, 13788, 13788, "MO.Y"), (12440, 13796, 13796, "ID"), (12444, 13800, 13800, "PRI"), (12448, 13804, 13804, "DIST"),
+    (12456, 13812, 13812, "------"), (12464, 13820, 13820, "%s"), (12468, 13824, 13824, "%d"), (12472, 13828, 13828, "GOD1"),
+    (12480, 13836, 13836, "GOD2"), (12488, 13844, 13844, "useartia"), (12500, 13856, 13856, "ykeyicon"), (12512, 13868, 13868, "gkeyicon"),
+    (12524, 13880, 13880, "bkeyicon"), (12216, 13892, 13892, "ARTIBOX"), (12536, 13900, 13900, "GOD MODE ON"), (12548, 13912, 13912, "GOD MODE OFF"),
+    (12564, 13928, 13928, "NO CLIPPING ON"), (12580, 13944, 13944, "NO CLIPPING OFF"), (12596, 13960, 13960, "ALL WEAPONS"),
+    (12608, 13972, 13972, "POWER OFF"), (12620, 13984, 13984, "POWER ON"), (12632, 13996, 13996, "FULL HEALTH"), (12644, 14008, 14008, "ALL KEYS"),
+    (12656, 14020, 14020, "SOUND DEBUG ON"), (12672, 14036, 14036, "SOUND DEBUG OFF"), (12688, 14052, 14052, "TICKER ON"),
+    (12700, 14064, 14064, "TICKER OFF"), (12712, 14076, 14076, "CHOOSE AN ARTIFACT ( A - J )"), (12744, 14108, 14108, "HOW MANY ( 1 - 9 )"),
+    (12764, 14128, 14128, "YOU GOT IT"), (12776, 14140, 14140, "BAD INPUT"), (12788, 14152, 14152, "LEVEL WARP"),
+    (12800, 14164, 14164, "CHICKEN OFF"), (12812, 14176, 14176, "CHICKEN ON"), (12824, 14188, 14188, "MASSACRE"),
+    (12836, 14200, 14200, "CHEATER - YOU DON'T DESERVE WEAPONS"), (12872, 14236, 14236, "TRYING TO CHEAT, EH?  NOW YOU DIE!"),
+]
+
+priv fn place_in(places: (i32, i32, i32), version: i32) -> i32 { match version { HERETIC_1_0 => places.0, HERETIC_1_2 => places.1, _ => places.2 } }
+
+/// The action at a place in a version's program, or nothing.
+priv fn action_at(place: i32, version: i32) -> Option<i32> {
+    if place == 0 { return .Some(0) }
+    for (a, b, c, action) in ACTIONS { if place_in((a, b, c), version) == place { return .Some(action) } }
+    .None
+}
+
+/// The text at a place in a version's program, or nothing.
+priv fn text_at_place(place: i32, version: i32) -> Option<str> {
+    if place <= 0 { return .None }
+    for (a, b, c, text) in TEXTS {
+        if place_in((a, b, c), version) != place { continue }
+        for i in 0u64..STORIES.len() { if text == "E${i + 1}TEXT" { return .Some(STORIES[i].clone()) } }
+        return .Some(text.clone())
+    }
+    .None
+}
+
+/// The number of a state here that had the number `n` in a version. The first had two fewer for who burns to death, and the later
+/// ones three fewer for a flame that they don't use.
+priv fn state_here(n: i32, version: i32) -> i32 {
+    if version == HERETIC_1_0 { return if n >= S_PLAY_FDTH19 { n - S_PLAY_FDTH19 + S_BLOODYSKULL1 } else { n } }
+    if n >= S_PHOENIXFXIX_1 { n - S_PHOENIXFXIX_1 + S_PHOENIXPUFF1 } else { n }
+}
+
+/// The same for kinds of things, as the later versions have one fewer.
+priv fn kind_here(n: i32, version: i32) -> i32 { if version != HERETIC_1_0 && n >= MT_PHOENIXFX_REMOVED { n + 1 } else { n } }
+
+/// Whether this is a patch for Heretic.
+pub fn is_hhe(text: [u8]) -> bool {
+    for line in SIGNATURES {
+        if text.len() < line.len() { continue }
+        let after: u64 = line.len()
+        if text[0..after].eq(std.bytes.of_str(line).view_of()) && (text.len() == after || text[after] == 10 || text[after] == 13) { return true }
+    }
+    false
+}
+
+/// The version that `text` names, such as "1.2", or -1.
+pub fn version_named(text: str) -> i32 {
+    for i in 0u64..VERSIONS.len() { if text.trim() == VERSIONS[i] { return i.to_i32() } }
+    -1
+}
+
+/// For which version a patch was made: the one in whose program there are the most of the texts and actions that it changes. Where nothing tells
+/// them apart it's the first, as HHE was made for that.
+pub fn made_for(text: [u8]) -> i32 {
+    let fits: [i32; 3] = [0; 3]
+    let r: doom.Reader = doom.reader_of(text)
+    let in_frame: bool = false
+    while r.more() {
+        let line: str = r.next()
+        if line.is_empty() { in_frame = false; continue }
+        let words: Vec<str> = doom.words_in(line)
+        let is_text: bool = !in_frame && words.len() > 2 && doom.alike(words[0], "text")
+        if doom.alike(words[0], "frame") && words.len() == 2 { in_frame = true }
+        if is_text {
+            let (place, size) = (doom.number_at(words[1]) ?? -1, doom.number_at(words[2]) ?? 0)
+            let _ = r.take(size)
+            for v in 0i32..3 { if text_at_place(place, v) is .Some(_) { fits[v.to_u64()] += 1 } }
+        } else if in_frame && words.len() > 3 && doom.alike(words[0], "action") && doom.alike(words[1], "pointer") {
+            let place: i32 = doom.number_at(words[3]) ?? 0
+            if place != 0 { for v in 0i32..3 { if action_at(place, v) is .Some(_) { fits[v.to_u64()] += 1 } } }
+        }
+    }
+    let best: i32 = 0
+    for v in 1i32..3 { if fits[v.to_u64()] > fits[best.to_u64()] { best = v } }
+    best
+}
+
+/// Which part of a patch the lines are in. An empty line ends it.
+priv enum Section { Nowhere, Thing(i32), Frame(i32), Weapon(i32), Ammo(i32), Sound(i32), Skipped }
+
+/// Starts a part with a line, if it does start one.
+priv fn begin(mut r: doom.Reader, line: str, version: i32) -> Section {
+    let words: Vec<str> = doom.words_in(line)
+    if words.len() < 2 { return .Nowhere }
+    let .Some(n) = doom.number_at(words[1]) else { return .Nowhere }
+    match doom.small(words[0]) {
+        "thing" => { let kind: i32 = kind_here(n - 1, version); if n >= 1 && kind < KNOWN_KINDS { return .Thing(kind) }; r.note("Heretic has no thing $n") },
+        "frame" => { let state: i32 = state_here(n, version); if n >= 0 && state < KNOWN_STATES { return .Frame(state) }; r.note("Heretic has no frame $n") },
+        "weapon" => { if n >= 0 && n < WEAPONS_OF_EACH * 2 { return .Weapon(n) }; r.note("Heretic has no weapon $n") },
+        "ammo" => { if n >= 0 && n < AMMO_KINDS { return .Ammo(n) }; r.note("Heretic has no kind of ammunition $n") },
+        "sound" => { if n >= 0 && n < SOUND_COUNT { return .Sound(n) }; r.note("Heretic has no sound $n") },
+        "text" => {
+            let size: i32 = if words.len() > 2 { doom.number_at(words[2]) ?? -1 } else { -1 }
+            if size < 0 { r.note("a text needs a place and a length"); return .Skipped }
+            let now: str = r.take(size)
+            if now.len().to_i32() < size { r.note("the text ends too soon") }
+            else if text_at_place(n, version) is .Some(was) { r.patch.changes.push(.Words(was, now)) }
+            else { r.note("the text at $n in version ${VERSIONS[version.to_u64()]} can't be changed") }
+        },
+        _ => r.note("${words[0]} can't be changed"),
+    }
+    .Skipped
+}
+
+/// What a line of a part with fields says: which field, and what to. Nothing if it can't be used.
+priv fn field(mut r: doom.Reader, fields: [(str, i32, i32)], key: str, value: str, version: i32) -> Option<(i32, i32)> {
+    for (name, place, holds) in fields {
+        if !doom.alike(name, key) { continue }
+        let .Some(given) = doom.number_at(value) else { r.note("$value isn't a number"); return .None }
+        let n: i32 = if holds == FRAME { state_here(given, version) } else { given }
+        let fits: bool = match holds {
+            FRAME => n >= 0 && n < STATE_COUNT,
+            NOISE => n >= 0 && n < SOUND_COUNT,
+            SPRITE => n >= 0 && n < SPRITE_NAMES.len().to_i32(),
+            AMMUNITION => (n >= 0 && n < AMMO_KINDS) || n == AM_NOAMMO,
+            _ => true,
+        }
+        if fits { return .Some((place, n)) }
+        r.note("Heretic has no ${match holds { FRAME => "frame", NOISE => "sound", SPRITE => "sprite", _ => "kind of ammunition" }} $given")
+        return .None
+    }
+    r.note("$key can't be changed")
+    .None
+}
+
+/// Takes a line of the part it's in.
+priv fn take_line(mut r: doom.Reader, part: Section, line: str, version: i32) {
+    if part is .Skipped { return }
+    let (name, equals) = doom.until(line, 0, "=")
+    if equals >= line.len() { r.note("can't make out '${line[0..std.num.min(line.len(), 40)]}'"); return }
+    let key: str = name.trim().clone()
+    let value: str = line[equals + 1..].trim().clone()
+    match part {
+        .Thing(n) => { if field(mut r, THING_FIELDS, key, value, version) is .Some(f) { r.patch.changes.push(.Thing(n, f.0, f.1)) } },
+        .Frame(n) => {
+            if doom.alike(key, "Action pointer") {
+                let place: i32 = doom.number_at(value) ?? -1
+                if action_at(place, version) is .Some(action) { r.patch.changes.push(.Act(n, action)) }
+                else { r.note("there is no action at $value in version ${VERSIONS[version.to_u64()]}") }
+            } else if field(mut r, FRAME_FIELDS, key, value, version) is .Some(f) { r.patch.changes.push(.Frame(n, f.0, f.1)) }
+        },
+        .Weapon(n) => { if field(mut r, WEAPON_FIELDS, key, value, version) is .Some(f) { r.patch.changes.push(.Weapon(n, f.0, f.1)) } },
+        .Ammo(n) => { if field(mut r, AMMO_FIELDS, key, value, version) is .Some(f) { r.patch.changes.push(.Ammo(n, f.0, f.1)) } },
+        .Sound(n) => {
+            if doom.alike(key, "Name") { r.patch.changes.push(.Words("sound $n", value)) }
+            // The original only counts with it, and nothing comes of that.
+            else if doom.alike(key, "Unknown 1") { }
+            else if field(mut r, SOUND_FIELDS, key, value, version) is .Some(f) { r.patch.changes.push(.Noise(n, f.0, f.1)) }
+        },
+        _ => (),
+    }
+}
+
+/// Reads a patch that was made for a version.
+pub fn read_hhe(text: [u8], version: i32) -> doom.Patch {
+    let r: doom.Reader = doom.reader_of(text)
+    if !is_hhe(text) { r.patch.notes.push("it isn't for Heretic: those start with \"${SIGNATURES[1]}\""); return r.patch }
+    let _ = r.next()
+    let part: Section = .Nowhere
+    while r.more() {
+        let line: str = r.next()
+        if line.is_empty() { part = .Nowhere; continue }
+        if line.byte(0) == '#' { continue }
+        if part is .Nowhere { part = begin(mut r, line, version) } else { take_line(mut r, part, line, version) }
+    }
+    r.patch
+}
+
+/// The version that the options or an add-on's HHEVER name, or -1. Others made that lump up, so that a patch can say what it's for.
+priv fn version_asked() -> i32 needs { doom.Play } {
+    let p: i32 = doom.option("-hhever", 1)
+    if p != 0 { return version_named(doom.argument(p + 1)) }
+    let lump: i32 = doom.find_lump(doom.key_of("HHEVER"))
+    if lump < 0 { return -1 }
+    let at: u64 = doom.cache_lump(lump, doom.PU_STATIC).raw()
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..std.num.min(doom.lump_at(lump.to_u64()).read().size, 3).to_u64() { out.push_byte(doom.load<u8>(at + i)) }
+    doom.release_lump(lump)
+    version_named(std.text.from_utf8_lossy(out.view_of()))
+}
+
+/// Reads a patch for the game that is starting, and says for which version it takes it.
+pub fn read_for_game(text: [u8]) -> doom.Patch needs { doom.Play } {
+    let asked: i32 = version_asked()
+    let version: i32 = if asked >= 0 { asked } else { made_for(text) }
+    let patch: doom.Patch = read_hhe(text, version)
+    if !is_hhe(text) { return patch }
+    doom.print_text(" a patch for Heretic ${VERSIONS[version.to_u64()]}\n")
+    // The first version has no states between these, for who burns to death.
+    if version == HERETIC_1_0 && !doom.patched() { doom.state_at(S_PLAY_FDTH18).set_next(S_NULL) }
+    patch
+}
+
+test "patches for Heretic" {
+    let text: str = "Patch File for HHE v1.1\r\n# a remark\r\n\r\nHeretic version = 10\r\nPatch format = 1\r\n\r\nThing 1 (Vial)\r\nHit points = 5\r\nBits 2 = 8\r\nBurning frame = 618\r\n\r\nFrame 618\r\nNext frame = 617\r\nAction pointer = 77680\r\n\r\nText 17216 3\r\nO\r\nK\r\n\r\nAmmo 2\r\nPer ammo = 7\r\n\r\nSound 3\r\nName = imppai\r\nValue = 9\r\nOne/Two = -1\r\n"
+    let p: doom.Patch = read_hhe(std.bytes.of_str(text).view_of(), HERETIC_1_0)
+    assert is_hhe(std.bytes.of_str(text).view_of()) && !is_hhe(b"Patch File for DeHackEd v3.0\n") && !is_hhe(b"Patch File for HHE v1.10\n") && !is_hhe(b"")
+    let first: [doom.Change] = [.Thing(0, 2, 5), .Thing(0, 24, 8), .Thing(0, 23, S_BLOODYSKULL1), .Frame(S_BLOODYSKULL1, 3, 617), .Act(S_BLOODYSKULL1, ACT_ACCTELEGLITTER)]
+    assert p.changes[0..5] == first
+    // The later versions count otherwise.
+    assert state_here(618, HERETIC_1_3) == 621 && state_here(494, HERETIC_1_3) == 494 && state_here(495, HERETIC_1_0) == 495
+    assert kind_here(87, HERETIC_1_0) == 87 && kind_here(87, HERETIC_1_2) == 88 && kind_here(86, HERETIC_1_3) == 86
+    assert read_hhe(b"Doom version = 19\n\nThing 1\nHit points = 5\n", HERETIC_1_0).changes.is_empty()
+}
+
+test "which Heretic a patch is for" {
+    for (place, version) in [(77680i32, HERETIC_1_0), (80144, HERETIC_1_2), (80208, HERETIC_1_3)] { assert made_for(std.bytes.of_str("Patch File for HHE v1.1\n\nFrame 5\nAction pointer = $place\n").view_of()) == version }
+    assert made_for(b"Patch File for HHE v1.1\n\nThing 5\nHit points = 9\n") == HERETIC_1_0 && version_named("1.2\n") == HERETIC_1_2 && version_named("1.1") == -1
+}
+
+test "patches for Heretic that ask too much" {
+    for bad in ["Thing 0\nMass = 1", "Thing 160\nMass = 1", "Frame 1206\nDuration = 1", "Weapon 18\nAmmo type = 1", "Weapon 1\nAmmo type = 6", "Ammo 6\nMax ammo = 1", "Sound 142\nValue = 1",
+        "Frame 1\nAction pointer = 7", "Frame 1\nNext frame = 5000", "Text 1 2\nab", "Text 1", "Text 64 900\nab", "Thing 1\nMass", "Thing 1\n= 5", "Cheat 0\nGod mode = x"] {
+        let p: doom.Patch = read_hhe(std.bytes.of_str("${SIGNATURES[0]}\n\n$bad").view_of(), HERETIC_1_0)
+        assert p.changes.is_empty() && p.notes.len() == 1
+    }
+}

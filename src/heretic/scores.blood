@@ -112,7 +112,7 @@ pub fn Scores.draw(mut s: Scores) needs { doom.Play } {
     }
     if s.no_way {
         if !fill(s.enter) { cover("FLOOR16", doom.SCREEN_H) }
-        write_middle(10, "NOW ENTERING:")
+        write_middle(10, doom.worded("NOW ENTERING:"))
         write_next(20)
         return
     }
@@ -136,7 +136,7 @@ priv fn write_level(y: i32, episode: i32, map: i32) needs { doom.Play } {
 
 priv fn write_finished() needs { doom.Play } {
     write_level(3, doom.gameepisode(), doom.level_before())
-    write_middle(25, "FINISHED")
+    write_middle(25, doom.worded("FINISHED"))
 }
 
 /// Marks level `map` on the way.
@@ -156,7 +156,7 @@ priv fn Scores.draw_left(s: Scores) needs { doom.Play } {
 }
 
 priv fn Scores.draw_next(s: Scores) needs { doom.Play } {
-    write_middle(10, "NOW ENTERING:")
+    write_middle(10, doom.worded("NOW ENTERING:"))
     write_next(20)
     if doom.level_before() == 9 { doom.set_level_before(doom.gamemap() - 1) }
     for map in 1i32..doom.level_before() + 1 { mark(map, "IN_X") }
@@ -172,9 +172,9 @@ priv fn Scores.sound(mut s: Scores, n: i32, sound: i32) needs { doom.Parts, doom
 }
 
 priv fn Scores.draw_alone(mut s: Scores) needs { doom.Play } {
-    write_large(50, 65, "KILLS", true)
-    write_large(50, 90, "ITEMS", true)
-    write_large(50, 115, "SECRETS", true)
+    write_large(50, 65, doom.worded("KILLS"), true)
+    write_large(50, 90, doom.worded("ITEMS"), true)
+    write_large(50, 115, doom.worded("SECRETS"), true)
     write_finished()
     let p: doom.Player = doom.player_at(doom.consoleplayer())
     let deeds: [(i32, i32, i32); 3] = [(30, p.killcount(), doom.totalkills()), (60, p.itemcount(), doom.totalitems()), (90, p.secretcount(), doom.totalsecret())]
@@ -191,28 +191,28 @@ priv fn Scores.draw_alone(mut s: Scores) needs { doom.Play } {
     if s.time < ALL_THERE { return }
     s.sound(4, SFX_DORCLS)
     if if doom.gameepisode() > 3 { doom.gamemode() == doom.RETAIL } else { s.no_way } {
-        write_middle(160, "NOW ENTERING:")
+        write_middle(160, doom.worded("NOW ENTERING:"))
         write_next(170)
         s.skips = false
         return
     }
-    write_large(85, 160, "TIME", true)
+    write_large(85, 160, doom.worded("TIME"), true)
     let seconds: i32 = doom.leveltime() / doom.TICRATE
     draw_time(155, 160, seconds / 3600, seconds / 60 % 60, seconds % 60)
 }
 
 /// Hours only show if there are some, and so do seconds.
 priv fn draw_time(x: i32, y: i32, hours: i32, minutes: i32, seconds: i32) needs { doom.Play } {
-    if hours != 0 { draw_count(hours, x, y, 2); write_large(x + 26, y, ":", true) }
+    if hours != 0 { draw_count(hours, x, y, 2); write_large(x + 26, y, doom.worded(":"), true) }
     if hours != 0 || minutes != 0 { draw_count(minutes, x + 34, y, 2) }
-    if seconds != 0 { write_large(x + 60, y, ":", true); draw_count(seconds, x + 68, y, 2) }
+    if seconds != 0 { write_large(x + 60, y, doom.worded(":"), true); draw_count(seconds, x + 68, y, 2) }
 }
 
 @overflow(wrap)
 priv fn Scores.draw_together(mut s: Scores) needs { doom.Play } {
-    write_large(95, 35, "KILLS", true)
-    write_large(155, 35, "BONUS", true)
-    write_large(232, 35, "SECRET", true)
+    write_large(95, 35, doom.worded("KILLS"), true)
+    write_large(155, 35, doom.worded("BONUS"), true)
+    write_large(232, 35, doom.worded("SECRET"), true)
     write_finished()
     if s.time < 40 { s.sounds = 0 } else { s.sound(1, SFX_DORCLS) }
     let y: i32 = 50
@@ -252,9 +252,9 @@ priv fn is_worst(i: i32) -> bool needs { doom.Vars, std.Unsafe } {
 /// Who killed whom. The faces come in from a corner.
 @overflow(wrap)
 priv fn Scores.draw_against(mut s: Scores) needs { doom.Play } {
-    write_large(265, 30, "TOTAL", true)
-    write(140, 8, "VICTIMS")
-    for i in 0u64..7 { write(10, 80 + 9 * i.to_i32(), "KILLERS"[i..i + 1]) }
+    write_large(265, 30, doom.worded("TOTAL"), true)
+    write(140, 8, doom.worded("VICTIMS"))
+    for i in 0u64..7 { write(10, 80 + 9 * i.to_i32(), doom.worded("KILLERS"[i..i + 1])) }
     let coming: bool = s.time < 20
     if coming { s.sounds = 0 } else {
         s.sound(1, SFX_DORCLS)

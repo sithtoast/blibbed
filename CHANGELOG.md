@@ -4,10 +4,12 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
-- Heretic can have add-ons: levels, pictures, sprites, floors, sounds and music. The picker shows which ones are for Heretic, and `--add` and network games take them too. What they say in `UMAPINFO` works as in Doom: names, skies, music and order of levels, episodes in the menu, stories, pictures between levels, endings, and what happens when bosses die. Patches for Heretic don't work yet.
+- Heretic can have add-ons: levels, pictures, sprites, floors, sounds and music. The picker shows which ones are for Heretic, and `--add` and network games take them too. What they say in `UMAPINFO` works as in Doom: names, skies, music and order of levels, episodes in the menu, stories, pictures between levels, endings, and what happens when bosses die.
+- DeHackEd patches for Heretic work, which are also called HHE: for versions 1.0, 1.2 and 1.3 of it, as files that end in `.hhe` or `.deh`, or inside an add-on. Blibbed works out which version a patch is for. `--hhever` says it for those it gets wrong.
+- A patch for Doom that gives the demos each other's names plays each where it says, instead of passing over one. And a patch that has a weapon fire without end stops the game with a message instead of a crash.
 - In levels from add-ons, for Doom too, a see-through wall that several pictures make up no longer shows stripes or crashes the game.
 - In the first Doom, a story that an add-on has after a level no longer ends the game if the add-on doesn't say which level comes next. The usual one does.
-- `tools/heretic add-ons` compares Heretic with add-ons with the reference. It makes those from the game's own WAD, and from Steam's newest version if that's there. `tools/compare-net` plays a game with one too.
+- `tools/heretic add-ons` compares Heretic with add-ons with the reference. It makes those from the game's own WAD, and from Steam's newest version if that's there. `tools/compare-net` plays a game with one too. `tools/heretic patches` does the same with patches that it makes up.
 - Heretic has the last three extras of Crispy mode too, so it has all ten, also with the graphics chip. Health, armor and ammunition change colour as they get low or high. Undead warriors bleed green, Disciples of D'Sparil violet, and D'Sparil blue once he's off his serpent. Runes, lit switches, gems, stained glass, lava, torches, some monsters' eyes and magic, and more shine in the dark. If you have those extras on for Doom, they're on for Heretic now.
 - On the page of Crispy mode's options, two extras have names that fit both games.
 
