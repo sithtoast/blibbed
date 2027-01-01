@@ -145,7 +145,11 @@ pub fn end_level() needs { doom.Play } {
     let i: doom.LevelInfo = doom.info_here()
     let said: i32 = if !i.some() { 0 } else if secret { i.secret() } else { i.next() }
     let ends: bool = i.some() && i.ends() && !(secret && said != 0)
-    if ends || (map == 8 && !secret && said == 0) { doom.set_gameaction(doom.GA_VICTORY); return }
+    let over: bool = ends || (map == 8 && !secret && said == 0)
+    // The story is about the level that ended, also when there are scores before it.
+    doom.outcome().set_last_level(map - 1)
+    doom.outcome().set_ends(over)
+    if over { doom.set_gameaction(doom.GA_VICTORY); return }
     let (episode, next) = if said != 0 { doom.level_at_place(said) } else { (doom.gameepisode(), usual_next(map)) }
     // The scores are still about this episode.
     doom.outcome().set_next_episode(episode)

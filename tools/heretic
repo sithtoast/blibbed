@@ -592,23 +592,35 @@ def usual_song(e, m):
 
 
 def told(says):
-    """A UMAPINFO lump, from what it says about each level."""
-    return ("UMAPINFO", "".join(f"map E{e}M{m}\n{{\n" + "".join(f'    {k} = "{v}"\n' for k, v in about.items()) + "}\n" for (e, m), about in says.items()).encode())
+    """A UMAPINFO lump, from what it says about each level. A list is for what comes more than once, and a tuple has several values."""
+    def lines(k, v): return "".join(lines(k, x) for x in v) if isinstance(v, list) else f"    {k} = " + ", ".join(f'"{x}"' for x in (v if isinstance(v, tuple) else (v,))) + "\n"
+    return ("UMAPINFO", "".join(f"map E{e}M{m}\n{{\n" + "".join(lines(k, v) for k, v in about.items()) + "}\n" for (e, m), about in says.items()).encode())
+
+
+# How each episode ends, in the words of UMAPINFO: what it's called, who dies last and what that does, and what is behind the story. Lines
+# 102, 19, 45 and 83 all lower the floor in the same way, by using them and by walking.
+ENDS = [("CITY OF THE DAMNED", "Ironlich", 102, "FLOOR25"), ("HELL'S MAW", "Minotaur", 19, "FLATHUH1"), ("THE DOME OF D'SPARIL", "Sorcerer2", 45, "FLTWAWA2"),
+    ("THE OSSUARY", "Ironlich", 83, "FLOOR28"), ("THE STAGNANT DEMESNE", "Minotaur", 102, "FLOOR08")]
 
 
 def order_add_on(folder):
     """An add-on that goes through levels its own way, and a game that does so. Also which songs start: they say where it got to."""
     own = [n for n, _ in read_wad(wad)]
     # Where each goes, by its exit and by its secret one, and which of those the game takes. The last ends the game.
+    # Some have a story before the next one, and where the Iron Liches are, their death is the way out.
     way = [((1, 1), (2, 4), (1, 9), 0), ((2, 4), (2, 5), (3, 2), 1), ((3, 2), (5, 8), None, 0), ((5, 8), (1, 8), None, 0), ((1, 8), (4, 9), None, 0), ((4, 9), (4, 2), None, 0), ((4, 2), None, None, 0)]
     songs = ["MUS_E1M8", "MUS_E2M1", "MUS_E1M1", "MUS_E3M3", "MUS_E2M9", "MUS_E1M7", "MUS_E2M2"]
-    says, s = {}, Script()
+    stories = {(2, 4): {"intertextsecret": ("One way", "or another."), "intermusic": "MUS_TITL"}, (3, 2): {"intertextsecret": "Not this way."}, (5, 8): {"intertext": "On we go.", "intermusic": "MUS_E1M9"}}
+    bosses = {(1, 8): {"bossaction": ["clear", ("Minotaur", 52, 0), ("Ironlich", 11, 0)]}}
+    says, s, expected = {}, Script(), []
     for (level, goes, secret, by), song in zip(way, songs):
-        says[level] = dict(levelname=f"Stop {song}", music=song, **({"next": "E%dM%d" % goes} if goes else {"endgame": "true"}), **({"nextsecret": "E%dM%d" % secret} if secret else {}))
-        s.do(f"finish {by} 0").wait(200)
-        for _ in range(5): s.tap(USE).wait(30)
+        says[level] = dict(levelname=f"Stop {song}", music=song, **({"next": "E%dM%d" % goes} if goes else {"endgame": "true"}), **({"nextsecret": "E%dM%d" % secret} if secret else {}), **stories.get(level, {}), **bosses.get(level, {}))
+        if level in bosses: s.spell("massacre").wait(500)
+        else: s.do(f"finish {by} 0").wait(200)
+        for _ in range(7): s.tap(USE).wait(30)
+        expected += [song, "MUS_INTR" if goes else "MUS_CPTD"] + ([stories[level]["intermusic"]] if "intermusic" in stories.get(level, {}) else [])
     path = write_wad(f"{folder}/order.wad", [told(says)])
-    return ("order", ["-merge", path, "-warp", "1", "1", "-skill", "3"], s.text()), [own.index(n) for n in [x for song in songs for x in (song, "MUS_INTR")][:-1] + ["MUS_CPTD"]]
+    return ("order", ["-merge", path, "-warp", "1", "1", "-skill", "3"], s.text()), [own.index(n) for n in expected]
 
 
 def make_add_ons(folder):
@@ -641,7 +653,11 @@ def make_add_ons(folder):
     # A UMAPINFO that says what the game does anyway: nothing may change.
     says = {(e, m): dict(levelname=name.title(), skytexture="SKY" + "12313"[e - 1], music=usual_song(e, m), nextsecret=f"E{e}M9",
         **({} if m == 8 else {"next": f"E{e}M{[7, 5, 5, 5, 4][e - 1] if m == 9 else m + 1}"})) for name, (e, m) in zip(level_names(), [(e, m) for e in range(1, 6) for m in range(1, 10)])}
-    add("usual", [told(says)], [(1, 1), (4, 4), (5, 9)])
+    usual = {k: dict(about) for k, about in says.items()}
+    for e, (title, boss, line, floor) in enumerate(ENDS, 1):
+        usual[e, 1]["episode"] = [*["clear"] * (e == 1), ("", title, title[0])]
+        usual[e, 8] |= dict(bossaction=["clear", ("Minotaur" if boss == "Sorcerer2" else "Sorcerer2", 11, 0), *[(boss, 515, 0)] * (e > 1), (boss, line, 666)], intertext=f"$intertext_heretic_e{e}", interbackdrop=floor, intermusic="MUS_CPTD", **({} if e in (2, 3) else {"endpic": "CREDIT"}))
+    add("usual", [told(usual)], [(1, 1), (4, 4), (5, 9)])
     # Other songs and skies, by what it says in Blibbed, and in the C by having them under each other's names.
     names = sorted({about["music"] for about in says.values()})
     other = {n: names[(i + 5) % len(names)] for i, n in enumerate(names)} | {"SKY1": "SKY2", "SKY2": "SKY3", "SKY3": "SKY1"}
@@ -692,6 +708,15 @@ def add_ons(program, wanted):
                     for n in range(m, 9): s.do(f"finish {int(n == m + 1)} {n if n % 2 else 0}").wait(330 if n % 2 else 60).tap(USE).wait(40).tap(USE).wait(40).tap(USE).wait(40).tap(USE).wait(40).tap(TAB).wait(20).tap(TAB)
                     some.append((f"{name}-{e}{m}-way", args + ["3"], s.wait(300).text()))
                 some.append((f"{name}-{e}{m}-all", args + [str((i + 2) % 5 + 1)], tour(1727 if i % 3 else 1727 & ~KINDS["pain"], 1500, i).text()))
+            if name != "usual": continue
+            # Every last level: who ends it dies, the whole story shows, and what comes after it. Then the menu of episodes.
+            for e in range(1, 6):
+                s = Script().spell("massacre").wait(500).tap(TAB).wait(60).tap(TAB).do("finish 0 0").wait(2600).tap(USE).wait(40).tap(32).wait(200)
+                some.append((f"usual-{e}8-end", ["-merge", path, "-cramped", "-warp", str(e), "8", "-skill", "3"], s.text()))
+            s = Script()
+            for keys in [DOWN] * 6, [UP] * 3, [ord("t"), ord("c"), ord("h")], [ENTER, ENTER]: s.tap(ESC).tap(ENTER).wait(20).tap(*keys, then=10).wait(20).tap(ESC).wait(20).tap(*[ESC] * (keys[0] == ENTER)).wait(60)
+            for down in range(5): s.tap(ESC).tap(ENTER).wait(5).tap(UP, UP, UP, UP, UP).tap(ord("c")).tap(*[DOWN] * down).tap(ENTER).wait(5).tap(ENTER).wait(90)
+            some.append(("usual-menu", ["-merge", path, "-cramped", "-warp", "1", "1", "-skill", "3"], s.text()))
         some = [g for g in some if not wanted or g[0].startswith(tuple(wanted))]
         # Levels that others made can need more room for drawing than the C has, and can show what was in memory before. So they're also played in
         # the other build of the C: a picture that isn't the same in both was never decided, and a game that stops the C can't be compared.

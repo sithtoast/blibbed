@@ -101,6 +101,9 @@ pub fn Ending.start(mut e: Ending) needs { Engine, Parts, Vars, std.Unsafe } {
     e.info = i
     e.tale = if !i.some() { 0 } else if secret { i.secret_tale() } else { i.tale() }
     e.then = if !i.some() || i.after() == AFTER_USUAL { AFTER_USUAL } else if secret && i.secret() != 0 { AFTER_GOES } else { i.after() }
+    // Only the last level of an episode ends the game by itself. Doom II goes on after all but one.
+    let last: bool = gamemap() == 8 || (gamemap() == 5 && gameversion() == EXE_CHEX)
+    if e.tale != 0 && e.then == AFTER_USUAL && gamemode() != COMMERCIAL && !last { e.then = AFTER_GOES }
     if e.tale != 0 && lump_if(i.tale_music()) >= 0 { change_music(SONG_COUNT + lump_if(i.tale_music()), true) }
     // Episodes that the game doesn't know have no story unless they say so.
     if e.tale == 0 && (e.then > AFTER_GOES || (story < 0 && game == DOOM && gameepisode() > 4)) { end_tale(mut e) }
@@ -121,7 +124,7 @@ priv fn end_tale(mut e: Ending) needs { Parts, Vars, std.Unsafe } {
 }
 
 /// Whether any player holds a button.
-priv fn anyone_holds() -> bool needs { Vars, std.Unsafe } {
+pub fn anyone_holds() -> bool needs { Vars, std.Unsafe } {
     for i in 0i32..MAX_PLAYERS { if player_at(i).buttons() != 0 { return true } }
     false
 }

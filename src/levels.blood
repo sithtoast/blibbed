@@ -50,9 +50,8 @@ pub struct Notes {
     /// Whether the game's own episodes go from the menu.
     clears: bool = false,
     problems: Vec<str> = [],
-    /// Whether it's for Heretic, which takes names, what comes next, skies and music, and whether there was more.
+    /// Whether it's for Heretic, which has other monsters and stories.
     heretic: bool = false,
-    left_out: bool = false,
 }
 
 @derive(Eq)
@@ -113,8 +112,9 @@ priv fn Pieces.peek(p: Pieces) -> Token {
 pub fn is_level(name: str) -> bool { name.len() <= 5 && (episode_and_map(key_of(name)) != 0 || map_number(key_of(name)) != 0) }
 
 /// The number of a thing by its name in UMAPINFO, or -1.
-priv fn thing_named(name: str) -> i32 {
-    for (known, kind) in DEED_THINGS { if alike(known, name) { return kind } }
+priv fn thing_named(name: str, heretic: bool) -> i32 {
+    if heretic { for (known, kind) in HERETIC_BOSSES { if alike(known, name) { return kind } } }
+    else { for (known, kind) in DEED_THINGS { if alike(known, name) { return kind } } }
     -1
 }
 
@@ -165,15 +165,27 @@ priv fn Notes.level(mut n: Notes, line: i32, v: str) -> str {
     v.clone()
 }
 
-/// What Heretic doesn't take yet: pictures, stories, episodes of its own and what happens when bosses die. It has no par times.
-priv const HERETIC_LEAVES: [str; 11] = ["levelpic", "exitpic", "enterpic", "exitanim", "enteranim", "nointermission", "intertext", "intertextsecret", "interbackdrop", "episode", "bossaction"]
+/// Heretic's bosses. Nothing ever happens when another of its monsters dies.
+priv const HERETIC_BOSSES: [(str, i32); 3] = [("Ironlich", heretic.MT_HEAD), ("Minotaur", heretic.MT_MINOTAUR), ("Sorcerer2", heretic.MT_SORCERER2)]
+
+/// Kills every monster, in Heretic. Newer versions have that number for it, and no line does.
+pub const KILLS_ALL: i32 = 515
+
+/// A story. One that starts with $ has its words elsewhere: of those, Heretic knows its own. `.None`, with a note, if it's another.
+priv fn Notes.story(mut n: Notes, line: i32, v: Vec<str>) -> Option<str> {
+    let first: str = v[0].clone()
+    if alike(first, "clear") { return .Some("") }
+    if !n.heretic || first.is_empty() || first.byte(0) != '$' { return .Some(in_lines(v)) }
+    for i in 0u64..heretic.STORIES.len() { if alike(first[1..first.len()], "intertext_heretic_e${i + 1}") { return .Some(heretic.STORIES[i].clone()) } }
+    n.problem(line, "it doesn't say what $first is")
+    .None
+}
 
 /// Takes one line about a level.
 priv fn Notes.takes(mut n: Notes, mut l: LevelNote, line: i32, key: str, v: Vec<str>) {
     if v.is_empty() { n.problem(line, "$key says nothing"); return }
     let first: str = v[0].clone()
     let about: str = small(key)
-    if n.heretic && HERETIC_LEAVES.any({ k => about == k }) { n.left_out = true; return }
     match about {
         "levelname" => l.name = first,
         "label" => { l.labelled = true; l.label = if alike(first, "clear") { "" } else { first } },
@@ -190,8 +202,8 @@ priv fn Notes.takes(mut n: Notes, mut l: LevelNote, line: i32, key: str, v: Vec<
         "endpic" => { l.end_picture = n.lump(line, first); if !l.end_picture.is_empty() { l.after = .Picture } },
         "endbunny" => { if yes(first) { l.after = .Rabbit } },
         "endcast" => { if yes(first) { l.after = .Cast } },
-        "intertext" => { l.told = true; l.tale = if alike(first, "clear") { "" } else { in_lines(v) } },
-        "intertextsecret" => { l.secret_told = true; l.secret_tale = if alike(first, "clear") { "" } else { in_lines(v) } },
+        "intertext" => if n.story(line, v) is .Some(tale) { l.told = true; l.tale = tale },
+        "intertextsecret" => if n.story(line, v) is .Some(tale) { l.secret_told = true; l.secret_tale = tale },
         "interbackdrop" => l.floor = n.lump(line, first),
         "intermusic" => l.tale_music = n.lump(line, first),
         "episode" => {
@@ -204,13 +216,14 @@ priv fn Notes.takes(mut n: Notes, mut l: LevelNote, line: i32, key: str, v: Vec<
         "bossaction" => {
             if alike(first, "clear") { l.no_usual_deeds = true; l.deeds.clear(); return }
             if v.len() != 3 { n.problem(line, "a bossaction needs a thing, a special and a tag"); return }
-            let kind: i32 = thing_named(first)
+            let kind: i32 = thing_named(first, n.heretic)
             let special: i32 = number_at(v[1]) ?? 0
             let tag: i32 = number_at(v[2]) ?? 0
-            if kind < 0 { n.problem(line, "it doesn't know a thing called $first"); return }
+            if kind < 0 { n.problem(line, if n.heretic { "a bossaction is for an Ironlich, a Minotaur or a Sorcerer2, not for $first" } else { "it doesn't know a thing called $first" }); return }
             // Doors that open where you touch them need a place to be. Without a tag, only leaving the level means something.
             let by_hand: bool = match special { 1 | 26 | 27 | 28 | 31 | 32 | 33 | 34 | 99 | 117 | 118 | 133 | 134 | 135 | 136 | 137 => true, _ => false }
-            if by_hand || special <= 0 || (tag == 0 && special != 11 && special != 51 && special != 52 && special != 124) { n.problem(line, "that bossaction can't do anything"); return }
+            let alone: bool = match special { 11 | 51 | 52 => true, 124 => !n.heretic, 105 | KILLS_ALL => n.heretic, _ => false }
+            if by_hand || special <= 0 || (tag == 0 && !alone) { n.problem(line, "that bossaction can't do anything"); return }
             l.deeds.push(BossDeed { kind, special, tag })
         },
         // Ports have settings of their own in here, and may.
@@ -330,7 +343,6 @@ pub fn read_level_notes() needs { Play } {
         release_lump(i)
         let notes: Notes = read_notes(text.view_of(), is_heretic())
         for p in notes.problems { print_text("UMAPINFO: $p\n") }
-        if notes.left_out { print_text("UMAPINFO: Heretic takes the levels' names, order, skies and music from it here, and leaves out the rest\n") }
         // An add-on can hide the game's own episodes, but not those of others.
         if notes.clears { set_own_chapters_gone(true) }
         for c in notes.chapters { menu.push(c.clone()) }
@@ -446,12 +458,17 @@ test "broken notes about levels" {
     for bad in ["", "map", "map {", "map MAP01", "map MAP01 {", "map MAP01 { a", "map MAP01 { a =", "map MAP01 { a = ,", "map MAP01 { a = \"", "/*", "/", "\"", "}", "= = =", "map MAP01 { episode = }"] { assert read_notes(bad, false).levels.len() <= 1 }
 }
 
-test "what Heretic takes of it" {
-    let n: Notes = read_notes(b"map E1M1 { levelname = \"The Plaza\" label = clear skytexture = \"SKY6\" music = \"MUS_E2M2\" next = \"E2M4\" nextsecret = \"E1M9\" episode = \"\", \"Mine\", \"m\" exitanim = \"X\" }\nmap E1M8 { bossaction = Ironlich, 102, 666 endpic = \"CREDIT\" intertext = \"$a\" }", true)
-    assert n.problems.is_empty() && n.left_out && n.chapters.is_empty() && n.starts.is_empty() && n.levels.len() == 2
+test "what add-ons say about Heretic's levels" {
+    let n: Notes = read_notes(b"map E1M1 { levelname = \"The Plaza\" label = clear skytexture = \"SKY6\" music = \"MUS_E2M2\" next = \"E2M4\" nextsecret = \"E1M9\" episode = clear episode = \"\", \"Mine\", \"m\" exitanim = \"X\" intertext = \"a\", \"b\" }\nmap E1M8 { bossaction = clear bossaction = Ironlich, 515, 0 bossaction = ironlich, 102, 666 endpic = \"CREDIT\" intertext = \"$intertext_heretic_e1\" }", true)
+    assert n.problems.is_empty() && n.clears && n.levels.len() == 2 && n.starts == ["E1M1"]
+    assert n.chapters == [Chapter { picture: "", title: "Mine", letter: 'm' }]
     let one: LevelNote = n.levels[0].clone()
-    assert one.name == "The Plaza" && one.labelled && one.sky == "SKY6" && one.music == "MUS_E2M2" && one.next == "E2M4" && one.secret == "E1M9" && one.after == .Goes
+    assert one.name == "The Plaza" && one.labelled && one.sky == "SKY6" && one.music == "MUS_E2M2" && one.next == "E2M4" && one.secret == "E1M9" && one.after == .Goes && one.tale == "a\nb"
     let last: LevelNote = n.levels[1].clone()
-    assert last.after == .Picture && last.deeds.is_empty() && !last.told
-    assert !read_notes(b"map E1M1 { levelname = \"x\" author = \"y\" }", true).left_out
+    assert last.after == .Picture && last.told && last.tale == heretic.STORIES[0] && last.no_usual_deeds
+    assert last.deeds == [BossDeed { kind: heretic.MT_HEAD, special: KILLS_ALL, tag: 0 }, BossDeed { kind: heretic.MT_HEAD, special: 102, tag: 666 }]
+    // Each game has its own monsters, ways to leave and stories.
+    let odd: Notes = read_notes(b"map E1M1 { bossaction = Fatso, 23, 666 bossaction = Minotaur, 124, 0 bossaction = Minotaur, 1, 5 intertext = \"$intertext_other\" }", true)
+    assert odd.problems.len() == 4 && odd.levels[0].deeds.is_empty() && !odd.levels[0].told
+    assert read_notes(b"map E1M1 { bossaction = Ironlich, 515, 0 }", false).problems.len() == 1
 }

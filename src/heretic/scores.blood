@@ -31,6 +31,8 @@ pub struct Scores {
     sounds: i32, showed: i32,
     /// Whether no map of the way shows: the last episodes have none, and an add-on may go elsewhere than it says.
     no_way: bool,
+    /// The lumps that an add-on has behind the deeds and behind what comes next, or -1. The second has a page only then.
+    leave: i32, enter: i32,
 }
 
 pub fn Scores.start(mut s: Scores) needs { doom.Play } {
@@ -41,7 +43,10 @@ pub fn Scores.start(mut s: Scores) needs { doom.Play } {
     s.time = 0
     s.next_at = 0
     let episode: i32 = doom.gameepisode()
-    s.no_way = episode > 3 || doom.outcome().next_episode() != episode || doom.gamemap() != usual_next(doom.level_before())
+    let (here, next) = (doom.info_for(episode, doom.level_before()), doom.info_for(doom.outcome().next_episode(), doom.gamemap()))
+    s.leave = if here.some() { doom.lump_if(here.leave()) } else { -1 }
+    s.enter = if next.some() { doom.lump_if(next.enter()) } else { -1 }
+    s.no_way = s.leave >= 0 || s.enter >= 0 || episode > 3 || doom.outcome().next_episode() != episode || doom.gamemap() != usual_next(doom.level_before())
     doom.h_close_map()
     doom.change_music(MUS_INTR, true)
 }
@@ -68,7 +73,7 @@ pub fn Scores.tic(mut s: Scores) needs { doom.Play } {
         s.on = false
         spoil_bar()
         doom.set_border_stale(true)
-        doom.set_gameaction(doom.GA_WORLDDONE)
+        if has_story() { doom.h_start_story() } else { doom.set_gameaction(doom.GA_WORLDDONE) }
         return
     }
     if wants_on() { s.skips = true }
@@ -76,7 +81,7 @@ pub fn Scores.tic(mut s: Scores) needs { doom.Play } {
     s.time += 1
     if s.next_at < s.time {
         s.shows += 1
-        if later && s.shows >= LEFT { s.shows = OVER }
+        if later && s.shows == LEFT { s.shows = if s.enter >= 0 { NEXT } else { OVER } }
         match s.shows {
             DEEDS => s.next_at = s.time + (if later { DEEDS_LAST_LATER } else { DEEDS_LAST }),
             LEFT => s.next_at = s.time + LEFT_LASTS,
@@ -88,7 +93,7 @@ pub fn Scores.tic(mut s: Scores) needs { doom.Play } {
     s.skips = false
     if s.shows == DEEDS && s.time < ALL_THERE { s.time = ALL_THERE; return }
     doom.start_sound(0, SFX_DORCLS)
-    if s.shows < NEXT && !later { s.shows = NEXT; return }
+    if s.shows < NEXT && (!later || s.enter >= 0) { s.shows = NEXT; return }
     s.shows = OVER
     s.left = LEAVES_IN
 }
@@ -101,8 +106,14 @@ pub fn Scores.draw(mut s: Scores) needs { doom.Play } {
     if s.shows == NEXT && s.showed != NEXT { doom.start_sound(0, SFX_PSTOP) }
     s.showed = s.shows
     if s.shows == DEEDS {
-        cover("FLOOR16", doom.SCREEN_H)
+        if !fill(s.leave) { cover("FLOOR16", doom.SCREEN_H) }
         if !doom.netgame() { s.draw_alone() } else if doom.deathmatch() == 0 { s.draw_together() } else { s.draw_against() }
+        return
+    }
+    if s.no_way {
+        if !fill(s.enter) { cover("FLOOR16", doom.SCREEN_H) }
+        write_middle(10, "NOW ENTERING:")
+        write_next(20)
         return
     }
     if doom.margin() > 0 { doom.black_sides() }
@@ -110,10 +121,21 @@ pub fn Scores.draw(mut s: Scores) needs { doom.Play } {
     if s.shows == LEFT { s.draw_left() } else { s.draw_next() }
 }
 
-priv fn write_next(y: i32) needs { doom.Play } { write_title(y, title_of(doom.outcome().next_episode(), doom.gamemap())) }
+priv fn write_next(y: i32) needs { doom.Play } { write_level(y, doom.outcome().next_episode(), doom.gamemap()) }
+
+/// Writes a level's name, or shows the picture of it that an add-on has.
+priv fn write_level(y: i32, episode: i32, map: i32) needs { doom.Play } {
+    let i: doom.LevelInfo = doom.info_for(episode, map)
+    let n: i32 = if i.some() { doom.lump_if(i.picture()) } else { -1 }
+    if can_show(n, 0, 0) {
+        let x: i32 = 160 - picture(n).width() / 2
+        if can_show(n, x, y) { picture(n).draw(x, y); return }
+    }
+    write_title(y, title_of(episode, map))
+}
 
 priv fn write_finished() needs { doom.Play } {
-    write_title(3, title_of(doom.gameepisode(), doom.level_before()))
+    write_level(3, doom.gameepisode(), doom.level_before())
     write_middle(25, "FINISHED")
 }
 

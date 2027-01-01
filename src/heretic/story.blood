@@ -1,9 +1,11 @@
-/// The story after an episode of Heretic, and the pictures after that. Once its `f_finale.c`.
+/// The story after an episode of Heretic, and the pictures after that. An add-on can have one after any level. Once its `f_finale.c`.
 namespace heretic
 
 /// How many tics a letter takes, and how long all of them stay.
 priv const LETTER_TICS: i32 = 3
 priv const STAYS: i32 = 250
+/// How soon a button leaves a story that the game goes on after. The original has none of those.
+priv const CAN_LEAVE: i32 = 50
 
 /// The floor behind each story.
 priv const FLOORS: [str; 5] = ["FLOOR25", "FLATHUH1", "FLTWAWA2", "FLOOR28", "FLOOR08"]
@@ -17,9 +19,20 @@ pub struct Story {
     under_water: bool,
     /// How far D'Sparil's picture has come up, in pixels of the screen, and when it moves on.
     risen: i32, next_at: i32,
+    /// What an add-on says about the level that ended, its story, or 0, and what comes after that.
+    info: doom.LevelInfo, tale: u64, then: i32,
 }
 
-pub fn Story.start(mut s: Story) needs { doom.Parts, doom.Vars, std.Unsafe } {
+/// What an add-on says about the level that ended.
+priv fn info_before() -> doom.LevelInfo needs { doom.Vars, std.Unsafe } { doom.info_for(doom.gameepisode(), doom.outcome().last_level() + 1) }
+
+/// The address of the story that an add-on has after that, or 0.
+priv fn tale_before(i: doom.LevelInfo) -> u64 needs { doom.Vars, std.Unsafe } { if !i.some() { 0 } else if doom.plans().secret() { i.secret_tale() } else { i.tale() } }
+
+/// Whether there is a story before the next level.
+pub fn has_story() -> bool needs { doom.Vars, std.Unsafe } { tale_before(info_before()) != 0 }
+
+pub fn Story.start(mut s: Story) needs { doom.Engine, doom.Parts, doom.Vars, std.Unsafe } {
     doom.set_gameaction(doom.GA_NOTHING)
     doom.set_gamestate(doom.GS_FINALE)
     doom.set_viewactive(false)
@@ -27,25 +40,54 @@ pub fn Story.start(mut s: Story) needs { doom.Parts, doom.Vars, std.Unsafe } {
     drop_message(doom.player_at(doom.consoleplayer()))
     s.part = 0
     s.time = 0
-    doom.change_music(MUS_CPTD, true)
+    let i: doom.LevelInfo = info_before()
+    s.info = i
+    s.tale = tale_before(i)
+    s.then = if !doom.outcome().ends() { doom.AFTER_GOES } else if i.some() && i.ends() { i.after() } else { doom.AFTER_USUAL }
+    let song: i32 = if i.some() && i.tale_music() != doom.key_of("MUS_CPTD") { doom.lump_if(i.tale_music()) } else { -1 }
+    doom.change_music(if song >= 0 { song_of_lump(song) } else { MUS_CPTD }, true)
+    // An add-on can leave it out, and one that ends the game its own way has to bring its own.
+    let none: bool = i.some() && (if doom.plans().secret() { i.secret_told() } else { i.told() })
+    if s.tale == 0 && (none || s.then != doom.AFTER_USUAL) { s.end_words() }
 }
+
+/// What comes after the words: the next level, or the pictures.
+priv fn Story.end_words(mut s: Story) needs { doom.Vars, std.Unsafe } {
+    if s.then == doom.AFTER_GOES {
+        spoil_bar()
+        doom.set_border_stale(true)
+        doom.set_gameaction(doom.GA_WORLDDONE)
+        return
+    }
+    s.time = 0
+    s.part = 1
+}
+
+priv fn Story.words(s: Story) -> str needs { std.Unsafe, doom.Vars } { if s.tale != 0 { text_at(s.tale) } else { STORIES[told()].clone() } }
 
 priv fn told() -> u64 needs { doom.Vars, std.Unsafe } { (std.num.clamp(doom.gameepisode(), 1, 5) - 1).to_u64() }
 
 pub fn Story.tic(mut s: Story) needs { doom.Vars, std.Unsafe } {
     s.time += 1
-    if s.part == 0 && s.time > STORIES[told()].len().to_i32() * LETTER_TICS + STAYS { s.time = 0; s.part = 1 }
+    if s.part != 0 { return }
+    let leaves: bool = s.then == doom.AFTER_GOES && s.time > CAN_LEAVE && doom.anyone_holds()
+    if leaves || s.time > s.words().len().to_i32() * LETTER_TICS + STAYS { s.end_words() }
 }
 
 /// Any key leaves the picture under water. Says whether one did.
 pub fn Story.take(mut s: Story) -> bool needs { doom.Vars, std.Unsafe } {
-    if s.part != 1 || doom.gameepisode() != 2 { return false }
+    if s.part != 1 || s.then != doom.AFTER_USUAL || doom.gameepisode() != 2 { return false }
     s.part = 2
     true
 }
 
 pub fn Story.draw(mut s: Story) needs { doom.Raw } {
     if s.part == 0 { s.write_story(); return }
+    if s.then != doom.AFTER_USUAL {
+        // Doom's other endings are not in this game.
+        if s.then != doom.AFTER_PICTURE || !fill(doom.lump_if(s.info.end_picture())) { show_page("CREDIT") }
+        return
+    }
     match doom.gameepisode() {
         2 => s.draw_under_water(),
         3 => s.draw_demon(),
@@ -54,17 +96,19 @@ pub fn Story.draw(mut s: Story) needs { doom.Raw } {
 }
 
 priv fn Story.write_story(s: Story) needs { doom.Raw } {
-    cover(FLOORS[told()], doom.SCREEN_H)
+    if !s.info.some() || !fill(doom.lump_if(s.info.floor())) { cover(FLOORS[told()], doom.SCREEN_H) }
     let (x, y) = (20i32, 5i32)
     let left: i32 = std.num.max((s.time - 10) / LETTER_TICS, 0)
-    for c in std.bytes.of_str(STORIES[told()]) {
+    for c in std.bytes.of_str(s.words()) {
         if left == 0 { return }
         left -= 1
         if c == '\n' { x = 20; y += 9; continue }
         let up: i32 = doom.capital(c.to_i32())
         if up < 33 { x += 5; continue }
         let wide: i32 = letter_width(up.to_u8())
-        if x + wide > doom.SCREEN_W { return }
+        // The original ends here. An add-on's story goes on in its next line, and ends below the screen.
+        if x + wide > doom.SCREEN_W { if s.tale == 0 { return }; x = doom.SCREEN_W; continue }
+        if !has_letter_room(x, y, up.to_u8()) { return }
         draw_letter(x, y, up.to_u8())
         x += wide
     }

@@ -51,7 +51,8 @@ pub struct Menu {
     time: i32,
     /// Which page of the help shows, or 0.
     info: i32,
-    episode: i32,
+    /// The episode that was chosen, and the level that it starts with if an add-on says so, or 0.
+    episode: i32, map: i32,
     /// Whether you are typing a name, for which slot, and how many letters it has.
     types: bool, slot: i32, count: i32,
     /// The slots' names, which of them have a game, and whether that is known. Then the name that you are changing, as it was.
@@ -107,13 +108,36 @@ priv fn Menu.go(mut m: Menu, page: i32) {
     m.line = m.last[page.to_u64()]
 }
 
+/// How many of the game's own episodes there are to choose. Those of add-ons come after them, as many as fit.
+priv fn own_episodes() -> i32 needs { doom.Vars, std.Unsafe } { if doom.own_chapters_gone() { 0 } else if doom.gamemode() == doom.RETAIL { 5 } else { 3 } }
+
+/// The add-on's episode at line `i`, or none.
+priv fn chapter(page: i32, i: i32) -> doom.ChapterInfo needs { doom.Vars, std.Unsafe } {
+    if page == EPISODES && i >= own_episodes() { doom.chapter_at(i - own_episodes()) } else { doom.NO_CHAPTERINFO }
+}
+
+/// What an add-on's episode is called, or else the level it starts with.
+priv fn chapter_name(c: doom.ChapterInfo) -> str needs { doom.Vars, std.Unsafe } {
+    if c.title() != 0 { return text_at(c.title()).upper() }
+    let (episode, map) = doom.level_at_place(c.place())
+    title_of(episode, map)
+}
+
+/// The key that goes to line `i`, as a capital, or 0.
+priv fn key_for(page: i32, i: i32) -> i32 needs { doom.Vars, std.Unsafe } {
+    let c: doom.ChapterInfo = chapter(page, i)
+    if c.some() && c.letter() != 0 { return doom.capital(c.letter()) }
+    let text: str = if c.some() { chapter_name(c) } else { text_of(page, i) }
+    if text.is_empty() { 0 } else { text.byte(0).to_i32() }
+}
+
 /// What line `i` says. Those for saved games say nothing.
 priv fn text_of(page: i32, i: i32) -> str { if page >= LOADING { "" } else { LINES[page.to_u64()][i.to_u64()] } }
 
-priv fn is_gap(page: i32, i: i32) -> bool { page < LOADING && text_of(page, i).is_empty() }
+priv fn is_gap(page: i32, i: i32) -> bool { page < LOADING && page != EPISODES && text_of(page, i).is_empty() }
 
 priv fn count_of(page: i32) -> i32 needs { doom.Vars, std.Unsafe } {
-    match page { EPISODES => if doom.gamemode() == doom.RETAIL { 5 } else { 3 }, MORE_OPTIONS | LOADING | SAVING => 6, FILES => 2, _ => 5 }
+    match page { EPISODES => std.num.min(own_episodes() + doom.chapters(), doom.MOST_CHAPTERS), MORE_OPTIONS | LOADING | SAVING => 6, FILES => 2, _ => 5 }
 }
 
 // Keys.
@@ -242,8 +266,7 @@ priv fn Menu.take_in_menu(mut m: Menu, key: i32) -> bool needs { doom.Play } {
         },
         _ => {
             for i in 0i32..count {
-                let text: str = text_of(m.page, i)
-                if !text.is_empty() && text.byte(0).to_i32() == doom.capital(key) { m.line = i; return true }
+                if key != 0 && key_for(m.page, i) == doom.capital(key) { m.line = i; return true }
             }
             return false
         },
@@ -281,11 +304,20 @@ priv fn Menu.choose(mut m: Menu) needs { doom.Play } {
         (MAIN, 3) => m.show_info(),
         (MAIN, _) => ask(ASKS_QUIT),
         (EPISODES, n) => {
+            let c: doom.ChapterInfo = chapter(EPISODES, n)
+            if c.some() {
+                let (episode, map) = doom.level_at_place(c.place())
+                m.episode = episode
+                m.map = map
+                m.go(SKILLS)
+                return
+            }
             if doom.gamemode() == doom.SHAREWARE && n > 0 { insist(player(), c"ONLY AVAILABLE IN THE REGISTERED VERSION"); return }
             m.episode = n + 1
+            m.map = 0
             m.go(SKILLS)
         },
-        (SKILLS, n) => { doom.plan_game(n, m.episode, std.num.max(doom.first_map(m.episode), 1)); m.close() },
+        (SKILLS, n) => { doom.plan_game(n, m.episode, if m.map != 0 { m.map } else { std.num.max(doom.first_map(m.episode), 1) }); m.close() },
         (OPTIONS, 0) => end_game(),
         (OPTIONS, 1) => change_messages(),
         (OPTIONS, _) => m.go(MORE_OPTIONS),
@@ -439,8 +471,8 @@ pub fn Menu.draw(mut m: Menu) needs { doom.Raw } {
     }
     if doom.screenblocks() < 10 { doom.set_border_stale(true) }
     let (x, top, _) = PAGES[m.page.to_u64()]
-    // Two more episodes need more room.
-    let y: i32 = if m.page == EPISODES && doom.gamemode() == doom.RETAIL { top - LINE_H } else { top }
+    // More than three episodes need more room.
+    let y: i32 = if m.page == EPISODES && count_of(EPISODES) > 3 { top - LINE_H } else { top }
     match m.page {
         MAIN => {
             let frame: i32 = m.time / 3 % 18
@@ -462,8 +494,19 @@ pub fn Menu.draw(mut m: Menu) needs { doom.Raw } {
         },
         _ => (),
     }
-    for i in 0i32..count_of(m.page) { write_large(x, y + i * LINE_H, text_of(m.page, i), false) }
+    for i in 0i32..count_of(m.page) {
+        let c: doom.ChapterInfo = chapter(m.page, i)
+        if c.some() { draw_chapter(c, x, y + i * LINE_H) } else { write_large(x, y + i * LINE_H, text_of(m.page, i), false) }
+    }
     named(if (m.time & 16) != 0 { "M_SLCTR1" } else { "M_SLCTR2" }).draw(x - 28, y + m.line * LINE_H - 1)
+}
+
+/// Draws the line of an add-on's episode: its picture if it has one, or its name, as large as it fits.
+priv fn draw_chapter(c: doom.ChapterInfo, x: i32, y: i32) needs { doom.Raw } {
+    let n: i32 = doom.lump_if(c.picture())
+    if can_show(n, x, y) { picture(n).draw(x, y); return }
+    let (name, room) = (chapter_name(c), doom.SCREEN_W - x - 4)
+    if fits_large(name, room) { write_large(x, y, name, false) } else { write(x, y + 5, as_fits(name, room)) }
 }
 
 priv fn Menu.draw_question(m: Menu) needs { doom.Raw } {

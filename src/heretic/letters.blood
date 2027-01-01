@@ -66,14 +66,18 @@ pub fn write_large_middle(y: i32, text: [u8], shadow: bool) needs { doom.Raw } {
 
 /// Writes a level's name in the middle, as large as it fits. An add-on can have a longer one, or signs that the large font hasn't.
 pub fn write_title(y: i32, text: str) needs { doom.Raw } {
+    if fits_large(text, doom.SCREEN_W - 8) { write_large_middle(y, text, true) } else { write_middle(y + 5, as_fits(text, doom.SCREEN_W - 8)) }
+}
+
+/// Whether the large font has all of a text's letters, and it fits into `room` pixels.
+pub fn fits_large(text: str, room: i32) -> bool needs { doom.Raw } {
     let gaps: i32 = 0
-    let known: bool = true
     for c in std.bytes.of_str(text) {
         if c == ' ' { gaps += 1 }
-        if c.to_i32() - 32 >= LETTERS { known = false }
+        if c.to_i32() - 32 >= LETTERS { return false }
     }
     // Gaps are wider than they count, and that's all on the right.
-    if known && width(LARGE, std.bytes.of_str(text)) + 2 * (LARGE_GAP - GAP) * gaps < doom.SCREEN_W - 8 { write_large_middle(y, text, true) } else { write_middle(y + 5, as_fits(text, doom.SCREEN_W - 8)) }
+    width(LARGE, std.bytes.of_str(text)) + 2 * (LARGE_GAP - GAP) * gaps < room
 }
 
 /// As much of a text as fits into `room` pixels in the small font.
@@ -85,6 +89,8 @@ pub fn as_fits(text: str, room: i32) -> str needs { doom.Raw } {
 
 /// How wide a letter is where messages and stories have them, a pixel more than elsewhere.
 pub fn letter_width(c: u8) -> i32 needs { doom.Raw } { let p: doom.Picture = letter(SMALL, c); if p.some() { p.width() } else { 0 } }
+
+pub fn has_letter_room(x: i32, y: i32, c: u8) -> bool needs { doom.Raw } { let p: doom.Picture = letter(SMALL, c); !p.some() || doom.has_room(x, y, p.at) }
 
 pub fn draw_letter(x: i32, y: i32, c: u8) needs { doom.Raw } { let p: doom.Picture = letter(SMALL, c); if p.some() { p.draw(x, y) } }
 
@@ -152,8 +158,41 @@ pub fn show_lump(n: i32) needs { doom.Raw } {
 }
 
 /// Covers the first `rows` rows of the screen with a flat, and in a wide window what is beside it.
-pub fn cover(name: str, rows: i32) needs { doom.Raw } {
-    let tile: u64 = doom.cache_lump(doom.must_find_named(name), doom.PU_CACHE).raw()
+pub fn cover(name: str, rows: i32) needs { doom.Raw } { cover_with(doom.must_find_named(name), rows) }
+
+/// Fills the screen with a lump that an add-on names: just pixels, as Heretic has them, a flat, or a picture. False if it's none of them.
+pub fn fill(n: i32) -> bool needs { doom.Raw } {
+    if n < 0 { return false }
+    let size: i32 = doom.lump_size(n)
+    if size == doom.SCREEN_W * doom.SCREEN_H { show_lump(n); return true }
+    if size == FLAT || (size > FLAT && n > doom.must_find_named("F_START") && n < doom.must_find_named("F_END")) { cover_with(n, doom.SCREEN_H); return true }
+    if !can_show(n, 0, 0) { return false }
+    if doom.margin() > 0 { doom.black_sides() }
+    // It can be smaller than the screen, or have holes.
+    doom.clear(doom.screen_at(), doom.SCREEN_W * doom.SCREEN_H)
+    if doom.sharp() { doom.cover_all(true) }
+    picture(n).draw(0, 0)
+    true
+}
+
+/// Whether lump `n` is a picture that can be drawn there. An add-on can name anything.
+pub fn can_show(n: i32, x: i32, y: i32) -> bool needs { doom.Raw } {
+    if n < 0 { return false }
+    let size: i32 = doom.lump_size(n)
+    if size <= PICTURE_HEAD { return false }
+    let p: doom.Picture = picture(n)
+    let columns: i32 = PICTURE_HEAD + 4 * p.width()
+    if p.width() < 1 || p.height() < 1 || columns > size { return false }
+    for i in 0i32..p.width() { let at: i32 = doom.load_at<i32>(p.at + PICTURE_HEAD.to_u64(), i); if at < columns || at >= size { return false } }
+    doom.has_room(x, y, p.at)
+}
+
+/// How large a flat is, if it doesn't move, and what comes before a picture's columns.
+priv const FLAT: i32 = 4096
+priv const PICTURE_HEAD: i32 = 8
+
+priv fn cover_with(n: i32, rows: i32) needs { doom.Raw } {
+    let tile: u64 = doom.cache_lump(n, doom.PU_CACHE).raw()
     if doom.margin() > 0 { doom.tile_sides(tile, 0) }
     for y in 0i32..rows {
         for x in 0i32..doom.SCREEN_W / 8 {

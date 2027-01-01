@@ -13,6 +13,13 @@ priv fn on_screen(x: i32, y: i32, width: i32, height: i32) -> bool {
     x >= 0 && x + width <= SCREEN_W && y >= 0 && y + height <= SCREEN_H
 }
 
+/// Whether `draw_patch` can draw a patch there, instead of stopping the game.
+pub fn has_room(x: i32, y: i32, patch: u64) -> bool needs { Engine, Vars, std.Unsafe } {
+    let (left, top) = corner_of(x, y, patch)
+    let p: Picture = Picture { at: patch }
+    can_draw(left, top, patch) || (extra_width(p.width()) > 0 && left == 0 && on_screen(0, top, SCREEN_W, p.height()))
+}
+
 /// Draws the patch at `patch`, whose own offsets say what part of it goes to (`x`, `y`).
 pub fn draw_patch(x: i32, y: i32, patch: u64) needs { Engine, Vars, std.Unsafe } {
     let (left, top) = corner_of(x, y, patch)

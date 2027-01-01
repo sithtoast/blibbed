@@ -282,8 +282,18 @@ pub fn kill_all() needs { doom.Play } {
     }
 }
 
-/// When the last boss of an episode dies, the way out opens. After the first episode, all the others die too.
+/// When the last boss of an episode dies, the way out opens. After the first episode, all the others die too. An add-on can say what
+/// happens instead, in any level.
 pub fn boss_dies(m: doom.Mobj) needs { doom.Play } {
+    let i: doom.LevelInfo = doom.info_here()
+    if i.some() && (i.no_usual_deeds() || i.deed_count() > 0) {
+        if !doom.last_of_kind(m) { return }
+        let kind: i32 = m.kind()
+        for n in 0i32..i.deed_count() {
+            if doom.load_at<i32>(i.deeds(), n * 3) == kind { doom.do_deed(m, doom.load_at<i32>(i.deeds(), n * 3 + 1), doom.load_at<i32>(i.deeds(), n * 3 + 2)) }
+        }
+        return
+    }
     let boss: i32 = match doom.gameepisode() { 1 | 4 => MT_HEAD, 2 | 5 => MT_MINOTAUR, 3 => MT_SORCERER2, _ => -1 }
     if doom.gamemap() != 8 || m.kind() != boss || !doom.last_of_kind(m) { return }
     if doom.gameepisode() > 1 { kill_all() }

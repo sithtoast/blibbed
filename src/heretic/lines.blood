@@ -5,8 +5,21 @@ namespace heretic
 /// Does what a line does when `m` crosses it, from the front (`side` 0) or the back (1).
 pub fn cross_line(line: doom.LineRef, side: i32, m: doom.Mobj) needs { doom.Play } {
     let special: i32 = line.special()
-    let tag: i32 = line.tag()
     if !m.player().some() && special != 39 && special != 97 && special != 4 { return }
+    cross(line, side, m)
+}
+
+/// Does what a line would, that isn't in the level, for the last boss of its kind. A special is either for walking or for using.
+pub fn do_line(line: doom.LineRef, m: doom.Mobj) needs { doom.Play } {
+    if line.special() == doom.KILLS_ALL { kill_all(); return }
+    let special: i32 = line.special()
+    cross(line, 0, m)
+    if line.special() == special { let _ = use_works(m, line, special) }
+}
+
+priv fn cross(line: doom.LineRef, side: i32, m: doom.Mobj) needs { doom.Play } {
+    let special: i32 = line.special()
+    let tag: i32 = line.tag()
     match special {
         2 | 86 => { let _ = doom.move_doors(tag, doom.DOOR_OPEN) },
         3 | 75 => { let _ = doom.move_doors(tag, doom.DOOR_CLOSE) },
@@ -65,12 +78,20 @@ pub fn shoot_line(m: doom.Mobj, line: doom.LineRef) needs { doom.Play } {
 /// Uses a door or a switch. False when it isn't for monsters.
 pub fn use_line(m: doom.Mobj, line: doom.LineRef) -> bool needs { doom.Play } {
     let special: i32 = line.special()
-    let tag: i32 = line.tag()
     if !m.player().some() {
         if (line.flags() & doom.ML_SECRET) != 0 { return false }
         if special != 1 && special != 32 && special != 33 && special != 34 { return false }
     }
-    let worked: bool = match special {
+    if use_works(m, line, special) {
+        doom.flip_switch(line, match special { 42 | 43 | 45 | 60 | 61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 => true, _ => false })
+    }
+    true
+}
+
+/// Does what using a line does. Says whether a switch on it turns.
+priv fn use_works(m: doom.Mobj, line: doom.LineRef, special: i32) -> bool needs { doom.Play } {
+    let tag: i32 = line.tag()
+    match special {
         1 | 26 | 27 | 28 | 31 | 32 | 33 | 34 => { doom.use_door(line, m); false },
         7 => build_stairs(line, 8),
         107 => build_stairs(line, 16),
@@ -94,10 +115,6 @@ pub fn use_line(m: doom.Mobj, line: doom.LineRef) -> bool needs { doom.Play } {
         103 | 61 => doom.move_doors(tag, doom.DOOR_OPEN),
         _ => false,
     }
-    if worked {
-        doom.flip_switch(line, match special { 42 | 43 | 45 | 60 | 61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 => true, _ => false })
-    }
-    true
 }
 
 /// Whether the player has the key for a door with this special. If not, says so.

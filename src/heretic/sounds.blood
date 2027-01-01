@@ -216,7 +216,7 @@ pub fn begin_level_sounds(mut s: doom.Sound) needs { doom.Raw } {
     let usual: i32 = (doom.gameepisode() - 1) * 9 + doom.gamemap() - 1
     let i: doom.LevelInfo = doom.info_here()
     let said: i32 = if !i.some() || i.music() == song_key(usual) { -1 } else { doom.lump_if(i.music()) }
-    if said >= 0 { play_lump(mut s, SONG_COUNT + said, said, true) } else { play_song(mut s, usual, true) }
+    if said >= 0 { play_song(mut s, song_of_lump(said), true) } else { play_song(mut s, usual, true) }
     for n in 0u64..doom.SOUND_SLOTS.to_u64() { if s.heretic.made[n].on { let from: u64 = s.heretic.made[n].from; hush(mut s, from) } }
     for n in 0u64..doom.SOUND_SLOTS.to_u64() { s.heretic.made[n] = Made { on: false, id: 0, from: 0, matters: 0 } }
 }
@@ -227,11 +227,16 @@ priv fn song_key(song: i32) -> u64 { if song < 0 || song >= SONG_COUNT { 0 } els
 /// Plays a song, unless it's the one that was asked for last.
 pub fn play_song(mut s: doom.Sound, song: i32, looping: bool) needs { doom.Raw } {
     if song + 1 == s.heretic.song { return }
+    if song >= FIRST_LUMP { play_lump(mut s, song, song - FIRST_LUMP, looping); return }
     if song < 0 || song >= SONG_COUNT { if s.heretic.any_song { s.stop_music() }; return }
     play_lump(mut s, song, doom.must_find_named("MUS_${SONGS[song.to_u64()]}"), looping)
 }
 
-/// Plays the song in a lump, which has the number `song` here. One of an add-on's has that of its lump after the game's own.
+/// The song in lump 0, and the number of the one in lump `n`, for `play_song`. Those are for what add-ons name.
+priv const FIRST_LUMP: i32 = 10000
+pub fn song_of_lump(n: i32) -> i32 { FIRST_LUMP + n }
+
+/// Plays the song in a lump, which has the number `song` here.
 priv fn play_lump(mut s: doom.Sound, song: i32, lump: i32, looping: bool) needs { doom.Raw } {
     if song + 1 == s.heretic.song { return }
     if s.heretic.any_song { s.stop_music() }
