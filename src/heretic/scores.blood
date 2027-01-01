@@ -29,6 +29,8 @@ pub struct Scores {
     skips: bool,
     /// How many sounds the deeds have made, and which part the last frame showed.
     sounds: i32, showed: i32,
+    /// Whether no map of the way shows: the last episodes have none, and an add-on may go elsewhere than it says.
+    no_way: bool,
 }
 
 pub fn Scores.start(mut s: Scores) needs { doom.Play } {
@@ -38,6 +40,8 @@ pub fn Scores.start(mut s: Scores) needs { doom.Play } {
     s.skips = false
     s.time = 0
     s.next_at = 0
+    let episode: i32 = doom.gameepisode()
+    s.no_way = episode > 3 || doom.outcome().next_episode() != episode || doom.gamemap() != usual_next(doom.level_before())
     doom.h_close_map()
     doom.change_music(MUS_INTR, true)
 }
@@ -68,7 +72,7 @@ pub fn Scores.tic(mut s: Scores) needs { doom.Play } {
         return
     }
     if wants_on() { s.skips = true }
-    let later: bool = doom.gameepisode() > 3
+    let later: bool = s.no_way
     s.time += 1
     if s.next_at < s.time {
         s.shows += 1
@@ -106,10 +110,10 @@ pub fn Scores.draw(mut s: Scores) needs { doom.Play } {
     if s.shows == LEFT { s.draw_left() } else { s.draw_next() }
 }
 
-priv fn name_of(map: i32) -> str needs { doom.Vars, std.Unsafe } { place_name(doom.gameepisode(), map) }
+priv fn write_next(y: i32) needs { doom.Play } { write_title(y, title_of(doom.outcome().next_episode(), doom.gamemap())) }
 
 priv fn write_finished() needs { doom.Play } {
-    write_large_middle(3, name_of(doom.level_before()), true)
+    write_title(3, title_of(doom.gameepisode(), doom.level_before()))
     write_middle(25, "FINISHED")
 }
 
@@ -131,7 +135,7 @@ priv fn Scores.draw_left(s: Scores) needs { doom.Play } {
 
 priv fn Scores.draw_next(s: Scores) needs { doom.Play } {
     write_middle(10, "NOW ENTERING:")
-    write_large_middle(20, name_of(doom.gamemap()), true)
+    write_next(20)
     if doom.level_before() == 9 { doom.set_level_before(doom.gamemap() - 1) }
     for map in 1i32..doom.level_before() + 1 { mark(map, "IN_X") }
     if did_secret() { mark(9, "IN_X") }
@@ -164,9 +168,9 @@ priv fn Scores.draw_alone(mut s: Scores) needs { doom.Play } {
     }
     if s.time < ALL_THERE { return }
     s.sound(4, SFX_DORCLS)
-    if doom.gamemode() == doom.RETAIL && doom.gameepisode() > 3 {
+    if if doom.gameepisode() > 3 { doom.gamemode() == doom.RETAIL } else { s.no_way } {
         write_middle(160, "NOW ENTERING:")
-        write_large_middle(170, name_of(doom.gamemap()), true)
+        write_next(170)
         s.skips = false
         return
     }

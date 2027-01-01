@@ -64,7 +64,7 @@ pub fn add_animations() needs { doom.Play } {
 }
 
 /// The sky of each episode.
-priv fn sky(episode: i32) -> str { match episode { 2 => "SKY2", 3 | 5 => "SKY3", _ => "SKY1" } }
+pub fn sky(episode: i32) -> str { match episode { 2 => "SKY2", 3 | 5 => "SKY3", _ => "SKY1" } }
 
 /// Starts a game at once.
 pub fn begin_game(skill: i32, episode: i32, map: i32) needs { doom.Play } {
@@ -129,6 +129,11 @@ priv const SECRET: i32 = 9
 /// How often the wings are used up at the end of a level: as many as anyone can have.
 priv const WINGS: i32 = 16
 
+/// The level after `map`, or its secret exit, unless an add-on says otherwise.
+pub fn usual_next(map: i32) -> i32 needs { doom.Vars, std.Unsafe } {
+    if doom.plans().secret() { SECRET } else if map == SECRET { AFTER_SECRET[(std.num.min(doom.gameepisode(), 5) - 1).to_u64()] } else { map + 1 }
+}
+
 /// Ends the level, for the scores or the story.
 pub fn end_level() needs { doom.Play } {
     doom.set_gameaction(doom.GA_NOTHING)
@@ -136,8 +141,15 @@ pub fn end_level() needs { doom.Play } {
     for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { leave_level(doom.player_at(i)) } }
     let map: i32 = doom.gamemap()
     doom.set_level_before(map)
-    if map == 8 && !doom.plans().secret() { doom.set_gameaction(doom.GA_VICTORY); return }
-    doom.set_gamemap(if doom.plans().secret() { SECRET } else if map == SECRET { AFTER_SECRET[(std.num.min(doom.gameepisode(), 5) - 1).to_u64()] } else { map + 1 })
+    let secret: bool = doom.plans().secret()
+    let i: doom.LevelInfo = doom.info_here()
+    let said: i32 = if !i.some() { 0 } else if secret { i.secret() } else { i.next() }
+    let ends: bool = i.some() && i.ends() && !(secret && said != 0)
+    if ends || (map == 8 && !secret && said == 0) { doom.set_gameaction(doom.GA_VICTORY); return }
+    let (episode, next) = if said != 0 { doom.level_at_place(said) } else { (doom.gameepisode(), usual_next(map)) }
+    // The scores are still about this episode.
+    doom.outcome().set_next_episode(episode)
+    doom.set_gamemap(next)
     doom.set_gamestate(doom.GS_INTERMISSION)
     doom.h_start_scores()
 }

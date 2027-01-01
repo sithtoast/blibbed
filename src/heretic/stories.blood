@@ -23,6 +23,20 @@ priv const PLACES: [str; 45] = [
 /// What a level is called, or nothing if it has no name.
 pub fn place_name(episode: i32, map: i32) -> str { if episode < 1 || episode > 5 || map < 1 || map > 9 { "" } else { PLACES[(episode * 9 + map - 10).to_u64()] } }
 
+/// The same, or what an add-on calls it.
+pub fn title_of(episode: i32, map: i32) -> str needs { doom.Vars, std.Unsafe } {
+    let i: doom.LevelInfo = doom.info_for(episode, map)
+    if i.some() && i.name() != 0 { text_at(i.name()).upper() } else { place_name(episode, map) }
+}
+
+/// What the map calls a level, or nothing.
+pub fn map_title(episode: i32, map: i32) -> str needs { doom.Vars, std.Unsafe } {
+    let i: doom.LevelInfo = doom.info_for(episode, map)
+    let known: bool = (i.some() && i.name() != 0) || (episode <= (if doom.gamemode() == doom.RETAIL { 5 } else { 3 }) && map < 10)
+    let name: str = title_of(episode, map)
+    if !known { "" } else if i.some() && i.labelled() { if i.label() == 0 { name } else { "${text_at(i.label()).upper()}:  $name" } } else { "E${episode}M$map:  $name" }
+}
+
 /// What each episode's end tells.
 pub const STORIES: [str; 5] = [
     """

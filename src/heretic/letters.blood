@@ -64,6 +64,25 @@ pub fn write_middle(y: i32, text: [u8]) needs { doom.Raw } { write(160 - width_o
 
 pub fn write_large_middle(y: i32, text: [u8], shadow: bool) needs { doom.Raw } { write_large(160 - width(LARGE, text) / 2, y, text, shadow) }
 
+/// Writes a level's name in the middle, as large as it fits. An add-on can have a longer one, or signs that the large font hasn't.
+pub fn write_title(y: i32, text: str) needs { doom.Raw } {
+    let gaps: i32 = 0
+    let known: bool = true
+    for c in std.bytes.of_str(text) {
+        if c == ' ' { gaps += 1 }
+        if c.to_i32() - 32 >= LETTERS { known = false }
+    }
+    // Gaps are wider than they count, and that's all on the right.
+    if known && width(LARGE, std.bytes.of_str(text)) + 2 * (LARGE_GAP - GAP) * gaps < doom.SCREEN_W - 8 { write_large_middle(y, text, true) } else { write_middle(y + 5, as_fits(text, doom.SCREEN_W - 8)) }
+}
+
+/// As much of a text as fits into `room` pixels in the small font.
+pub fn as_fits(text: str, room: i32) -> str needs { doom.Raw } {
+    let n: u64 = text.len()
+    while n > 0 && width_of(std.bytes.of_str(text)[0..n]) > room { n -= 1 }
+    text[0..n].clone()
+}
+
 /// How wide a letter is where messages and stories have them, a pixel more than elsewhere.
 pub fn letter_width(c: u8) -> i32 needs { doom.Raw } { let p: doom.Picture = letter(SMALL, c); if p.some() { p.width() } else { 0 } }
 

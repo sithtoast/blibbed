@@ -50,6 +50,9 @@ pub struct Notes {
     /// Whether the game's own episodes go from the menu.
     clears: bool = false,
     problems: Vec<str> = [],
+    /// Whether it's for Heretic, which takes names, what comes next, skies and music, and whether there was more.
+    heretic: bool = false,
+    left_out: bool = false,
 }
 
 @derive(Eq)
@@ -162,11 +165,16 @@ priv fn Notes.level(mut n: Notes, line: i32, v: str) -> str {
     v.clone()
 }
 
+/// What Heretic doesn't take yet: pictures, stories, episodes of its own and what happens when bosses die. It has no par times.
+priv const HERETIC_LEAVES: [str; 11] = ["levelpic", "exitpic", "enterpic", "exitanim", "enteranim", "nointermission", "intertext", "intertextsecret", "interbackdrop", "episode", "bossaction"]
+
 /// Takes one line about a level.
 priv fn Notes.takes(mut n: Notes, mut l: LevelNote, line: i32, key: str, v: Vec<str>) {
     if v.is_empty() { n.problem(line, "$key says nothing"); return }
     let first: str = v[0].clone()
-    match small(key) {
+    let about: str = small(key)
+    if n.heretic && HERETIC_LEAVES.any({ k => about == k }) { n.left_out = true; return }
+    match about {
         "levelname" => l.name = first,
         "label" => { l.labelled = true; l.label = if alike(first, "clear") { "" } else { first } },
         "levelpic" => l.picture = n.lump(line, first),
@@ -211,11 +219,11 @@ priv fn Notes.takes(mut n: Notes, mut l: LevelNote, line: i32, key: str, v: Vec<
 }
 
 /// Reads what a UMAPINFO lump says. A level that comes twice has only what's said last.
-pub fn read_notes(text: [u8]) -> Notes {
+pub fn read_notes(text: [u8], heretic: bool) -> Notes {
     let clean = std.bytes.Bytes.new()
     for i in 0u64..text.len() { if text[i] != 13 && text[i] != 0 { clean.push_byte(if text[i] < 128 { text[i] } else { ' ' }) } }
     let p: Pieces = Pieces { text: std.text.from_utf8_lossy(clean.view_of()) }
-    let n: Notes = Notes {}
+    let n: Notes = Notes { heretic }
     loop {
         let .Word(word) = p.next() else { if p.at < p.text.len() { continue } else { break } }
         if !alike(word, "map") { n.problem(p.line, "$word isn't a level"); continue }
@@ -320,8 +328,9 @@ pub fn read_level_notes() needs { Play } {
         let text = std.bytes.Bytes.new()
         for n in 0u64..lump.size.to_u64() { text.push_byte(load<u8>(at + n)) }
         release_lump(i)
-        let notes: Notes = read_notes(text.view_of())
+        let notes: Notes = read_notes(text.view_of(), is_heretic())
         for p in notes.problems { print_text("UMAPINFO: $p\n") }
+        if notes.left_out { print_text("UMAPINFO: Heretic takes the levels' names, order, skies and music from it here, and leaves out the rest\n") }
         // An add-on can hide the game's own episodes, but not those of others.
         if notes.clears { set_own_chapters_gone(true) }
         for c in notes.chapters { menu.push(c.clone()) }
@@ -333,7 +342,7 @@ pub fn read_level_notes() needs { Play } {
         }
     }
     // Some only have the levels and a picture for the menu.
-    if !doom_2 {
+    if !doom_2 && !is_heretic() {
         for e in 5i32..10 {
             if !starts.any({ s => place_named(s, false) / 10 == e }) && has_lump("E${e}M1") && has_lump("M_EPI$e") {
                 menu.push(Chapter { picture: "M_EPI$e", title: "", letter: 0 })
@@ -411,7 +420,7 @@ pub fn said_name(i: LevelInfo) -> str needs { Vars, std.Unsafe } {
 }
 
 test "what add-ons say about levels" {
-    let n: Notes = read_notes(b"// A remark\r\nmap E5M1\r\n{\r\n\tLevelName = \"Baphomet's Demesne\"\r\n\tLevelPic = \"WILV40\"\r\n\tNext = \"E5M2\" /* and\r\n so on */ Music = \"D_E5M1\"\r\n\tepisode = clear\r\n\tEpisode = \"M_EPI5\", \"SIGIL\", \"S\"\r\n\tkex_task = \"x\"\r\n\tpartime = 480\r\n}\r\nMAP e5m8 { InterText = \"One\",\r\n \"two\", \"\", \"thr\\\"ee\" EndPic = \"CREDIT\" BossAction = clear bossaction = Fatso, 23, 666 }\n")
+    let n: Notes = read_notes(b"// A remark\r\nmap E5M1\r\n{\r\n\tLevelName = \"Baphomet's Demesne\"\r\n\tLevelPic = \"WILV40\"\r\n\tNext = \"E5M2\" /* and\r\n so on */ Music = \"D_E5M1\"\r\n\tepisode = clear\r\n\tEpisode = \"M_EPI5\", \"SIGIL\", \"S\"\r\n\tkex_task = \"x\"\r\n\tpartime = 480\r\n}\r\nMAP e5m8 { InterText = \"One\",\r\n \"two\", \"\", \"thr\\\"ee\" EndPic = \"CREDIT\" BossAction = clear bossaction = Fatso, 23, 666 }\n", false)
     assert n.problems.is_empty() && n.levels.len() == 2 && n.clears
     assert n.chapters == [Chapter { picture: "M_EPI5", title: "SIGIL", letter: 's' }] && n.starts == ["E5M1"]
     let one: LevelNote = n.levels[0].clone()
@@ -420,7 +429,7 @@ test "what add-ons say about levels" {
     assert last.tale == "One\ntwo\n\nthr\"ee" && last.told && last.after == .Picture && last.end_picture == "CREDIT"
     assert last.no_usual_deeds && last.deeds == [BossDeed { kind: MT_FATSO, special: 23, tag: 666 }]
     // The last word on a level is the one that counts.
-    let twice: Notes = read_notes(b"map MAP01 { levelname = \"a\" partime = 5 } map MAP01 { levelname = \"b\" }")
+    let twice: Notes = read_notes(b"map MAP01 { levelname = \"a\" partime = 5 } map MAP01 { levelname = \"b\" }", false)
     assert twice.levels.len() == 1 && twice.levels[0].name == "b" && twice.levels[0].par == 0
 }
 
@@ -432,7 +441,17 @@ test "places of levels" {
 }
 
 test "broken notes about levels" {
-    let n: Notes = read_notes(b"map E1M10 { next = \"E1M2\" } map MAP01 { next = \"HUB\" music = \"MUCHTOOLONG\" bossaction = Cow, 1, 2 } junk map MAP02 { par")
+    let n: Notes = read_notes(b"map E1M10 { next = \"E1M2\" } map MAP01 { next = \"HUB\" music = \"MUCHTOOLONG\" bossaction = Cow, 1, 2 } junk map MAP02 { par", false)
     assert n.levels.len() == 2 && n.levels[0].next == "" && n.levels[0].music == "" && n.problems.len() >= 6
-    for bad in ["", "map", "map {", "map MAP01", "map MAP01 {", "map MAP01 { a", "map MAP01 { a =", "map MAP01 { a = ,", "map MAP01 { a = \"", "/*", "/", "\"", "}", "= = =", "map MAP01 { episode = }"] { assert read_notes(bad).levels.len() <= 1 }
+    for bad in ["", "map", "map {", "map MAP01", "map MAP01 {", "map MAP01 { a", "map MAP01 { a =", "map MAP01 { a = ,", "map MAP01 { a = \"", "/*", "/", "\"", "}", "= = =", "map MAP01 { episode = }"] { assert read_notes(bad, false).levels.len() <= 1 }
+}
+
+test "what Heretic takes of it" {
+    let n: Notes = read_notes(b"map E1M1 { levelname = \"The Plaza\" label = clear skytexture = \"SKY6\" music = \"MUS_E2M2\" next = \"E2M4\" nextsecret = \"E1M9\" episode = \"\", \"Mine\", \"m\" exitanim = \"X\" }\nmap E1M8 { bossaction = Ironlich, 102, 666 endpic = \"CREDIT\" intertext = \"$a\" }", true)
+    assert n.problems.is_empty() && n.left_out && n.chapters.is_empty() && n.starts.is_empty() && n.levels.len() == 2
+    let one: LevelNote = n.levels[0].clone()
+    assert one.name == "The Plaza" && one.labelled && one.sky == "SKY6" && one.music == "MUS_E2M2" && one.next == "E2M4" && one.secret == "E1M9" && one.after == .Goes
+    let last: LevelNote = n.levels[1].clone()
+    assert last.after == .Picture && last.deeds.is_empty() && !last.told
+    assert !read_notes(b"map E1M1 { levelname = \"x\" author = \"y\" }", true).left_out
 }

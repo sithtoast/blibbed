@@ -4,7 +4,7 @@ Versions follow the port's progress: a new minor version for each part of the en
 
 ## Unreleased
 
-- Heretic can have add-ons: levels, pictures, sprites, floors, sounds and music. The picker shows which ones are for Heretic, and `--add` and network games take them too. What they say in `UMAPINFO` is left out for now, and patches for Heretic don't work yet.
+- Heretic can have add-ons: levels, pictures, sprites, floors, sounds and music. The picker shows which ones are for Heretic, and `--add` and network games take them too. From `UMAPINFO` it takes the levels' names, which comes next, where the game ends, and their skies and music. The rest of that is left out for now, such as names of episodes and stories, and patches for Heretic don't work yet.
 - In levels from add-ons, for Doom too, a see-through wall that several pictures make up no longer shows stripes or crashes the game.
 - `tools/heretic add-ons` compares Heretic with add-ons with the reference. It makes those from the game's own WAD, and from Steam's newest version if that's there. `tools/compare-net` plays a game with one too.
 - Heretic has the last three extras of Crispy mode too, so it has all ten, also with the graphics chip. Health, armor and ammunition change colour as they get low or high. Undead warriors bleed green, Disciples of D'Sparil violet, and D'Sparil blue once he's off his serpent. Runes, lit switches, gems, stained glass, lava, torches, some monsters' eyes and magic, and more shine in the dark. If you have those extras on for Doom, they're on for Heretic now.

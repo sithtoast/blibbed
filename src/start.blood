@@ -333,10 +333,11 @@ priv fn Demo.start_heretic(mut d: Demo, mut t: Title) -> bool needs { Play } {
     set_modifiedgame(added || merged)
     if merged { find_first_maps() }
     if modifiedgame() && gamemode() == SHAREWARE { stop_with("\nYou cannot -file with the shareware version. Register!") }
-    for name in ["UMAPINFO", "DEHACKED"] { if modifiedgame() && has_lump(name) { print_text(" leaving out $name, which Heretic can't use here yet\n") } }
+    if modifiedgame() && has_lump("DEHACKED") { print_text(" leaving out DEHACKED, which Heretic can't use here yet\n") }
     let demo: Option<[u8; 8]> = add_demo()
     heretic.open_tables()
     make_hash()
+    if modifiedgame() { read_level_notes() }
     if replaying() || open_speakers() {
         set_sound_part(make_room(std.mem.size_of<Sound>()))
         open_sound()

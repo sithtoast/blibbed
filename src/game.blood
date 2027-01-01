@@ -104,7 +104,7 @@ pub fn start_level() needs { Play } {
     if level_infos() > 0 {
         let i: LevelInfo = info_here()
         let said: i32 = if i.some() && i.sky() != 0 { find_texture(i.sky()) } else { -1 }
-        set_skytexture(if said > 0 { said } else { texture_named(worded(if gamemode() == COMMERCIAL { sky_2(gamemap()) } else { sky_1(gameepisode()) })) })
+        set_skytexture(if said > 0 { said } else if is_heretic() { texture_named(heretic.sky(gameepisode())) } else { texture_named(worded(if gamemode() == COMMERCIAL { sky_2(gamemap()) } else { sky_1(gameepisode()) })) })
     }
     // The screen melts, even from one level to the next.
     if wipegamestate() == GS_LEVEL { set_wipegamestate(-1) }
@@ -262,11 +262,9 @@ priv fn finish_map() needs { Play } {
 
 priv fn next_map() needs { Play } {
     set_gamestate(GS_LEVEL)
+    set_gameepisode(outcome().next_episode())
     // Heretic has gone on to the next one already.
-    if !is_heretic() {
-        set_gameepisode(outcome().next_episode())
-        set_gamemap(outcome().next_level() + 1)
-    }
+    if !is_heretic() { set_gamemap(outcome().next_level() + 1) }
     start_level()
     set_gameaction(GA_NOTHING)
     set_viewactive(true)
