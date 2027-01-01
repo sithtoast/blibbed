@@ -51,8 +51,8 @@ pub fn size_picture(wide: i32) needs { Vars, std.Unsafe } {
     set_x_stale(true)
 }
 
-/// Whether the player drags an edge of the window now, and the game goes on meanwhile. Only on Windows does it have to know.
-pub fn being_sized() -> bool needs { Vars, std.Unsafe } { on_windows() && edge_held() > 0 }
+/// Whether the player drags an edge of the window now, and the game goes on meanwhile. On Linux, nothing has to know.
+pub fn being_sized() -> bool needs { Vars, std.Unsafe } { edge_held() > 0 }
 
 /// The shape a new window has, across and down.
 pub fn first_shape() -> (i32, i32) needs { Vars, std.Unsafe } { if wants_wide() { (16, 9) } else { (4, 3) } }
@@ -159,6 +159,31 @@ pub fn pointer_place(mut at: [i32]) -> bool needs { Vars, std.Unsafe } {
 /// are taller than wide. In a wide window it can be wider, and fill it.
 pub fn picture_place(w: i32, h: i32) -> (i32, i32, i32, i32) needs { Vars, std.Unsafe } { place_for(std.num.max(picture_wide() / 2, SCREEN_W), w, h) }
 
+/// Whether a picture `wide` of the screen's pixels wide will soon be one that fills the window.
+priv fn fills_soon(wide: i32, w: i32, h: i32) -> bool { let next: i32 = wide_for(w, h); wide > SCREEN_W && next > SCREEN_W && next < WIDEST }
+
+/// Where the picture goes now. While an edge is dragged, the window is a step ahead of a picture that fills it, and shows that
+/// a little too wide or too narrow instead of with bars that come and go.
+pub fn place_now(w: i32, h: i32) -> (i32, i32, i32, i32) needs { Vars, std.Unsafe } {
+    if being_sized() && fills_soon(picture_wide() / 2, w, h) { (0, 0, w, h) } else { picture_place(w, h) }
+}
+
+/// The sides of a window that were `r`, once its edge has moved that far. It gets no smaller than `least` and no bigger than `most`.
+pub fn edge_moved(edge: i32, r: [i32; 4], right: i32, down: i32, least: (i32, i32), most: (i32, i32)) -> [i32; 4] {
+    let out: [i32; 4] = [r[0], r[1], r[2], r[3]]
+    match edge {
+        1 | 4 | 7 => out[0] = std.num.clamp(r[0] + right, r[2] - most.0, r[2] - least.0),
+        2 | 5 | 8 => out[2] = std.num.clamp(r[2] + right, r[0] + least.0, r[0] + most.0),
+        _ => (),
+    }
+    match edge {
+        3 | 4 | 5 => out[1] = std.num.clamp(r[1] + down, r[3] - most.1, r[3] - least.1),
+        6 | 7 | 8 => out[3] = std.num.clamp(r[3] + down, r[1] + least.1, r[1] + most.1),
+        _ => (),
+    }
+    out
+}
+
 /// The same for a picture that is `wide` of the screen's pixels wide.
 priv fn place_for(wide: i32, w: i32, h: i32) -> (i32, i32, i32, i32) {
     if fills(wide, w, h) { return (0, 0, w, h) }
@@ -249,4 +274,25 @@ test "Alt with C, X and G" {
             key_changed(key, false)
         }
     }
+}
+
+test "dragging an edge" {
+    let r: [i32; 4] = [100, 50, 900, 650]
+    let (least, most) = ((136i32, 39i32), (2000i32, 1500i32))
+    let moved: [[i32; 4]; 8] = [
+        [110, 50, 900, 650], [100, 50, 910, 650], [100, 30, 900, 650], [110, 30, 900, 650],
+        [100, 30, 910, 650], [100, 50, 900, 630], [110, 50, 900, 630], [100, 50, 910, 630],
+    ]
+    for i in 0i32..8 { assert edge_moved(i + 1, r, 10, -20, least, most) == moved[i.to_u64()] }
+    // The other side stays where it is, however far the pointer goes.
+    assert edge_moved(4, r, 5000, 5000, least, most) == [764i32, 611i32, 900i32, 650i32]
+    assert edge_moved(8, r, -5000, -5000, least, most) == [100i32, 50i32, 236i32, 89i32]
+    assert edge_moved(4, r, -5000, -5000, least, most) == [-1100i32, -850i32, 900i32, 650i32]
+}
+
+test "a wide picture until the next one" {
+    // From 16:9 to a little wider or narrower, the next picture fills the window again.
+    assert fills_soon(424, 1930, 1080) && fills_soon(424, 1900, 1080)
+    // What will have bars has them now: at 4:3 or narrower, past 32:9, and in the picker.
+    assert !fills_soon(424, 960, 720) && !fills_soon(424, 600, 900) && !fills_soon(856, 4800, 1080) && !fills_soon(320, 1920, 1080)
 }

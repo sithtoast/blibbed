@@ -29,6 +29,13 @@ priv const HOW_TO_PLAY: str = "https://github.com/sithtoast/blibbed/blob/main/do
 /// Parts of a step of the mouse.
 priv const PARTS_OF_STEP: f64 = 65536.0
 
+/// How close to an edge the pointer drags it, and how close to its end it drags the corner, in points.
+priv const EDGE: i32 = 8
+priv const CORNER: i32 = 20
+/// The smallest and the largest that dragging makes the window, in points.
+priv const LEAST_SIZE: (i32, i32) = (160, 120)
+priv const MOST_SIZE: i32 = 16000
+
 // Short ways to send a message: to what, which, and with what.
 priv fn tell(to: u64, what: std.ffi.CStr, with: u64) -> u64 needs { Host } {
     if !(std.os.target() is .MacOs) { return 0 }
@@ -75,7 +82,7 @@ pub fn open_mac(full: bool) -> str needs { Host, Libc, Vars, std.Unsafe } {
         (c"validateMenuItem:", c"B@:@"), (c"blibbedAbout:", c"v@:@"), (c"blibbedKeys:", c"v@:@"), (c"blibbedGames:", c"v@:@"),
         (c"blibbedOthers:", c"v@:@"), (c"blibbedCrispy:", c"v@:@"), (c"blibbedChip:", c"v@:@"), (c"blibbedOptions:", c"v@:@"), (c"blibbedHelp:", c"v@:@"),
         (c"windowDidBecomeKey:", c"v@:@"), (c"windowDidResignKey:", c"v@:@"),
-        (c"windowDidResize:", c"v@:@"), (c"windowDidChangeBackingProperties:", c"v@:@"), (c"windowDidChangeScreen:", c"v@:@"),
+        (c"windowWillStartLiveResize:", c"v@:@"), (c"windowDidResize:", c"v@:@"), (c"windowDidChangeBackingProperties:", c"v@:@"), (c"windowDidChangeScreen:", c"v@:@"),
         (c"windowWillEnterFullScreen:", c"v@:@"), (c"windowDidEnterFullScreen:", c"v@:@"), (c"windowDidFailToEnterFullScreen:", c"v@:@"),
         (c"windowWillExitFullScreen:", c"v@:@"), (c"windowDidExitFullScreen:", c"v@:@"), (c"windowDidFailToExitFullScreen:", c"v@:@"),
         (c"mouseDown:", c"v@:@"), (c"mouseUp:", c"v@:@"), (c"rightMouseDown:", c"v@:@"), (c"rightMouseUp:", c"v@:@"),
@@ -272,7 +279,7 @@ priv fn place_mac() needs { Host, Vars, std.Unsafe } {
     let scale: f64 = fraction_of(window_id(), c"backingScaleFactor")
     if scale <= 0.0 { return }
     let h: i32 = window_high()
-    let (x, y, across, down) = picture_place(window_wide(), h)
+    let (x, y, across, down) = place_now(window_wide(), h)
     let place: Area = Area { x: x.to_f64() / scale, y: (h - y - down).to_f64() / scale, w: across.to_f64() / scale, h: down.to_f64() / scale }
     Host.set_area(mac_picture(), Host.message(c"setFrame:"), place)
     if chip_layer() != 0 { Host.set_area(chip_layer(), Host.message(c"setFrame:"), place) }
@@ -290,7 +297,7 @@ pub fn show_chip_mac(layer: u64) -> (u32, u32) needs { Host, Vars, std.Unsafe } 
     if !(std.os.target() is .MacOs) { return (0, 0) }
     let pool: u64 = Host.open_pool()
     defer { Host.empty_pool(pool) }
-    let (_, _, across, down) = picture_place(window_wide(), window_high())
+    let (_, _, across, down) = place_now(window_wide(), window_high())
     let first: bool = chip_layer() == 0
     if first {
         set_chip_layer(layer)
@@ -388,6 +395,7 @@ pub fn look_mac() needs { Host, Vars, std.Unsafe } {
         if event == 0 { break }
         if !take_mac(event) { let _ = tell(mac_app(), c"sendEvent:", event) }
     }
+    drag_edge_mac()
     // The window may have won or lost the keyboard, or a button that was down no longer is.
     keep_mac()
     Host.empty_pool(pool)
@@ -398,6 +406,10 @@ priv fn take_mac(event: u64) -> bool needs { Host, Vars, std.Unsafe } {
     if !(std.os.target() is .MacOs) { return false }
     let held: u64 = ask_mac(event, c"modifierFlags")
     match ask_mac(event, c"type").to_i32() {
+        // It may be on an edge. Then AppKit says so below, while it has this.
+        1 => { note_press(event); return false },
+        // While this drags an edge, the mouse does nothing else.
+        2 => return edge_held() > 0,
         // Command and a key are for the menu bar. AppKit doesn't tell when that key is let go.
         10 => {
             if !window_focused() || (held & COMMANDS) != 0 { return false }
@@ -411,6 +423,7 @@ priv fn take_mac(event: u64) -> bool needs { Host, Vars, std.Unsafe } {
         },
         // The mouse moved, with a button down or without.
         5 | 6 | 7 | 27 => {
+            if edge_held() > 0 { return true }
             if !keeps_pointer() { pointer_from(event); return false }
             moved_mac(event)
         },
@@ -418,6 +431,76 @@ priv fn take_mac(event: u64) -> bool needs { Host, Vars, std.Unsafe } {
     }
     true
 }
+
+// Dragging an edge. What AppKit does for that comes back only once the button is let go, and until then the game wouldn't go on. So
+// AppKit only says that an edge is held, and this moves it, a step each time the game looks at the window. Moving the window by its
+// title is left to AppKit.
+
+/// Notes where the window and the pointer are as the left button goes down, in points from the bottom of the first screen.
+priv fn note_press(event: u64) needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    if ask_mac(event, c"window") != window_id() { return }
+    let (f, at): (Area, Point) = (area_of(window_id(), c"frame"), Host.ask_spot(event, Host.message(c"locationInWindow")))
+    set_edge_pointer(0, whole_point(f.x + at.x))
+    set_edge_pointer(1, whole_point(f.y + at.y))
+    for (i, side) in [(0i32, f.x), (1i32, f.y), (2i32, f.x + f.w), (3i32, f.y + f.h)] { set_edge_window(i, whole_point(side)) }
+}
+
+/// AppKit starts to drag an edge or a corner. This ends that, and goes on with it instead. With Option or Shift, which drag more than
+/// one side, it's left to AppKit.
+priv fn hold_edge_mac() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    let event: u64 = ask_mac(mac_app(), c"currentEvent")
+    let kind: u64 = ask_mac(event, c"type")
+    if mac_turning() || !left_is_down() || (kind != 1 && kind != 6) || (ask_mac(event, c"modifierFlags") & (SHIFTS | ALTS)) != 0 { return }
+    let edge: i32 = edge_near([edge_window(0), edge_window(1), edge_window(2), edge_window(3)], edge_pointer(0), edge_pointer(1))
+    if edge == 0 { return }
+    let up: u64 = Host.make_click(
+        kind_of(c"NSEvent"), Host.message(c"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
+        2, Host.ask_spot(event, Host.message(c"locationInWindow")), 0, fraction_of(event, c"timestamp"), ask_mac(window_id(), c"windowNumber"), 0, 0, 1, 0.0,
+    )
+    if up == 0 { return }
+    let _ = Host.tell_2(mac_app(), Host.message(c"postEvent:atStart:"), up, 1)
+    set_edge_held(edge)
+}
+
+priv fn left_is_down() -> bool needs { Host } { (ask_mac(kind_of(c"NSEvent"), c"pressedMouseButtons") & 1) != 0 }
+
+/// Brings the edge to where the pointer is, if one is being dragged, and leaves it there once the button is up.
+priv fn drag_edge_mac() needs { Host, Vars, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return }
+    if edge_held() <= 0 { return }
+    // It went to the whole screen, or out of sight.
+    if mac_turning() || (ask_mac(window_id(), c"isVisible") & 0xff) == 0 { set_edge_held(0); return }
+    let over: bool = !left_is_down()
+    let at: Point = Host.ask_spot(kind_of(c"NSEvent"), Host.message(c"mouseLocation"))
+    let r: [i32; 4] = [edge_window(0), edge_window(1), edge_window(2), edge_window(3)]
+    let to: [i32; 4] = edge_moved(edge_held(), r, whole_point(at.x) - edge_pointer(0), whole_point(at.y) - edge_pointer(1), LEAST_SIZE, (MOST_SIZE, MOST_SIZE))
+    // The title stays below the menu bar.
+    let free: Area = area_of(ask_mac(window_id(), c"screen"), c"visibleFrame")
+    if to[3] > r[3] && free.h > 0.0 { to[3] = std.num.min(to[3], std.num.max(r[3], whole_point(free.y + free.h))) }
+    let now: Area = area_of(window_id(), c"frame")
+    if [whole_point(now.x), whole_point(now.y), whole_point(now.x + now.w), whole_point(now.y + now.h)] != to {
+        let frame: Area = Area { x: to[0].to_f64(), y: to[1].to_f64(), w: (to[2] - to[0]).to_f64(), h: (to[3] - to[1]).to_f64() }
+        Host.place_window(window_id(), Host.message(c"setFrame:display:"), frame, 1)
+    }
+    if over { set_edge_held(0); set_x_stale(true) }
+}
+
+/// The edge or corner of a window with these sides that a point is at, or 0. They have the numbers that `edge_moved` knows, where the
+/// second side is the one with the lowest numbers: on a Mac, the bottom.
+priv fn edge_near(r: [i32; 4], x: i32, y: i32) -> i32 {
+    let (left, right, low, high) = (x - r[0], r[2] - x, y - r[1], r[3] - y)
+    let across: bool = std.num.min(left, right) < EDGE
+    let along: bool = std.num.min(low, high) < EDGE
+    if !across && !along { return 0 }
+    // Near its end, an edge is a corner.
+    let side: i32 = if !across && std.num.min(left, right) >= CORNER { 0 } else if left < right { 1 } else { 2 }
+    let end: i32 = if !along && std.num.min(low, high) >= CORNER { 0 } else if low < high { 3 } else { 6 }
+    side + end
+}
+
+priv fn whole_point(at: f64) -> i32 { std.num.clamp(at, -1000000.0, 1000000.0).floor().to_i32() }
 
 /// Whether the key with the bit `own` is down. What isn't a keyboard may only say that it's one of the two.
 priv fn side_down(held: u64, own: u64, either: u64) -> bool {
@@ -455,6 +538,7 @@ pub fn mac_told(me: u64, message: u64, about: u64) -> u64 {
         else if called(message, c"blibbedOptions:") { happen(ASKED, 'x', 0) }
         else if called(message, c"windowDidBecomeKey:") { focus_changed(true); keep_mac() }
         else if called(message, c"windowDidResignKey:") { focus_changed(false); keep_mac() }
+        else if called(message, c"windowWillStartLiveResize:") { hold_edge_mac() }
         else if called(message, c"windowDidResize:") || called(message, c"windowDidChangeBackingProperties:") || called(message, c"windowDidChangeScreen:") { measure_mac() }
         else if called(message, c"windowWillEnterFullScreen:") || called(message, c"windowWillExitFullScreen:") { set_mac_turning(true) }
         else if called(message, c"windowDidEnterFullScreen:") || called(message, c"windowDidExitFullScreen:") { set_mac_turning(false); measure_mac(); hold_mac() }
@@ -628,4 +712,14 @@ test "keys on macOS" {
 test "the two keys of a pair on macOS" {
     assert side_down(CTRLS | 1, 0x1, CTRLS) && !side_down(CTRLS | 1, 0x2000, CTRLS) && !side_down(0x1, 0x1, CTRLS)
     assert side_down(ALTS | 0x40, 0x40, ALTS) && !side_down(ALTS | 0x40, 0x20, ALTS) && side_down(ALTS, 0x20, ALTS) && !side_down(ALTS, 0x40, ALTS)
+}
+
+test "which edge of a Mac's window a point is at" {
+    let r: [i32; 4] = [100, 50, 900, 650]
+    for (x, y, edge) in [
+        (101i32, 300i32, 1i32), (899i32, 300i32, 2i32), (500i32, 51i32, 3i32), (101i32, 51i32, 4i32), (899i32, 51i32, 5i32),
+        (500i32, 649i32, 6i32), (101i32, 649i32, 7i32), (899i32, 649i32, 8i32), (500i32, 300i32, 0i32),
+    ] { assert edge_near(r, x, y) == edge }
+    // A little outside is on the edge too.
+    assert edge_near(r, 97, 300) == 1 && edge_near(r, 903, 47) == 5
 }
