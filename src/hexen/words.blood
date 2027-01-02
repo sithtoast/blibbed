@@ -244,6 +244,15 @@ pub fn read_maps() needs { doom.Play } {
     doom.set_world_maps(last)
 }
 
+/// The number of the level that `-warp` and the next level in MAPINFO call `n`. -1 when there is none.
+pub fn map_of_warp(n: i32) -> i32 needs { doom.Vars, std.Unsafe } {
+    for i in 1i32..99 { if doom.world_map(i).warp() == n { return i } }
+    -1
+}
+
+/// A level's number, or the first's where there is none.
+pub fn map_or_first(map: i32) -> i32 { if map < 1 { 1 } else { map } }
+
 /// What MAPINFO says about level `map`, or about those it doesn't name.
 pub fn map_info(map: i32) -> doom.WorldMap needs { doom.Vars, std.Unsafe } { doom.world_map(if map < 1 || map > doom.world_maps() { 0 } else { map }) }
 

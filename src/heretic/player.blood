@@ -32,24 +32,24 @@ priv fn set_view_height(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     if flies(m) && !doom.onground() { p.set_bob(FLYING_BOB) }
     if (p.cheats() & doom.CF_NOMOMENTUM) != 0 { p.set_viewz(m.z() + p.viewheight()); return }
     let step: i32 = doom.mul(p.bob() / 2, doom.sin_at((8192 / 20 * doom.leveltime()) & 8191))
-    if p.playerstate() == doom.PST_LIVE { doom.recover_height(p) }
+    if p.playerstate() == doom.PST_LIVE { doom.recover_height(p, doom.VIEW_HEIGHT) }
     let z: i32 = m.z() + p.viewheight() + (if p.chickentics() != 0 { -20 * FRACUNIT } else { step })
     if (m.flags2() & MF2_FEETARECLIPPED) != 0 && p.playerstate() != doom.PST_DEAD && m.z() <= m.floorz() { z -= WADES }
     p.set_viewz(std.num.max(std.num.min(z, m.ceilingz() - 4 * FRACUNIT), m.floorz() + 4 * FRACUNIT))
 }
 
 /// A half of `Command.lookfly` as a number from -8 to 7.
-priv fn from_half(n: i32) -> i32 { if n > 7 { n - 16 } else { n } }
+pub fn from_half(n: i32) -> i32 { if n > 7 { n - 16 } else { n } }
 
 @overflow(wrap)
-priv fn nearer_0(n: i32, by: i32) -> i32 {
+pub fn nearer_0(n: i32, by: i32) -> i32 {
     let left: i32 = if n > 0 { n - by } else if n < 0 { n + by } else { 0 }
     if doom.abs(left) < by { 0 } else { left }
 }
 
 /// Looks up or down, or back ahead bit by bit.
 @overflow(wrap)
-priv fn look(p: doom.Player, way: i32) needs { std.Unsafe } {
+pub fn look(p: doom.Player, way: i32) needs { std.Unsafe } {
     if way == TO_CENTRE {
         p.set_centering(true)
     } else if way != 0 {
@@ -85,7 +85,7 @@ priv fn fly(p: doom.Player, way: i32) needs { doom.Play } {
     }
 }
 
-priv fn stop_flying(m: doom.Mobj) needs { std.Unsafe } {
+pub fn stop_flying(m: doom.Mobj) needs { std.Unsafe } {
     m.set_flags2(m.flags2() & (MF2_FLY ^ -1))
     m.turn_off(MF_NOGRAVITY)
 }
@@ -112,7 +112,7 @@ priv fn move_player(p: doom.Player) needs { doom.Play } {
 }
 
 @overflow(wrap)
-priv fn fade_damage(p: doom.Player) needs { std.Unsafe } { if p.damagecount() != 0 { p.set_damagecount(p.damagecount() - 1) } }
+pub fn fade_damage(p: doom.Player) needs { std.Unsafe } { if p.damagecount() != 0 { p.set_damagecount(p.damagecount() - 1) } }
 
 /// Where a dead player's eyes are. A head that flew off looks up from the floor.
 @overflow(wrap)
@@ -179,7 +179,7 @@ priv fn change_weapon(p: doom.Player) needs { doom.Vars, std.Unsafe } {
 
 /// Counts a power down, if the player has it. True when that ends it.
 @overflow(wrap)
-priv fn wear_off(p: doom.Player, power: i32) -> bool needs { std.Unsafe } {
+pub fn wear_off(p: doom.Player, power: i32) -> bool needs { std.Unsafe } {
     if p.h_power(power) == 0 { return false }
     p.set_h_power(power, p.h_power(power) - 1)
     p.h_power(power) == 0
@@ -216,10 +216,15 @@ priv fn wear_all_off(p: doom.Player) needs { doom.Play } {
 @overflow(wrap)
 priv fn set_colours(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     let safe: i32 = p.h_power(PW_INVULNERABILITY)
-    let torch: i32 = p.h_power(PW_INFRARED)
     if safe != 0 { p.set_fixedcolormap(if safe > BLINKS_BELOW || (safe & 8) != 0 { WHITE_COLOURS } else { 0 }); return }
+    set_torch_colours(p, p.h_power(PW_INFRARED), BLINKS_BELOW)
+}
+
+/// The same for the light of a torch that has `torch` tics left, and blinks when it has less than `blinks`.
+@overflow(wrap)
+pub fn set_torch_colours(p: doom.Player, torch: i32, blinks: i32) needs { doom.Vars, std.Unsafe } {
     if torch == 0 { p.set_fixedcolormap(0); return }
-    if torch <= BLINKS_BELOW { p.set_fixedcolormap(if (torch & 8) != 0 { 0 } else { 1 }); return }
+    if torch <= blinks { p.set_fixedcolormap(if (torch & 8) != 0 { 0 } else { 1 }); return }
     if (doom.leveltime() & 16) != 0 || !is_me(p) { return }
     let now: i32 = p.fixedcolormap()
     if doom.torch() == 0 {
@@ -275,7 +280,7 @@ pub fn player_think(p: doom.Player) needs { doom.Play } {
 }
 
 /// How fast some floors carry a player along.
-priv const CARRIES: [i32; 5] = [5 * 2048, 10 * 2048, 25 * 2048, 30 * 2048, 35 * 2048]
+pub const CARRIES: [i32; 5] = [5 * 2048, 10 * 2048, 25 * 2048, 30 * 2048, 35 * 2048]
 
 /// Makes what a player that stands in lava seems to be hit by: a flame, which isn't in the level.
 pub fn make_lava() needs { doom.Play } {

@@ -1,20 +1,39 @@
 #!/usr/bin/env python3
-"""Compares Hexen in Blibbed with a reference: Chocolate Doom's C, without a window. So far Blibbed only loads Hexen's levels.
+"""Compares Hexen in Blibbed with a reference: Chocolate Doom's C, without a window.
 
-    tools/hexen levels [PROGRAM]      compares the tables, and every level as it starts, in PROGRAM (default: ./blibbed) and the reference
+    tools/hexen levels [PROGRAM]           compares the tables, and every level as it starts, in PROGRAM (default: ./blibbed) and the reference
+    tools/hexen states [PROGRAM] [NAME..]  compares every frame of scripted games: its picture, and the state of the game. Only those whose
+                                           names start with one of these
+    tools/hexen repeat [NAME..]            compares the reference with the one that fills unset memory otherwise
+    tools/hexen list                       names the games
 
+So far Blibbed only draws Hexen's levels and lets a player move in them: STAGE has the reference leave out the rest.
 A level comes with how hard it is, from 0 to 4, and which of the ways in src/hexen/trial.blood it was started in. For each there is
 a hash of the state of the game and one of what the level is made of.
 The reference is C, so it isn't here: HEXEN_REFERENCE is its folder (default: hexen-reference, next to this repository), and its
 README says how to build it. HEXEN_WAD is version 1.1 of the game's WAD (default: the one for DOS in Steam's Heretic + Hexen).
 Each game has a scratch HOME, and nothing is heard: the C has its sounds off, as they would draw random numbers for their pitch."""
-import concurrent.futures, hashlib, os, subprocess, sys, tempfile
+import concurrent.futures, hashlib, importlib.machinery, importlib.util, os, random, subprocess, sys, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
 reference = os.path.abspath(os.environ.get("HEXEN_REFERENCE", os.path.join(here, "../../hexen-reference")))
 steam = "~/Library/Application Support/Steam" if sys.platform == "darwin" else "/mnt/c/Program Files (x86)/Steam"
 wad = os.environ.get("HEXEN_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/hexen/HEXEN.WAD"))
 WAD_HASH = "abb033caf81e26f12a2103e1fa25453f"
+STAGE = 2
+
+# The scripts are like Heretic's, and so is what compares them.
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("heretic", f"{here}/heretic")
+heretic = importlib.util.module_from_spec(importlib.util.spec_from_loader("heretic", loader))
+loader.exec_module(heretic)
+heretic.reference, heretic.wad, heretic.numbers, heretic.extra = reference, wad, 1, {"REF_STAGE": str(STAGE)}
+from_heretic = "Script UP DOWN LEFT RIGHT CTRL SHIFT ALT PAUSE ENTER ESC TAB BACK USE LOOK_UP LOOK_DOWN LOOK_AHEAD FLY_UP FLY_DOWN FLY_STOP"
+globals().update({n: getattr(heretic, n) for n in from_heretic.split()})
+JUMP = ord("/")
+KINDS = dict(visits=2048)
+# By the numbers that -warp has.
+LEVELS = range(1, 32)
 
 
 def start_all(name, command, variable, folder):
@@ -47,8 +66,76 @@ def levels(program):
     if wrong: sys.exit(1)
 
 
-if sys.argv[1:2] != ["levels"] or len(sys.argv) > 3: sys.exit(__doc__)
+def walk(what, length, seed, keys=()):
+    """A tour, with keys held meanwhile."""
+    r, s = random.Random(f"walk {what} {length} {seed}"), Script()
+    if what: s.do(f"tour {what}")
+    held = [UP] * 6 + [DOWN, LEFT, LEFT, RIGHT, RIGHT, SHIFT, SHIFT, ALT, USE, LOOK_UP, LOOK_DOWN, LOOK_AHEAD, FLY_UP, FLY_DOWN, FLY_STOP, 44, 46, JUMP, JUMP, *keys]
+    while s.t < length:
+        key, frames = r.choice(held), r.choice([2, 5, 10, 25, 60])
+        s.do(f"down {key}").do(f"up {key}", frames).wait(r.choice([3, 8, 20]))
+    s.t = length
+    return s
+
+
+def games(folder):
+    """All scripts: a name, the options, and the orders."""
+    out = []
+    def add(name, script, level=None, skill=None, options=()):
+        args = (["-warp", str(level)] if level else []) + (["-skill", str(skill)] if skill else []) + list(options)
+        assert name not in [n for n, _, _ in out]
+        out.append((name, args, script.text()))
+    # Every level, on foot and then from place to place, as each class.
+    for n in LEVELS:
+        add(f"level-{n}", walk(0, 600, n), n, n % 5 + 1, ["-class", str(n % 3)])
+        add(f"level-{n}-all", walk(KINDS["visits"], 2400, n), n, (n + 2) % 5 + 1, ["-class", str((n + 1) % 3)])
+    # In flight, and every size of the view.
+    for i, n in enumerate((1, 2, 8, 13, 20, 27)):
+        s = Script().do("power 4 2000")
+        for k in range(18):
+            s.do(f"visit {k * 7919 + 11}").do(f"view {[11, 10, 3, 4, 5, 6, 7, 8, 9][(k + i) % 9]}").hold(FLY_UP, 30).hold(LOOK_UP if k % 2 else LOOK_DOWN, [8, 40, 70][k % 3])
+            s.hold([UP, LEFT, RIGHT, DOWN][k % 4], 25).hold(FLY_DOWN, 20).tap(LOOK_AHEAD, JUMP).tap(FLY_STOP).wait(15)
+        add(f"fly-{n}", s, n, 3, ["-class", str(i % 3)])
+    # Torches, and light of every strength.
+    for i, n in enumerate((1, 6, 11, 24)):
+        s = Script()
+        for k in range(16): s.do(f"visit {k * 104729 + 5}").do(f"light {k * 17}").do(f"power 3 {[900, 130, 1][k % 3]}").hold([LEFT, RIGHT][k % 2], 40).hold(UP, 20)
+        add(f"light-{n}", s, n, 2, ["-class", str(i % 3)])
+    for i, options in enumerate((["-nomonsters"], ["-solo-net"], ["-solo-net", "-deathmatch"], ["-solo-net", "-deathmatch", "-randclass"])):
+        add(f"options-{i}", walk(KINDS["visits"], 1200, i), i * 5 + 2, 4, options)
+    return out
+
+
+def states(program, wanted):
+    with tempfile.TemporaryDirectory(prefix="hexen.") as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        folder = os.path.realpath(folder)
+        results = heretic.play_both(pool, program, folder, [(g, {}, {}) for g in games(folder) if not wanted or g[0].startswith(tuple(wanted))])
+    # Sounds come in a later stage.
+    for pair in results:
+        for r in pair: r["sounds"], r["speakers"] = "", ""
+    heretic.judge(results)
+
+
+def repeat(wanted):
+    with tempfile.TemporaryDirectory(prefix="hexen.") as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        folder = os.path.realpath(folder)
+        some = [g for g in games(folder) if not wanted or g[0].startswith(tuple(wanted))]
+        jobs = [[pool.submit(heretic.play, f"{reference}/{b}", g, folder) for b in ("reference", "reference-odd")] for g in some]
+        results = [[j.result() for j in js] for js in jobs]
+    bad = [(a["game"], why) for a, b in results if (why := heretic.trouble(a) or heretic.difference(a, b))]
+    for name, why in bad: print(f"{name}: {why}")
+    print(f"Played {len(results)} games twice. {len(bad)} differ.")
+    if bad: sys.exit(1)
+
+
+what, rest = sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:]
+if what not in ("levels", "states", "repeat", "list") or (what == "levels" and len(rest) > 1): sys.exit(__doc__)
+if what == "list": print("\n".join(g[0] if rest != [g[0]] else f"{' '.join(g[1])}\n{g[2]}" for g in games("") if not rest or g[0].startswith(tuple(rest)))); sys.exit()
 if not os.path.exists(f"{reference}/reference"): sys.exit(f"hexen: there is no reference in {reference}")
 if not os.path.exists(wad): sys.exit("hexen: set HEXEN_WAD to version 1.1 of HEXEN.WAD")
 if hashlib.md5(open(wad, "rb").read()).hexdigest() != WAD_HASH: sys.exit(f"hexen: {wad} isn't version 1.1")
-levels(*sys.argv[2:] or ["./blibbed"])
+if what == "levels": levels(*rest or ["./blibbed"])
+elif what == "repeat": repeat(rest)
+else:
+    names = [w for w in rest if "/" not in w and not os.path.isfile(w)]
+    states(next((w for w in rest if w not in names), "./blibbed"), names)

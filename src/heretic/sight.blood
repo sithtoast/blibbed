@@ -5,21 +5,28 @@ namespace heretic
 /// How many blocks a look can go through.
 priv const MOST_BLOCKS: i32 = 64
 
-/// Notes the lines in a block that a look crosses. False when one is a wall.
+/// Notes a line if a look crosses it. False when it's a wall.
 @overflow(wrap)
+pub fn look_past(r: doom.Ray, line: doom.LineRef, mut count: i32) -> bool needs { doom.Vars, std.Unsafe } {
+    if doom.ray_side(line.v1().x(), line.v1().y(), r) == doom.ray_side(line.v2().x(), line.v2().y(), r) { return true }
+    let wall: doom.Ray = line.ray()
+    if doom.ray_side(r.x, r.y, wall) == doom.ray_side(r.x + r.dx, r.y + r.dy, wall) { return true }
+    if !line.backsector().some() { return false }
+    let at: doom.Intercept = doom.intercept_at(count)
+    at.set_line(line)
+    at.set_frac(doom.meet(r, wall))
+    count += 1
+    true
+}
+
+/// Notes the lines in a block that a look crosses. False when one is a wall.
 priv fn cross_block(r: doom.Ray, x: i32, y: i32, mut count: i32) -> bool needs { doom.Vars, std.Unsafe } {
+    if doom.is_hexen() && !hexen.look_past_polys(r, x, y, mut count) { return false }
     let list: u64 = doom.lines_in_block(x, y)
-    while true {
-        let line: doom.LineRef = doom.next_line(mut list)
-        if !line.some() { return true }
-        if doom.ray_side(line.v1().x(), line.v1().y(), r) == doom.ray_side(line.v2().x(), line.v2().y(), r) { continue }
-        let wall: doom.Ray = line.ray()
-        if doom.ray_side(r.x, r.y, wall) == doom.ray_side(r.x + r.dx, r.y + r.dy, wall) { continue }
-        if !line.backsector().some() { return false }
-        let at: doom.Intercept = doom.intercept_at(count)
-        at.set_line(line)
-        at.set_frac(doom.meet(r, wall))
-        count += 1
+    let line: doom.LineRef = doom.next_line(mut list)
+    while line.some() {
+        if !look_past(r, line, mut count) { return false }
+        line = doom.next_line(mut list)
     }
     true
 }

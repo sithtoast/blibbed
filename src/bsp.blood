@@ -138,8 +138,10 @@ priv fn Render.columns(r: Render, a1: u32, a2: u32, span: u32) -> Option<Range> 
     if x1 == x2 { .None } else { .Some(Range { first: x1, last: x2 - 1 }) }
 }
 
+/// Draws the wall at `at`. Part of a polyobject is in front of `inside`, the sector where that is now, and not the one it came from. For
+/// others that is 0.
 @overflow(wrap)
-priv fn add_wall(mut r: Render, mut screen: [u8], w: World, at: u64) needs { Raw } {
+priv fn add_wall(mut r: Render, mut screen: [u8], w: World, at: u64, inside: u64) needs { Raw } {
     let seg: Seg = load<Seg>(at)
     let v1: Vertex = load<Vertex>(seg.v1)
     let v2: Vertex = load<Vertex>(seg.v2)
@@ -150,6 +152,7 @@ priv fn add_wall(mut r: Render, mut screen: [u8], w: World, at: u64) needs { Raw
     let .Some(range) = r.columns(a1, a2, a1 - a2) else { return }
     let wall: Wall = load_wall(w, at)
     wall.angle1 = a1
+    if inside != 0 { wall.front = seen_sector(w, inside); if !wall.open { wall.back = wall.front } }
     let f: Sector = wall.front
     let b: Sector = wall.back
     if !wall.open || b.ceiling <= f.floor || b.floor >= f.ceiling {
@@ -158,7 +161,7 @@ priv fn add_wall(mut r: Render, mut screen: [u8], w: World, at: u64) needs { Raw
     }
     // A line that only triggers something, with the same on both sides, doesn't show.
     if b.ceiling == f.ceiling && b.floor == f.floor && b.ceiling_flat == f.ceiling_flat
-        && b.floor_flat == f.floor_flat && b.light == f.light && wall.side.middle == 0 { return }
+        && b.floor_flat == f.floor_flat && b.light == f.light && wall.side.middle == 0 && (!w.hexen || b.special == f.special) { return }
     clip_open(mut r, mut screen, w, wall, range.first, range.last)
 }
 
@@ -187,17 +190,24 @@ priv fn Render.box_shows(r: Render, w: World, edges: [i32; 4]) -> bool needs { s
     !(range.first >= r.solid[start].first && range.last <= r.solid[start].last)
 }
 
+/// Adds the walls of one of Hexen's polyobjects, which are in front of those of the subsector it's in.
+priv fn add_poly(mut r: Render, mut screen: [u8], w: World, at: u64, sector: u64) needs { Raw } {
+    let p: PolyRef = PolyRef { at }
+    for i in 0i32..p.numparts() { add_wall(mut r, mut screen, w, p.part(i).at, sector) }
+}
+
 priv fn draw_subsector(mut r: Render, mut screen: [u8], w: World, n: i32) needs { Raw } {
     if n >= w.subsector_count { stop_with("R_Subsector: ss $n with numss = ${w.subsector_count}") }
     let sub: Subsector = load_at<Subsector>(w.subsectors, n)
     let s: Sector = seen_sector(w, sub.sector)
     if r.only_look {
         add_sprites(mut r, w, sub.sector)
-        for i in 0i32..sub.count { add_wall(mut r, mut screen, w, w.segs + (sub.first + i).to_u64() * std.mem.size_of<Seg>()) }
+        if sub.poly != 0 { add_poly(mut r, mut screen, w, sub.poly, sub.sector) }
+        for i in 0i32..sub.count { add_wall(mut r, mut screen, w, w.segs + (sub.first + i).to_u64() * std.mem.size_of<Seg>(), 0) }
         return
     }
     let floor: i32 = if s.floor < r.z {
-        find_plane(mut r, w, s.floor, s.floor_flat.to_i32(), s.light.to_i32(), if w.heretic { s.special.to_i32() } else { 0 })
+        find_plane(mut r, w, s.floor, s.floor_flat.to_i32(), s.light.to_i32(), if w.heretic && (!w.hexen || s.special >= 150) { s.special.to_i32() } else { 0 })
     } else { -1 }
     r.floor_plane = floor
     let ceiling: i32 = if s.ceiling > r.z || s.ceiling_flat.to_i32() == w.sky_flat {
@@ -205,8 +215,9 @@ priv fn draw_subsector(mut r: Render, mut screen: [u8], w: World, n: i32) needs 
     } else { -1 }
     r.ceiling_plane = ceiling
     add_sprites(mut r, w, sub.sector)
+    if sub.poly != 0 { add_poly(mut r, mut screen, w, sub.poly, sub.sector) }
     for i in 0i32..sub.count {
-        add_wall(mut r, mut screen, w, w.segs + (sub.first + i).to_u64() * std.mem.size_of<Seg>())
+        add_wall(mut r, mut screen, w, w.segs + (sub.first + i).to_u64() * std.mem.size_of<Seg>(), 0)
     }
 }
 

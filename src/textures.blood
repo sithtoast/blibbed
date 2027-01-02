@@ -172,8 +172,9 @@ priv fn plan_columns(w: World, n: i32) needs { Raw } {
             print_text("R_GenerateLookup: column without a patch (${lump_name(std.ffi.Ptr.from_raw<u8>(w.textures).raw() + n.to_u64() * std.mem.size_of<Texture>())})\n")
             break
         }
-        // The original has no texture taller than 128, and only those can have columns in more than one piece.
-        if covers[x.to_u64()] > 1 || t.height > 128 {
+        // The original has no texture taller than 128, and only those can have columns in more than one piece. Hexen's skies are taller, but
+        // each of their columns is one piece, and what comes after it can show.
+        if covers[x.to_u64()] > 1 || (t.height > 128 && !is_hexen()) {
             if size > 0x1000000 { stop_with("R_GenerateLookup: texture $n is too big") }
             store_at<TexColumn>(t.columns, x, TexColumn { lump: -1, offset: size })
             size += t.height

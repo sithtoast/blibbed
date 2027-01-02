@@ -31,12 +31,13 @@ priv fn think(t: Thinker, run: u64) needs { Play } {
         RUN_FLASH => flash_think(Flash { at: t.at }),
         RUN_GLOW => glow_think(Glow { at: t.at }),
         RUN_FLICKER => flicker_think(Flicker { at: t.at }),
-        RUN_BLASTER => heretic.blaster_think(Mobj { at: t.at }),
+        RUN_BLASTER => if is_hexen() { hexen.blaster_think(Mobj { at: t.at }) } else { heretic.blaster_think(Mobj { at: t.at }) },
+        RUN_PHASE => hexen.phase_think(Phase { at: t.at }),
         _ => (),
     }
 }
 
-priv fn run_thinkers() needs { Play } {
+pub fn run_thinkers() needs { Play } {
     let cap: Thinker = thinkercap()
     let t: Thinker = cap.next()
     while t != cap {
@@ -45,7 +46,7 @@ priv fn run_thinkers() needs { Play } {
             t.next().set_prev(t.prev())
             t.prev().set_next(t.next())
             // The zone leaves the memory as it was, so `next` can still be read.
-            if is_heretic() { heretic.drop_thinker(t) } else { free_block(t.at) }
+            if is_heretic() { heretic.drop_thinker(t) } else if is_hexen() { hexen.drop_thinker(t) } else { free_block(t.at) }
         } else if run != 0 {
             think(t, run)
         }
@@ -56,6 +57,7 @@ priv fn run_thinkers() needs { Play } {
 /// Plays one tic.
 @overflow(wrap)
 pub fn play_tic() needs { Play } {
+    if is_hexen() { hexen.play_tic(); return }
     if paused() != 0 { return }
     // The menu stops a game for one, once it has drawn a frame.
     if !is_heretic() && !netgame() && (menuactive() || (options_open() && !demorecording())) && !demoplayback() && player_at(consoleplayer()).viewz() != 1 { return }

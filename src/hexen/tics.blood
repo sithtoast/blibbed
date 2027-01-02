@@ -1,0 +1,123 @@
+/// What a Hexen level does by itself on every tic: switches, moving walls and floors, the skies and lightning. Once its `p_tick.c` and
+/// parts of its `p_anim.c` and `p_spec.c`.
+namespace hexen
+
+/// Lines whose walls move, by `LineRef.special`.
+priv const MOVES_LEFT: i32 = 100
+priv const MOVES_RIGHT: i32 = 101
+priv const MOVES_UP: i32 = 102
+priv const MOVES_DOWN: i32 = 103
+
+/// Plays one tic.
+@overflow(wrap)
+pub fn play_tic() needs { doom.Play } {
+    if doom.paused() != 0 || (doom.options_open() && !doom.netgame() && !doom.demorecording() && !doom.demoplayback()) { return }
+    for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { doom.player_think(doom.player_at(i)) } }
+    if doom.level_timer() {
+        doom.set_level_time_count(doom.level_time_count() - 1)
+        if doom.level_time_count() == 0 {
+            doom.set_level_timer(false)
+            leave_level(map_of_warp(map_info(doom.gamemap()).next()), 0)
+        }
+    }
+    doom.run_thinkers()
+    doom.pop_buttons()
+    animate()
+    doom.set_leveltime(doom.leveltime() + 1)
+}
+
+/// Shows the next picture of each wall and floor that changes, once it's time.
+@overflow(wrap)
+priv fn turn_cycles() needs { doom.Vars, std.Unsafe } {
+    for i in 0i32..doom.cycles() {
+        let c: doom.Cycle = doom.cycle(i)
+        c.set_tics(c.tics() - 1)
+        if c.tics() != 0 { continue }
+        c.set_now(if c.now() == c.last() { c.first() } else { c.now() + 1 })
+        let frame: doom.CycleFrame = doom.cycle_frame(c.now())
+        // Some last from one time to another: the least in the high half, how much more in the second byte.
+        let tics: i32 = frame.tics()
+        c.set_tics(if tics > 255 { (tics >> 16) + doom.random() % ((tics & 0xff00) >> 8) } else { tics })
+        if c.on_walls() { doom.set_texture_now(c.picture(), frame.picture()) } else { doom.set_flat_now(c.picture(), frame.picture()) }
+    }
+}
+
+@overflow(wrap)
+priv fn animate() needs { doom.Play } {
+    turn_cycles()
+    for i in 0i32..doom.numlinespecials() {
+        let line: doom.LineRef = doom.linespecial(i)
+        let side: doom.SideRef = line.side(0)
+        let by: i32 = line.arg(0) << 10
+        match line.special() {
+            MOVES_LEFT => side.set_textureoffset(side.textureoffset() + by),
+            MOVES_RIGHT => side.set_textureoffset(side.textureoffset() - by),
+            MOVES_UP => side.set_rowoffset(side.rowoffset() + by),
+            MOVES_DOWN => side.set_rowoffset(side.rowoffset() - by),
+            _ => (),
+        }
+    }
+    for i in 0i32..2 { doom.set_sky_moved(i, doom.sky_moved(i) + doom.sky_speed(i)) }
+    if !doom.has_lightning() { return }
+    if doom.next_lightning() != 0 && doom.lightning_now() == 0 { doom.set_next_lightning(doom.next_lightning() - 1) } else { lighten() }
+}
+
+/// Whether lightning lights a sector up.
+pub fn is_lit(s: doom.SectorRef) -> bool needs { doom.Vars, std.Unsafe } {
+    s.ceilingpic() == doom.skyflatnum() || s.special() == SECTOR_LIGHTNING || s.special() == SECTOR_LIGHTNING_2
+}
+
+/// Starts a flash of lightning, or lets one fade.
+@overflow(wrap)
+priv fn lighten() needs { doom.Play } {
+    if doom.lightning_now() != 0 { fade(); return }
+    doom.set_lightning_now((doom.random() & 7) + 8)
+    let bright: i32 = 200 + (doom.random() & 31)
+    let n: i32 = 0
+    for i in 0i32..doom.numsectors() {
+        let s: doom.SectorRef = doom.sector_at(i)
+        if !is_lit(s) { continue }
+        let was: i32 = s.lightlevel()
+        doom.set_light_before(n, was)
+        let now: i32 = match s.special() {
+            SECTOR_LIGHTNING => std.num.min(was + 64, bright),
+            SECTOR_LIGHTNING_2 => std.num.min(was + 32, bright),
+            _ => bright,
+        }
+        s.set_lightlevel(std.num.max(now, was))
+        n += 1
+    }
+    if n > 0 {
+        doom.set_sky_now(0, map_info(doom.gamemap()).sky(1))
+        doom.start_sound(0, SFX_THUNDER_CRASH)
+    }
+    if doom.next_lightning() != 0 { return }
+    doom.set_next_lightning(
+        // Another at once.
+        if doom.random() < 50 { (doom.random() & 15) + 16 }
+        else if doom.random() < 128 && (doom.leveltime() & 32) == 0 { ((doom.random() & 7) + 2) * doom.TICRATE }
+        else { ((doom.random() & 15) + 5) * doom.TICRATE }
+    )
+}
+
+@overflow(wrap)
+priv fn fade() needs { doom.Vars, std.Unsafe } {
+    doom.set_lightning_now(doom.lightning_now() - 1)
+    let over: bool = doom.lightning_now() == 0
+    let n: i32 = 0
+    for i in 0i32..doom.numsectors() {
+        let s: doom.SectorRef = doom.sector_at(i)
+        if !is_lit(s) { continue }
+        let was: i32 = doom.light_before(n)
+        if over { s.set_lightlevel(was) } else if was < s.lightlevel() - 4 { s.set_lightlevel(s.lightlevel() - 4) }
+        n += 1
+    }
+    if over { doom.set_sky_now(0, map_info(doom.gamemap()).sky(0)) }
+}
+
+/// A light that glows goes a step on.
+@overflow(wrap)
+pub fn phase_think(p: doom.Phase) needs { std.Unsafe } {
+    p.set_index((p.index() + 1) & 63)
+    p.sector().set_lightlevel(p.base() + PHASES[p.index().to_u64()])
+}

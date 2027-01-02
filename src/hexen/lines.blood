@@ -1,0 +1,50 @@
+/// What sets off a line in Hexen, and what it does. Once parts of its `p_spec.c`.
+namespace hexen
+
+/// Sets off a line if it works like this. `side` is where `m` was, from the front (0) or the back (1).
+pub fn set_off(line: doom.LineRef, m: doom.Mobj, side: i32, how: i32) -> bool needs { doom.Play } {
+    if ((line.flags() & 0x1c00) >> LINE_HOW_SHIFT) != how { return false }
+    if !m.player().some() && !m.has(MF_MISSILE) {
+        // Monsters only cross lines that are for them, and don't open secrets.
+        if how != BY_MONSTERS || (line.flags() & doom.ML_SECRET) != 0 { return false }
+    }
+    let again: bool = (line.flags() & LINE_REPEATS) != 0
+    let args: [i32; 5] = [line.arg(0), line.arg(1), line.arg(2), line.arg(3), line.arg(4)]
+    let done: bool = do_special(line.special(), args, line, side, m)
+    if !again && done { line.set_special(0) }
+    if (how == BY_USING || how == BY_HITTING) && done { flip_switch(line, again) }
+    true
+}
+
+/// Does what a line's special says. True when that did something.
+pub fn do_special(special: i32, args: [i32; 5], line: doom.LineRef, side: i32, m: doom.Mobj) -> bool needs { doom.Play } { false }
+
+/// Changes a switch to its other picture, and back in a while if it works again.
+pub fn flip_switch(line: doom.LineRef, again: bool) needs { doom.Play } { }
+
+/// The sound of a player who finds nothing to use.
+priv fn grumble(m: doom.Mobj) needs { doom.Play } {
+    if !m.player().some() { return }
+    m.sound(match m.player().class() {
+        PCLASS_FIGHTER => SFX_PLAYER_FIGHTER_FAILED_USE,
+        PCLASS_CLERIC => SFX_PLAYER_CLERIC_FAILED_USE,
+        PCLASS_MAGE => SFX_PLAYER_MAGE_FAILED_USE,
+        _ => SFX_PIG_ACTIVE1,
+    })
+}
+
+/// Uses a special line in reach. True to look farther.
+@overflow(wrap)
+pub fn use_past(hit: doom.Intercept) -> bool needs { doom.Play } {
+    let line: doom.LineRef = hit.line()
+    let m: doom.Mobj = doom.usething()
+    if line.special() == 0 {
+        doom.line_opening(line)
+        if doom.openrange() <= 0 { grumble(m); return false }
+        let middle: i32 = m.z() + m.height() / 2
+        if m.player().some() && (doom.opentop() < middle || doom.openbottom() > middle) { grumble(m) }
+        return true
+    }
+    if doom.line_side(m.x(), m.y(), line) != 1 { let _ = set_off(line, m, 0, BY_USING) }
+    false
+}

@@ -1,0 +1,75 @@
+/// Things that are gone from a Hexen level while others still point to them. They stay as they were for as long as something does, as in
+/// Heretic's `dropped.blood`. Here `special1` and `special2` can be a number or another thing in so many ways that whatever looks like
+/// the place of one that is gone counts as pointing to it.
+namespace hexen
+
+/// After this many more, look for those that can go.
+priv const SOME: i32 = 512
+
+/// None are left when a level starts.
+pub fn forget_dropped() needs { doom.Vars, std.Unsafe } { heretic.forget_dropped() }
+
+/// Takes what has left the ring of thinkers. It's chained to the others by its `prev`.
+@overflow(wrap)
+pub fn drop_thinker(t: doom.Thinker) needs { doom.Play } {
+    t.set_prev(doom.dropped())
+    doom.set_dropped(t)
+    doom.set_drops(doom.drops() + 1)
+    if doom.drops() >= doom.drop_limit() { free_dropped() }
+}
+
+/// Those that are gone, by their places in memory, and which of them something points to.
+priv struct Gone { places: Vec<u64>, kept: Vec<bool> }
+
+priv fn Gone.keep(mut g: Gone, at: u64) {
+    let (low, high) = (0u64, g.places.len())
+    while low < high {
+        let middle: u64 = (low + high) / 2
+        if g.places[middle] < at { low = middle + 1 } else { high = middle }
+    }
+    if low < g.places.len() && g.places[low] == at { g.kept[low] = true }
+}
+
+priv fn Gone.keep_linked(mut g: Gone, m: doom.Mobj) needs { std.Unsafe } {
+    g.keep(m.target().at)
+    g.keep(m.special1())
+    g.keep(m.special2())
+}
+
+/// Gives back the memory of all that nothing points to.
+@overflow(wrap)
+priv fn free_dropped() needs { doom.Play } {
+    let g: Gone = Gone { places: Vec.new(), kept: Vec.new() }
+    let t: doom.Thinker = doom.dropped()
+    while t.some() { g.places.push(t.at); g.kept.push(false); t = t.prev() }
+    g.places.sort()
+    for i in 0i32..doom.MAX_PLAYERS {
+        let p: doom.Player = doom.player_at(i)
+        g.keep(p.mo().at)
+        g.keep(p.attacker().at)
+        g.keep(p.poisoner().at)
+    }
+    for i in 0i32..64 { g.keep(doom.old_body(i).at) }
+    for i in 0i32..doom.numsectors() { g.keep(doom.sector_at(i).soundtarget().at) }
+    t = doom.thinkercap().next()
+    while t != doom.thinkercap() {
+        if heretic.is_thing(t) { g.keep_linked(doom.Mobj { at: t.at }) }
+        else if t.run() == doom.RUN_SCRIPT { g.keep(doom.Script { at: t.at }.activator().at) }
+        t = t.next()
+    }
+    t = doom.dropped()
+    while t.some() {
+        if doom.block_size(t.at) >= doom.MOBJ_SIZE { g.keep_linked(doom.Mobj { at: t.at }) }
+        t = t.prev()
+    }
+    forget_dropped()
+    for i in 0u64..g.places.len() {
+        let at: u64 = g.places[i]
+        if !g.kept[i] { doom.free_block(at); continue }
+        let t: doom.Thinker = doom.Thinker { at: at }
+        t.set_prev(doom.dropped())
+        doom.set_dropped(t)
+        doom.set_drops(doom.drops() + 1)
+    }
+    doom.set_drop_limit(doom.drops() + SOME)
+}

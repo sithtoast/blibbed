@@ -1,4 +1,4 @@
-/// The artifacts that Heretic's players carry and use. Once parts of its `p_user.c` and `p_inter.c`.
+/// The artifacts that Heretic's players carry and use, and for Hexen too, going along them. Once parts of its `p_user.c` and `p_inter.c`.
 namespace heretic
 
 /// Moves the bar's mark one to the left, if there is no more to its left than the bar has room for.
@@ -51,7 +51,9 @@ pub fn list_tic() -> bool needs { doom.Vars, std.Unsafe } {
 }
 
 /// The artifact that the bar's mark is on. With none at all, going on to the next in a demo puts it before the first.
-pub fn chosen_artifact(p: doom.Player) -> i32 needs { doom.Vars, std.Unsafe } { if doom.inventory_at() < 0 { 0 } else { p.artifact_kind(doom.inventory_at()) } }
+pub fn chosen_artifact(p: doom.Player) -> i32 needs { doom.Vars, std.Unsafe } { 
+    if doom.inventory_at() < 0 { 0 } else if doom.is_hexen() { p.bag_kind(doom.inventory_at()) } else { p.artifact_kind(doom.inventory_at()) }
+}
 
 /// Readies the artifact that the bar's mark is on. With none left, the original looked at the place before the first.
 pub fn ready_chosen(p: doom.Player) needs { doom.Vars, std.Unsafe } {

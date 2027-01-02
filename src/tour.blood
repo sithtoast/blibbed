@@ -109,6 +109,7 @@ pub fn tour_do(verb: str, text: str) -> bool needs { Play } {
     let b: i32 = number_in(text, 1)
     if verb == "load" { plan_load(a); return true }
     if is_heretic() { return heretic.tour_do(verb, a, b) }
+    if is_hexen() { return hexen.tour_do(verb, a, b) }
     if verb != "die" && verb != "stand" && verb != "block" && verb != "aim" && verb != "spots" && verb != "crowd" { return false }
     if gamestate() != GS_LEVEL { return true }
     let who: Mobj = player_at(a & 3).mo()
@@ -155,6 +156,7 @@ priv fn number_of(s: SectorRef) -> i32 needs { Vars, std.Unsafe } { if s.some() 
 pub fn tour_hash() -> u64 needs { Vars, std.Unsafe } {
     if gametic() == hashed_tic() { return state_hash() }
     if is_heretic() { return heretic.hash_state() }
+    if is_hexen() { return hexen.hash_state() }
     set_hashed_tic(gametic())
     set_state_hash(0xcbf29ce484222325)
     mix_all([
@@ -454,6 +456,7 @@ priv fn does(modes: i32, one: i32) -> bool { (modes & one) != 0 }
 pub fn tour_step() needs { Play } {
     speak()
     if is_heretic() { heretic.tour_step(); return }
+    if is_hexen() { hexen.tour_step(); return }
     let modes: i32 = tour_modes()
     if modes == 0 || gametic() == tour_last() || paused() != 0 { return }
     set_tour_last(gametic())

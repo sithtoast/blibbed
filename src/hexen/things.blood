@@ -1,0 +1,539 @@
+/// How things move and change in Hexen, where that isn't as in Doom's `play/things.blood`. Once its `p_mobj.c`.
+namespace hexen
+
+priv const GRAVITY: i32 = FRACUNIT
+/// The farthest a thing goes in a tic.
+priv const MAX_MOVE: i32 = 30 * FRACUNIT
+/// Slower than this, a thing stops.
+priv const STOP_SPEED: i32 = 0x1000
+/// How much of its speed a thing keeps: on the ground, on ice and in the air.
+priv const FRICTION: i32 = 0xe800
+priv const FRICTION_ICE: i32 = 0xf900
+priv const FRICTION_FLYING: i32 = 0xeb00
+/// Falling this fast hurts.
+pub const HARD_FALL: i32 = -23 * FRACUNIT
+/// How deep the splash of something small is.
+priv const SMALL_SPLASH: i32 = 12 * FRACUNIT
+
+/// How far from the floor something that bobs is, for each of 64 tics.
+priv const BOBS: [i32; 64] = [
+    0, 51389, 102283, 152192, 200636, 247147, 291278, 332604, 370727, 405280, 435929, 462380, 484378, 501712, 514213, 521763,
+    524287, 521763, 514213, 501712, 484378, 462380, 435929, 405280, 370727, 332604, 291278, 247147, 200636, 152192, 102283, 51389,
+    -1, -51390, -102284, -152193, -200637, -247148, -291279, -332605, -370728, -405281, -435930, -462381, -484380, -501713, -514215, -521764,
+    -524288, -521764, -514214, -501713, -484379, -462381, -435930, -405280, -370728, -332605, -291279, -247148, -200637, -152193, -102284, -51389,
+]
+
+/// `Mobj.special1` and `Mobj.special2` as the other things that they can name, and as numbers.
+pub fn other_1(m: doom.Mobj) -> doom.Mobj needs { std.Unsafe } { doom.Mobj { at: m.special1() } }
+pub fn other_2(m: doom.Mobj) -> doom.Mobj needs { std.Unsafe } { doom.Mobj { at: m.special2() } }
+pub fn set_other_1(m: doom.Mobj, other: doom.Mobj) needs { std.Unsafe } { m.set_special1(other.at) }
+pub fn set_other_2(m: doom.Mobj, other: doom.Mobj) needs { std.Unsafe } { m.set_special2(other.at) }
+pub fn number_1(m: doom.Mobj) -> i32 needs { std.Unsafe } { m.special1().to_u32().to_i32() }
+pub fn number_2(m: doom.Mobj) -> i32 needs { std.Unsafe } { m.special2().to_u32().to_i32() }
+pub fn set_number_1(m: doom.Mobj, n: i32) needs { std.Unsafe } { m.set_special1(n.to_u32().to_u64()) }
+pub fn set_number_2(m: doom.Mobj, n: i32) needs { std.Unsafe } { m.set_special2(n.to_u32().to_u64()) }
+
+/// Starts a state without doing what it does.
+pub fn show_state(m: doom.Mobj, n: i32) -> bool needs { doom.Play } {
+    if n == S_NULL {
+        m.set_state(doom.NO_STATE)
+        doom.remove_mobj(m)
+        return false
+    }
+    let state: doom.State = doom.state_at(n)
+    m.set_state(state)
+    m.set_tics(state.tics())
+    m.set_sprite(state.sprite())
+    m.set_frame(state.frame())
+    true
+}
+
+/// Whether a thing is one of the balls around Heresiarch, whose sounds are everywhere, or none of its own.
+pub fn is_heresiarchs_ball(m: doom.Mobj) -> bool needs { std.Unsafe } { m.kind() == MT_SORCBALL1 || m.kind() == MT_SORCBALL2 || m.kind() == MT_SORCBALL3 }
+
+pub fn explode_missile(m: doom.Mobj) needs { doom.Play } {
+    m.stop()
+    let _ = doom.start_state(m, doom.info_at(m.kind()).deathstate())
+    m.turn_off(MF_MISSILE)
+    if is_heresiarchs_ball(m) { doom.start_sound(0, SFX_SORCERER_BIGBALLEXPLODE) }
+    else if m.kind() == MT_SORCFX1 { doom.start_sound(0, SFX_SORCERER_HEADSCREAM) }
+    else if m.info().deathsound() != 0 { m.sound(m.info().deathsound()) }
+}
+
+/// What a thing sounds like as it appears, if it does.
+pub fn sound_seen(m: doom.Mobj) needs { doom.Parts, doom.Vars, std.Unsafe } { if m.info().seesound() != 0 { m.sound(m.info().seesound()) } }
+
+/// A missile that bounces has hit the floor.
+@overflow(wrap)
+priv fn bounce_off_floor(m: doom.Mobj) needs { doom.Play } {
+    let keeps: bool = m.kind() == MT_SORCFX1
+    if hit_floor(m) >= FLOOR_LIQUID && !keeps && !is_heresiarchs_ball(m) { doom.remove_mobj(m); return }
+    if keeps {
+        m.set_momz(-m.momz())
+    } else if m.kind() >= MT_SGSHARD1 && m.kind() <= MT_SGSHARD0 {
+        // Shards of glass soon lie still. These two fractions are as C cuts them off.
+        m.set_momz(doom.mul(m.momz(), -19660))
+        if doom.abs(m.momz()) < FRACUNIT / 2 { let _ = doom.start_state(m, S_NULL); return }
+    } else {
+        m.set_momz(doom.mul(m.momz(), -45875))
+    }
+    m.set_momx(2 * m.momx() / 3)
+    m.set_momy(2 * m.momy() / 3)
+    if m.info().seesound() != 0 {
+        if !is_heresiarchs_ball(m) || m.arg(0) == 0 { m.sound(m.info().seesound()) }
+        m.sound(m.info().seesound())
+    }
+}
+
+/// Which way `m` has to turn to look at `to`, and how far. True is to the left.
+@overflow(wrap)
+pub fn turn_to(m: doom.Mobj, to: doom.Mobj) -> (bool, u32) needs { doom.Vars, std.Unsafe } {
+    let wanted: u32 = doom.angle_to(m.x(), m.y(), to.x(), to.y())
+    let now: u32 = m.angle()
+    if wanted > now {
+        let by: u32 = wanted - now
+        if by > ANG180 { (false, 0xffffffffu32 - by) } else { (true, by) }
+    } else {
+        let by: u32 = now - wanted
+        if by > ANG180 { (true, 0xffffffffu32 - by) } else { (false, by) }
+    }
+}
+
+/// Turns a missile to what it's after, up to `most` at once if that is farther than `near`. False if it's after nothing.
+@overflow(wrap)
+pub fn seek(m: doom.Mobj, near: u32, most: u32) -> bool needs { doom.Play } {
+    let to: doom.Mobj = other_1(m)
+    if !to.some() { return false }
+    if !to.has(MF_SHOOTABLE) { set_other_1(m, doom.NO_MOBJ); return false }
+    let (left, by) = turn_to(m, to)
+    if by > near { by = std.num.min(by >> 1, most) }
+    m.set_angle(if left { m.angle() + by } else { m.angle() - by })
+    heretic.launch(m, m.angle(), m.info().speed())
+    if heretic.passes_over(m, to) {
+        let tics: i32 = std.num.max(doom.distance(to.x() - m.x(), to.y() - m.y()) / m.info().speed(), 1)
+        m.set_momz((to.z() + (to.height() >> 1) - (m.z() + (m.height() >> 1))) / tics)
+    }
+    true
+}
+
+/// How hard the wind blows in a kind of sector, and which way. 0 where there is none.
+priv fn wind_in(special: i32) -> (i32, u32) {
+    if special < 40 || special > 51 { return (0, 0) }
+    (heretic.CARRIES[((special - 40) % 3).to_u64()], match (special - 40) / 3 { 0 => 0u32, 1 => ANG90, 2 => ANG270, _ => ANG180 })
+}
+
+/// The states of each kind of player: standing, the first of four for walking, and the two for striking.
+pub const PLAYER_STATES: [(i32, i32, i32, i32); 4] = [
+    (S_FPLAY, S_FPLAY_RUN1, S_FPLAY_ATK1, S_FPLAY_ATK2), (S_CPLAY, S_CPLAY_RUN1, S_CPLAY_ATK1, S_CPLAY_ATK3), (S_MPLAY, S_MPLAY_RUN1, S_MPLAY_ATK1, S_MPLAY_ATK2),
+    (S_PIGPLAY, S_PIGPLAY_RUN1, S_PIGPLAY_ATK1, S_PIGPLAY_ATK1),
+]
+
+/// Moves a thing across the floor.
+@overflow(wrap)
+priv fn slide_along(m: doom.Mobj) needs { doom.Play } {
+    if m.momx() == 0 && m.momy() == 0 {
+        if m.has(MF_SKULLFLY) {
+            // Something that charged has hit something.
+            m.turn_off(MF_SKULLFLY)
+            m.stop()
+            let _ = doom.start_state(m, m.info().seestate())
+        }
+        return
+    }
+    if has_2(m, MF2_WINDTHRUST) {
+        let (hard, way) = wind_in(m.sector().special())
+        if hard != 0 { heretic.thrust(m, way, hard) }
+    }
+    let p: doom.Player = m.player()
+    m.set_momx(std.num.clamp(m.momx(), -MAX_MOVE, MAX_MOVE))
+    m.set_momy(std.num.clamp(m.momy(), -MAX_MOVE, MAX_MOVE))
+    let (left_x, left_y) = (m.momx(), m.momy())
+    while left_x != 0 || left_y != 0 {
+        let (x, y) = (m.x() + left_x, m.y() + left_y)
+        // Long moves go in two steps. The original forgot those to the west and south.
+        if left_x > MAX_MOVE / 2 || left_y > MAX_MOVE / 2 {
+            x = m.x() + left_x / 2
+            y = m.y() + left_y / 2
+            left_x = left_x >> 1
+            left_y = left_y >> 1
+        } else {
+            left_x = 0
+            left_y = 0
+        }
+        if try_move(m, x, y) { continue }
+        if has_2(m, MF2_SLIDE) {
+            if !doom.in_the_way().some() { doom.slide_move(m) }
+            else if try_move(m, m.x(), y) { m.set_momx(0) }
+            else if try_move(m, x, m.y()) { m.set_momy(0) }
+            else { m.set_momx(0); m.set_momy(0) }
+        } else if m.has(MF_MISSILE) {
+            if !end_flight(m) { return }
+        } else { m.set_momx(0); m.set_momy(0) }
+    }
+    slow_down(m, p)
+}
+
+/// A missile has hit something. False when that was all it does in this tic.
+@overflow(wrap)
+priv fn end_flight(m: doom.Mobj) -> bool needs { doom.Play } {
+    let b: doom.Mobj = doom.in_the_way()
+    if has_2(m, MF2_FLOORBOUNCE) {
+        if !b.some() {
+            bounce_off_wall(m)
+            if m.kind() != MT_SORCFX1 && !is_heresiarchs_ball(m) { sound_seen(m) }
+            return false
+        }
+        if has_2(b, MF2_REFLECTIVE) || (!b.player().some() && !b.has(MF_COUNTKILL)) {
+            let way: u32 = doom.angle_to(b.x(), b.y(), m.x(), m.y()) + ANG1 * (doom.random() % 16 - 8).to_u32()
+            m.set_angle(way)
+            heretic.launch(m, way, doom.mul(doom.distance(m.momx(), m.momy()), FRACUNIT * 3 / 4))
+            sound_seen(m)
+            return false
+        }
+        explode_missile(m)
+    }
+    // What was in its way may have changed since.
+    let now: doom.Mobj = doom.in_the_way()
+    if now.some() && has_2(now, MF2_REFLECTIVE) && turn_back(m, now) { return false }
+    let line: doom.LineRef = doom.ceilingline()
+    if line.some() && line.backsector().some() && line.backsector().ceilingpic() == doom.skyflatnum() { leave_by_sky(m); return false }
+    explode_missile(m)
+    true
+}
+
+/// Sends a missile back off something that it can't hurt. False when that does hit it.
+@overflow(wrap)
+priv fn turn_back(m: doom.Mobj, by: doom.Mobj) -> bool needs { doom.Play } {
+    let way: u32 = doom.angle_to(by.x(), by.y(), m.x(), m.y())
+    let centaur: bool = by.kind() == MT_CENTAUR || by.kind() == MT_CENTAURLEADER
+    // A centaur's shield is only in front.
+    if centaur && (doom.abs(way.to_i32() - by.angle().to_i32()) >> 24 > 45 || m.kind() == MT_HOLY_FX) { return false }
+    if centaur || by.kind() == MT_SORCBOSS { way = if doom.random() < 128 { way + ANG45 } else { way - ANG45 } }
+    else { way += ANG1 * (doom.random() % 16 - 8).to_u32() }
+    m.set_angle(way)
+    heretic.launch(m, way, m.info().speed() >> 1)
+    if has_2(m, MF2_SEEKERMISSILE) { set_other_1(m, m.target()) }
+    m.set_target(by)
+    true
+}
+
+/// What a missile does at the sky: it's gone, but a skull that flew off falls down again.
+priv fn leave_by_sky(m: doom.Mobj) needs { doom.Play } {
+    match m.kind() {
+        MT_BLOODYSKULL => { m.set_momx(0); m.set_momy(0); m.set_momz(-FRACUNIT) },
+        MT_HOLY_FX => explode_missile(m),
+        _ => doom.remove_mobj(m),
+    }
+}
+
+/// Slows a thing down, on what's below it, until it stops.
+@overflow(wrap)
+priv fn slow_down(m: doom.Mobj, p: doom.Player) needs { doom.Play } {
+    if p.some() && (p.cheats() & doom.CF_NOMOMENTUM) != 0 {
+        m.set_momx(0)
+        m.set_momy(0)
+        return
+    }
+    if m.has(MF_MISSILE | MF_SKULLFLY) { return }
+    let in_air: bool = m.z() > m.floorz() && !has_2(m, MF2_ONMOBJ)
+    if in_air && !has_2(m, MF2_FLY) && m.kind() != MT_BLASTEFFECT { return }
+    let limit: i32 = FRACUNIT / 4
+    if m.has(MF_CORPSE) && (m.momx() > limit || m.momx() < -limit || m.momy() > limit || m.momy() < -limit) {
+        // Bodies slide on down off steps.
+        if m.floorz() != m.sector().floorheight() { return }
+    }
+    let slow: bool = m.momx() > -STOP_SPEED && m.momx() < STOP_SPEED && m.momy() > -STOP_SPEED && m.momy() < STOP_SPEED
+    if slow && (!p.some() || (p.forwardmove() == 0 && p.sidemove() == 0)) {
+        if p.some() {
+            let (standing, walking, _, _) = PLAYER_STATES[p.class().to_u64()]
+            let step: i32 = p.mo().state().index() - walking
+            if step >= 0 && step < 4 { let _ = doom.start_state(p.mo(), standing) }
+        }
+        m.set_momx(0)
+        m.set_momy(0)
+        return
+    }
+    let kept: i32 = if in_air && has_2(m, MF2_FLY) { FRICTION_FLYING } else if terrain_below(m) == FLOOR_ICE { FRICTION_ICE } else { FRICTION }
+    m.set_momx(doom.mul(m.momx(), kept))
+    m.set_momy(doom.mul(m.momy(), kept))
+}
+
+/// The sound a player makes who lands after a jump.
+priv fn grunt(m: doom.Mobj) needs { doom.Play } {
+    match m.player().class() {
+        PCLASS_FIGHTER => m.sound(SFX_PLAYER_FIGHTER_GRUNT),
+        PCLASS_CLERIC => m.sound(SFX_PLAYER_CLERIC_GRUNT),
+        PCLASS_MAGE => m.sound(SFX_PLAYER_MAGE_GRUNT),
+        _ => (),
+    }
+}
+
+/// A player comes down hard, on the floor or, with `on_thing`, on something.
+@overflow(wrap)
+priv fn land(m: doom.Mobj, on_thing: bool) needs { doom.Play } {
+    let p: doom.Player = m.player()
+    p.set_deltaviewheight(m.momz() >> 3)
+    if m.momz() < HARD_FALL {
+        hurt_by_fall(p)
+        doom.make_noise(m, m)
+    } else if p.morphtics() == 0 {
+        if m.momz() < -GRAVITY * 12 { m.sound(SFX_PLAYER_LAND); grunt(m) }
+        else if on_thing || terrain_below(m) < FLOOR_LIQUID { m.sound(SFX_PLAYER_LAND) }
+    }
+    p.set_centering(true)
+}
+
+/// A thing has come to the floor. False when that was all it does in this tic.
+@overflow(wrap)
+priv fn touch_down(m: doom.Mobj) -> bool needs { doom.Play } {
+    if m.has(MF_MISSILE) {
+        m.set_z(m.floorz())
+        if has_2(m, MF2_FLOORBOUNCE) { bounce_off_floor(m); return false }
+        // Some fires on the floor climb steps.
+        if m.kind() == MT_MNTRFX2 || m.kind() == MT_LIGHTNING_FLOOR { return false }
+        if m.kind() == MT_HOLY_FX { m.set_momz(0) }
+        let _ = hit_floor(m)
+        if m.kind() != MT_HOLY_FX { explode_missile(m) }
+        return false
+    }
+    // No creature lives through a fall like that.
+    if m.has(MF_COUNTKILL) && m.momz() < HARD_FALL { doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, 10000) }
+    // It wasn't there yet.
+    if m.z() - m.momz() > m.floorz() { let _ = hit_floor(m) }
+    m.set_z(m.floorz())
+    if m.momz() < 0 {
+        if has_2(m, MF2_ICEDAMAGE) && m.momz() < -GRAVITY * 8 {
+            // What is frozen breaks.
+            m.set_tics(1)
+            m.stop()
+            return false
+        }
+        let p: doom.Player = m.player()
+        if p.some() {
+            p.set_jumptics(7)
+            if m.momz() < -GRAVITY * 8 && !has_2(m, MF2_FLY) { land(m, false) }
+        } else if m.kind() >= MT_POTTERY1 && m.kind() <= MT_POTTERY3 {
+            doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, 25)
+        }
+        m.set_momz(0)
+    }
+    if m.has(MF_SKULLFLY) { m.set_momz(-m.momz()) }
+    if m.info().crashstate() != 0 && m.has(MF_CORPSE) && !has_2(m, MF2_ICEDAMAGE) {
+        let _ = doom.start_state(m, m.info().crashstate())
+        return false
+    }
+    true
+}
+
+/// Moves a thing up or down.
+@overflow(wrap)
+priv fn rise_and_fall(m: doom.Mobj) needs { doom.Play } {
+    let p: doom.Player = m.player()
+    if p.some() && m.z() < m.floorz() { climb(p, m.floorz() - m.z()) }
+    heretic.change_height(m)
+    if m.z() <= m.floorz() { if !touch_down(m) { return } } else { heretic.pull_down(m) }
+    if m.z() + m.height() <= m.ceilingz() { return }
+    if m.momz() > 0 { m.set_momz(0) }
+    m.set_z(m.ceilingz() - m.height())
+    if has_2(m, MF2_FLOORBOUNCE) { sound_seen(m); return }
+    if m.has(MF_SKULLFLY) { m.set_momz(-m.momz()) }
+    if !m.has(MF_MISSILE) || m.kind() == MT_LIGHTNING_CEILING { return }
+    if m.sector().ceilingpic() == doom.skyflatnum() { leave_by_sky(m) } else { explode_missile(m) }
+}
+
+/// Lets a player's view catch up smoothly, after `up` of a step.
+@overflow(wrap)
+priv fn climb(p: doom.Player, up: i32) needs { std.Unsafe } {
+    p.set_viewheight(p.viewheight() - up)
+    p.set_deltaviewheight((VIEW_HEIGHT - p.viewheight()) >> 3)
+}
+
+/// Moves a thing up or down unless it stands on another.
+@overflow(wrap)
+priv fn rise_and_stand(m: doom.Mobj) needs { doom.Play } {
+    let below: doom.Mobj = lands_on(m)
+    if !below.some() {
+        rise_and_fall(m)
+        // The original looks for this bit in the other flags, where it says whether a player can take things.
+        if m.player().some() && m.has(MF2_ONMOBJ) { turn_off_2(m, MF2_ONMOBJ) }
+        return
+    }
+    if !m.player().some() { return }
+    if m.momz() < -GRAVITY * 8 && !has_2(m, MF2_FLY) { land(m, true) }
+    let up: i32 = below.z() + below.height() - m.z()
+    if up <= doom.STEP {
+        climb(m.player(), up)
+        m.set_z(below.z() + below.height())
+        turn_on_2(m, MF2_ONMOBJ)
+    }
+    // Otherwise it has hit the bottom of the other.
+    m.set_momz(0)
+}
+
+pub fn forget_blast(m: doom.Mobj) needs { std.Unsafe } { turn_off_2(m, if m.has(MF_ICECORPSE) { MF2_BLASTED } else { MF2_BLASTED | MF2_SLIDE }) }
+
+/// Counts a thing's state down, and starts the next.
+@overflow(wrap)
+priv fn go_through_states(m: doom.Mobj) needs { doom.Play } {
+    if m.tics() == -1 { return }
+    m.set_tics(m.tics() - 1)
+    while m.tics() == 0 { if !doom.start_state(m, m.state().next()) { return } }
+}
+
+/// A thing's turn.
+@overflow(wrap)
+pub fn mobj_think(m: doom.Mobj) needs { doom.Play } {
+    doom.set_in_the_way(doom.NO_MOBJ)
+    if m.momx() != 0 || m.momy() != 0 || m.has(MF_SKULLFLY) {
+        slide_along(m)
+        if doom.gone(m) { return }
+    } else if has_2(m, MF2_BLASTED) { forget_blast(m) }
+    if has_2(m, MF2_FLOATBOB) {
+        m.set_z(m.floorz() + number_1(m) + BOBS[(m.health() & 63).to_u64()])
+        m.set_health(m.health() + 1)
+    } else if m.z() != m.floorz() || m.momz() != 0 || doom.in_the_way().some() {
+        if has_2(m, MF2_PASSMOBJ) { rise_and_stand(m) } else { rise_and_fall(m) }
+        if doom.gone(m) { return }
+    }
+    go_through_states(m)
+}
+
+/// The turn of a fast missile, which moves in eighths of a tic.
+@overflow(wrap)
+pub fn blaster_think(m: doom.Mobj) needs { doom.Play } {
+    if m.momx() != 0 || m.momy() != 0 || m.z() != m.floorz() || m.momz() != 0 {
+        let (dx, dy, dz) = (m.momx() >> 3, m.momy() >> 3, m.momz() >> 3)
+        let moves: bool = dx != 0 || dy != 0
+        for _ in 0i32..8 {
+            if moves && !try_move(m, m.x() + dx, m.y() + dy) { explode_missile(m); return }
+            m.set_z(m.z() + dz)
+            if m.z() <= m.floorz() {
+                m.set_z(m.floorz())
+                let _ = hit_floor(m)
+                explode_missile(m)
+                return
+            }
+            if m.z() + m.height() > m.ceilingz() {
+                m.set_z(m.ceilingz() - m.height())
+                explode_missile(m)
+                return
+            }
+            if moves { leave_trail(m) }
+        }
+    }
+    go_through_states(m)
+}
+
+@overflow(wrap)
+priv fn leave_trail(m: doom.Mobj) needs { doom.Play } {
+    if m.kind() == MT_MWAND_MISSILE && doom.random() < 128 {
+        let _ = doom.spawn_mobj(m.x(), m.y(), std.num.max(m.z() - 8 * FRACUNIT, m.floorz()), MT_MWANDSMOKE)
+        return
+    }
+    set_number_1(m, number_1(m) - 1)
+    if number_1(m) != 0 { return }
+    set_number_1(m, 4)
+    doom.spawn_mobj(m.x(), m.y(), std.num.max(m.z() - 12 * FRACUNIT, m.floorz()), MT_CFLAMEFLOOR).set_angle(m.angle())
+}
+
+/// Blood that flies off something hit at a place.
+@overflow(wrap)
+pub fn splatter(x: i32, y: i32, z: i32, from: doom.Mobj) needs { doom.Play } {
+    let m: doom.Mobj = doom.spawn_mobj(x, y, z, MT_BLOODSPLATTER)
+    m.set_target(from)
+    m.set_momx(heretic.spread(10))
+    m.set_momy(heretic.spread(10))
+    m.set_momz(3 * FRACUNIT)
+}
+
+/// The blood from an axe.
+@overflow(wrap)
+pub fn gash(x: i32, y: i32, z: i32, from: doom.Mobj) needs { doom.Play } {
+    let along_y: i32 = (doom.random() - 128) << 11
+    let along_x: i32 = (doom.random() - 128) << 11
+    doom.spawn_mobj(x + along_x, y + along_y, z, MT_AXEBLOOD).set_target(from)
+}
+
+/// The blood of what a missile goes on through.
+@overflow(wrap)
+priv fn bleed_through(missile: doom.Mobj) needs { doom.Play } {
+    let x: i32 = missile.x() + heretic.spread(12)
+    let y: i32 = missile.y() + heretic.spread(12)
+    let z: i32 = missile.z() + heretic.spread(12)
+    let m: doom.Mobj = doom.spawn_mobj(x, y, z, MT_BLOOD)
+    m.set_momx(missile.momx() >> 1)
+    m.set_momy(missile.momy() >> 1)
+    m.set_tics(m.tics() + (doom.random() & 3))
+}
+
+/// The splash a thing makes as it lands in water, lava or sludge. Says which it was.
+@overflow(wrap)
+pub fn hit_floor(m: doom.Mobj) -> i32 needs { doom.Play } {
+    // Not on the edge of something higher.
+    if m.floorz() != m.sector().floorheight() { return FLOOR_SOLID }
+    match m.kind() { MT_LEAF1 | MT_LEAF2 | MT_SPLASH | MT_SLUDGECHUNK => return FLOOR_SOLID, _ => () }
+    let what: i32 = terrain_below(m)
+    let (base, drop, small_sound, sound) = match what {
+        FLOOR_WATER => (MT_SPLASHBASE, MT_SPLASH, SFX_AMBIENT10, SFX_WATER_SPLASH),
+        FLOOR_LAVA => (MT_LAVASPLASH, MT_LAVASMOKE, SFX_LAVA_SIZZLE, SFX_LAVA_SIZZLE),
+        FLOOR_SLUDGE => (MT_SLUDGESPLASH, MT_SLUDGECHUNK, SFX_SLUDGE_GLOOP, SFX_SLUDGE_GLOOP),
+        _ => return FLOOR_SOLID,
+    }
+    if m.info().mass() < 10 {
+        let b: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), doom.ON_FLOOR, base)
+        b.set_floorclip(b.floorclip() + SMALL_SPLASH)
+        b.sound(small_sound)
+    } else {
+        let d: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), doom.ON_FLOOR, drop)
+        if what == FLOOR_LAVA {
+            d.set_momz(FRACUNIT + (doom.random() << 7))
+        } else {
+            d.set_target(m)
+            d.set_momx(heretic.spread(8))
+            d.set_momy(heretic.spread(8))
+            d.set_momz((if what == FLOOR_WATER { 2 * FRACUNIT } else { FRACUNIT }) + (doom.random() << 8))
+        }
+        let b: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), doom.ON_FLOOR, base)
+        if m.player().some() { doom.make_noise(m, m) }
+        b.sound(sound)
+    }
+    if what == FLOOR_LAVA && m.player().some() && (doom.leveltime() & 31) != 0 { doom.damage_mobj(m, doom.lava(), doom.NO_MOBJ, 5) }
+    what
+}
+
+/// What is left where a shot hits. `doom.puff_kind` says what the weapon leaves.
+@overflow(wrap)
+pub fn leave_puff(x: i32, y: i32, z: i32) needs { doom.Play } {
+    let up: i32 = heretic.spread(10)
+    let puff: doom.Mobj = doom.spawn_mobj(x, y, z + up, doom.puff_kind())
+    let info: doom.MobjInfo = puff.info()
+    if doom.linetarget().some() && info.seesound() != 0 { puff.sound(info.seesound()) }
+    else if info.attacksound() != 0 { puff.sound(info.attacksound()) }
+    // 52428 is 0.8.
+    match doom.puff_kind() { MT_PUNCHPUFF => puff.set_momz(FRACUNIT), MT_HAMMERPUFF => puff.set_momz(52428), _ => () }
+    doom.set_last_puff(puff)
+}
+
+/// A shot hits something at a place.
+@overflow(wrap)
+pub fn hit_with_shot(m: doom.Mobj, x: i32, y: i32, z: i32) needs { doom.Play } {
+    leave_puff(x, y, z)
+    if doom.la_damage() == 0 { return }
+    let kind: i32 = doom.puff_kind()
+    if !m.has(MF_NOBLOOD) && !has_2(m, MF2_INVULNERABLE) {
+        if kind == MT_AXEPUFF || kind == MT_AXEPUFF_GLOW { gash(x, y, z, m) }
+        if doom.random() < 192 { splatter(x, y, z, m) }
+    }
+    doom.damage_mobj(m, if kind == MT_FLAMEPUFF2 { doom.lava() } else { doom.shootthing() }, doom.shootthing(), doom.la_damage())
+}
+
+/// What a shot from `m` does that hits nothing up to its end at (`x`, `y`).
+@overflow(wrap)
+pub fn miss(m: doom.Mobj, x: i32, y: i32) needs { doom.Play } {
+    match doom.puff_kind() {
+        MT_PUNCHPUFF => m.sound(SFX_FIGHTER_PUNCH_MISS),
+        MT_HAMMERPUFF | MT_AXEPUFF | MT_AXEPUFF_GLOW => m.sound(SFX_FIGHTER_HAMMER_MISS),
+        MT_FLAMEPUFF => leave_puff(x, y, doom.shootz() + doom.mul(doom.aimslope(), doom.attackrange())),
+        _ => (),
+    }
+}

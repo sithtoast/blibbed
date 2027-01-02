@@ -152,7 +152,7 @@ pub fn note_sprite(r: Render, w: World, at: u64, sector: u64) needs { Engine, Va
     let left: i32 = if mirrored { size.width - size.left } else { size.left }
     let mixing: i32 = if (thing_flags & IS_SHADOW) != 0 { if w.heretic { CLEAR } else { SHADOWY } } else if guise.mixes != 0 { CLEAR } else { 0 }
     let flags: i32 = mixing | (if (frame.mirrored[turn] != 0) != mirrored { FLIPPED } else { 0 }) | (if (t.frame & BRIGHT) != 0 { IS_BRIGHT } else { 0 })
-        | (if w.heretic { heretic.sunk_rows(Mobj { at }) << SUNK_SHIFT.to_i32() } else { 0 })
+        | (if w.heretic && !w.hexen { heretic.sunk_rows(Mobj { at }) << SUNK_SHIFT.to_i32() } else { 0 })
     // As `add_sprite` has them.
     let scale: i32 = div(r.projection, mul(t.x - r.x, r.cos) + mul(t.y - r.y, r.sin))
     let from: i32 = -(mul(t.y - r.y, r.cos) - mul(t.x - r.x, r.sin)) - left

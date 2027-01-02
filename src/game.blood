@@ -176,6 +176,12 @@ pub fn begin_game(skill: i32, episode: i32, map: i32) needs { Play } {
 
 /// Starts the game `plan_game` asked for: one player's, whatever the options said.
 priv fn new_game() needs { Play } {
+    if is_hexen() {
+        hexen.forget_world()
+        begin_game(plans().skill(), 1, hexen.map_or_first(hexen.map_of_warp(1)))
+        set_gameaction(GA_NOTHING)
+        return
+    }
     if is_heretic() {
         begin_game(plans().skill(), plans().episode(), plans().map())
         set_gameaction(GA_NOTHING)
@@ -334,21 +340,22 @@ priv fn save_game() needs { Play } {
 pub fn take_event(mut i: Input, e: Event) needs { Parts, Vars, std.Unsafe } {
     let kind: i32 = e.kind()
     let level: bool = gamestate() == GS_LEVEL
-    if level && kind == EV_KEYDOWN && e.a() == KEY_F12 && ((singledemo() && !is_heretic()) || deathmatch() == 0) {
+    if level && kind == EV_KEYDOWN && e.a() == KEY_F12 && ((singledemo() && !is_heretic() && !is_hexen()) || deathmatch() == 0) {
         // Look through the next player's eyes.
         let n: i32 = (displayplayer() + 1) % MAX_PLAYERS
         while !playing(n) && n != consoleplayer() { n = (n + 1) % MAX_PLAYERS }
         set_displayplayer(n)
         return
     }
-    if !is_heretic() && gameaction() == GA_NOTHING && !singledemo() && (demoplayback() || gamestate() == GS_DEMOSCREEN) {
+    let doom_itself: bool = !is_heretic() && !is_hexen()
+    if doom_itself && gameaction() == GA_NOTHING && !singledemo() && (demoplayback() || gamestate() == GS_DEMOSCREEN) {
         if kind == EV_KEYDOWN || (kind == EV_MOUSE && e.a() != 0) { show_menu() }
         return
     }
     if kind == EV_KEYDOWN || kind == EV_KEYUP {
         let down: bool = kind == EV_KEYDOWN
         let typed: u8 = (e.b() & 255).to_u8()
-        if is_heretic() {
+        if !doom_itself {
             if i.take_key(e.a(), e.b(), down) { return }
         } else if level {
             if messages_take(e.a(), typed, down) { return }
@@ -356,7 +363,7 @@ pub fn take_event(mut i: Input, e: Event) needs { Parts, Vars, std.Unsafe } {
             if down { bar_key(typed) }
             if map_takes(e.a(), typed, down) { return }
         }
-        if down && !is_heretic() && gamestate() == GS_FINALE && ending_takes() { return }
+        if down && doom_itself && gamestate() == GS_FINALE && ending_takes() { return }
         i.key(e.a(), down)
     }
     if kind == EV_MOUSE { i.mouse(e.a(), e.b(), e.c(), mouse_sensitivity()) }
@@ -408,7 +415,7 @@ pub fn game_tic(mut t: Loop) needs { Play } {
             write_demo(c)
         }
         // Everyone hears of it when someone is too fast. Who, is looked at every four seconds.
-        if !is_heretic() && c.forward() > FASTEST { t.fast[n.to_u64()] = true }
+        if !is_heretic() && !is_hexen() && c.forward() > FASTEST { t.fast[n.to_u64()] = true }
         if (now & 31) == 0 && ((now >> 5) & 3) == n && t.fast[n.to_u64()] {
             t.fast[n.to_u64()] = false
             player_at(consoleplayer()).say(match n {
@@ -437,7 +444,7 @@ pub fn game_tic(mut t: Loop) needs { Play } {
                 if paused() != 0 { pause_sound(true) } else { pause_sound(false) }
             }
             BTS_SAVEGAME => {
-                if plans().save_name(0) == 0 { put_text(plans().at + PLANS_AT_SAVE_NAME, if is_heretic() && !netgame() { "SAVE GAME" } else { "NET GAME" }, SAVE_NAME_SIZE) }
+                if plans().save_name(0) == 0 { put_text(plans().at + PLANS_AT_SAVE_NAME, if (is_heretic() || is_hexen()) && !netgame() { "SAVE GAME" } else { "NET GAME" }, SAVE_NAME_SIZE) }
                 plans().set_save_slot((buttons & BTS_SAVEMASK) >> BTS_SAVESHIFT)
                 set_gameaction(GA_SAVEGAME)
             }
@@ -447,10 +454,10 @@ pub fn game_tic(mut t: Loop) needs { Play } {
 
     // The last player's use of an artifact is lost when the list closes, as in the original. But in a game with others, the list is
     // only open on one computer, and the original's players weren't in step after that.
-    if is_heretic() && heretic.list_tic() && !net_on() { for n in 0i32..MAX_PLAYERS { if playing(3 - n) { player_at(3 - n).command().set_artifact(0); break } } }
+    if (is_heretic() || is_hexen()) && heretic.list_tic() && !net_on() { for n in 0i32..MAX_PLAYERS { if playing(3 - n) { player_at(3 - n).command().set_artifact(0); break } } }
 
     match gamestate() {
-        GS_LEVEL => if is_heretic() { play_tic(); h_bar_tic(); h_map_tic(); h_chat_tic() } else { play_tic(); bar_tic(); map_tic(); messages_tic() },
+        GS_LEVEL => if is_hexen() { play_tic() } else if is_heretic() { play_tic(); h_bar_tic(); h_map_tic(); h_chat_tic() } else { play_tic(); bar_tic(); map_tic(); messages_tic() },
         GS_INTERMISSION => if is_heretic() { h_scores_tic() } else { scores_tic() },
         GS_FINALE => if is_heretic() { h_story_tic() } else { ending_tic() },
         GS_DEMOSCREEN => title_tic(),

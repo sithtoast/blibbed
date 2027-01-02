@@ -1,0 +1,392 @@
+/// How things move and meet in Hexen, where that isn't as in Doom's `play/move.blood`, which works out where they fit. Once its
+/// `p_map.c`.
+namespace hexen
+
+/// Hurts something that a blast has thrown against a wall.
+priv fn bump(m: doom.Mobj) needs { doom.Play } { if has_2(m, MF2_BLASTED) { doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, m.info().mass() >> 5) } }
+
+pub fn has_2(m: doom.Mobj, flags: i32) -> bool needs { std.Unsafe } { (m.flags2() & flags) != 0 }
+pub fn turn_on_2(m: doom.Mobj, flags: i32) needs { std.Unsafe } { m.set_flags2(m.flags2() | flags) }
+pub fn turn_off_2(m: doom.Mobj, flags: i32) needs { std.Unsafe } { m.set_flags2(m.flags2() & (flags ^ -1)) }
+
+/// Works a line that something has pushed or hit.
+priv fn push_line(line: doom.LineRef, side: i32, m: doom.Mobj) needs { doom.Play } {
+    if line.special() == 0 { return }
+    if has_2(m, MF2_PUSHWALL) { let _ = set_off(line, m, side, BY_PUSHING) }
+    else if has_2(m, MF2_IMPACT) { let _ = set_off(line, m, side, BY_HITTING) }
+}
+
+/// A line that the moving thing touches, found by `doom.check_position`. False when it can't cross it.
+@overflow(wrap)
+pub fn check_line(line: doom.LineRef) -> bool needs { doom.Play } {
+    let m: doom.Mobj = doom.tmthing()
+    let blocks: bool = !line.backsector().some() || (!m.has(MF_MISSILE) && (line.flags() & doom.ML_BLOCKING) != 0)
+    if blocks || (!m.has(MF_MISSILE) && !m.player().some() && (line.flags() & doom.ML_BLOCKMONSTERS) != 0) {
+        bump(m)
+        if blocks { push_line(line, 0, doom.tmthing()) }
+        return false
+    }
+    doom.line_opening(line)
+    if doom.opentop() < doom.tmceilingz() {
+        doom.set_tmceilingz(doom.opentop())
+        doom.set_ceilingline(line)
+    }
+    if doom.openbottom() > doom.tmfloorz() { doom.set_tmfloorz(doom.openbottom()) }
+    if doom.lowfloor() < doom.tmdropoffz() { doom.set_tmdropoffz(doom.lowfloor()) }
+    let n: i32 = doom.numspechit()
+    if line.special() != 0 && n < doom.MANY_TOUCHED {
+        doom.set_spechit(n, line)
+        doom.set_numspechit(n + 1)
+    }
+    true
+}
+
+/// Gives something that can be pushed a quarter of the moving thing's speed.
+@overflow(wrap)
+priv fn push_along(m: doom.Mobj, by: doom.Mobj) needs { std.Unsafe } {
+    if !has_2(m, MF2_PUSHABLE) || has_2(by, MF2_CANNOTPUSH) { return }
+    m.set_momx(m.momx() + (by.momx() >> 2))
+    m.set_momy(m.momy() + (by.momy() >> 2))
+}
+
+/// Something that the moving thing would overlap at its new place, found by `doom.check_position`. False when it's in the way.
+@overflow(wrap)
+pub fn check_thing(m: doom.Mobj) -> bool needs { doom.Play } {
+    let mover: doom.Mobj = doom.tmthing()
+    // What it touched last stays here even when that isn't in the way.
+    doom.set_in_the_way(m)
+    if has_2(mover, MF2_PASSMOBJ) {
+        // Bishops don't fly over each other.
+        if mover.kind() == MT_BISHOP && m.kind() == MT_BISHOP { return false }
+        if !m.has(MF_SPECIAL) && (mover.z() >= m.z() + m.height() || mover.z() + mover.height() < m.z()) { return true }
+    }
+    if mover.has(MF_SKULLFLY) { return slam(mover, m) }
+    if has_2(mover, MF2_BLASTED) && m.has(MF_SHOOTABLE) && !has_2(m, MF2_BOSS) && m.has(MF_COUNTKILL) { knock(mover, m); return false }
+    if mover.has(MF_MISSILE) { return missile_passes(mover, m) }
+    push_along(m, mover)
+    if m.has(MF_SPECIAL) {
+        let solid: bool = m.has(MF_SOLID)
+        if (doom.tmflags() & MF_PICKUP) != 0 { doom.touch_special(m, mover) }
+        return !solid
+    }
+    !m.has(MF_SOLID)
+}
+
+/// Something that charges hits something. True when it goes on.
+@overflow(wrap)
+priv fn slam(mover: doom.Mobj, m: doom.Mobj) -> bool needs { doom.Play } {
+    // Only creatures give way to a Maulotaur.
+    if mover.kind() == MT_MINOTAUR && !m.has(MF_COUNTKILL) { return false }
+    if mover.kind() == MT_HOLY_FX { haunt(mover, m); return true }
+    let damage: i32 = (doom.random() % 8 + 1) * mover.damage()
+    doom.damage_mobj(m, mover, mover, damage)
+    mover.turn_off(MF_SKULLFLY)
+    mover.stop()
+    let _ = doom.start_state(mover, mover.info().seestate())
+    false
+}
+
+/// Whether a creature yelps at some weapons.
+pub fn yelps(m: doom.Mobj) -> bool needs { std.Unsafe } { m.kind() == MT_CENTAUR || m.kind() == MT_CENTAURLEADER || m.kind() == MT_ETTIN }
+
+/// A spirit of the Wraithverge goes through something, and may hurt it.
+@overflow(wrap)
+priv fn haunt(spirit: doom.Mobj, m: doom.Mobj) needs { doom.Play } {
+    if !m.has(MF_SHOOTABLE) || m == spirit.target() { return }
+    let plays: bool = m.player().some()
+    // Not those who play together.
+    if doom.netgame() && doom.deathmatch() == 0 && plays { return }
+    let strong: bool = plays || has_2(m, MF2_BOSS)
+    if has_2(m, MF2_REFLECTIVE) && strong {
+        set_other_1(spirit, spirit.target())
+        spirit.set_target(m)
+        return
+    }
+    if m.has(MF_COUNTKILL) || plays { set_other_1(spirit, m) }
+    if doom.random() < 96 {
+        // It doesn't last as long among the strong.
+        if strong { spirit.set_health(spirit.health() - 6) }
+        doom.damage_mobj(m, spirit, spirit.target(), if strong { 3 } else { 12 })
+        if doom.random() < 128 {
+            let _ = doom.spawn_mobj(spirit.x(), spirit.y(), spirit.z(), MT_HOLY_PUFF)
+            spirit.sound(SFX_SPIRIT_ATTACK)
+            if m.has(MF_COUNTKILL) && doom.random() < 128 && !is_heard(m, SFX_PUPPYBEAT) && yelps(m) { m.sound(SFX_PUPPYBEAT) }
+        }
+    }
+    if m.health() <= 0 { set_other_1(spirit, doom.NO_MOBJ) }
+}
+
+/// Something that a blast has thrown hits a creature.
+@overflow(wrap)
+priv fn knock(mover: doom.Mobj, m: doom.Mobj) needs { doom.Play } {
+    m.set_momx(m.momx() + mover.momx())
+    m.set_momy(m.momy() + mover.momy())
+    if m.momx() + m.momy() <= 3 * FRACUNIT { return }
+    doom.damage_mobj(m, mover, mover, mover.info().mass() / 100 + 1)
+    doom.damage_mobj(mover, m, m, (m.info().mass() / 100 + 1) >> 2)
+}
+
+/// Tells the other half of a mage's lightning what this half has found.
+priv fn tell_partner(m: doom.Mobj, found: doom.Mobj) needs { std.Unsafe } {
+    if m.kind() == MT_LIGHTNING_FLOOR {
+        let partner: doom.Mobj = other_2(m)
+        if partner.some() && !other_1(partner).some() { set_other_1(partner, found) }
+    } else if !other_1(m).some() { set_other_1(m, found) }
+}
+
+/// Lightning goes through something. False when it ends there.
+@overflow(wrap)
+priv fn electrify(bolt: doom.Mobj, m: doom.Mobj) -> bool needs { doom.Play } {
+    if !m.has(MF_SHOOTABLE) || m == bolt.target() { return true }
+    if m.info().mass() != std.i32.MAX {
+        m.set_momx(m.momx() + (bolt.momx() >> 4))
+        m.set_momy(m.momy() + (bolt.momy() >> 4))
+    }
+    if (!m.player().some() && !has_2(m, MF2_BOSS)) || (doom.leveltime() & 1) == 0 {
+        let damage: i32 = if m.kind() == MT_CENTAUR || m.kind() == MT_CENTAURLEADER { 9 } else { 3 }
+        doom.damage_mobj(m, bolt, bolt.target(), damage)
+        if !is_heard(bolt, SFX_MAGE_LIGHTNING_ZAP) { bolt.sound(SFX_MAGE_LIGHTNING_ZAP) }
+        if m.has(MF_COUNTKILL) && doom.random() < 64 && !is_heard(m, SFX_PUPPYBEAT) && yelps(m) { m.sound(SFX_PUPPYBEAT) }
+    }
+    bolt.set_health(bolt.health() - 1)
+    if bolt.health() <= 0 || m.health() <= 0 { return false }
+    tell_partner(bolt, m)
+    true
+}
+
+/// Whether blood shows where something is hit.
+pub fn bleeds(m: doom.Mobj) -> bool needs { std.Unsafe } { !m.has(MF_NOBLOOD) && !has_2(m, MF2_REFLECTIVE | MF2_INVULNERABLE) }
+
+priv fn is_banishment(kind: i32) -> bool { match kind { MT_TELOTHER_FX1 | MT_TELOTHER_FX2 | MT_TELOTHER_FX3 | MT_TELOTHER_FX4 | MT_TELOTHER_FX5 => true, _ => false } }
+
+/// Whether a missile goes on past what it touches. If not, it hits it.
+@overflow(wrap)
+priv fn missile_passes(mover: doom.Mobj, m: doom.Mobj) -> bool needs { doom.Play } {
+    if has_2(m, MF2_NONSHOOTABLE) || mover.z() > m.z() + m.height() || mover.z() + mover.height() < m.z() { return true }
+    let shooter: doom.Mobj = mover.target()
+    let kind: i32 = mover.kind()
+    if has_2(mover, MF2_FLOORBOUNCE) { return shooter == m || !m.has(MF_SOLID) }
+    if kind == MT_LIGHTNING_FLOOR || kind == MT_LIGHTNING_CEILING { return electrify(mover, m) }
+    if kind == MT_LIGHTNING_ZAP {
+        let bolt: doom.Mobj = other_2(mover)
+        if m.has(MF_SHOOTABLE) && m != shooter && bolt.some() {
+            tell_partner(bolt, m)
+            if (doom.leveltime() & 3) == 0 { bolt.set_health(bolt.health() - 1) }
+        }
+    } else if kind == MT_MSTAFF_FX2 && m != shooter && !m.player().some() && !has_2(m, MF2_BOSS) {
+        // The three heroes at the end aren't marked as bosses, so that they can be blasted.
+        if m.kind() != MT_FIGHTER_BOSS && m.kind() != MT_CLERIC_BOSS && m.kind() != MT_MAGE_BOSS {
+            doom.damage_mobj(m, mover, shooter, 10)
+            return true
+        }
+    }
+    if shooter.some() && shooter.kind() == m.kind() {
+        if m == shooter { return true }
+        // Monsters aren't hurt by those of their own kind.
+        if !m.player().some() { return false }
+    }
+    if !m.has(MF_SHOOTABLE) { return !m.has(MF_SOLID) }
+    if has_2(mover, MF2_RIP) {
+        if bleeds(m) { bleed_through(mover) }
+        let damage: i32 = ((doom.random() & 3) + 2) * mover.damage()
+        doom.damage_mobj(m, mover, mover.target(), damage)
+        push_along(m, mover)
+        doom.set_numspechit(0)
+        return true
+    }
+    let damage: i32 = (doom.random() % 8 + 1) * mover.damage()
+    if damage != 0 {
+        if bleeds(m) && !is_banishment(kind) && doom.random() < 192 { splatter(mover.x(), mover.y(), mover.z(), m) }
+        doom.damage_mobj(m, mover, mover.target(), damage)
+    }
+    false
+}
+
+/// Whether a player can go to where something is, by stepping onto it.
+@overflow(wrap)
+priv fn steps_onto(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
+    let b: doom.Mobj = doom.in_the_way()
+    if !b.some() || b.player().some() || !m.player().some() { return false }
+    let top: i32 = b.z() + b.height()
+    top - m.z() <= doom.STEP && b.sector().ceilingheight() - top >= m.height() && doom.tmceilingz() - top >= m.height()
+}
+
+/// Whether there's room for a thing at (`x`, `y`). If not, it bumps into what is there.
+@overflow(wrap)
+priv fn finds_room(m: doom.Mobj, x: i32, y: i32) -> bool needs { doom.Play } {
+    if !doom.check_position(m, x, y) && !steps_onto(m) { return false }
+    if m.has(MF_NOCLIP) { return true }
+    let (floor, ceiling) = (doom.tmfloorz(), doom.tmceilingz())
+    let flies: bool = has_2(m, MF2_FLY)
+    if ceiling - floor < m.height() { return false }
+    // It could go there by rising or sinking.
+    doom.set_floatok(true)
+    if !m.has(MF_TELEPORT) && ceiling - m.z() < m.height() && m.kind() != MT_LIGHTNING_CEILING && !flies { return false }
+    if flies {
+        if m.z() + m.height() > ceiling { m.set_momz(-8 * FRACUNIT); return false }
+        if m.z() < floor && floor - doom.tmdropoffz() > doom.STEP { m.set_momz(8 * FRACUNIT); return false }
+    }
+    // Some fires on the floor climb anything.
+    m.has(MF_TELEPORT) || m.kind() == MT_MNTRFX2 || m.kind() == MT_LIGHTNING_FLOOR || floor - m.z() <= doom.STEP
+}
+
+/// Whether a thing stays away from where it would fit: most don't go down a big step, and some don't leave the water.
+@overflow(wrap)
+priv fn shuns(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
+    if !m.has(MF_DROPOFF | MF_FLOAT) && doom.tmfloorz() - doom.tmdropoffz() > doom.STEP && !has_2(m, MF2_BLASTED) { return true }
+    has_2(m, MF2_CANTLEAVEFLOORPIC) && (doom.tmfloorpic() != m.sector().floorpic() || doom.tmfloorz() != m.z())
+}
+
+/// Works the lines that a thing would have touched where it can't go.
+@overflow(wrap)
+priv fn push_touched(m: doom.Mobj) needs { doom.Play } {
+    if m.has(MF_TELEPORT | MF_NOCLIP) { return }
+    bump(doom.tmthing())
+    let n: i32 = doom.numspechit()
+    while n > 0 {
+        n -= 1
+        let line: doom.LineRef = doom.spechit(n)
+        push_line(line, doom.line_side(m.x(), m.y(), line), m)
+    }
+}
+
+/// Whether the thing's feet sink in, where it is now.
+@overflow(wrap)
+pub fn wet_feet(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    if !has_2(m, MF2_FLOORCLIP) { return }
+    m.set_floorclip(if m.z() == m.sector().floorheight() && terrain_below(m) >= FLOOR_LIQUID { 10 * FRACUNIT } else { 0 })
+}
+
+/// Moves a thing to (`x`, `y`) if it can go there, setting off the lines it crosses.
+@overflow(wrap)
+pub fn try_move(m: doom.Mobj, x: i32, y: i32) -> bool needs { doom.Play } {
+    doom.set_floatok(false)
+    if !finds_room(m, x, y) { push_touched(m); return false }
+    if !m.has(MF_NOCLIP) && shuns(m) { return false }
+    let (old_x, old_y) = (m.x(), m.y())
+    doom.move_to(m, x, y)
+    m.set_floorpic(doom.tmfloorpic())
+    wet_feet(m)
+    if m.has(MF_TELEPORT | MF_NOCLIP) { return true }
+    while doom.numspechit() > 0 {
+        doom.set_numspechit(doom.numspechit() - 1)
+        let line: doom.LineRef = doom.spechit(doom.numspechit())
+        let was: i32 = doom.line_side(old_x, old_y, line)
+        if doom.line_side(m.x(), m.y(), line) == was || line.special() == 0 { continue }
+        if m.player().some() { let _ = set_off(line, m, was, BY_CROSSING) }
+        else if has_2(m, MF2_MCROSS) { let _ = set_off(line, m, was, BY_MONSTERS) }
+        else if has_2(m, MF2_PCROSS) { let _ = set_off(line, m, was, BY_MISSILES) }
+    }
+    true
+}
+
+/// Whether a thing has room where it is, without taking anything there.
+@overflow(wrap)
+pub fn has_room(m: doom.Mobj) -> bool needs { doom.Play } {
+    let flags: i32 = m.flags()
+    m.turn_off(MF_PICKUP)
+    let fits: bool = doom.check_position(m, m.x(), m.y())
+    m.set_flags(flags)
+    fits && m.z() >= m.floorz() && m.z() + m.height() <= m.ceilingz()
+}
+
+/// Notes the nearest wall that something bounces off. True to look farther.
+@overflow(wrap)
+pub fn bounce_past(hit: doom.Intercept) -> bool needs { doom.Play } {
+    if !hit.isaline() { doom.stop_with("PTR_BounceTraverse: not a line?") }
+    let line: doom.LineRef = hit.line()
+    let m: doom.Mobj = doom.slidemo()
+    if (line.flags() & doom.ML_TWOSIDED) == 0 {
+        if doom.line_side(m.x(), m.y(), line) != 0 { return true }
+    } else {
+        doom.line_opening(line)
+        if doom.openrange() >= m.height() && doom.opentop() - m.z() >= m.height() { return true }
+    }
+    if hit.frac() < doom.bestslidefrac() {
+        doom.set_bestslidefrac(hit.frac())
+        doom.set_bestslideline(line)
+    }
+    false
+}
+
+/// Sends a thing back from the wall it has hit, a little slower.
+@overflow(wrap)
+priv fn bounce_off_wall(m: doom.Mobj) needs { doom.Play } {
+    doom.set_slidemo(m)
+    let x: i32 = if m.momx() > 0 { m.x() + m.radius() } else { m.x() - m.radius() }
+    let y: i32 = if m.momy() > 0 { m.y() + m.radius() } else { m.y() - m.radius() }
+    doom.set_bestslidefrac(FRACUNIT + 1)
+    let _ = doom.trace_path(x, y, x + m.momx(), y + m.momy(), false, .Bounce)
+    // If it finds no wall, that is the last that anything slid along or bounced off.
+    let line: doom.LineRef = doom.bestslideline()
+    if !line.some() { doom.stop_with("P_BounceWall: No bestslideline was set. Try bumping walls.") }
+    let along: u32 = doom.angle_to(0, 0, line.dx(), line.dy())
+    if doom.line_side(m.x(), m.y(), line) == 1 { along += ANG180 }
+    let way: u32 = 2 * along - doom.angle_to(0, 0, m.momx(), m.momy())
+    let speed: i32 = doom.mul(doom.distance(m.momx(), m.momy()), FRACUNIT * 3 / 4)
+    heretic.launch(m, way, if speed < FRACUNIT { 2 * FRACUNIT } else { speed })
+}
+
+/// What `m` would stand on, or bump into from below, once it has moved up or down. `NO_MOBJ` is nothing.
+@overflow(wrap)
+pub fn lands_on(m: doom.Mobj) -> doom.Mobj needs { doom.Play } {
+    let (z, momz) = (m.z(), m.momz())
+    heretic.try_falling(m)
+    doom.begin_move(m, m.x(), m.y())
+    // The original doesn't put it back then, so it moves twice.
+    if m.has(MF_NOCLIP) { return doom.NO_MOBJ }
+    let b: doom.Blocks = doom.blocks_around(doom.MAX_RADIUS)
+    let found: doom.Mobj = doom.NO_MOBJ
+    for x in b.x1..b.x2 + 1 {
+        for y in b.y1..b.y2 + 1 {
+            let seen: i32 = 0
+            let other: doom.Mobj = doom.first_in_block(x, y)
+            while other.some() && !found.some() {
+                if other.has(MF_SOLID) && doom.overlaps(other) && !heretic.passes_over(m, other) { found = other }
+                other = doom.next_in_block(other, mut seen)
+            }
+        }
+    }
+    m.set_z(z)
+    m.set_momz(momz)
+    found
+}
+
+/// Fits a thing to a floor or ceiling that moved. False when there's no longer room.
+@overflow(wrap)
+pub fn refit(m: doom.Mobj) -> bool needs { doom.Play } {
+    let standing: bool = m.z() == m.floorz()
+    let _ = doom.check_position(m, m.x(), m.y())
+    m.set_floorz(doom.tmfloorz())
+    m.set_ceilingz(doom.tmceilingz())
+    m.set_floorpic(doom.tmfloorpic())
+    if standing {
+        // When the floor drops away quickly, it falls after it.
+        if m.z() - m.floorz() < 9 * FRACUNIT || m.has(MF_NOGRAVITY) { m.set_z(m.floorz()) }
+    } else if m.z() + m.height() > m.ceilingz() { m.set_z(m.ceilingz() - m.height()) }
+    m.ceilingz() - m.floorz() >= m.height()
+}
+
+/// Fits `m` to a sector that moved, and crushes it if it has no room.
+@overflow(wrap)
+pub fn squeeze(m: doom.Mobj) needs { doom.Play } {
+    if refit(m) { return }
+    if m.has(MF_CORPSE) && m.health() <= 0 {
+        if m.has(MF_NOBLOOD) { doom.remove_mobj(m); return }
+        if m.state() == doom.state_at(S_GIBS1) { return }
+        let _ = doom.start_state(m, S_GIBS1)
+        m.set_height(0)
+        m.set_radius(0)
+        m.sound(SFX_PLAYER_FALLING_SPLAT)
+        return
+    }
+    if has_2(m, MF2_DROPPED) { doom.remove_mobj(m); return }
+    if !m.has(MF_SHOOTABLE) { return }
+    doom.set_nofit(1)
+    if doom.crushchange() == 0 || (doom.leveltime() & 3) != 0 { return }
+    doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, doom.crushchange().to_i32())
+    if m.has(MF_NOBLOOD) || has_2(m, MF2_INVULNERABLE) { return }
+    let blood: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + m.height() / 2, MT_BLOOD)
+    blood.set_momx(heretic.spread(12))
+    blood.set_momy(heretic.spread(12))
+}

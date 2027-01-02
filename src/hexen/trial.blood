@@ -72,7 +72,7 @@ priv fn mix_player(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     for i in 0i32..WEAPONS_OF_EACH { doom.mix(doom.bit(p.owns(i)).to_i64()) }
     for i in 0i32..MANA_KINDS { doom.mix(p.mana(i).to_i64()) }
     doom.mix_all([p.attackdown(), p.usedown(), p.cheats(), p.refire(), p.killcount(), p.itemcount(), p.secretcount()])
-    if p.messagetics() != 0 {
+    if p.messagetics() != 0 && p.message() != 0 {
         let i: i32 = 0
         while doom.load_at<u8>(p.message(), i) != 0 { doom.mix(doom.load_at<i8>(p.message(), i).to_i64()); i += 1 }
     }
@@ -122,7 +122,8 @@ priv fn mix_scripts() needs { doom.Vars, std.Unsafe } {
 
 priv fn mix_thinker(t: doom.Thinker) needs { doom.Vars, std.Unsafe } {
     match t.run() {
-        doom.RUN_THING => mix_thing(doom.Mobj { at: t.at }),
+        doom.RUN_THING => { doom.mix(1); mix_thing(doom.Mobj { at: t.at }) },
+        doom.RUN_BLASTER => { doom.mix(10); mix_thing(doom.Mobj { at: t.at }) },
         doom.RUN_PHASE => {
             let p: doom.Phase = doom.Phase { at: t.at }
             doom.mix_all([2, number_of(p.sector()), p.index(), p.base()])
@@ -141,7 +142,7 @@ priv fn mix_thinker(t: doom.Thinker) needs { doom.Vars, std.Unsafe } {
 }
 
 priv fn mix_thing(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
-    doom.mix_all([1, m.x(), m.y(), m.z()])
+    doom.mix_all([m.x(), m.y(), m.z()])
     doom.mix(m.angle().to_i64())
     doom.mix_all([
         m.sprite(), m.frame(), m.floorz(), m.ceilingz(), m.floorpic(), m.radius(), m.height(), m.momx(), m.momy(), m.momz(), m.kind(), m.tics(), m.state().index(),

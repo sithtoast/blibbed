@@ -17,7 +17,7 @@ pub const DO_USE: i32 = 9
 pub const DO_NEXT_WEAPON: i32 = 10
 pub const DO_LAST_WEAPON: i32 = 11
 pub const DEEDS: u64 = 12
-/// What only Heretic has keys for: looking, flying, going along what you carry, and using it.
+/// What only Heretic and Hexen have keys for: looking, flying, going along what you carry, and using it.
 pub const DO_LOOK_UP: i32 = 12
 pub const DO_LOOK_DOWN: i32 = 13
 pub const DO_LOOK_AHEAD: i32 = 14
@@ -27,15 +27,22 @@ pub const DO_LAND: i32 = 17
 pub const DO_LIST_LEFT: i32 = 18
 pub const DO_LIST_RIGHT: i32 = 19
 pub const DO_USE_ARTIFACT: i32 = 20
-/// The first of those that use one kind of artifact at once: see `QUICK_ARTIFACTS` in `src/input.blood`.
+/// The first of Heretic's own, which use one kind of artifact at once: see `QUICK_ARTIFACTS` in `src/input.blood`.
 pub const DO_QUICK_ARTIFACT: i32 = 21
 pub const HERETIC_DEEDS: u64 = 19
-pub const KEY_SLOTS: u64 = 62
+/// What only Hexen has keys for: jumping, and the first of those that use one of every artifact or one kind: see `HEXEN_QUICK` there.
+pub const DO_JUMP: i32 = 31
+pub const DO_HEXEN_ARTIFACT: i32 = 32
+pub const HEXEN_DEEDS: u64 = 9
+pub const KEY_SLOTS: u64 = 80
 priv const DOOM_SLOTS: u64 = 24
+/// Where Heretic's own begin, and where Hexen's do. A key can be in both, as no game has both.
+priv const HERETIC_OWN: u64 = 42
+pub const HEXEN_OWN: u64 = 62
 
 /// The keys, two for each deed, by the engine's numbers. 0 is none.
 @derive(Copy, std.Eq, std.Show)
-pub struct Bindings { of: [i32; 62] }
+pub struct Bindings { of: [i32; 80] }
 
 priv const FIRST_KEYS: [i32; 24] = [
     KEY_UPARROW, 0, KEY_DOWNARROW, 0, KEY_LEFTARROW, 0, KEY_RIGHTARROW, 0, ',', 0, '.', 0,
@@ -45,13 +52,16 @@ priv const MOUSE_KEYS: [i32; 24] = [
     'w', KEY_UPARROW, 's', KEY_DOWNARROW, KEY_LEFTARROW, 0, KEY_RIGHTARROW, 0, 'a', ',', 'd', '.',
     KEY_RSHIFT, 0, KEY_RALT, 0, KEY_RCTRL, 0, 'e', 32, 0, 0, 0, 0,
 ]
-/// Heretic's own, each with one key, from `DO_LOOK_UP` on. Of the artifacts, only the Tome of Power has one at first.
+/// Those of Heretic, each with one key, from `DO_LOOK_UP` on. Of the artifacts, only the Tome of Power has one at first.
 priv const HERETIC_KEYS: [i32; 19] = [0xd1, 0xd3, 0xcf, 0xc9, 0xd2, 0xc7, '[', ']', KEY_ENTER, 0, 0, 0, KEY_BACKSPACE, 0, 0, 0, 0, 0, 0]
+/// And Hexen's own, from `DO_JUMP` on.
+priv const HEXEN_KEYS: [i32; 9] = ['/', KEY_BACKSPACE, '\\', '0', '9', '8', '7', '6', '5']
 
 priv fn both_kinds(keys: [i32]) -> Bindings {
-    let b: Bindings = Bindings { of: [0; 62] }
+    let b: Bindings = Bindings { of: [0; 80] }
     for i in 0u64..DOOM_SLOTS { b.of[i] = keys[i] }
     b.give_heretic_first()
+    b.give_hexen_first()
     b
 }
 
@@ -61,21 +71,33 @@ pub fn first_keys() -> Bindings { both_kinds(FIRST_KEYS) }
 /// W, A, S and D to walk, for playing with the mouse. The arrows still work.
 pub fn mouse_keys() -> Bindings { both_kinds(MOUSE_KEYS) }
 
-/// Gives what only Heretic has its first keys, but for those that do something else.
-pub fn Bindings.give_heretic_first(mut b: Bindings) {
-    for i in DOOM_SLOTS..KEY_SLOTS { b.of[i] = 0 }
-    for i in 0u64..HERETIC_DEEDS { let key: i32 = HERETIC_KEYS[i]; if !b.of.any({ k => k == key }) { b.of[DOOM_SLOTS + i * 2] = key } }
+/// Whether two places are for the same game.
+priv fn share_a_game(a: u64, b: u64) -> bool { std.num.max(a, b) < HEXEN_OWN || std.num.min(a, b) < HERETIC_OWN || std.num.min(a, b) >= HEXEN_OWN }
+
+/// Whether `key` does something in the games that have `slot`.
+priv fn Bindings.has(b: Bindings, slot: u64, key: i32) -> bool {
+    for i in 0u64..KEY_SLOTS { if b.of[i] == key && share_a_game(i, slot) { return true } }
+    false
 }
 
-/// Takes the keys for walking and the like from `from`. What only Heretic has loses those, and keeps the rest.
+priv fn Bindings.give_first(mut b: Bindings, from: u64, keys: [i32]) {
+    for i in 0u64..keys.len() * 2 { b.of[from + i] = 0 }
+    for i in 0u64..keys.len() { if keys[i] != 0 && !b.has(from + i * 2, keys[i]) { b.of[from + i * 2] = keys[i] } }
+}
+
+/// Gives what Doom doesn't have its first keys, but for those that do something else.
+pub fn Bindings.give_heretic_first(mut b: Bindings) { b.give_first(DOOM_SLOTS, HERETIC_KEYS) }
+pub fn Bindings.give_hexen_first(mut b: Bindings) { b.give_first(HEXEN_OWN, HEXEN_KEYS) }
+
+/// Takes the keys for walking and the like from `from`. What Doom doesn't have loses those, and keeps the rest.
 pub fn Bindings.take_walking(mut b: Bindings, from: Bindings) {
     for i in 0u64..DOOM_SLOTS { b.of[i] = 0 }
     for i in 0u64..DOOM_SLOTS { if from.of[i] != 0 { b.give(i, from.of[i]) } }
 }
 
-/// Gives `key` a place, and takes it from where it was: no key does two things.
+/// Gives `key` a place, and takes it from where it was: no key does two things in one game.
 pub fn Bindings.give(mut b: Bindings, slot: u64, key: i32) {
-    for i in 0u64..KEY_SLOTS { if key != 0 && b.of[i] == key { b.of[i] = 0 } }
+    for i in 0u64..KEY_SLOTS { if key != 0 && b.of[i] == key && share_a_game(i, slot) { b.of[i] = 0 } }
     b.of[slot] = key
 }
 
@@ -85,8 +107,8 @@ pub fn is_free(key: i32) -> bool {
         && !(key >= '1' && key <= '8') && !(key >= KEY_F1 && key <= KEY_F10) && key != KEY_F11 && key != KEY_F12
 }
 
-/// Whether `key` can do `deed`. Heretic uses artifacts with Enter, as long as nothing else has a use for it.
-pub fn can_do(deed: i32, key: i32) -> bool { is_free(key) || (deed == DO_USE_ARTIFACT && key == KEY_ENTER) }
+/// Whether `key` can do `deed`. Heretic uses artifacts with Enter, as long as nothing else has a use for it, and Hexen has only four weapons.
+pub fn can_do(deed: i32, key: i32) -> bool { is_free(key) || (deed == DO_USE_ARTIFACT && key == KEY_ENTER) || (deed >= DO_JUMP && key >= '5' && key <= '8') }
 
 /// What a key is called, here and in `keys.json`.
 pub fn key_name(key: i32) -> str {
@@ -120,17 +142,23 @@ pub fn key_called(name: str) -> i32 {
 }
 
 /// The key called `name` if it can do `deed`, or 0.
-priv fn key_for(deed: i32, name: str) -> i32 { if can_do(deed, KEY_ENTER) && alike(name, key_name(KEY_ENTER)) { KEY_ENTER } else { key_called(name) } }
+priv fn key_for(deed: i32, name: str) -> i32 {
+    for key in [KEY_ENTER, '5', '6', '7', '8'] { if can_do(deed, key) && alike(name, key_name(key)) { return key } }
+    key_called(name)
+}
 
 /// Whether `key` does something in this game, of what you can change.
 pub fn is_bound(key: i32) -> bool needs { Vars, std.Unsafe } {
-    for i in 0i32..(if is_heretic() { KEY_SLOTS } else { DOOM_SLOTS }).to_i32() { if bound_key(i) == key { return true } }
+    for i in 0u64..KEY_SLOTS {
+        let here: bool = i < DOOM_SLOTS || (is_heretic() && i < HEXEN_OWN) || (is_hexen() && (i < HERETIC_OWN || i >= HEXEN_OWN))
+        if here && bound_key(i.to_i32()) == key { return true }
+    }
     false
 }
 
 /// The keys in use.
 pub fn current_keys() -> Bindings needs { Vars, std.Unsafe } {
-    let b: Bindings = Bindings { of: [0; 62] }
+    let b: Bindings = Bindings { of: [0; 80] }
     for i in 0u64..KEY_SLOTS { b.of[i] = bound_key(i.to_i32()) }
     b
 }
@@ -155,6 +183,7 @@ priv struct NamedKeys {
     next_weapon: Vec<str> = [],
     last_weapon: Vec<str> = [],
     heretic: Option<HereticNames> = .None,
+    hexen: Option<HexenNames> = .None,
 }
 
 @derive(std.Json, std.Eq, std.Show)
@@ -180,6 +209,19 @@ priv struct HereticNames {
     morph_ovum: Vec<str> = [],
 }
 
+@derive(std.Json, std.Eq, std.Show)
+priv struct HexenNames {
+    jump: Vec<str> = ["/"],
+    use_one_of_each: Vec<str> = ["Backspace"],
+    quartz_flask: Vec<str> = ["\\"],
+    flechette: Vec<str> = ["0"],
+    disc_of_repulsion: Vec<str> = ["9"],
+    chaos_device: Vec<str> = ["8"],
+    banishment_device: Vec<str> = ["7"],
+    porkalator: Vec<str> = ["6"],
+    icon_of_the_defender: Vec<str> = ["5"],
+}
+
 priv const KEYS_FILE: str = "keys.json"
 
 priv fn Bindings.names(b: Bindings, deed: i32) -> Vec<str> {
@@ -191,7 +233,7 @@ priv fn Bindings.names(b: Bindings, deed: i32) -> Vec<str> {
 /// The keys in a file's text, and the names in it that aren't keys that can be used, or are there twice.
 priv fn keys_in_text(text: [u8]) -> (Bindings, Vec<str>) fails { std.json.Bad } {
     let n: NamedKeys = std.json.Cursor.new(text).decode<NamedKeys>()?
-    let b: Bindings = Bindings { of: [0; 62] }
+    let b: Bindings = Bindings { of: [0; 80] }
     let wrong: Vec<str> = []
     b.take_names(0, [n.forward, n.back, n.turn_left, n.turn_right, n.step_left, n.step_right, n.run, n.step_with_turn_keys, n.fire, n.use_things, n.next_weapon, n.last_weapon], mut wrong)
     match n.heretic {
@@ -201,6 +243,12 @@ priv fn keys_in_text(text: [u8]) -> (Bindings, Vec<str>) fails { std.json.Bad } 
         ], mut wrong),
         // From before there was Heretic, so its first keys may be others' already.
         .None => b.give_heretic_first(),
+    }
+    match n.hexen {
+        .Some(h) => b.take_names(DO_JUMP.to_u64(), [
+            h.jump, h.use_one_of_each, h.quartz_flask, h.flechette, h.disc_of_repulsion, h.chaos_device, h.banishment_device, h.porkalator, h.icon_of_the_defender,
+        ], mut wrong),
+        .None => b.give_hexen_first(),
     }
     (b, wrong)
 }
@@ -212,7 +260,7 @@ priv fn Bindings.take_names(mut b: Bindings, first: u64, deeds: [Vec<str>], mut 
         let at: u64 = 0
         for name in deeds[i] {
             let key: i32 = key_for(deed.to_i32(), name)
-            if key == 0 || at == 2 || b.of.any({ k => k == key }) { wrong.push(name.clone()); continue }
+            if key == 0 || at == 2 || b.has(deed * 2, key) { wrong.push(name.clone()); continue }
             b.of[deed * 2 + at] = key
             at += 1
         }
@@ -250,6 +298,11 @@ pub fn save_keys(dir: str, b: Bindings) needs { std.sys.Stdio, std.sys.Fs } {
             shadowsphere: b.names(DO_QUICK_ARTIFACT + 6), wings_of_wrath: b.names(DO_QUICK_ARTIFACT + 7), torch: b.names(DO_QUICK_ARTIFACT + 8),
             morph_ovum: b.names(DO_QUICK_ARTIFACT + 9),
         }),
+        hexen: .Some(HexenNames {
+            jump: b.names(DO_JUMP), use_one_of_each: b.names(DO_HEXEN_ARTIFACT), quartz_flask: b.names(DO_HEXEN_ARTIFACT + 1), flechette: b.names(DO_HEXEN_ARTIFACT + 2),
+            disc_of_repulsion: b.names(DO_HEXEN_ARTIFACT + 3), chaos_device: b.names(DO_HEXEN_ARTIFACT + 4), banishment_device: b.names(DO_HEXEN_ARTIFACT + 5),
+            porkalator: b.names(DO_HEXEN_ARTIFACT + 6), icon_of_the_defender: b.names(DO_HEXEN_ARTIFACT + 7),
+        }),
     }
     try { std.sys.Fs.write_atomic(path, "${std.json.encode(n)}\n")? } catch {
         _ => std.sys.Stdio.eprintln("blibbed: can't keep the keys in $path")
@@ -271,6 +324,9 @@ test "which keys do what" {
     b.give(1, 0xc9)
     b.give_heretic_first()
     assert b.of[1] == 0xc9 && b.of[DO_FLY_UP.to_u64() * 2] == 0 && b.of[DO_LAND.to_u64() * 2] == 0xc7
+    // Backspace is the Tome of Power's in Heretic and something else in Hexen, which also has number keys to spare.
+    assert b.of[DO_QUICK_ARTIFACT.to_u64() * 2 + 6] == KEY_BACKSPACE && b.of[DO_HEXEN_ARTIFACT.to_u64() * 2] == KEY_BACKSPACE && can_do(DO_JUMP, '8') && !can_do(DO_FIRE, '8')
+    assert share_a_game(0, 41) && share_a_game(0, 70) && share_a_game(40, 50) && !share_a_game(50, 70) && share_a_game(70, 72)
     b.give(DO_QUICK_ARTIFACT.to_u64() * 2, 'e')
     b.take_walking(mouse_keys())
     assert b.of[DO_QUICK_ARTIFACT.to_u64() * 2] == 0 && b.of[DO_USE.to_u64() * 2] == 'e' && b.of[1] == KEY_UPARROW && b.of[DO_LAND.to_u64() * 2] == 0xc7

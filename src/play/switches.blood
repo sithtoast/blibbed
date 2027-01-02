@@ -271,14 +271,20 @@ pub fn update_specials() needs { Play } {
         let way: i32 = match line.special() { 48 => FRACUNIT, 99 => if is_heretic() { -FRACUNIT } else { 0 }, _ => 0 }
         if way != 0 { line.side(0).set_textureoffset(line.side(0).textureoffset() + way) }
     }
+    pop_buttons()
+}
+
+/// Counts down to when switches that have been used pop back.
+@overflow(wrap)
+pub fn pop_buttons() needs { Play } {
     for i in 0i32..MAX_BUTTONS {
         let b: Button = button_at(i)
         if b.timer() == 0 { continue }
         b.set_timer(b.timer() - 1)
         if b.timer() != 0 { continue }
         set_part(b.line().side(0), b.part(), b.texture())
-        // Doom gives the address of the button's own memory as the place.
-        if is_heretic() { start_sound(b.soundorg(), heretic.SFX_SWITCH) } else { start_sound(b.at + BUTTON_AT_SOUNDORG, SFX_SWTCHN) }
+        // Hexen makes no sound here. Doom gives the address of the button's own memory as the place.
+        if is_heretic() { start_sound(b.soundorg(), heretic.SFX_SWITCH) } else if !is_hexen() { start_sound(b.at + BUTTON_AT_SOUNDORG, SFX_SWTCHN) }
         clear_button(b)
     }
 }

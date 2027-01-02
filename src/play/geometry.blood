@@ -85,6 +85,8 @@ pub fn line_opening(line: LineRef) needs { Vars, std.Unsafe } {
     set_openbottom(std.num.max(front.floorheight(), back.floorheight()))
     set_lowfloor(std.num.min(front.floorheight(), back.floorheight()))
     set_openrange(opentop() - openbottom())
+    // Only Hexen asks for this: the floor to stand on there.
+    set_tmfloorpic(if front.floorheight() > back.floorheight() { front.floorpic() } else { back.floorpic() })
 }
 
 /// Takes a thing out of its sector's list and its block's.
@@ -217,7 +219,7 @@ priv fn add_intercept(frac: i32, line: LineRef, thing: Mobj) needs { Vars, std.U
 }
 
 @overflow(wrap)
-priv fn note_line(r: Ray, line: LineRef) needs { Vars, std.Unsafe } {
+pub fn note_line(r: Ray, line: LineRef) needs { Vars, std.Unsafe } {
     // Two ways to tell whether it crosses, each more exact for its lengths.
     let long: bool = r.dx > FRACUNIT * 16 || r.dy > FRACUNIT * 16 || r.dx < -FRACUNIT * 16 || r.dy < -FRACUNIT * 16
     let crosses: bool = if long {
@@ -253,12 +255,12 @@ pub fn next_in_block(m: Mobj, mut seen: i32) -> Mobj needs { Play } {
 }
 
 /// What a traced ray is for.
-pub enum Purpose { Slide, Aim, Shoot, Use }
+pub enum Purpose { Slide, Aim, Shoot, Use, Bounce }
 
 /// Follows a line from (`ax`, `ay`) to (`bx`, `by`) and acts on what it meets, the nearest first,
-/// until something stops it.
+/// until something stops it. True when nothing does.
 @overflow(wrap)
-pub fn trace_path(ax: i32, ay: i32, bx: i32, by: i32, things: bool, purpose: Purpose) needs { Play } {
+pub fn trace_path(ax: i32, ay: i32, bx: i32, by: i32, things: bool, purpose: Purpose) -> bool needs { Play } {
     set_validcount(validcount() + 1)
     set_intercept_p(intercept_at(0))
     let x1: i32 = ax
@@ -292,6 +294,7 @@ pub fn trace_path(ax: i32, ay: i32, bx: i32, by: i32, things: bool, purpose: Pur
     let column: i32 = (x1 >> 7) + mul(part, column_step)
 
     for n in 0i32..64 {
+        if is_hexen() { hexen.note_polys(r, x, y) }
         let list: u64 = lines_in_block(x, y)
         let line: LineRef = next_line(mut list)
         while line.some() {
@@ -324,14 +327,16 @@ pub fn trace_path(ax: i32, ay: i32, bx: i32, by: i32, things: bool, purpose: Pur
             let at: Intercept = intercept_at(i)
             if at.frac() < least { least = at.frac(); nearest = at }
         }
-        if least > FRACUNIT { return }
+        if least > FRACUNIT { return true }
         let go_on: bool = match purpose {
             .Slide => slide_past(nearest),
             .Aim => aim_past(nearest),
             .Shoot => shoot_past(nearest, r),
             .Use => use_past(nearest),
+            .Bounce => hexen.bounce_past(nearest),
         }
-        if !go_on { return }
+        if !go_on { return false }
         nearest.set_frac(std.i32.MAX)
     }
+    true
 }

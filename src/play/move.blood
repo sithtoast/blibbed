@@ -25,6 +25,7 @@ pub fn begin_move(m: Mobj, x: i32, y: i32) needs { Vars, std.Unsafe } {
     set_tmfloorz(sector.floorheight())
     set_tmdropoffz(sector.floorheight())
     set_tmceilingz(sector.ceilingheight())
+    set_tmfloorpic(sector.floorpic())
     set_validcount(validcount() + 1)
     set_numspechit(0)
 }
@@ -54,7 +55,7 @@ pub fn overlaps(m: Mobj) -> bool needs { Vars, std.Unsafe } {
 /// Kills what's in the way of a teleport. False when it can't: only players do that, except on level 30.
 priv fn stomp(m: Mobj) -> bool needs { Play } {
     if !m.has(MF_SHOOTABLE) || !overlaps(m) { return true }
-    let may: bool = if is_heretic() { (tmthing().flags2() & heretic.MF2_TELESTOMP) != 0 } else { tmthing().player().some() || gamemap() == 30 }
+    let may: bool = if is_heretic() || is_hexen() { (tmthing().flags2() & heretic.MF2_TELESTOMP) != 0 } else { tmthing().player().some() || gamemap() == 30 }
     if !may { return false }
     damage_mobj(m, tmthing(), tmthing(), 10000)
     true
@@ -189,7 +190,10 @@ priv fn check_thing(m: Mobj) -> bool needs { Play } {
 @overflow(wrap)
 pub fn check_position(m: Mobj, x: i32, y: i32) -> bool needs { Play } {
     begin_move(m, x, y)
-    if (tmflags() & MF_NOCLIP) != 0 { return true }
+    let clips: bool = (tmflags() & MF_NOCLIP) == 0
+    // In Hexen, what charges hits things even so.
+    if !clips && !(is_hexen() && (tmflags() & MF_SKULLFLY) != 0) { return true }
+    set_in_the_way(NO_MOBJ)
     let near: Blocks = blocks_around(MAX_RADIUS)
     for bx in near.x1..near.x2 + 1 {
         for by in near.y1..near.y2 + 1 {
@@ -201,6 +205,8 @@ pub fn check_position(m: Mobj, x: i32, y: i32) -> bool needs { Play } {
             }
         }
     }
+    if !clips { return true }
+    set_in_the_way(NO_MOBJ)
     let b: Blocks = blocks_around(0)
     for bx in b.x1..b.x2 + 1 {
         for by in b.y1..b.y2 + 1 {
@@ -229,6 +235,7 @@ pub fn next_touched() -> LineRef needs { Vars, std.Unsafe } {
 @overflow(wrap)
 pub fn try_move(m: Mobj, x: i32, y: i32) -> bool needs { Play } {
     if is_heretic() { return heretic.try_move(m, x, y) }
+    if is_hexen() { return hexen.try_move(m, x, y) }
     set_floatok(false)
     if !check_position(m, x, y) { return false }
     if !m.has(MF_NOCLIP) {
@@ -316,9 +323,9 @@ pub fn slide_move(m: Mobj) needs { Play } {
         let ahead_y: i32 = if m.momy() > 0 { m.y() + r } else { m.y() - r }
         let behind_y: i32 = if m.momy() > 0 { m.y() - r } else { m.y() + r }
         set_bestslidefrac(FRACUNIT + 1)
-        trace_path(ahead_x, ahead_y, ahead_x + m.momx(), ahead_y + m.momy(), false, .Slide)
-        trace_path(behind_x, ahead_y, behind_x + m.momx(), ahead_y + m.momy(), false, .Slide)
-        trace_path(ahead_x, behind_y, ahead_x + m.momx(), behind_y + m.momy(), false, .Slide)
+        let _ = trace_path(ahead_x, ahead_y, ahead_x + m.momx(), ahead_y + m.momy(), false, .Slide)
+        let _ = trace_path(behind_x, ahead_y, behind_x + m.momx(), ahead_y + m.momy(), false, .Slide)
+        let _ = trace_path(ahead_x, behind_y, ahead_x + m.momx(), behind_y + m.momy(), false, .Slide)
         // Something stopped it that isn't a wall.
         if bestslidefrac() == FRACUNIT + 1 { break }
 
@@ -364,6 +371,8 @@ pub fn aim_past(hit: Intercept) -> bool needs { Vars, std.Unsafe } {
     }
     let m: Mobj = hit.thing()
     if m == shootthing() || !m.has(MF_SHOOTABLE) || (is_heretic() && m.kind() == heretic.MT_POD) { return true }
+    // In Hexen, those who play together aren't aimed at.
+    if is_hexen() && m.player().some() && netgame() && deathmatch() == 0 { return true }
     let top: i32 = div(m.z() + m.height() - shootz(), far)
     if top < bottomslope() { return true }
     let bottom: i32 = div(m.z() - shootz(), far)
@@ -410,10 +419,11 @@ pub fn shoot_past(hit: Intercept, r: Ray) -> bool needs { Play } {
             if z > line.frontsector().ceilingheight() { return false }
             if line.backsector().some() && line.backsector().ceilingpic() == skyflatnum() { return false }
         }
-        if is_heretic() { heretic.leave_puff(x, y, z) } else { spawn_puff(x, y, z) }
+        if is_heretic() { heretic.leave_puff(x, y, z) } else if is_hexen() { hexen.leave_puff(x, y, z) } else { spawn_puff(x, y, z) }
         return false
     }
     if is_heretic() { heretic.hit_with_shot(m, x, y, z); return false }
+    if is_hexen() { hexen.hit_with_shot(m, x, y, z); return false }
     if m.has(MF_NOBLOOD) { spawn_puff(x, y, z) } else { spawn_blood(x, y, z, la_damage(), m) }
     if la_damage() != 0 { damage_mobj(m, shootthing(), shootthing(), la_damage()) }
     false
@@ -432,7 +442,7 @@ pub fn aim(who: Mobj, angle: u32, range: i32) -> i32 needs { Play } {
     set_linetarget(NO_MOBJ)
     let x: i32 = m.x() + (range >> 16) * cos_at(fine(angle))
     let y: i32 = m.y() + (range >> 16) * sin_at(fine(angle))
-    trace_path(m.x(), m.y(), x, y, true, .Aim)
+    let _ = trace_path(m.x(), m.y(), x, y, true, .Aim)
     if linetarget().some() { aimslope() } else { 0 }
 }
 
@@ -442,15 +452,17 @@ pub fn shoot(m: Mobj, angle: u32, range: i32, slope: i32, damage: i32) needs { P
     set_shootthing(m)
     set_la_damage(damage)
     set_shootz(m.z() + (m.height() >> 1) + (if is_heretic() && heretic.stands_deep(m) { -2 } else { 8 }) * FRACUNIT)
+    if is_hexen() { set_shootz(shootz() - m.floorclip()) }
     set_attackrange(range)
     set_aimslope(slope)
     let x: i32 = m.x() + (range >> 16) * cos_at(fine(angle))
     let y: i32 = m.y() + (range >> 16) * sin_at(fine(angle))
-    trace_path(m.x(), m.y(), x, y, true, .Shoot)
+    if trace_path(m.x(), m.y(), x, y, true, .Shoot) && is_hexen() { hexen.miss(m, x, y) }
 }
 
 /// Uses a special line in reach, or grunts at a wall. True to look farther.
 pub fn use_past(hit: Intercept) -> bool needs { Play } {
+    if is_hexen() { return hexen.use_past(hit) }
     let line: LineRef = hit.line()
     if line.special() == 0 {
         line_opening(line)
@@ -470,7 +482,7 @@ pub fn use_lines(p: Player) needs { Play } {
     let m: Mobj = p.mo()
     set_usething(m)
     let angle: i32 = fine(m.angle())
-    trace_path(m.x(), m.y(), m.x() + 64 * cos_at(angle), m.y() + 64 * sin_at(angle), false, .Use)
+    let _ = trace_path(m.x(), m.y(), m.x() + 64 * cos_at(angle), m.y() + 64 * sin_at(angle), false, .Use)
 }
 
 /// Hurts `m` if the explosion reaches it.
@@ -511,6 +523,7 @@ pub fn explode(spot: Mobj, source: Mobj, damage: i32) needs { Play } {
 /// Fits `m` to a sector that moved: crushes the dead, drops ammo, and hurts the living.
 @overflow(wrap)
 priv fn squeeze(m: Mobj) needs { Play } {
+    if is_hexen() { hexen.squeeze(m); return }
     if refit(m) { return }
     if m.health() <= 0 {
         // Heretic's just get flat.
@@ -537,9 +550,13 @@ priv fn squeeze(m: Mobj) needs { Play } {
 /// Fits everything near a sector to its new heights. 1 when something doesn't fit, or rarely some
 /// other number: see `too_many_lines`.
 @overflow(wrap)
-pub fn change_sector(s: SectorRef, crush: bool) -> u32 needs { Play } {
+pub fn change_sector(s: SectorRef, crush: bool) -> u32 needs { Play } { crush_sector(s, if crush { 1 } else { 0 }) }
+
+/// The same, where `damage` is how much it hurts in Hexen.
+@overflow(wrap)
+pub fn crush_sector(s: SectorRef, damage: i32) -> u32 needs { Play } {
     set_nofit(0)
-    set_crushchange(if crush { 1 } else { 0 })
+    set_crushchange(damage.to_u32())
     for x in s.blockbox(BOX_LEFT)..s.blockbox(BOX_RIGHT) + 1 {
         for y in s.blockbox(BOX_BOTTOM)..s.blockbox(BOX_TOP) + 1 {
             let seen: i32 = 0

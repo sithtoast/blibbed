@@ -34,7 +34,7 @@ priv fn new_plane(mut r: Render, height: i32, flat: i32, light: i32, special: i3
     n.to_i32()
 }
 
-/// The plane for a floor or ceiling like this: one there is already, or a new one. `special` is 0 but for Heretic's floors.
+/// The plane for a floor or ceiling like this: one there is already, or a new one. `special` is 0 but for the floors of Heretic and Hexen.
 pub fn find_plane(mut r: Render, w: World, height: i32, flat: i32, light: i32, special: i32) -> i32 needs { Engine } {
     // All sky is the same.
     let sky: bool = flat == w.sky_flat
@@ -126,6 +126,7 @@ priv fn draw_sky(mut r: Render, mut screen: [u8], w: World, n: u64) needs { Raw 
         let y2: i32 = r.planes[n].bottom[(x + 1).to_u64()].to_i32()
         if y1 > y2 { continue }
         let u: i32 = ((r.angle + r.x_angle[x.to_u64()]) >> 22).to_i32()
+        if w.hexen { hexen.draw_sky(r, mut screen, w, r.planes[n].special, u, x, y1, y2); continue }
         if w.heretic { heretic.draw_sky(r, mut screen, w, u, x, y1, y2); continue }
         // Always at full brightness, even while invulnerable.
         let (source, tall) = sky_column(w, u)
@@ -144,7 +145,7 @@ pub fn draw_planes(mut r: Render, mut screen: [u8], w: World) needs { Raw } {
         if r.planes[n].flat == w.sky_flat { draw_sky(mut r, mut screen, w, n); continue }
         let lump: i32 = w.first_flat + load_at<i32>(w.flat_now, r.planes[n].flat)
         let f: Fill = Fill {
-            source: cache_lump(lump, PU_STATIC).raw() + if w.heretic { heretic.drift(r.planes[n].special) } else { 0 },
+            source: cache_lump(lump, PU_STATIC).raw() + if w.hexen { hexen.drift(r.planes[n].special) } else if w.heretic { heretic.drift(r.planes[n].special) } else { 0 },
             height: abs(r.planes[n].height - r.z),
             light: r.light_of(r.planes[n].light, 0),
             shine: r.flat_shine(w, lump),

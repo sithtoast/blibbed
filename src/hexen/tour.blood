@@ -1,0 +1,63 @@
+/// A tour of Hexen's rules, for tests: like Doom's in `tour.blood`, but with what Hexen has. A replay's order "60 tour 15" starts one in
+/// frame 60. The number adds up what to do:
+///   2048 puts the player somewhere else every 20 tics, and turns them
+/// The C that this is compared with has the same tour, so the order of the calls to `pick` matters.
+namespace hexen
+
+priv const DO_VISITS: i32 = 2048
+
+/// Puts the player in the middle of a part of the level, but never right on a corner: the C stops when it draws a wall from there.
+@overflow(wrap)
+priv fn visit(p: doom.Player, n: i32) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    if !m.some() || p.playerstate() != doom.PST_LIVE { return }
+    let s: doom.SubsectorRef = doom.subsector_at(n % doom.numsubsectors())
+    let (x, y) = (0i32, 0i32)
+    for i in 0i32..s.numlines() {
+        let corner: doom.VertexRef = doom.seg_at(s.firstline() + i).v1()
+        x += corner.x() >> 16
+        y += corner.y() >> 16
+    }
+    if !doom.teleport_move(m, ((x / s.numlines()) << 16) + 0x5555, ((y / s.numlines()) << 16) + 0x5555) { return }
+    m.set_z(m.floorz())
+    m.set_momx(0)
+    m.set_momy(0)
+    m.set_momz(0)
+    m.set_angle(n.to_u32() * 0x9e3779b1)
+    m.set_floorclip(if terrain_below(m) >= FLOOR_LIQUID { 10 * FRACUNIT } else { 0 })
+}
+
+/// More for a replay to do at a given frame.
+///   visit NUMBER          puts the player in that part of the level
+///   view SIZE             of the picture
+///   power KIND TICS       sets it, so that 1 makes it run out
+///   cheat NUMBER          turns one on or off, by its bit in `Player.cheats`
+///   light NUMBER          for everything around the player
+/// False if it's none of these.
+pub fn tour_do(verb: str, a: i32, b: i32) -> bool needs { doom.Play } {
+    if verb == "view" { doom.set_screenblocks(a); doom.set_view(a, 0); return true }
+    if verb != "visit" && verb != "power" && verb != "cheat" && verb != "light" { return false }
+    if doom.gamestate() != doom.GS_LEVEL { return true }
+    let me: doom.Player = doom.player_at(doom.consoleplayer())
+    match verb {
+        "visit" => visit(me, a),
+        "power" => if a > 0 && a < POWER_KINDS {
+            if b > 1 { me.set_h_power(a, 0); let _ = give_power(me, a) }
+            me.set_h_power(a, b)
+        },
+        "cheat" => me.set_cheats(me.cheats() ^ a),
+        _ => me.mo().sector().set_lightlevel(a),
+    }
+    true
+}
+
+/// Does what the tour has for this tic.
+pub fn tour_step() needs { doom.Play } {
+    let modes: i32 = doom.tour_modes()
+    if modes == 0 || doom.gametic() == doom.tour_last() || doom.paused() != 0 { return }
+    doom.set_tour_last(doom.gametic())
+    if doom.gamestate() != doom.GS_LEVEL { return }
+    let p: doom.Player = doom.player_at(doom.consoleplayer())
+    let t: i32 = doom.gametic() - doom.tour_started()
+    if (modes & DO_VISITS) != 0 && t % 20 == 0 { visit(p, doom.pick(doom.numsubsectors())) }
+}

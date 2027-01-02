@@ -125,6 +125,7 @@ pub fn begin_game(skill: i32, map: i32) needs { doom.Play } {
 
 /// Puts everything in a level whose walls and floors are there, and starts what begins by itself. `lump` is the one with its name.
 pub fn fill_level(lump: i32) needs { doom.Play } {
+    forget_dropped()
     doom.set_polys(0)
     doom.set_deathmatch_spots(0)
     load_things(lump + doom.ML_THINGS)
@@ -136,6 +137,7 @@ pub fn fill_level(lump: i32) needs { doom.Play } {
         for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { players += 1 } }
         if doom.deathmatch_spots() < players { doom.stop_with("P_LoadThings: Player count ($players) exceeds deathmatch spots (${doom.deathmatch_spots()})") }
     }
+    make_lava()
     open_polys(lump + doom.ML_THINGS)
     load_scripts(lump + doom.ML_BEHAVIOR)
     doom.set_level_timer(doom.timelimit() > 0 && doom.deathmatch() != 0)
@@ -268,6 +270,21 @@ priv fn number_things() needs { doom.Play } {
     doom.set_thing_number(n, 0)
 }
 
+/// Takes a thing that is about to go off that list. Another can have its place there.
+pub fn forget_number(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    if m.number() == 0 { return }
+    m.set_number(0)
+    let i: i32 = 0
+    while doom.thing_number(i) != 0 {
+        if doom.numbered_thing(i) == m {
+            doom.set_thing_number(i, -1)
+            doom.set_numbered_thing(i, doom.NO_MOBJ)
+            return
+        }
+        i += 1
+    }
+}
+
 /// Sets a player up afresh after dying. Only what the scores count stays.
 pub fn reborn(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     let timer: i32 = p.worldtimer()
@@ -298,9 +315,7 @@ pub fn spawn_player(t: doom.LevelSpot) needs { doom.Play } {
     p.set_class(doom.class_of(n))
     let kind: i32 = match p.class() { PCLASS_CLERIC => MT_PLAYER_CLERIC, PCLASS_MAGE => MT_PLAYER_MAGE, _ => MT_PLAYER_FIGHTER }
     let m: doom.Mobj = doom.spawn_mobj(t.x() << 16, t.y() << 16, doom.ON_FLOOR, kind)
-    // The fighter's own colour is gold, which the third player has, and the first has blue.
-    let colour: i32 = if p.class() == PCLASS_FIGHTER && n == 0 { 2 } else if p.class() == PCLASS_FIGHTER && n == 2 { 0 } else { n }
-    m.turn_on(colour << doom.COLOUR_SHIFT)
+    m.turn_on(colour_of(p.class(), n) << doom.COLOUR_SHIFT)
     m.set_angle(doom.ANG45 * (t.angle() / 45).to_u32())
     m.set_player(p)
     m.set_health(p.health())
@@ -335,6 +350,48 @@ priv fn claim(p: doom.Player, t: doom.LevelSpot) -> bool needs { doom.Play } {
     // Not in the first frame.
     if doom.player_at(doom.consoleplayer()).viewz() != 1 { fog.sound(SFX_TELEPORT) }
     true
+}
+
+/// Brings player `n` back after dying: alone by starting a new game, else at a start that's free. They keep keys and weapons, but not in a deathmatch.
+pub fn revive(n: i32) needs { doom.Play } {
+    if !doom.netgame() { doom.set_gameaction(doom.GA_NEWGAME); return }
+    let p: doom.Player = doom.player_at(n)
+    p.mo().set_player(doom.NO_PLAYER)
+    if doom.deathmatch() != 0 {
+        for _ in 0i32..TRIES {
+            let t: doom.LevelSpot = doom.deathmatch_spot(doom.random() % doom.deathmatch_spots())
+            if claim(p, t) { t.set_kind(n + 1); spawn_player(t); return }
+        }
+        // They will probably get stuck.
+        spawn_player(start_of(0, n))
+        return
+    }
+    let (keys, pieces) = (p.keys(), p.pieces())
+    let owned: [bool; 4] = [p.owns(0), p.owns(1), p.owns(2), p.owns(3)]
+    start_again(p, n)
+    p.set_keys(keys)
+    p.set_pieces(pieces)
+    let best: i32 = 0
+    for w in 0i32..WEAPONS_OF_EACH { if owned[w.to_u64()] { best = w; p.set_owns(w, true) } }
+    for i in 0i32..MANA_KINDS { p.set_mana(i, 25) }
+    if best != 0 { p.set_pendingweapon(best) }
+}
+
+/// Puts a player who died at their own start, or at that of another if something is there.
+priv fn start_again(p: doom.Player, n: i32) needs { doom.Play } {
+    let own: doom.LevelSpot = start_of(doom.start_group(), n)
+    if claim(p, own) { spawn_player(own); return }
+    for i in 0i32..doom.MAX_PLAYERS {
+        let t: doom.LevelSpot = start_of(doom.start_group(), i)
+        if !claim(p, t) { continue }
+        // It says whose start it is, so it's theirs for a moment.
+        t.set_kind(n + 1)
+        spawn_player(t)
+        t.set_kind(i + 1)
+        return
+    }
+    // Inside something. Too bad.
+    spawn_player(own)
 }
 
 /// Puts player `n` in a level that starts, in a deathmatch. A body that is only there for this tries the places.
@@ -398,7 +455,7 @@ priv fn start_lightning() needs { doom.Play } {
     if map_info(doom.gamemap()).lightning() {
         for i in 0i32..doom.numsectors() {
             let s: doom.SectorRef = doom.sector_at(i)
-            if s.ceilingpic() == doom.skyflatnum() || s.special() == SECTOR_LIGHTNING || s.special() == SECTOR_LIGHTNING_2 { lit += 1 }
+            if is_lit(s) { lit += 1 }
         }
     }
     doom.set_has_lightning(lit > 0)
@@ -406,10 +463,3 @@ priv fn start_lightning() needs { doom.Play } {
     doom.set_light_before_array(doom.alloc(lit * 4, doom.PU_LEVEL, 0))
     doom.set_next_lightning(((doom.random() & 15) + 5) * doom.TICRATE)
 }
-
-/// Whether what has been found in the way of the moving thing lets it pass. It's only asked yet for a body that tries where a player can
-/// start, which has no player to take what lies there.
-pub fn check_thing(m: doom.Mobj) -> bool needs { std.Unsafe } { !m.has(MF_SOLID) }
-
-/// The same for a line.
-pub fn check_line(line: doom.LineRef) -> bool needs { std.Unsafe } { line.backsector().some() && (line.flags() & (doom.ML_BLOCKING | doom.ML_BLOCKMONSTERS)) == 0 }

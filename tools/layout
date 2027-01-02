@@ -287,6 +287,10 @@ class_of:i32[4] changes_class:bool start_group:i32 start_spot:LevelSpot[64] deat
 world_map:WorldMap[100] world_maps:i32 cd_track:i32[6]
 # The two skies, how fast each moves and how far it has, whether both show, and whether what glows does so in this level's light.
 sky_now:i32[2] sky_speed:i32[2] sky_moved:i32[2] two_skies:bool full_bright:bool
+# How hard the ground shakes under each player, and the mixes of colours for what is a little less faint than a shadow.
+quake:i32[4] faint_mixes:u64
+# Whether the key for running has the key for artifacts go on to the next, and whether the player gives up.
+skips_artifacts:bool gives_up:bool
 # What changes on walls and floors.
 cycle:Cycle[20] cycles:i32 cycle_frame:CycleFrame[96]
 # Lightning: whether the level has any, how long until the next, how long one still lasts, and how light each sector was.
@@ -296,6 +300,8 @@ poly_at:PolyRef^ polys:i32 poly_block:PolyBlock^@
 # The level's scripts, their code, its words and the numbers it keeps, those that last from one level to the next, and what is to start later.
 script_info:ScriptInfo^ scripts:i32 script_code:u64 script_size:i32 script_text:i32^ script_texts:i32
 level_number:i32[32] world_number:i32[64] later_script:LaterScript[21]
+# The flat under the thing that `check_position` tries to move, and the thing it met last. Then what the last shot left.
+tmfloorpic:i32 in_the_way:Mobj last_puff:Mobj
 # What scripts know by numbers: things, to a 0, and lines. Then the bodies that can go, and how many there have been.
 thing_number:i32[201] numbered_thing:Mobj[200]@ numbered_line:NumberedLine[64] numbered_lines:i32 old_body:Mobj[64]@ old_bodies:i32
 # The name of the recording for each sound, as a key. Then the sounds of what moves: which list each kind has and the sound at its end, and
@@ -314,7 +320,7 @@ chip_shows:bool chip_asked:bool chip_old:i32
 veils:i32[16384] veil_count:i32
 
 # The keys that play the game, two for each thing they do (src/bindings.blood).
-bound_key:u8[62]
+bound_key:u8[80]
 
 # The replay that is running, if one is, and whether the game follows the pointer (src/events.blood).
 replay_next:u64 replay_frame:i32 in_replay:bool hash_file:u64 level_file:u64 heretic_words:u64 note_file:u64 wav_file:u64 follows:bool hash_unmapped:bool

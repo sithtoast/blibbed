@@ -36,7 +36,7 @@ priv struct Run {
     masked: i32,
 }
 
-/// The sine of `angle` for `scale_at`. Heretic takes angles from 180 degrees on as below 0, and so finds what its tables have before
+/// The sine of `angle` for `scale_at`. Heretic and Hexen take angles from 180 degrees on as below 0, and so find what their tables have before
 /// the sines: the tangents. That happens for walls seen from their very edge.
 @inline
 priv fn scale_sine(w: World, angle: u32) -> i32 needs { std.Unsafe } {
@@ -52,10 +52,10 @@ priv fn Render.scale_at(r: Render, w: World, angle: u32, normal: u32, distance: 
     if den > num >> 16 { std.num.min(std.num.max(div(num, den), 256), 64 * r.fine * FRACUNIT) } else { 64 * r.fine * FRACUNIT }
 }
 
-/// The brightness row for a wall: ones that run straight north are brighter, straight east darker.
+/// The brightness row for a wall: ones that run straight north are brighter, straight east darker, but not in Hexen.
 @overflow(wrap)
-priv fn Render.wall_light(r: Render, wall: Wall) -> u64 {
-    r.light_of(wall.front.light.to_i32(), if wall.v1.y == wall.v2.y { -1 } else if wall.v1.x == wall.v2.x { 1 } else { 0 })
+priv fn Render.wall_light(r: Render, w: World, wall: Wall) -> u64 {
+    r.light_of(wall.front.light.to_i32(), if w.hexen { 0 } else if wall.v1.y == wall.v2.y { -1 } else if wall.v1.x == wall.v2.x { 1 } else { 0 })
 }
 
 /// The shade for something that looks `scale` big.
@@ -149,7 +149,7 @@ pub fn store_wall(mut r: Render, mut screen: [u8], w: World, wall: Wall, first: 
         if front.ceiling_flat.to_i32() == w.sky_flat && back.ceiling_flat.to_i32() == w.sky_flat { world_top = world_high }
 
         let closed: bool = back.ceiling <= front.floor || back.floor >= front.ceiling
-        run.mark_floor = closed || world_low != world_bottom || back.floor_flat != front.floor_flat || back.light != front.light
+        run.mark_floor = closed || world_low != world_bottom || back.floor_flat != front.floor_flat || back.light != front.light || (w.hexen && back.special != front.special)
         run.mark_ceiling = closed || world_high != world_top || back.ceiling_flat != front.ceiling_flat || back.light != front.light
         if world_high < world_top {
             run.upper = load_at<i32>(w.texture_now, side.top.to_i32())
@@ -178,7 +178,7 @@ pub fn store_wall(mut r: Render, mut screen: [u8], w: World, wall: Wall, first: 
         let along: i32 = mul(length, sine(w, bend))
         run.offset = (if away < ANG180 { -along } else { along }) + side.x_offset + wall.seg.offset
         run.center_angle = ANG90 + r.angle - normal
-        run.light = r.wall_light(wall)
+        run.light = r.wall_light(w, wall)
         if w.shines {
             run.middle_shine = r.wall_shine(w, run.middle)
             run.upper_shine = r.wall_shine(w, run.upper)
@@ -288,7 +288,7 @@ priv fn draw_run(mut r: Render, mut screen: [u8], w: World, run: Run) needs { Ra
         let step: i32 = 0
         if run.textured {
             let angle: i32 = ((run.center_angle + r.x_angle[i]) >> 19).to_i32()
-            // Past the last tangent, Heretic finds the first sines.
+            // Past the last tangent, Heretic and Hexen find the first sines.
             let slope: i32 = if angle > 4095 && w.heretic { load_at<i32>(w.sine, angle - 4096) } else { load_at<i32>(w.tangent, angle) }
             u = (run.offset - mul(slope, run.distance)) >> 16
             shade = r.scale_shade(run.light, scale)
@@ -342,7 +342,7 @@ pub fn draw_see_through(mut r: Render, mut screen: [u8], w: World, n: u64, x1: i
     let ds: DrawSeg = r.walls[n]
     let wall: Wall = load_wall(w, ds.seg)
     let texture: i32 = load_at<i32>(w.texture_now, wall.side.middle.to_i32())
-    let light: u64 = r.wall_light(wall)
+    let light: u64 = r.wall_light(w, wall)
     let shine: i32 = r.wall_shine(w, texture)
     let mid: i32 = wall.side.y_offset - r.z + if (load<u16>(wall.seg.line + LINE_FLAGS_AT) & PEG_BOTTOM) != 0 {
         std.num.max(wall.front.floor, wall.back.floor) + load_at<i32>(w.texture_heights, texture)

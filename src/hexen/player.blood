@@ -1,0 +1,340 @@
+/// What Hexen's players do on every tic, where that isn't as in Heretic's `player.blood`: they jump, and carry on in the air. Once its
+/// `p_user.c`.
+namespace hexen
+
+/// The most the view goes up and down with the player's steps, and how much it does in flight.
+priv const MAX_BOB: i32 = 16 * FRACUNIT
+priv const FLYING_BOB: i32 = FRACUNIT / 2
+/// What steers a player in the air.
+priv const AIR_SPEED: i32 = FRACUNIT >> 8
+/// How high a dead player's eyes are.
+priv const LOW_EYES: i32 = 6 * FRACUNIT
+/// Tells a body that its player has gone on without it.
+pub const LEFT_BEHIND: i32 = 666
+
+/// What each class screams as it falls far.
+priv const SCREAMS: [i32; 3] = [SFX_PLAYER_FIGHTER_FALLING_SCREAM, SFX_PLAYER_CLERIC_FALLING_SCREAM, SFX_PLAYER_MAGE_FALLING_SCREAM]
+
+/// How fast each class walks and runs, how fast they step aside, and the most that anything adds up to.
+priv const PACES: [([i32; 2], [i32; 2], i32); 4] = [([29, 60], [27, 59], 60), ([25, 50], [24, 40], 50), ([22, 46], [21, 37], 45), ([24, 49], [23, 39], 49)]
+
+/// The same for one class.
+pub fn paces(class: i32, runs: bool) -> (i32, i32, i32) {
+    let (walk, step, most) = PACES[class.to_u64()]
+    let i: u64 = if runs { 1 } else { 0 }
+    (walk[i], step[i], most)
+}
+
+/// The number of the weapon after the player's, or before it if `by` is -1, of those they have.
+pub fn other_weapon(p: doom.Player, by: i32) -> i32 needs { std.Unsafe } {
+    let now: i32 = if p.pendingweapon() == doom.NO_CHANGE { p.readyweapon() } else { p.pendingweapon() }
+    let i: i32 = (now + by + WEAPONS_OF_EACH) % WEAPONS_OF_EACH
+    while i != now && !p.owns(i) { i = (i + by + WEAPONS_OF_EACH) % WEAPONS_OF_EACH }
+    i
+}
+
+pub fn is_me(p: doom.Player) -> bool needs { doom.Vars, std.Unsafe } { heretic.is_me(p) }
+
+/// The colour of player `n`, as `Mobj.flags` has it. The fighter's own is gold, which the third has, and the first has blue.
+pub fn colour_of(class: i32, n: i32) -> i32 { if class == PCLASS_FIGHTER && n == 0 { 2 } else if class == PCLASS_FIGHTER && n == 2 { 0 } else { n } }
+
+/// A class that has clothes of its own. A pig has none.
+pub fn dressed_as(class: i32) -> i32 { if class > PCLASS_MAGE { PCLASS_FIGHTER } else { class } }
+
+/// Pushes a player, on ice only half as much.
+@overflow(wrap)
+pub fn shove(p: doom.Player, angle: u32, speed: i32) needs { doom.Vars, std.Unsafe } {
+    let m: doom.Mobj = p.mo()
+    let in_flight: bool = p.h_power(PW_FLIGHT) != 0 && m.z() > m.floorz()
+    heretic.thrust(m, angle, if !in_flight && terrain_below(m) == FLOOR_ICE { speed >> 1 } else { speed })
+}
+
+/// Works out how high the player's eyes are.
+@overflow(wrap)
+priv fn set_view_height(p: doom.Player) needs { doom.Vars, std.Unsafe } {
+    let m: doom.Mobj = p.mo()
+    p.set_bob(std.num.min((doom.mul(m.momx(), m.momx()) + doom.mul(m.momy(), m.momy())) >> 2, MAX_BOB))
+    if has_2(m, MF2_FLY) && !doom.onground() { p.set_bob(FLYING_BOB) }
+    if (p.cheats() & doom.CF_NOMOMENTUM) != 0 { p.set_viewz(m.z() + p.viewheight()); return }
+    let step: i32 = doom.mul(p.bob() / 2, doom.sin_at((8192 / 20 * doom.leveltime()) & 8191))
+    if p.playerstate() == doom.PST_LIVE { doom.recover_height(p, VIEW_HEIGHT) }
+    let z: i32 = m.z() + p.viewheight() + (if p.morphtics() != 0 { -20 * FRACUNIT } else { step })
+    if p.playerstate() != doom.PST_DEAD && m.z() <= m.floorz() { z -= m.floorclip() }
+    p.set_viewz(std.num.max(std.num.min(z, m.ceilingz() - 4 * FRACUNIT), m.floorz() + 4 * FRACUNIT))
+}
+
+/// Rises, sinks or lands. Without the power it uses the Wings of Wrath, if the player has them.
+@overflow(wrap)
+priv fn fly(p: doom.Player, way: i32) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    if way != 0 && p.h_power(PW_FLIGHT) != 0 {
+        if way == TO_CENTRE {
+            heretic.stop_flying(m)
+        } else {
+            p.set_flyheight(way * 2)
+            if !has_2(m, MF2_FLY) {
+                turn_on_2(m, MF2_FLY)
+                m.turn_on(MF_NOGRAVITY)
+                // No more screaming.
+                if m.momz() <= -39 * FRACUNIT { doom.stop_sound(m.at) }
+            }
+        }
+    } else if way > 0 {
+        use_artifact(p, ARTI_FLY)
+    }
+    if has_2(m, MF2_FLY) {
+        m.set_momz(p.flyheight() * FRACUNIT)
+        p.set_flyheight(p.flyheight() / 2)
+    }
+}
+
+/// Turns and moves a player as the keys say.
+@overflow(wrap)
+priv fn move_player(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    m.set_angle(m.angle() + (p.angleturn() << 16).to_u32())
+    doom.set_onground(m.z() <= m.floorz() || has_2(m, MF2_ONMOBJ))
+    let steady: bool = doom.onground() || has_2(m, MF2_FLY)
+    if p.forwardmove() != 0 { shove(p, m.angle(), if steady { p.forwardmove() * 2048 } else { AIR_SPEED }) }
+    // In the air, stepping aside moves forwards too.
+    if p.sidemove() != 0 { shove(p, if steady { m.angle() - ANG90 } else { m.angle() }, if steady { p.sidemove() * 2048 } else { AIR_SPEED }) }
+    if p.forwardmove() != 0 || p.sidemove() != 0 {
+        let (standing, walking, _, _) = PLAYER_STATES[p.class().to_u64()]
+        if m.state() == doom.state_at(standing) { let _ = doom.start_state(m, walking) }
+    }
+    let keys: i32 = p.command().lookfly()
+    heretic.look(p, heretic.from_half(keys & 15))
+    fly(p, heretic.from_half(keys >> 4))
+}
+
+/// Leaves a shape of a fast player behind.
+@overflow(wrap)
+priv fn leave_shape(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    if p.h_power(PW_SPEED) == 0 || (doom.leveltime() & 1) != 0 || doom.distance(m.momx(), m.momy()) <= 12 * FRACUNIT { return }
+    let s: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_PLAYER_SPEED)
+    s.set_angle(m.angle())
+    s.turn_on(colour_of(p.class(), p.index()) << doom.COLOUR_SHIFT)
+    s.set_target(m)
+    set_number_1(s, dressed_as(p.class()))
+    s.set_sprite(m.sprite())
+    s.set_floorclip(m.floorclip())
+    if is_me(p) { turn_on_2(s, MF2_DONTDRAW) }
+}
+
+/// Where a dead player's eyes are. A head that flew off, or what broke off one that was frozen, looks up from the floor.
+@overflow(wrap)
+priv fn sink(p: doom.Player) needs { doom.Vars, std.Unsafe } {
+    let m: doom.Mobj = p.mo()
+    if m.kind() == MT_BLOODYSKULL || m.kind() == MT_ICECHUNK {
+        p.set_viewheight(LOW_EYES)
+        p.set_deltaviewheight(0)
+        if !doom.onground() || p.lookdir() >= 60 { return }
+        let up: i32 = (60 - p.lookdir()) / 8
+        p.set_lookdir(p.lookdir() + (if up < 1 { doom.leveltime() & 1 } else { std.num.min(up, 6) }))
+    } else if !has_2(m, MF2_ICEDAMAGE) {
+        p.set_deltaviewheight(0)
+        p.set_viewheight(std.num.max(if p.viewheight() > LOW_EYES { p.viewheight() - FRACUNIT } else { p.viewheight() }, LOW_EYES))
+        p.set_lookdir(heretic.nearer_0(p.lookdir(), 6))
+    }
+}
+
+/// A dead player sinks to the floor and turns to whoever did it, until a key starts them again.
+@overflow(wrap)
+priv fn think_dead(p: doom.Player) needs { doom.Play } {
+    doom.move_weapon(p)
+    let m: doom.Mobj = p.mo()
+    doom.set_onground(m.z() <= m.floorz())
+    sink(p)
+    set_view_height(p)
+    let killer: doom.Mobj = p.attacker()
+    if killer.some() && killer != m {
+        let (left, by) = turn_to(m, killer)
+        if by < ANG1 * 10 {
+            // Looking at the killer: let the red and the green fade.
+            heretic.fade_damage(p)
+            if p.poisoncount() != 0 { p.set_poisoncount(p.poisoncount() - 1) }
+        }
+        by = std.num.min(by / 8, ANG1 * 5)
+        m.set_angle(if left { m.angle() + by } else { m.angle() - by })
+    } else if p.damagecount() != 0 {
+        heretic.fade_damage(p)
+    } else if p.poisoncount() != 0 {
+        p.set_poisoncount(p.poisoncount() - 1)
+    }
+    if (p.buttons() & doom.BT_USE) == 0 { return }
+    if is_me(p) {
+        doom.use_palette(0)
+        doom.set_inventory_at(0)
+        doom.set_inventory_place(0)
+        doom.set_torch(0)
+        doom.set_torch_change(0)
+    }
+    p.set_playerstate(doom.PST_REBORN)
+    set_number_1(m, dressed_as(p.class()))
+    set_number_2(m, LEFT_BEHIND)
+}
+
+/// Jumps, gives up or uses an artifact, as the keys say.
+@overflow(wrap)
+priv fn use_keys(p: doom.Player, keys: i32) needs { doom.Play } {
+    if keys == 0 { return }
+    let m: doom.Mobj = p.mo()
+    if (keys & JUMPS) != 0 && doom.onground() && p.jumptics() == 0 {
+        m.set_momz((if p.morphtics() != 0 { 6 } else { 9 }) * FRACUNIT)
+        turn_off_2(m, MF2_ONMOBJ)
+        p.set_jumptics(18)
+    } else if (keys & GIVES_UP) != 0 {
+        doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, 10000)
+    }
+    if keys == EVERY_ARTIFACT {
+        for kind in 1i32..LAST_ARTIFACT + 1 { use_artifact(p, kind) }
+    } else {
+        use_artifact(p, keys & ARTIFACT_BITS)
+    }
+}
+
+/// Lets a player who can't be hurt look so. Clerics fade, and now and then nothing can hit them.
+priv fn fade_cleric(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    let hidden: i32 = MF2_DONTDRAW | MF2_NONSHOOTABLE
+    if (doom.leveltime() & 7) == 0 && m.has(MF_SHADOW) && !has_2(m, MF2_DONTDRAW) {
+        m.turn_off(MF_SHADOW)
+        if !m.has(MF_ALTSHADOW) { turn_on_2(m, hidden) }
+    }
+    if (doom.leveltime() & 31) != 0 { return }
+    if !has_2(m, MF2_DONTDRAW) { m.turn_on(MF_SHADOW); m.turn_off(MF_ALTSHADOW) }
+    else if !m.has(MF_SHADOW) { m.turn_on(MF_SHADOW | MF_ALTSHADOW) }
+    else { turn_off_2(m, hidden) }
+}
+
+/// Counts all the powers down.
+@overflow(wrap)
+priv fn wear_all_off(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    let cleric: bool = p.class() == PCLASS_CLERIC
+    if p.h_power(PW_INVULNERABILITY) != 0 && cleric { fade_cleric(m) }
+    if heretic.wear_off(p, PW_INVULNERABILITY) {
+        turn_off_2(m, MF2_INVULNERABLE | MF2_REFLECTIVE)
+        if cleric {
+            turn_off_2(m, MF2_DONTDRAW | MF2_NONSHOOTABLE)
+            m.turn_off(MF_SHADOW | MF_ALTSHADOW)
+        }
+    }
+    let _ = heretic.wear_off(p, PW_MINOTAUR)
+    let _ = heretic.wear_off(p, PW_INFRARED)
+    // Alone, a player flies until the level ends.
+    if doom.netgame() && heretic.wear_off(p, PW_FLIGHT) {
+        if m.z() != m.floorz() { p.set_centering(true) }
+        heretic.stop_flying(m)
+        doom.set_border_top_stale(true)
+    }
+    let _ = heretic.wear_off(p, PW_SPEED)
+}
+
+/// Starts changing to the weapon a key asks for.
+priv fn change_weapon(p: doom.Player) needs { doom.Vars, std.Unsafe } {
+    let new: i32 = (p.buttons() & doom.BT_WEAPONMASK) >> doom.BT_WEAPONSHIFT
+    if p.owns(new) && new != p.readyweapon() { p.set_pendingweapon(new) }
+}
+
+/// A player's turn.
+@overflow(wrap)
+pub fn player_think(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    if (p.cheats() & doom.CF_NOCLIP) != 0 { m.turn_on(MF_NOCLIP) } else { m.turn_off(MF_NOCLIP) }
+    if m.has(MF_JUSTATTACKED) {
+        // The axe pulls forwards.
+        p.set_angleturn(0)
+        p.set_forwardmove(100)
+        p.set_sidemove(0)
+        m.turn_off(MF_JUSTATTACKED)
+    }
+    p.set_messagetics(p.messagetics() - 1)
+    if p.messagetics() == 0 || p.messagetics() == -1 {
+        p.set_ultimate_message(false)
+        p.set_yellow_message(false)
+        if is_me(p) { doom.set_border_top_stale(true) }
+    }
+    p.set_worldtimer(p.worldtimer() + 1)
+    if p.playerstate() == doom.PST_DEAD { think_dead(p); return }
+    if p.jumptics() != 0 { p.set_jumptics(p.jumptics() - 1) }
+    if p.morphtics() != 0 { pig_think(p) }
+    if m.reactiontime() != 0 {
+        m.set_reactiontime(m.reactiontime() - 1)
+    } else {
+        move_player(p)
+        leave_shape(p)
+    }
+    set_view_height(p)
+    if p.mo().sector().special() != 0 { stand_in_special(p) }
+    stand_in_liquid(p)
+    let falls: i32 = p.mo().momz()
+    if p.class() != PCLASS_PIG && falls <= -35 * FRACUNIT && falls >= -40 * FRACUNIT && p.morphtics() == 0 {
+        let scream: i32 = SCREAMS[p.class().to_u64()]
+        if !is_heard(p.mo(), scream) { p.mo().sound(scream) }
+    }
+    use_keys(p, p.command().artifact())
+
+    if (p.buttons() & doom.BT_SPECIAL) != 0 { p.set_buttons(0) }
+    if (p.buttons() & doom.BT_CHANGE) != 0 && p.morphtics() == 0 { change_weapon(p) }
+    if (p.buttons() & doom.BT_USE) == 0 { p.set_usedown(0) }
+    else if p.usedown() == 0 {
+        doom.use_lines(p)
+        p.set_usedown(1)
+    }
+    wait_to_turn_back(p)
+    doom.move_weapon(p)
+    wear_all_off(p)
+    heretic.fade_damage(p)
+    if p.bonuscount() != 0 { p.set_bonuscount(p.bonuscount() - 1) }
+    if p.poisoncount() != 0 && (doom.leveltime() & 15) == 0 {
+        p.set_poisoncount(std.num.max(p.poisoncount() - 5, 0))
+        hurt_by_poison(p, p.poisoner(), 1, true)
+    }
+    heretic.set_torch_colours(p, p.h_power(PW_INFRARED), BLINKS_BELOW)
+}
+
+/// Makes what a player that stands in lava seems to be hit by: a flame, which isn't in the level.
+pub fn make_lava() needs { doom.Play } {
+    let m: doom.Mobj = doom.Mobj { at: doom.level_memory(1, doom.MOBJ_SIZE) }
+    doom.clear(m.at, doom.MOBJ_SIZE)
+    m.set_kind(MT_CIRCLEFLAME)
+    m.set_flags2(MF2_FIREDAMAGE | MF2_NODMGTHRUST)
+    doom.set_lava(m)
+}
+
+/// Moves a player who stands in something that does, and counts secrets.
+@overflow(wrap)
+priv fn stand_in_special(p: doom.Player) needs { doom.Play } {
+    let s: doom.SectorRef = p.mo().sector()
+    if p.mo().z() != s.floorheight() { return }
+    let special: i32 = s.special()
+    if special == 9 {
+        p.set_secretcount(p.secretcount() + 1)
+        s.set_special(0)
+    } else if special >= 201 && special <= 224 {
+        let way: u32 = match (special - 201) / 3 {
+            0 => ANG90, 1 => 0u32, 2 => ANG270, 3 => ANG180, 4 => ANG90 + ANG45, 5 => ANG45, 6 => ANG270 + ANG45, _ => ANG180 + ANG45,
+        }
+        shove(p, way, heretic.CARRIES[((special - 201) % 3).to_u64()])
+    } else if !((special >= 40 && special <= 51) || special == 26 || special == 27 || (special >= 198 && special <= 200)) {
+        // Those are wind, stairs, lightning and the second sky.
+        doom.stop_with("P_PlayerInSpecialSector: unknown special $special")
+    }
+}
+
+/// Burns a player who stands in lava.
+priv fn stand_in_liquid(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    if terrain_below(m) != FLOOR_LAVA || m.z() != m.floorz() || (doom.leveltime() & 31) != 0 { return }
+    doom.damage_mobj(m, doom.lava(), doom.NO_MOBJ, 10)
+    m.sound(SFX_LAVA_SIZZLE)
+}
+
+test "the colours of players" {
+    let fighters: [i32; 4] = [2, 1, 0, 3]
+    for n in 0i32..4 {
+        assert colour_of(PCLASS_FIGHTER, n) == fighters[n.to_u64()]
+        assert colour_of(PCLASS_MAGE, n) == n
+    }
+}

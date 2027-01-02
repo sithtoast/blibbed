@@ -372,16 +372,29 @@ priv fn Demo.start_heretic(mut d: Demo, mut t: Title) -> bool needs { Play } {
     false
 }
 
-/// Loads each of Hexen's levels, for tests, and then quits. Nobody can play it yet: see `check_iwad`.
-priv fn try_hexen() needs { Play } {
+/// The same for Hexen. So far only tests can play it: see `check_iwad`.
+priv fn start_hexen() -> bool needs { Play } {
+    set_netgame(option("-solo-net", 0) > 0 || wants_others())
+    // It has one kind of deathmatch.
+    if deathmatch() == 2 { set_deathmatch(0) }
+    set_skips_artifacts(option("-artiskip", 0) > 0)
+    set_changes_class(option("-randclass", 0) > 0)
     hexen.open_tables()
     make_hash()
     hexen.read_sounds()
     hexen.read_sequences()
     open_renderer()
     hexen.open_play()
-    hexen.try_levels()
-    quit_game()
+    if level_file() != 0 { hexen.try_levels(); quit_game() }
+    let asked: Place = choose_place()
+    asked.map = hexen.map_or_first(hexen.map_of_warp(asked.map))
+    let class: i32 = option("-class", 1)
+    for i in 0i32..MAX_PLAYERS { set_class_of(i, if i == 0 && class != 0 { std.num.clamp(to_number(argument(class + 1)), 0, 3) } else { 0 }) }
+    let (to, _) = join(asked, -1)
+    if net_missed() { return true }
+    hexen.forget_world()
+    begin_game(to.skill, to.episode, to.map)
+    false
 }
 
 /// Plays a demo and then quits, or with "-timedemo" times it. Says whether nothing should be drawn.
@@ -417,7 +430,7 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     identify(wad)
     choose_program()
     if is_heretic() { return d.start_heretic(mut t) }
-    if is_hexen() { try_hexen() }
+    if is_hexen() { return start_hexen() }
     open_states()
     open_kinds()
     open_weapons()
@@ -513,8 +526,8 @@ pub fn start_game() needs { Play } {
     let hidden: bool = start_up()
     if net_missed() { return }
     open_display(hidden)
-    // Doom runs the first tics before it can show anything, and Heretic doesn't.
-    if !is_heretic() { run_loop() }
+    // Doom runs the first tics before it can show anything, and Heretic and Hexen don't.
+    if !is_heretic() && !is_hexen() { run_loop() }
     open_video()
     change_view()
     start_loop()

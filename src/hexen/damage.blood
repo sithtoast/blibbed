@@ -1,0 +1,39 @@
+/// How things are hurt and killed in Hexen. Once its `p_inter.c`.
+namespace hexen
+
+/// Hurts `m`. `inflictor` is what hit it, such as a missile, and `source` whose it was; either can be none.
+@overflow(wrap)
+pub fn damage_mobj(m: doom.Mobj, inflictor: doom.Mobj, source: doom.Mobj, amount: i32) needs { doom.Play } { }
+
+/// Hurts a player who has fallen far.
+@overflow(wrap)
+pub fn hurt_by_fall(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    let speed: i32 = doom.abs(m.momz())
+    if speed >= 63 * FRACUNIT { doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, 10000); return }
+    let far: i32 = doom.mul(speed, 16 * FRACUNIT / 23)
+    let damage: i32 = ((doom.mul(far, far) / 10) >> 16) - 24
+    // A fall that isn't very far leaves some life.
+    if m.momz() > -39 * FRACUNIT && damage > m.health() && m.health() != 1 { damage = m.health() - 1 }
+    m.sound(SFX_PLAYER_LAND)
+    doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, damage)
+}
+
+/// Hurts a player who has been poisoned.
+pub fn hurt_by_poison(p: doom.Player, source: doom.Mobj, amount: i32, groans: bool) needs { doom.Play } { }
+
+/// A thing that can be taken touches `m`.
+pub fn touch_special(item: doom.Mobj, m: doom.Mobj) needs { doom.Play } { }
+
+/// Uses an artifact, if the player has one.
+pub fn use_artifact(p: doom.Player, kind: i32) needs { doom.Play } { }
+
+/// A player who is a pig snorts, and in time turns back.
+priv fn pig_think(p: doom.Player) needs { doom.Play } { }
+priv fn wait_to_turn_back(p: doom.Player) needs { doom.Play } { }
+
+/// Whether a sound of a thing can be heard now.
+pub fn is_heard(m: doom.Mobj, sound: i32) -> bool needs { doom.Play } { false }
+
+/// Ends the level, for the start `group` of another.
+pub fn leave_level(map: i32, group: i32) needs { doom.Play } { }

@@ -1,0 +1,141 @@
+/// What Hexen draws in another way than Doom and Heretic: skies, floors that move, things that can be seen through, what players wear
+/// and the weapon in their hands. Once parts of its `r_draw.c`, `r_plane.c`, `r_things.c` and `h2_main.c`. Most is as in Heretic.
+namespace hexen
+
+/// The height of the bar at the bottom of the screen.
+pub const BAR_H: i32 = 39
+
+/// How much lower each weapon of each class is in a view that fills the screen, as no bar hides its end then.
+priv const LOWER: [[i32; 4]; 4] = [[0, -12, -10, 10], [-8, 10, 10, 0], [9, 20, 20, 20], [10, 10, 10, 10]]
+
+/// Each class has colours for seven players besides the one that is as drawn.
+priv const DYES: i32 = 7
+
+/// `Mobj.flags`: the colour of a player.
+pub const COLOUR_BITS: i32 = 0x1c000000
+
+/// A part of the level under the second sky, and the first of those that carry things along.
+priv const SECTOR_SKY_2: i32 = 200
+priv const FIRST_CARRIER: i32 = 201
+
+/// Where the renderer finds how two colours mix, and what players wear.
+pub fn open_colours(mut w: doom.World) needs { doom.Raw } {
+    let mixes: u64 = doom.cache_lump(doom.must_find_named("TINTTAB"), doom.PU_STATIC).raw()
+    let other: u64 = doom.alloc(65536, doom.PU_STATIC, 0)
+    // A shadow takes them by the colour before it and then by the one behind. What is less faint takes them the other way round.
+    for front in 0i32..256 {
+        for back in 0i32..256 {
+            doom.store_at<u8>(doom.mixes_address(), front * 256 + back, doom.load_at<u8>(mixes, front * 256 + back))
+            doom.store_at<u8>(other, front * 256 + back, doom.load_at<u8>(mixes, back * 256 + front))
+        }
+    }
+    doom.set_faint_mixes(other)
+    w.translations = doom.alloc(256 * 3 * DYES, doom.PU_STATIC, 0)
+    let first: i32 = doom.must_find_named("trantbl0")
+    for i in 0i32..3 * DYES { doom.read_lump((first + i).to_u32(), std.ffi.MutPtr.from_raw<u8>(w.translations + (i * 256).to_u64())) }
+}
+
+/// The `Column.dye` for a thing in a player's colour, or 0.
+pub fn dye_of(w: doom.World, m: doom.Mobj) -> u64 needs { std.Unsafe } {
+    let colour: i32 = (m.flags() & COLOUR_BITS) >> doom.COLOUR_SHIFT
+    if colour == 0 { return 0 }
+    let class: i32 = if m.player().some() { m.player().class() } else { number_1(m) }
+    w.translations + (((if class > PCLASS_MAGE { 0 } else { class }) * DYES + colour - 1) * 256).to_u64()
+}
+
+/// The `Column.mixes` for a thing that can be seen through, or 0.
+pub fn mixes_of(w: doom.World, flags: i32) -> u64 {
+    if (flags & (MF_SHADOW | MF_ALTSHADOW)) == 0 { return 0 }
+    if (flags & COLOUR_BITS) == 0 && (flags & MF_SHADOW) != 0 { w.ghosts } else { w.faint }
+}
+
+/// `Eye.shadowed`, for a cleric who can't be hurt: a weapon that is a shadow, one less faint, and one that isn't. 0 is for all others.
+pub const HAND_SHADOW: i32 = 1
+pub const HAND_FAINT: i32 = 2
+pub const HAND_PLAIN: i32 = 3
+
+/// How a player's weapon looks.
+pub fn hand_look(p: doom.Player) -> i32 needs { std.Unsafe } {
+    let left: i32 = p.h_power(PW_INVULNERABILITY)
+    if left == 0 || p.class() != PCLASS_CLERIC { return 0 }
+    if left > 4 * 32 { if has_2(p.mo(), MF2_DONTDRAW) { HAND_SHADOW } else if p.mo().has(MF_SHADOW) { HAND_FAINT } else { HAND_PLAIN } }
+    else if (left & 8) != 0 { HAND_SHADOW } else { HAND_PLAIN }
+}
+
+/// How much lower to draw the weapon.
+pub fn hand_lower(r: doom.Render) -> i32 needs { doom.Vars, std.Unsafe } {
+    if r.plain.height != doom.SCREEN_H { return 0 }
+    LOWER[doom.player_at(doom.displayplayer()).class().to_u64()][doom.player_at(doom.consoleplayer()).readyweapon().to_u64()] * FRACUNIT
+}
+
+/// How far along its picture a floor that carries things has moved by now.
+@overflow(wrap)
+pub fn drift(special: i32) -> u64 needs { doom.Vars, std.Unsafe } {
+    if special < FIRST_CARRIER || special >= FIRST_CARRIER + 24 { return 0 }
+    let (on, back) = ((doom.leveltime() >> 1) & 63, 63 - ((doom.leveltime() >> 1) & 63))
+    let fast: i32 = (special - FIRST_CARRIER) % 3
+    // North, east, south, west, north-west, north-east, south-east and south-west: how far across, and how far down.
+    let moved: (i32, i32) = match (special - FIRST_CARRIER) / 3 {
+        0 => (0, on), 1 => (back, 0), 2 => (0, back), 3 => (on, 0), 4 => (on, on), 5 => (back, on), 6 => (back, back), _ => (on, back),
+    }
+    let (across, down) = moved
+    (((across << fast) & 63) + (((down << fast) & 63) << 6)).to_u64()
+}
+
+/// Draws column `u` of the sky from row `y1` to row `y2`, as `heretic.draw_sky` does. With two, the second shows where the first is black.
+@overflow(wrap)
+pub fn draw_sky(r: doom.Render, mut screen: [u8], w: doom.World, special: i32, u: i32, x: i32, y1: i32, y2: i32) needs { doom.Raw } {
+    let first: i32 = if special == SECTOR_SKY_2 && !doom.two_skies() { 1 } else { 0 }
+    let front: doom.World = w
+    front.sky_texture = doom.texture_now(doom.sky_now(first))
+    let along: i32 = u + (doom.sky_moved(first) >> 16)
+    if !doom.two_skies() { heretic.draw_sky(r, mut screen, front, along, x, y1, y2); return }
+    let behind: i32 = doom.texture_now(doom.sky_now(1))
+    let u2: i32 = u + (doom.sky_moved(1) >> 16)
+    let at: u64 = r.place(x, y1)
+    for y in y1..y2 + 1 {
+        let row: i32 = 200 + ((y - r.center_y) >> (r.fine - 1))
+        let pixel: u8 = heretic.sky_pixel(w, front.sky_texture, along, row)
+        screen[at] = if pixel != 0 { pixel } else { heretic.sky_pixel(w, behind, u2, row) }
+        at += r.stride.to_u64()
+    }
+}
+
+/// Shakes what player `n` sees in an earthquake: how far to the east, and to the north.
+@overflow(wrap)
+pub fn shake(n: i32) -> (i32, i32) needs { doom.Vars, std.Unsafe } {
+    let hard: i32 = doom.quake(n)
+    if hard == 0 || doom.paused() != 0 { return (0, 0) }
+    let x: i32 = doom.other_random() % (hard << 2) - (hard << 1)
+    let y: i32 = doom.other_random() % (hard << 2) - (hard << 1)
+    (x << 16, y << 16)
+}
+
+/// Draws a frame. What isn't drawn again stays from the one before. `first` is for the first.
+pub fn draw_frame(first: bool) needs { doom.Play } {
+    if first { doom.use_palette(0) }
+    // The window can have another shape now.
+    if doom.wide_wanted() != doom.screen_wide() { doom.set_view(doom.screenblocks(), 0) }
+    if doom.setsizeneeded() { doom.change_view(); doom.fill_border(); doom.draw_border() } else if first { doom.fill_border() }
+    doom.prepare_extras()
+    doom.prepare_lights()
+    let level: bool = doom.gamestate() == doom.GS_LEVEL
+    // Before the first tic there's no level to draw.
+    let shows_view: bool = level && doom.gametic() != 0 && !doom.automapactive()
+    if doom.sharp() { if shows_view { doom.uncover_view() } else { doom.cover_all(true) } }
+    if doom.margin() > 0 { if level { doom.dress_level() } else { doom.set_side_rows(0) } }
+    if shows_view {
+        heretic.refresh_border()
+        doom.draw_view(doom.player_at(doom.displayplayer()))
+        if doom.coarse() { doom.widen_coarse() }
+    }
+    doom.catch_up()
+    doom.set_chip_level(shows_view)
+    doom.show_screen()
+}
+
+test "floors that move" {
+    // Each way has three speeds, and the last ends just before the first number that isn't one.
+    for class in LOWER { assert class.len() == 4 }
+    assert FIRST_CARRIER + 8 * 3 == 225
+}

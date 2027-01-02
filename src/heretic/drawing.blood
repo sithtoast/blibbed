@@ -98,7 +98,7 @@ priv fn piece(x: i32, y: i32, name: str) needs { doom.Raw } { doom.draw_patch(x,
 
 /// Draws the border around the view `v` into memory at `to`, which has room for a screen.
 pub fn fill_border(v: doom.View, to: u64) needs { doom.Raw } {
-    tile_border(to, doom.SCREEN_H - BAR_H)
+    tile_border(to, doom.SCREEN_H - doom.bar_height())
     doom.draw_on(to)
     let (right, bottom) = (v.x + v.scaled, v.y + v.height)
     let x: i32 = v.x
@@ -112,14 +112,14 @@ pub fn fill_border(v: doom.View, to: u64) needs { doom.Raw } {
     doom.draw_on_screen()
 }
 
-/// What is around the border.
+/// What is around the border, here and in Hexen.
 priv fn border_tile() -> u64 needs { doom.Raw } {
-    doom.cache_lump(doom.must_find_named(if doom.gamemode() == doom.SHAREWARE { "FLOOR04" } else { "FLAT513" }), doom.PU_CACHE).raw()
+    doom.cache_lump(doom.must_find_named(if doom.is_hexen() { "F_022" } else if doom.gamemode() == doom.SHAREWARE { "FLOOR04" } else { "FLAT513" }), doom.PU_CACHE).raw()
 }
 
 /// Covers what is beside the screen in a wide window with that, below the level or the map, or all of it for a small view.
 pub fn dress_sides(small: bool) needs { doom.Raw } {
-    let bar_y: i32 = doom.SCREEN_H - BAR_H
+    let bar_y: i32 = doom.SCREEN_H - doom.bar_height()
     doom.tile_sides(border_tile(), if small { 0 } else { bar_y })
     if small { return }
     let edge: u64 = named("bordb").at
@@ -135,16 +135,18 @@ priv fn tile_border(to: u64, rows: i32) needs { doom.Raw } {
     }
 }
 
-/// How many rows a message can have covered.
+/// How many rows a message can have covered, here and in Hexen.
 priv const TOP_ROWS: i32 = 30
+priv const HEXEN_TOP_ROWS: i32 = 34
 
 /// Draws the top of the border again on the screen. When the view is so small that its border starts just above that, a bit of the
 /// border is lost, as in the original.
 priv fn draw_top_border() needs { doom.Raw } {
     if doom.scaledviewwidth() == doom.SCREEN_W { return }
-    tile_border(doom.screen_at(), TOP_ROWS)
+    let hexen: bool = doom.is_hexen()
+    tile_border(doom.screen_at(), if hexen { HEXEN_TOP_ROWS } else { TOP_ROWS })
     let (left, top, right) = (doom.viewwindowx(), doom.viewwindowy(), doom.viewwindowx() + doom.scaledviewwidth())
-    if top >= 25 { return }
+    if top >= (if hexen { 35 } else { 25 }) { return }
     let x: i32 = left
     while x < right { piece(x, top - 4, "bordt"); x += 16 }
     for y in [top, top + 16] { piece(left - 4, y, "bordl"); piece(right, y, "bordr") }
@@ -153,7 +155,7 @@ priv fn draw_top_border() needs { doom.Raw } {
 }
 
 /// Draws what is needed of the border around the view.
-priv fn refresh_border() needs { doom.Play } {
+pub fn refresh_border() needs { doom.Play } {
     if doom.border_stale() { doom.draw_border() } else if doom.border_top_stale() { draw_top_border() }
     doom.set_border_stale(false)
     doom.set_border_top_stale(false)

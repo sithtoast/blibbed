@@ -1,0 +1,34 @@
+/// What a Hexen player gets from the things they take. Once part of its `p_inter.c`.
+namespace hexen
+
+/// Gives a power. False when the player has it, and it isn't running out.
+pub fn give_power(p: doom.Player, power: i32) -> bool needs { std.Unsafe } {
+    let seconds: i32 = match power {
+        PW_INVULNERABILITY => 30,
+        PW_FLIGHT => 60,
+        PW_INFRARED => 120,
+        PW_SPEED => 45,
+        PW_MINOTAUR => 25,
+        _ => 0,
+    }
+    if seconds == 0 {
+        if p.h_power(power) != 0 { return false }
+        p.set_h_power(power, 1)
+        return true
+    }
+    // The Minotaur's starts again.
+    if p.h_power(power) > BLINKS_BELOW && power != PW_MINOTAUR { return false }
+    p.set_h_power(power, seconds * 35)
+    let m: doom.Mobj = p.mo()
+    if power == PW_INVULNERABILITY {
+        m.set_flags2(m.flags2() | MF2_INVULNERABLE)
+        if p.class() == PCLASS_MAGE { m.set_flags2(m.flags2() | MF2_REFLECTIVE) }
+    }
+    if power == PW_FLIGHT {
+        m.set_flags2(m.flags2() | MF2_FLY)
+        m.turn_on(MF_NOGRAVITY)
+        // Off the ground a bit.
+        if m.z() <= m.floorz() { p.set_flyheight(10) }
+    }
+    true
+}

@@ -49,7 +49,7 @@ pub struct Input {
     pausing: bool,
     /// What `lowres_turn()` has rounded off so far.
     rest: i32,
-    /// For how many tics a key has been moving the view up or down, in Heretic.
+    /// For how many tics a key has been moving the view up or down, in Heretic and Hexen.
     looking: i32,
     /// Whether the key for artifacts has done something since it went down.
     used: bool,
@@ -124,6 +124,7 @@ priv fn can_take(p: Player, weapon: i32) -> bool needs { Vars, std.Unsafe } {
 /// The number of the key for the weapon after the player's, or before it if `by` is -1.
 priv fn other_weapon(p: Player, by: i32) -> i32 needs { Vars, std.Unsafe } {
     if is_heretic() { return heretic.other_weapon(p, by) }
+    if is_hexen() { return hexen.other_weapon(p, by) }
     let now: i32 = if p.pendingweapon() == WP_NOCHANGE { p.readyweapon() } else { p.pendingweapon() }
     let start: i32 = 0
     while start < 8 && WEAPON_ORDER[start.to_u64()].0 != now { start += 1 }
@@ -140,8 +141,8 @@ priv fn short(v: i32) -> i32 { v.to_i16().to_i32() }
 pub fn Input.command(mut i: Input, c: Command, typed: u8) needs { Vars, std.Unsafe } {
     let strafes: bool = i.does(DO_SIDEWAYS) || (i.buttons & STRAFE) != 0
     let runs: bool = i.does(DO_RUN) != always_run()
-    let walk: i32 = forwardmove(if runs { 1 } else { 0 })
-    let step: i32 = sidemove(if runs { 1 } else { 0 })
+    let me: Player = player_at(consoleplayer())
+    let (walk, step, most) = if is_hexen() { hexen.paces(me.class(), runs) } else { (forwardmove(if runs { 1 } else { 0 }), sidemove(if runs { 1 } else { 0 }), forwardmove(1)) }
     // Up and down, right and left cancel each other out.
     let ahead: i32 = if i.does(DO_FORWARD) { walk } else { 0 }
     if i.does(DO_BACK) { ahead -= walk }
@@ -161,11 +162,11 @@ pub fn Input.command(mut i: Input, c: Command, typed: u8) needs { Vars, std.Unsa
         buttons |= BT_USE
         i.walk_clicks.count = 0
     }
-    if gamestate() == GS_LEVEL && i.weapon != 0 && !(is_heretic() && player_at(consoleplayer()).chickentics() != 0) {
-        buttons |= BT_CHANGE | (other_weapon(player_at(consoleplayer()), i.weapon) << BT_WEAPONSHIFT)
+    if gamestate() == GS_LEVEL && i.weapon != 0 && !(is_heretic() && me.chickentics() != 0) && !(is_hexen() && me.morphtics() != 0) {
+        buttons |= BT_CHANGE | (other_weapon(me, i.weapon) << BT_WEAPONSHIFT)
     } else {
-        // Heretic has no key for the gauntlets: the staff's takes them.
-        for w in 0i32..(if is_heretic() { 7i32 } else { 8i32 }) {
+        // Heretic has no key for the gauntlets: the staff's takes them. In Hexen each class has four weapons.
+        for w in 0i32..(if is_heretic() { 7i32 } else if is_hexen() { 4i32 } else { 8i32 }) {
             if i.holds(KEY_FIRST_WEAPON + w) { buttons |= BT_CHANGE | (w << BT_WEAPONSHIFT); break }
         }
     }
@@ -189,12 +190,14 @@ pub fn Input.command(mut i: Input, c: Command, typed: u8) needs { Vars, std.Unsa
         buttons = BT_SPECIAL | BTS_SAVEGAME | (plans().save_slot() << BTS_SAVESHIFT)
     }
 
-    let most: i32 = forwardmove(1)
+    ahead = std.num.clamp(ahead, 0 - most, most)
+    side = std.num.clamp(side, 0 - most, most)
+    if is_hexen() && me.h_power(hexen.PW_SPEED) != 0 && me.morphtics() == 0 { ahead = 3 * ahead >> 1; side = 3 * side >> 1 }
     // Each is kept in one byte, so a turbo of more than 254% goes backwards, as it always has.
-    c.set_forward(std.num.clamp(ahead, 0 - most, most))
-    c.set_side(std.num.clamp(side, 0 - most, most))
-    if lowres_turn() && is_heretic() {
-        // Heretic's leaves the rest out.
+    c.set_forward(ahead)
+    c.set_side(side)
+    if lowres_turn() && (is_heretic() || is_hexen()) {
+        // Theirs leaves the rest out.
         turn = short(turn & 0xff00)
     } else if lowres_turn() {
         // A recorded turn is one byte. What that leaves out is added to the next, so that small moves count too.
@@ -205,9 +208,9 @@ pub fn Input.command(mut i: Input, c: Command, typed: u8) needs { Vars, std.Unsa
     c.set_turn(turn)
     c.set_letter(typed.to_i32())
     c.set_buttons(buttons)
-    if is_heretic() {
+    if is_heretic() || is_hexen() {
         c.set_lookfly(i.look_and_fly())
-        c.set_artifact(i.artifact())
+        c.set_artifact(if is_hexen() { i.hexen_artifact() } else { i.artifact() })
     }
 }
 
@@ -241,13 +244,13 @@ priv fn is_for(key: i32, deed: i32) -> bool needs { Vars, std.Unsafe } { key != 
 /// Lets go of the keys for `deed`, so that it's done only once for each time one goes down.
 priv fn Input.finish(mut i: Input, deed: i32) needs { Vars, std.Unsafe } { for n in 0i32..2 { i.keys[bound_key(deed * 2 + n).to_u64()] = false } }
 
-/// Takes a key in Heretic, for all that isn't in `Input.key`. Says whether that was all it was for.
+/// Takes a key in Heretic or Hexen, for all that isn't in `Input.key`. Says whether that was all it was for.
 pub fn Input.take_key(mut i: Input, key: i32, typed: i32, down: bool) -> bool needs { Parts, Vars, std.Unsafe } {
     if !down && is_for(key, DO_USE_ARTIFACT) {
         if !inventory_open() { heretic.ready_chosen(player_at(consoleplayer())) }
         i.used = false
     }
-    if gamestate() == GS_LEVEL {
+    if gamestate() == GS_LEVEL && !is_hexen() {
         if h_chat_takes(key, typed, down) { return true }
         // The cheats only listen.
         if down { h_cheat(key.to_u8()) }
@@ -260,27 +263,53 @@ pub fn Input.take_key(mut i: Input, key: i32, typed: i32, down: bool) -> bool ne
     key == KEY_PAUSE && menuactive()
 }
 
+/// What the key for artifacts does: closes the list, or returns the artifact to use, or 0.
+priv fn Input.use_chosen(mut i: Input) -> i32 needs { Vars, std.Unsafe } {
+    let list: bool = inventory_open()
+    if list { heretic.close_list() }
+    let kind: i32 = if list || i.used { 0 } else { heretic.chosen_artifact(player_at(consoleplayer())) }
+    i.used = true
+    kind
+}
+
 /// `Command.artifact` for the keys that are down: which one to use, or to go on to the next, or 0.
 priv fn Input.artifact(mut i: Input) -> i32 needs { Vars, std.Unsafe } {
     let p: Player = player_at(consoleplayer())
     let kind: i32 = 0
     if i.does(DO_USE_ARTIFACT) {
-        let chosen: i32 = heretic.chosen_artifact(p)
-        if i.does(DO_RUN) {
-            if chosen != 0 { i.finish(DO_USE_ARTIFACT); kind = heretic.NEXT_ARTIFACT }
-        } else if inventory_open() {
-            heretic.close_list()
-            i.used = true
-        } else if !i.used {
-            kind = chosen
-            i.used = true
-        }
+        if !i.does(DO_RUN) { kind = i.use_chosen() }
+        else if heretic.chosen_artifact(p) != 0 { i.finish(DO_USE_ARTIFACT); kind = heretic.NEXT_ARTIFACT }
     }
     if kind != 0 { return kind }
     // The tome comes first. One that would be of no use lets the next have its turn.
     if i.does(DO_QUICK_ARTIFACT + TOME) && p.h_power(heretic.PW_WEAPONLEVEL2) == 0 { return i.use_quickly(TOME) }
     for n in 0i32..QUICK_ARTIFACTS.len().to_i32() {
         if n != TOME && i.does(DO_QUICK_ARTIFACT + n) && (n != 0 || (p.mo().some() && p.mo().health() < 100)) { return i.use_quickly(n) }
+    }
+    0
+}
+
+/// What each deed from `DO_HEXEN_ARTIFACT` on uses. The first is one of each.
+priv const HEXEN_QUICK: [i32; 8] = [
+    hexen.EVERY_ARTIFACT, hexen.ARTI_HEALTH, hexen.ARTI_POISONBAG, hexen.ARTI_BLASTRADIUS, hexen.ARTI_TELEPORT, hexen.ARTI_TELEPORTOTHER, hexen.ARTI_EGG, hexen.ARTI_INVULNERABILITY,
+]
+
+/// The same in Hexen, where it also has whether the player jumps or gives up.
+priv fn Input.hexen_artifact(mut i: Input) -> i32 needs { Vars, std.Unsafe } {
+    let p: Player = player_at(consoleplayer())
+    let out: i32 = 0
+    if i.does(DO_USE_ARTIFACT) {
+        // With the option for it, the key for running goes on to the next, and nobody else hears of that.
+        if !(skips_artifacts() && i.does(DO_RUN)) { out = i.use_chosen() & hexen.ARTIFACT_BITS }
+        else if heretic.chosen_artifact(p) != 0 { i.finish(DO_USE_ARTIFACT); heretic.next_artifact(p) }
+    }
+    if i.does(DO_JUMP) { out |= hexen.JUMPS }
+    if gives_up() { out |= hexen.GIVES_UP; set_gives_up(false) }
+    if out != 0 { return out }
+    for n in 0i32..HEXEN_QUICK.len().to_i32() {
+        if !i.does(DO_HEXEN_ARTIFACT + n) || (n == 1 && !(p.mo().some() && p.mo().health() < 100)) || (n == 7 && p.h_power(hexen.PW_INVULNERABILITY) != 0) { continue }
+        i.finish(DO_HEXEN_ARTIFACT + n)
+        return HEXEN_QUICK[n.to_u64()]
     }
     0
 }

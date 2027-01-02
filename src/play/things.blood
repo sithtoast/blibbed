@@ -194,6 +194,7 @@ pub fn gone(m: Mobj) -> bool needs { std.Unsafe } { Thinker { at: m.at }.run() =
 @overflow(wrap)
 pub fn mobj_think(m: Mobj) needs { Play } {
     if is_heretic() { heretic.mobj_think(m); return }
+    if is_hexen() { hexen.mobj_think(m); return }
     if m.momx() != 0 || m.momy() != 0 || m.has(MF_SKULLFLY) {
         slide_along(m)
         if gone(m) { return }
@@ -294,6 +295,7 @@ pub fn remove_mobj(m: Mobj) needs { Play } {
         // Lose the oldest.
         if iquehead() == iquetail() { set_iquetail((iquetail() + 1) & (RESPAWN_ROOM - 1)) }
     }
+    if is_hexen() { hexen.forget_number(m) }
     unplace(m)
     stop_sound(m.at)
     remove_thinker(Thinker { at: m.at })

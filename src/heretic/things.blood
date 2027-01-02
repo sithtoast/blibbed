@@ -220,7 +220,7 @@ priv fn stand_still(p: doom.Player) needs { doom.Play } {
 
 /// Changes a thing's height by its speed, and by what makes it float or hover.
 @overflow(wrap)
-priv fn change_height(m: doom.Mobj) needs { doom.Play } {
+pub fn change_height(m: doom.Mobj) needs { doom.Play } {
     m.set_z(m.z() + m.momz())
     let target: doom.Mobj = m.target()
     if m.has(MF_FLOAT) && target.some() && !m.has(MF_SKULLFLY | MF_INFLOAT) {
@@ -236,7 +236,7 @@ priv fn change_height(m: doom.Mobj) needs { doom.Play } {
 
 /// Lets a thing in the air fall faster.
 @overflow(wrap)
-priv fn pull_down(m: doom.Mobj) needs { std.Unsafe } {
+pub fn pull_down(m: doom.Mobj) needs { std.Unsafe } {
     let pull: i32 = if (m.flags2() & MF2_LOGRAV) != 0 { GRAVITY >> 3 } else if m.has(MF_NOGRAVITY) { return } else { GRAVITY }
     m.set_momz(if m.momz() == 0 { -pull * 2 } else { m.momz() - pull })
 }

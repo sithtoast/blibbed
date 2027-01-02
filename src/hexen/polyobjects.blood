@@ -185,21 +185,59 @@ priv fn add_to_block(p: doom.PolyRef, block: i32) needs { doom.Play } {
     if last.some() { last.set_next(b) } else { doom.set_poly_block(block, b) }
 }
 
-/// Whether the moving thing can cross the walls of the polyobjects in a block, as `doom.check_line` has it.
-pub fn check_polys(x: i32, y: i32) -> bool needs { doom.Play } {
-    if x < 0 || y < 0 || x >= doom.bmapwidth() || y >= doom.bmapheight() { return true }
-    let b: doom.PolyBlock = doom.poly_block(y * doom.bmapwidth() + x)
+/// The polyobjects in a block of the level.
+pub fn polys_in_block(x: i32, y: i32) -> doom.PolyBlock needs { doom.Vars, std.Unsafe } {
+    if x < 0 || y < 0 || x >= doom.bmapwidth() || y >= doom.bmapheight() { doom.NO_POLYBLOCK } else { doom.poly_block(y * doom.bmapwidth() + x) }
+}
+
+/// The next line of theirs that wasn't looked at yet, as `doom.next_line` has the others. Of the polyobject at `b`, `i` lines are done.
+pub fn next_poly_line(mut b: doom.PolyBlock, mut i: i32) -> doom.LineRef needs { doom.Vars, std.Unsafe } {
     while b.some() {
         let p: doom.PolyRef = b.poly()
-        b = b.next()
-        if !p.some() || p.validcount() == doom.validcount() { continue }
-        p.set_validcount(doom.validcount())
-        for i in 0i32..p.numparts() {
-            let line: doom.LineRef = p.part(i).linedef()
-            if line.validcount() == doom.validcount() { continue }
-            line.set_validcount(doom.validcount())
-            if !doom.check_line(line) { return false }
+        if p.some() && (i > 0 || p.validcount() != doom.validcount()) {
+            p.set_validcount(doom.validcount())
+            while i < p.numparts() {
+                let line: doom.LineRef = p.part(i).linedef()
+                i += 1
+                if line.validcount() == doom.validcount() { continue }
+                line.set_validcount(doom.validcount())
+                return line
+            }
         }
+        b = b.next()
+        i = 0
+    }
+    doom.NO_LINEREF
+}
+
+/// Whether the moving thing can cross the walls of the polyobjects in a block, as `doom.check_line` has it.
+pub fn check_polys(x: i32, y: i32) -> bool needs { doom.Play } {
+    let (b, i) = (polys_in_block(x, y), 0i32)
+    let line: doom.LineRef = next_poly_line(mut b, mut i)
+    while line.some() {
+        if !doom.check_line(line) { return false }
+        line = next_poly_line(mut b, mut i)
+    }
+    true
+}
+
+/// Notes those that a ray crosses.
+pub fn note_polys(r: doom.Ray, x: i32, y: i32) needs { doom.Vars, std.Unsafe } {
+    let (b, i) = (polys_in_block(x, y), 0i32)
+    let line: doom.LineRef = next_poly_line(mut b, mut i)
+    while line.some() {
+        doom.note_line(r, line)
+        line = next_poly_line(mut b, mut i)
+    }
+}
+
+/// Notes those that a look crosses. False when one is a wall.
+pub fn look_past_polys(r: doom.Ray, x: i32, y: i32, mut count: i32) -> bool needs { doom.Vars, std.Unsafe } {
+    let (b, i) = (polys_in_block(x, y), 0i32)
+    let line: doom.LineRef = next_poly_line(mut b, mut i)
+    while line.some() {
+        if !heretic.look_past(r, line, mut count) { return false }
+        line = next_poly_line(mut b, mut i)
     }
     true
 }
