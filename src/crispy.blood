@@ -12,8 +12,18 @@ namespace doom
 pub const SHARP_SIZE: u64 = 684800
 priv const COVER_SIZE: i32 = 64000
 
+/// Whether it's on here: Hexen doesn't have it yet.
+@inline
+pub fn is_crispy() -> bool needs { Vars, std.Unsafe } { crispy() && !is_hexen() }
+
+/// Says that Hexen doesn't have it.
+pub fn refuse_crispy() needs { Vars, std.Unsafe } {
+    if gamestate() == GS_LEVEL { hexen.insist_on(player_at(consoleplayer()), c"HEXEN HAS NO CRISPY MODE YET".as_ptr()) }
+}
+
 /// Turns it on or off, as Alt+C does.
 pub fn switch_crispy() needs { Vars, std.Unsafe } {
+    if is_hexen() { refuse_crispy(); return }
     set_crispy(!crispy())
     set_view(screenblocks(), detail_level())
     if gamestate() != GS_LEVEL { return }
@@ -22,7 +32,7 @@ pub fn switch_crispy() needs { Vars, std.Unsafe } {
 }
 
 /// Whether the level should be drawn twice as fine. A new size is what makes it so: see `Render.change_size`.
-pub fn wants_sharp() -> bool needs { Vars, std.Unsafe } { crispy() && crispy_sharp() && pixel_scale() == 2 }
+pub fn wants_sharp() -> bool needs { Vars, std.Unsafe } { is_crispy() && crispy_sharp() && pixel_scale() == 2 }
 
 /// Where the renderer draws, and how many pixels that has.
 pub fn view_at() -> u64 needs { Vars, std.Unsafe } { if !sharp() { screen_at() } else if coarse() { sharp_new_address() } else { sharp_at_address() } }
@@ -142,7 +152,7 @@ priv const PLACE_TRIES: u64 = 16
 priv const LEAP: i32 = 64 * FRACUNIT
 
 /// Whether to draw between the tics.
-pub fn wants_smooth() -> bool needs { Vars, std.Unsafe } { crispy() && crispy_smooth() && !singletics() }
+pub fn wants_smooth() -> bool needs { Vars, std.Unsafe } { is_crispy() && crispy_smooth() && !singletics() }
 
 /// Whether anything can move between the tics now. The menu stops a game for one.
 pub fn is_smooth() -> bool needs { Vars, std.Unsafe } {

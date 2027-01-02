@@ -214,6 +214,9 @@ pub fn Input.command(mut i: Input, c: Command, typed: u8) needs { Vars, std.Unsa
     }
 }
 
+/// Starts Hexen's level again, with monsters or without as other keys are down.
+pub fn Input.reload(i: Input) needs { Vars, std.Unsafe } { hexen.reload(i.does(DO_RUN), i.does(DO_SIDEWAYS)) }
+
 /// `Command.lookfly` for the keys that are down: how fast to look up, and how fast to rise, each a number from -8 to 7 in 4 bits.
 @overflow(wrap)
 priv fn Input.look_and_fly(mut i: Input) -> i32 needs { Vars, std.Unsafe } {
@@ -251,7 +254,11 @@ pub fn Input.take_key(mut i: Input, key: i32, typed: i32, down: bool) -> bool ne
         i.used = false
     }
     if gamestate() == GS_LEVEL {
-        if !is_hexen() && h_chat_takes(key, typed, down) { return true }
+        if h_chat_takes(key, typed, down) {
+            // Nor does the key that sends a line use an artifact.
+            if is_hexen() && key == KEY_ENTER { i.used = true }
+            return true
+        }
         // The cheats only listen.
         if down { if is_hexen() { x_cheat(key.to_u8()) } else { h_cheat(key.to_u8()) } }
         if h_map_takes(key, down) { return true }

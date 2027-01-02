@@ -1,4 +1,4 @@
-/// What players in a game with others say to each other in Heretic. Once its `ct_chat.c`.
+/// What players in a game with others say to each other in Heretic and Hexen. Once the `ct_chat.c` of both.
 ///
 /// Each letter goes out with a tic's move, and every computer puts everyone's lines together.
 namespace heretic
@@ -7,9 +7,14 @@ namespace heretic
 priv const EVERYONE_KEY: i32 = 't'
 priv const PLAYER_KEYS: [i32; 4] = ['g', 'y', 'r', 'b']
 priv const NAMES: [str; 4] = ["GREEN:  ", "YELLOW:  ", "RED:  ", "BLUE:  "]
+/// The same in Hexen, where the colours come in another order.
+priv const HEXEN_KEYS: [i32; 4] = ['b', 'r', 'y', 'g']
+priv const HEXEN_SPEAKERS: [str; 4] = ["BLUE:  ", "RED:  ", "YELLOW:  ", "GREEN:  "]
 
 /// What goes out before a line says who it's for: a player's number and 1, or this. Then what gives a line up.
 priv const EVERYONE: i32 = 5
+/// Hexen's is this, as it can have eight players.
+priv const ALL_OF_HEXEN: i32 = 9
 priv const GIVES_UP: i32 = 6
 
 priv const QUEUE_SIZE: i32 = 128
@@ -29,6 +34,8 @@ pub struct Chat {
     said: u64,
 }
 
+priv fn everyone() -> i32 needs { doom.Vars, std.Unsafe } { if doom.is_hexen() { ALL_OF_HEXEN } else { EVERYONE } }
+
 pub fn Chat.open(mut c: Chat) needs { doom.Engine, doom.Vars, std.Unsafe } { c.said = doom.alloc(SAID_SIZE * doom.MAX_PLAYERS, doom.PU_STATIC, 0) }
 
 /// Takes a key. `typed` is the letter it makes. Says whether that was for a line.
@@ -38,8 +45,8 @@ pub fn Chat.take(mut c: Chat, key: i32, typed: i32, down: bool) -> bool needs { 
     if key == doom.KEY_RSHIFT || !down { return false }
     let me: u64 = doom.consoleplayer().to_u64()
     if !doom.chat_on() {
-        let to: i32 = if key == EVERYONE_KEY { EVERYONE } else { 0 }
-        for i in 0i32..doom.MAX_PLAYERS { if key == PLAYER_KEYS[i.to_u64()] && doom.playing(i) && i != doom.consoleplayer() { to = i + 1 } }
+        let to: i32 = if key == EVERYONE_KEY { everyone() } else { 0 }
+        for i in 0i32..doom.MAX_PLAYERS { if key == (if doom.is_hexen() { HEXEN_KEYS } else { PLAYER_KEYS })[i.to_u64()] && doom.playing(i) && i != doom.consoleplayer() { to = i + 1 } }
         if to == 0 { return false }
         c.send(to)
         doom.set_chat_on(true)
@@ -92,8 +99,8 @@ pub fn Chat.tic(mut c: Chat) needs { doom.Parts, doom.Play } {
         let who: u64 = i.to_u64()
         let from: i32 = i * LINE_SIZE
         if letter == 0 || letter > 127 { continue }
-        if letter <= EVERYONE { c.to[who] = letter }
-        else if letter == GIVES_UP { c.clear(i) }
+        if letter == GIVES_UP { c.clear(i) }
+        else if letter <= everyone() { c.to[who] = letter }
         else if letter == doom.KEY_ENTER { c.finish(i); c.clear(i) }
         else if letter == doom.KEY_BACKSPACE {
             if c.count[who] == 0 { continue }
@@ -125,18 +132,22 @@ priv fn Chat.finish(mut c: Chat, i: i32) needs { doom.Play } {
     let from: u64 = (i * LINE_SIZE).to_u64()
     if c.line[from] == 0 { return }
     let p: doom.Player = doom.player_at(me)
-    if i == me {
+    if i == me && doom.is_hexen() {
+        // Hexen doesn't say that it went out.
+        if players > 1 { return }
+        hexen.insist(p, "THERE ARE NO OTHER PLAYERS IN THE GAME!")
+    } else if i == me {
         insist(p, if players > 1 { c"-MESSAGE SENT-" } else { c"THERE ARE NO OTHER PLAYERS IN THE GAME!" })
     } else {
         // With three or more, it says who.
         let said: u64 = c.said + (i * SAID_SIZE).to_u64()
-        let name: str = if players > 2 { doom.worded(NAMES[i.to_u64()]) } else { "" }
+        let name: str = if players > 2 { doom.worded((if doom.is_hexen() { HEXEN_SPEAKERS } else { NAMES })[i.to_u64()]) } else { "" }
         doom.put_text(said, "$name${text_in(c.line[from..from + LINE_SIZE.to_u64()])}", SAID_SIZE)
         let to: i32 = c.to[i.to_u64()]
-        if to != me + 1 && to != EVERYONE { return }
-        insist_on(p, said)
+        if to != me + 1 && to != everyone() { return }
+        if doom.is_hexen() { hexen.insist_on(p, said) } else { insist_on(p, said) }
     }
-    doom.start_sound(0, SFX_CHAT)
+    doom.start_sound(0, if doom.is_hexen() { hexen.SFX_CHAT } else { SFX_CHAT })
 }
 
 /// What a line says, up to the 0 after it.

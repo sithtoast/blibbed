@@ -9,6 +9,7 @@ pub struct Cli {
     @cli.Command(help: "show the picker even if there's nothing to choose") pick: bool,
     @cli.Command(help: "list the WADs it finds, then quit") list: bool,
     @cli.Command(last_wins: true, default: "", value_name: "MAP", help: "start on this map, such as 1, or '1 8' for episode 1, map 8 of Doom or Heretic") warp: str,
+    @cli.Command(last_wins: true, default: "", value_name: "CLASS", help: "who you are in Hexen: fighter, cleric or mage") class: str,
     @cli.Command(last_wins: true, default: "", value_name: "1-5", help: "difficulty, with --warp") skill: str,
     @cli.Command(last_wins: true, default: "", value_name: "NAME", help: "play a recorded demo, then quit: one of the game's, such as demo1, or a file") demo: str,
     @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "record a demo to this file, until you press Q or quit") record: str,
@@ -209,6 +210,7 @@ pub fn main() -> u8 {
             }
         }
         let .Some(wad) = game else { return 2 }
+        if wad.goes_with == HEXEN_GAME && !add_ons.is_empty() { complain("Hexen can't have add-ons here yet"); return 2 }
         for a in add_ons {
             if !is_patch(a.path) || a.goes_with == ANY_GAME || (a.goes_with == HERETIC_GAME) == (wad.goes_with == HERETIC_GAME) { continue }
             complain("${shown_path(a.path)} is a patch for ${if a.goes_with == HERETIC_GAME { "Heretic" } else { "Doom" }}")
@@ -216,6 +218,10 @@ pub fn main() -> u8 {
         }
         // Doom's demos say so, but Heretic's have no room for it.
         if wad.goes_with == HERETIC_GAME && c.fast && !c.record.is_empty() { complain("a demo of Heretic can't be recorded with --fast"); return 2 }
+        let class: i32 = match small(c.class) { "" | "fighter" => 0, "cleric" => 1, "mage" => 2, _ => -1 }
+        if class < 0 { complain("the classes are fighter, cleric and mage"); return 2 }
+        // Hexen's have no room for it either.
+        if wad.goes_with == HEXEN_GAME && c.fast && !c.record.is_empty() { complain("a demo of Hexen can't be recorded with --fast"); return 2 }
         let first: bool = true
         // What to play with. `--crispy` can have changed what was kept, which is then kept below.
         let wanted: Settings = current_settings()
@@ -229,6 +235,7 @@ pub fn main() -> u8 {
             // These are only for the game they were given with.
             if first && c.warp.len() > 0 { add_word("-warp"); for part in c.warp.split(" ") { add_word(part) } }
             if first && c.skill.len() > 0 { add_word("-skill"); add_word(c.skill) }
+            if first && wad.goes_with == HEXEN_GAME && !c.class.is_empty() { add_word("-class"); add_word("$class") }
             if first && c.demo.len() > 0 { add_word("-playdemo"); add_word(demo) }
             if first && record.len() > 0 { add_word("-record"); add_word(record) }
             if first && (c.fast || c.respawn || c.no_monsters) {
@@ -244,10 +251,10 @@ pub fn main() -> u8 {
                 }
                 if !c.load.is_empty() { add_word("-loadgame"); add_word("${to_number(c.load) - 1}") }
                 if c.deathmatch { add_word("-deathmatch") }
-                // Heretic has only the one kind.
-                if c.altdeath { add_word(if wad.goes_with == HERETIC_GAME { "-deathmatch" } else { "-altdeath" }) }
+                // Heretic and Hexen have only the one kind.
+                if c.altdeath { add_word(if wad.goes_with == HERETIC_GAME || wad.goes_with == HEXEN_GAME { "-deathmatch" } else { "-altdeath" }) }
             }
-            if party is .Some(p) { for word in p.words(wad.goes_with == SECOND_GAME) { add_word(word) } }
+            if party is .Some(p) { for word in p.words(wad.goes_with) { add_word(word) } }
             party = .None
             if heretic_words() != 0 { for word in text_at(std.ffi.Ptr.from_raw<u8>(heretic_words())).split(" ") { if !word.is_empty() { add_word(word) } } }
             first = false

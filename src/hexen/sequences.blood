@@ -5,7 +5,7 @@ namespace hexen
 priv const LOUDEST: i32 = 127
 
 /// Plays a sound at `origin`, which is a thing or the middle of something, or everywhere for 0.
-pub fn play_sound(origin: u64, sound: i32, volume: i32) needs { doom.Play } { doom.start_sound(origin, sound) }
+pub fn play_sound(origin: u64, sound: i32, volume: i32) needs { doom.Play } { doom.start_sound_at(origin, sound, volume) }
 
 /// Starts the sounds of `kind` at `origin`, and ends those it had.
 pub fn start_sequence(origin: u64, kind: i32) needs { doom.Play } {
@@ -51,9 +51,11 @@ pub fn stop_sequences() needs { doom.Play } {
     }
 }
 
-/// Goes on with each, as its sounds end.
+/// Goes on with each, as its sounds end: once in a frame, but not again before the next tic, as the original showed no frames in between.
 @overflow(wrap)
 pub fn advance_sequences() needs { doom.Play } {
+    if doom.sfx_volume() == 0 || doom.gametic() == doom.sequences_at() { return }
+    doom.set_sequences_at(doom.gametic())
     if doom.paused() != 0 { return }
     let s: doom.Sequence = doom.sequences()
     while s.some() {

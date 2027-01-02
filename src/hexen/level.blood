@@ -126,7 +126,6 @@ pub fn begin_game(skill: i32, map: i32) needs { doom.Play } {
 /// Puts everything in a level whose walls and floors are there, and starts what begins by itself. `lump` is the one with its name.
 pub fn fill_level(lump: i32) needs { doom.Play } {
     forget_dropped()
-    stop_sequences()
     doom.set_script_now(doom.NO_SCRIPT)
     doom.set_polys(0)
     doom.set_deathmatch_spots(0)
@@ -152,6 +151,14 @@ pub fn fill_level(lump: i32) needs { doom.Play } {
     doom.set_full_bright(light == doom.must_find_named("COLORMAP"))
     if doom.precaching() { doom.precache_level() }
     start_lightning()
+    doom.start_level_music()
+    stop_sequences()
+}
+
+/// Ends what is heard of the level before, and plays a song while the next one loads.
+pub fn leave_sounds() needs { doom.Play } {
+    stop_sequences()
+    play_named("CHESS", true)
 }
 
 @overflow(wrap)

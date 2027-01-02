@@ -3,7 +3,7 @@ namespace doom
 
 /// The pages, by their pictures.
 priv const PAGES: [str; 4] = ["TITLEPIC", "CREDIT", "HELP2", "INTERPIC"]
-/// Heretic's are whole screens.
+/// Heretic's and Hexen's are whole screens.
 priv const HERETIC_PAGES: [str; 3] = ["TITLE", "CREDIT", "ORDER"]
 priv const TITLE: i32 = 0
 priv const CREDITS: i32 = 1
@@ -35,7 +35,7 @@ pub fn Title.tic(mut t: Title) needs { Vars, std.Unsafe } {
 }
 
 pub fn Title.draw(t: Title) needs { Raw } {
-    if !is_heretic() { draw_picture(0, 0, PAGES[t.page.to_u64()]); return }
+    if !is_heretic() && !is_hexen() { draw_picture(0, 0, PAGES[t.page.to_u64()]); return }
     heretic.show_page(HERETIC_PAGES[t.page.to_u64()])
     // After a while, a warning.
     if t.part == 1 { draw_picture(4, 160, "ADVISOR") }
@@ -48,11 +48,11 @@ pub fn Title.next(mut t: Title, mut d: Demo) needs { Play } {
     set_usergame(false)
     set_paused(0)
     set_gameaction(GA_NOTHING)
-    if is_heretic() {
+    if is_heretic() || is_hexen() {
         t.part = (t.part + 1) % 7
         match t.part {
-            0 => { t.show(TITLE, 210); change_music(heretic.MUS_TITL, false) },
-            1 => t.show(TITLE, 140),
+            0 => if is_hexen() { t.show(TITLE, 280); hexen.play_named("HEXEN", true) } else { t.show(TITLE, 210); change_music(heretic.MUS_TITL, false) },
+            1 => t.show(TITLE, if is_hexen() { 210 } else { 140 }),
             3 => t.show(CREDITS, 200),
             5 => t.show(if gamemode() == SHAREWARE { ORDER } else { CREDITS }, 200),
             _ => d.play_later(short_name(worded("demo${t.part / 2}"))),
@@ -106,6 +106,11 @@ pub fn miss_players() -> i32 needs { Play } {
 pub fn miss(i: i32) needs { Play } {
     set_playing(i, false)
     // The original never shows it in Heretic, as it doesn't say for how long.
+    if is_hexen() {
+        hexen.insist(player_at(consoleplayer()), "PLAYER ${i + 1} LEFT THE GAME")
+        start_sound(0, hexen.SFX_CHAT)
+        return
+    }
     if is_heretic() && net_on() { heretic.insist_on(player_at(consoleplayer()), c_text("PLAYER ${i + 1} LEFT THE GAME").raw()); return }
     player_at(consoleplayer()).set_message(c_text(if is_heretic() { "PLAYER ${i + 1} LEFT THE GAME" } else { "Player ${i + 1} left the game" }).raw())
 }

@@ -13,16 +13,19 @@ priv const WAYS: [(i32, bool, i32, bool, [i32; 4]); 8] = [
 
 priv fn number_of(s: doom.SectorRef) -> i32 needs { doom.Vars, std.Unsafe } { if s.some() { s.index() } else { -1 } }
 
-/// The state of the game, as `doom.tour_hash` has it for Doom.
+/// The state of the game, as `doom.tour_hash` has it for Doom. In a game with others it leaves out what differs from one player's
+/// computer to the next: what shows there and in which colours, the list of artifacts, messages, the sounds that go on, the number for the
+/// next random sound, and that nobody sees the trail of their own boots of speed.
 pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
+    let alone: bool = !doom.net_on()
     doom.set_hashed_tic(doom.gametic())
     doom.set_state_hash(FIRST_HASH)
     doom.mix_all([
-        doom.gamestate(), doom.gamemap(), doom.rndindex(), doom.prndindex(), doom.leveltime(), doom.gameepisode(), doom.gameskill(), doom.paused(),
-        doom.bit(doom.usergame()), doom.bit(doom.viewactive()), doom.bit(doom.netgame()), doom.bit(doom.deathmatch() != 0), doom.bit(doom.demoplayback()),
-        doom.consoleplayer(), doom.displayplayer(), doom.bit(doom.inventory_open()), doom.inventory_at(), doom.inventory_place(), doom.torch(),
-        doom.torch_change(), doom.level_time_count(), doom.start_group(),
+        doom.gamestate(), doom.gamemap(), if alone { doom.rndindex() } else { 0 }, doom.prndindex(), doom.leveltime(), doom.gameepisode(), doom.gameskill(), doom.paused(),
+        doom.bit(doom.usergame()), doom.bit(doom.viewactive() && alone), doom.bit(doom.netgame()), doom.bit(doom.deathmatch() != 0), doom.bit(doom.demoplayback()),
     ])
+    if alone { doom.mix_all([doom.consoleplayer(), doom.displayplayer(), doom.bit(doom.inventory_open()), doom.inventory_at(), doom.inventory_place(), doom.torch(), doom.torch_change()]) }
+    doom.mix_all([doom.level_time_count(), doom.start_group()])
     if doom.gamestate() != doom.GS_LEVEL || !doom.thinkercap().next().some() { return doom.state_hash() }
     doom.mix_all([
         doom.sky_now(0), doom.sky_now(1), doom.sky_speed(0), doom.sky_speed(1), doom.sky_moved(0), doom.sky_moved(1), doom.bit(doom.two_skies()),
@@ -40,7 +43,7 @@ pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
     }
     for i in 0i32..doom.numlines() {
         let line: doom.LineRef = doom.line_at(i)
-        doom.mix_all([line.special(), line.flags(), line.arg(0), line.arg(1), line.arg(2), line.arg(3), line.arg(4)])
+        doom.mix_all([line.special(), if alone { line.flags() } else { line.flags() & (doom.ML_MAPPED ^ -1) }, line.arg(0), line.arg(1), line.arg(2), line.arg(3), line.arg(4)])
     }
     for i in 0i32..doom.numsides() {
         let s: doom.SideRef = doom.side_at(i)
@@ -52,7 +55,7 @@ pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
     for i in 0i32..doom.cycles() { mix_cycle(doom.cycle(i)) }
     doom.mix(doom.old_bodies().to_i64())
     let s: doom.Sequence = doom.sequences()
-    while s.some() {
+    while alone && s.some() {
         let at: doom.Mobj = doom.Mobj { at: s.origin() }
         doom.mix_all([s.kind(), s.end_sound(), s.volume(), if at.some() { at.x() ^ at.y() } else { 1 }])
         s = s.next()
@@ -64,12 +67,13 @@ pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
 
 priv fn mix_player(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     let c: doom.Command = p.command()
+    let alone: bool = !doom.net_on()
     doom.mix_all([
-        c.forward(), c.side(), c.turn(), c.buttons(), c.letter(), c.consistancy(), c.lookfly(), c.artifact(), doom.trace_of(p.mo()), p.playerstate(), p.class(),
+        c.forward(), c.side(), c.turn(), c.buttons(), if alone { c.letter() } else { 0 }, c.consistancy(), c.lookfly(), c.artifact(), doom.trace_of(p.mo()), p.playerstate(), p.class(),
         p.viewz(), p.viewheight(), p.deltaviewheight(), p.bob(), p.flyheight(), p.lookdir(), doom.bit(p.centering()), p.health(),
     ])
     for i in 0i32..ARMOR_PARTS { doom.mix(p.armor(i).to_i64()) }
-    doom.mix_all([p.ready_artifact(), p.artifacts(), p.artifact_kinds()])
+    doom.mix_all([if alone { p.ready_artifact() } else { 0 }, p.artifacts(), p.artifact_kinds()])
     for i in 0i32..p.artifact_kinds() { doom.mix_all([p.bag_kind(i), p.bag_count(i)]) }
     for i in 0i32..POWER_KINDS { doom.mix(p.h_power(i).to_i64()) }
     doom.mix_all([p.keys(), p.pieces()])
@@ -78,14 +82,16 @@ priv fn mix_player(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     for i in 0i32..WEAPONS_OF_EACH { doom.mix(doom.bit(p.owns(i)).to_i64()) }
     for i in 0i32..MANA_KINDS { doom.mix(p.mana(i).to_i64()) }
     doom.mix_all([p.attackdown(), p.usedown(), p.cheats(), p.refire(), p.killcount(), p.itemcount(), p.secretcount()])
-    if p.messagetics() != 0 && p.message() != 0 {
+    if alone && p.messagetics() != 0 && p.message() != 0 {
         let i: i32 = 0
         while doom.load_at<u8>(p.message(), i) != 0 { doom.mix(doom.load_at<i8>(p.message(), i).to_i64()); i += 1 }
     }
+    let red: i32 = if alone { p.damagecount() } else { 0 }
+    if alone { doom.mix_all([p.messagetics(), doom.bit(p.ultimate_message()), doom.bit(p.yellow_message())]) }
     doom.mix_all([
-        p.messagetics(), doom.bit(p.ultimate_message()), doom.bit(p.yellow_message()), p.damagecount(), p.bonuscount(), p.poisoncount(),
-        if p.poisoncount() != 0 { doom.trace_of(p.poisoner()) } else { 1 }, if p.damagecount() != 0 { doom.trace_of(p.attacker()) } else { 1 },
-        p.extralight(), p.fixedcolormap(), p.colormap(), p.morphtics(), p.jumptics(), p.worldtimer(),
+        red, if alone { p.bonuscount() } else { 0 }, p.poisoncount(),
+        if p.poisoncount() != 0 { doom.trace_of(p.poisoner()) } else { 1 }, if red != 0 { doom.trace_of(p.attacker()) } else { 1 },
+        p.extralight(), if alone { p.fixedcolormap() } else { 0 }, p.colormap(), p.morphtics(), p.jumptics(), p.worldtimer(),
     ])
     doom.mix_weapons(p)
 }
@@ -216,7 +222,7 @@ priv fn mix_thing(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
     doom.mix(m.angle().to_i64())
     doom.mix_all([
         m.sprite(), m.frame(), m.floorz(), m.ceilingz(), m.floorpic(), m.radius(), m.height(), m.momx(), m.momy(), m.momz(), m.kind(), m.tics(), m.state().index(),
-        m.damage(), m.flags(), m.flags2(), special_of(m.special1(), (links(m.kind()) & 1) != 0), special_of(m.special2(), (links(m.kind()) & 2) != 0), m.health(), m.movedir(), m.movecount(), doom.trace_of(m.target()),
+        m.damage(), m.flags(), if doom.net_on() { m.flags2() & (MF2_DONTDRAW ^ -1) } else { m.flags2() }, special_of(m.special1(), (links(m.kind()) & 1) != 0), special_of(m.special2(), (links(m.kind()) & 2) != 0), m.health(), m.movedir(), m.movecount(), doom.trace_of(m.target()),
         m.reactiontime(), m.threshold(), if m.player().some() { m.player().index() } else { -1 }, m.lastlook(), m.floorclip(), m.number(), m.special(),
     ])
     for i in 0i32..5 { doom.mix(m.arg(i).to_i64()) }
@@ -295,6 +301,8 @@ priv fn hash_shape() -> u64 needs { doom.Vars, std.Unsafe } {
 /// Writes sums of the tables, and then loads every level that the WAD has in each of `WAYS`, however hard, and writes two hashes of each
 /// game as it starts.
 pub fn try_levels() needs { doom.Play } {
+    // Each sound that is heard draws random numbers for its pitch, and the reference has them off here.
+    doom.set_sfx_volume(0)
     for (name, sum) in table_sums() { doom.put(doom.level_file(), "$name ${doom.hash_text(sum)}\n") }
     for (name, sum) in lump_sums() { doom.put(doom.level_file(), "$name ${doom.hash_text(sum)}\n") }
     doom.set_precaching(false)

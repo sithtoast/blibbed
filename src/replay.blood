@@ -15,6 +15,7 @@
 /// also leaves out the random number for the pitch of sounds, which goes by when others end, and the torch's flicker.
 /// For Heretic, BLIBBED_LEVELS=FILE writes a hash of each of its levels as it starts, and that's all.
 /// BLIBBED_HERETIC="-solo-net -deathmatch" plays it with those options of the original too. It can be empty.
+/// BLIBBED_TICS="900 leave 3 0" does what `tour_do` knows when that many tics have gone by in a game with others, where all the players must do the same at once.
 /// A replay or hashes replace the clock with one that only moves when the engine sleeps or draws, so two
 /// runs of the same input give the same frames however fast the machine is.
 namespace doom
@@ -37,6 +38,7 @@ priv struct Order { frame: i32, verb: str, rest: str }
 /// Opens the files that the variables name.
 pub fn open_replay() needs { Engine, Libc, Vars, std.Unsafe } {
     set_replay_next(Libc.getenv(c"BLIBBED_REPLAY"))
+    set_tic_orders(Libc.getenv(c"BLIBBED_TICS"))
     set_hash_file(open_named(Libc.getenv(c"BLIBBED_HASHES")))
     set_level_file(open_named(Libc.getenv(c"BLIBBED_LEVELS")))
     set_heretic_words(Libc.getenv(c"BLIBBED_HERETIC"))
@@ -86,9 +88,9 @@ pub fn put(file: u64, text: [u8]) needs { Libc, std.Unsafe } {
 /// Writes down what the sound code does.
 pub fn note(kind: i32, a: i32, b: i32, c: i32, d: i32) needs { Libc, Vars, std.Unsafe } { note_all(kind, a, b, c, d, 0) }
 
-/// The same with one more number, which only Heretic has: the pitch of a sound.
+/// The same with one more number, which only Heretic and Hexen have: the pitch of a sound.
 pub fn note_all(kind: i32, a: i32, b: i32, c: i32, d: i32, e: i32) needs { Libc, Vars, std.Unsafe } {
-    if note_file() != 0 { put(note_file(), "${replay_frame()} ${NOTES[kind.to_u64()]} $a $b $c $d${if is_heretic() { " $e" } else { "" }}\n") }
+    if note_file() != 0 { put(note_file(), "${replay_frame()} ${NOTES[kind.to_u64()]} $a $b $c $d${if is_heretic() || is_hexen() { " $e" } else { "" }}\n") }
 }
 
 /// Plays as much as the replay's clock has moved.
@@ -147,13 +149,16 @@ priv fn past_spaces(at: u64) -> u64 needs { std.Unsafe } {
 }
 
 /// The order that comes next, if it's due.
-priv fn due() -> Option<Order> needs { Vars, std.Unsafe } {
-    if replay_next() == 0 { return .None }
-    let p: u64 = past_spaces(replay_next())
+priv fn due() -> Option<Order> needs { Vars, std.Unsafe } { first_due(replay_next(), replay_frame()) }
+
+/// The first of the orders at `from`, if it's time for it.
+priv fn first_due(from: u64, now: i32) -> Option<Order> needs { Vars, std.Unsafe } {
+    if from == 0 { return .None }
+    let p: u64 = past_spaces(from)
     let frame: i32 = 0
     if !is_digit(load<u8>(p)) { return .None }
     while is_digit(load<u8>(p)) { frame = frame * 10 + load<u8>(p).to_i32() - '0'; p += 1 }
-    if frame > replay_frame() { return .None }
+    if frame > now { return .None }
     p = past_spaces(p)
     let verb = std.bytes.Bytes.new()
     while load<u8>(p) >= 'a' && load<u8>(p) <= 'z' { verb.push_byte(load<u8>(p)); p += 1 }
@@ -166,10 +171,12 @@ priv fn due() -> Option<Order> needs { Vars, std.Unsafe } {
 priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
 
 /// Moves on to the next order.
-priv fn next_order() needs { Vars, std.Unsafe } {
-    let p: u64 = replay_next()
+priv fn next_order() needs { Vars, std.Unsafe } { set_replay_next(order_after(replay_next())) }
+
+priv fn order_after(from: u64) -> u64 needs { Vars, std.Unsafe } {
+    let p: u64 = from
     while load<u8>(p) != 0 && load<u8>(p) != ',' { p += 1 }
-    set_replay_next(if load<u8>(p) == 0 { 0 } else { p + 1 })
+    if load<u8>(p) == 0 { 0 } else { p + 1 }
 }
 
 /// The numbers in `text`, up to the first thing that isn't one.
@@ -226,7 +233,13 @@ pub fn hash_text(n: u64) -> str {
 }
 
 /// In a game with others, frames differ from one computer to the next, so this notes each tic instead.
-pub fn note_tic() needs { Libc, Vars, std.Unsafe } { if hash_file() != 0 { put(hash_file(), "${gametic()} ${hash_text(tour_hash())}\n") } }
+pub fn note_tic() needs { Play } {
+    if hash_file() != 0 { put(hash_file(), "${gametic()} ${hash_text(tour_hash())}\n") }
+    while first_due(tic_orders(), gametic()) is .Some(o) {
+        let _ = tour_do(o.verb, o.rest)
+        set_tic_orders(order_after(tic_orders()))
+    }
+}
 
 /// Notes the frame that is about to show, and does what the replay says to do now.
 pub fn replay_show() needs { Play } {
@@ -281,6 +294,11 @@ test "a replay's orders" {
         next_order()
         assert replay_next() == 0 && replay_input() is .Nothing
         set_replay_frame(0)
+        set_tic_orders(c"5 leave 3 0, 9 supply 1".as_ptr())
+        assert first_due(tic_orders(), 4) is .None && first_due(tic_orders(), 5) is .Some(o) && o.verb == "leave" && number_in(o.rest, 0) == 3
+        set_tic_orders(order_after(tic_orders()))
+        assert first_due(tic_orders(), 8) is .None && order_after(tic_orders()) == 0
+        set_tic_orders(0)
     }
     assert numbers_in("2 5 -104 x 3").len() == 3 && number_in("2 5", 1) == 5 && number_in("", 0) == 0
     assert hash_text(0x0123456789abcdef) == "0123456789abcdef"

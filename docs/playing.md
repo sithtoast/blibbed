@@ -4,6 +4,7 @@ Blibbed finds the games you have from Steam, on Windows, on a Mac and on Linux (
 
 - [Pick a game and add-ons](#pick-a-game-and-add-ons)
 - [Heretic](#heretic)
+- [Hexen](#hexen)
 - [Keys and mouse](#keys-and-mouse)
 - [Saved games and settings](#saved-games-and-settings)
 - [Crispy mode](#crispy-mode)
@@ -72,6 +73,34 @@ Add-ons for Heretic work too: levels, pictures, sprites, floors, sounds and musi
 
 DeHackEd patches for Heretic, which are also called HHE, work like [those for Doom](#dehacked-patches): inside an add-on, or as a file of their own, whose name can also end in `.hhe`. They change monsters, items, weapons, ammunition, sounds, and the game's texts and pictures. Each was made for one version of Heretic, 1.0, 1.2 or 1.3, and doesn't say which. Blibbed plays them all with your version 1.3, works out which one a patch is for, and prints it. If monsters or weapons look or act wrong, give the version yourself, as in `--hhever 1.0`. A small patch often fits them all, and then it's taken for 1.0. An add-on can say it in a lump called `HHEVER`.
 
+## Hexen
+
+Blibbed plays Hexen's version for DOS, 1.1. It comes with Steam's Heretic + Hexen, and the picker finds it there. If you have it from elsewhere, put its `HEXEN.WAD` with [your own WADs](#your-own-wads). The WAD of the newest version, the one with only the first levels, and Deathkings of the Dark Citadel don't work here.
+
+New Game asks which class you are before it asks how hard it should be. With `--warp`, `--class` says it: `fighter`, `cleric` or `mage`. The number for `--warp` is the original's, from 1 to 31.
+
+It has the [keys below](#keys-and-mouse), with 1 to 4 for the weapons, those of [Heretic](#heretic) for looking, flying and choosing an artifact, and these:
+
+| Key | Does |
+|---|---|
+| `/` | jump |
+| Backspace | use one of each artifact |
+| `\` | use a Quartz Flask |
+| 0 | use a Flechette |
+| 9 | use a Disc of Repulsion |
+| 8 | use a Chaos Device |
+| 7 | use a Banishment Device |
+| 6 | use a Porkalator |
+| 5 | use an Icon of the Defender |
+| F5 | give up this life |
+| F12 | start the level again, when you play alone |
+
+To change those, press K in the picker, and then 3 until Hexen's page shows. F5 and F12 stay as they are.
+
+Its saved games are in `games/hexen`, in [the folder of the others](#saved-games-and-settings). Each is several files, one for every level of the hub that you've been in. They and its demos are the same as in Chocolate Doom's Hexen, so each can go on with the other's.
+
+Up to four can [play together](#play-with-others) or against each other, and each chooses a class. [Crispy mode](#crispy-mode), the graphics chip, add-ons and DeHackEd patches don't work in Hexen yet.
+
 ## Keys and mouse
 
 These are the keys at first, those of 1994. You can [choose others](#your-own-keys-and-options).
@@ -114,7 +143,7 @@ Press K in the picker. While you play, choose Quit Game (or press F10), then C a
 - The next and last weapon can have keys too.
 - You can also choose to always run, and whether the mouse walks.
 
-Esc, Tab, Enter, Pause, F1 to F12, `-`, `=` and 1 to 8 always do what they did. So do the letters of the map while it's open. The menu keeps the arrows and Enter, and the mouse buttons can't be changed. The keys are kept in `keys.json`, next to `settings.json`.
+Esc, Tab, Enter, Pause, F1 to F12, `-`, `=` and 1 to 8 always do what they did. So do the letters of the map while it's open. Only in Hexen can 5 to 8 do something else, as it has four weapons. The menu keeps the arrows and Enter, and the mouse buttons can't be changed. The keys are kept in `keys.json`, next to `settings.json`.
 
 ### On a Mac
 
@@ -192,11 +221,11 @@ Everyone needs the same game, with the same add-ons in the same order. You're to
 The host's options say how it's played:
 
 - `--warp`, `--skill`, `--fast`, `--respawn` and `--no-monsters` work as they do alone. Without `--warp`, it starts on the first level.
-- `--deathmatch` has the players fight each other instead of the monsters. With `--altdeath`, items come back too. `--timer 10` ends each level after ten minutes. Heretic has only one kind of deathmatch, so there `--altdeath` does the same as `--deathmatch`.
+- `--deathmatch` has the players fight each other instead of the monsters. With `--altdeath`, items come back too. `--timer 10` ends each level after ten minutes. Heretic and Hexen have only one kind of deathmatch, so there `--altdeath` does the same as `--deathmatch`.
 - `--players 3` starts by itself once three are there.
 - `--port 2343` uses another UDP port than 2342. Then the others add it to the address, as in `--join 192.168.1.20:2343`.
 
-`--name Ann` is what the others see on that page. In the game, players go by their colours: green, indigo, brown and red, or in Heretic green, yellow, red and blue. Press T to write to all of them. Everyone can have Crispy mode as they like it, as it doesn't change the game.
+`--name Ann` is what the others see on that page. In the game, players go by their colours: green, indigo, brown and red, in Heretic green, yellow, red and blue, and in Hexen blue, red, yellow and green. There, each player gives a class with `--class mage`, also with `--join`. Press T to write to all of them. Except in Hexen, everyone can have Crispy mode as they like it, as it doesn't change the game.
 
 Some things to know:
 
@@ -205,10 +234,10 @@ Some things to know:
 - Saving in such a game saves it on everyone's computer, in the same place of the list, over what was there. To go on with one, the host adds `--load 1`, for the first place in the list, and everyone needs that file there.
 - F10 and then C leaves the game and opens the picker. The others go on without you.
 
-Players with [Chocolate Doom](https://www.chocolate-doom.org/) 3 or [Crispy Doom](https://github.com/fabiangreffrath/crispy-doom) can join too, with `-connect` and the address, and Blibbed can join a game on their server. There, whoever joins first has the options above and starts the game. Heretic should work with Chocolate Doom's too, but that hasn't been tried yet.
+Players with [Chocolate Doom](https://www.chocolate-doom.org/) 3 or [Crispy Doom](https://github.com/fabiangreffrath/crispy-doom) can join too, with `-connect` and the address, and Blibbed can join a game on their server. There, whoever joins first has the options above and starts the game. Heretic and Hexen should work with Chocolate Doom's too, but that hasn't been tried yet.
 
 ## Demos and other rules
 
-`./blibbed --record FILE` records what you do to `FILE.lmp`, in the folder you start it from, until you press Q or quit. It starts on the first level at once, or where `--warp` and `--skill` say. If you play with Q, quit instead. It never writes over a file. `--demo FILE` plays it again. It has to be the same game, with the same add-ons. The files are in the format of Doom 1.9, or of Heretic 1.3. As in the original, a demo of Heretic ends with the level, or when you start again after dying.
+`./blibbed --record FILE` records what you do to `FILE.lmp`, in the folder you start it from, until you press Q or quit. It starts on the first level at once, or where `--warp` and `--skill` say. If you play with Q, quit instead. It never writes over a file. `--demo FILE` plays it again. It has to be the same game, with the same add-ons. The files are in the format of Doom 1.9, of Heretic 1.3, or of Hexen 1.1. As in the original, a demo of Heretic or Hexen ends with the level, or when you start again after dying.
 
-`--fast` makes monsters faster, `--respawn` brings them back and `--no-monsters` leaves them out, in every game you start or load until you quit or change to another in the picker. You can't record a demo of Heretic with `--fast`, as its format has no place for that.
+`--fast` makes monsters faster, `--respawn` brings them back and `--no-monsters` leaves them out, in every game you start or load until you quit or change to another in the picker. You can't record a demo of Heretic or Hexen with `--fast`, as their format has no place for that.

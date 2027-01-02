@@ -4,17 +4,17 @@
     tools/hexen levels [PROGRAM]           compares the tables, and every level as it starts, in PROGRAM (default: ./blibbed) and the reference
     tools/hexen states [PROGRAM] [NAME..]  compares every frame of scripted games: its picture, and the state of the game. Only those whose
                                            names start with one of these
-    tools/hexen swap [PROGRAM] [NAME..]    has each go on with the other's saved games
+    tools/hexen swap [PROGRAM] [NAME..]    has each go on with the other's saved games, and play the other's demos
     tools/hexen repeat [NAME..]            compares the reference with the one that fills unset memory otherwise
     tools/hexen cover [NAME..]             says how much of the C the games reach, and lists what they never do (HERETIC_LINES=1 for which lines)
     tools/hexen list                       names the games
 
-So far Blibbed has no menu or sounds in Hexen, and doesn't show messages: STAGE has the reference leave them out.
+STAGE can have the reference leave out what came later in bringing Hexen here: see its README.
 A level comes with how hard it is, from 0 to 4, and which of the ways in src/hexen/trial.blood it was started in. For each there is
 a hash of the state of the game and one of what the level is made of.
 The reference is C, so it isn't here: HEXEN_REFERENCE is its folder (default: hexen-reference, next to this repository), and its
 README says how to build it. HEXEN_WAD is version 1.1 of the game's WAD (default: the one for DOS in Steam's Heretic + Hexen).
-Each game has a scratch HOME, and nothing is heard: the C has its sounds off, as they would draw random numbers for their pitch."""
+Each game has a scratch HOME, and nothing is heard. For `levels`, the C has its sounds off, as they would draw random numbers for their pitch."""
 import concurrent.futures, hashlib, importlib.machinery, importlib.util, os, random, subprocess, sys, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -22,7 +22,7 @@ reference = os.path.abspath(os.environ.get("HEXEN_REFERENCE", os.path.join(here,
 steam = "~/Library/Application Support/Steam" if sys.platform == "darwin" else "/mnt/c/Program Files (x86)/Steam"
 wad = os.environ.get("HEXEN_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/hexen/HEXEN.WAD"))
 WAD_HASH = "abb033caf81e26f12a2103e1fa25453f"
-STAGE = 5
+STAGE = 6
 
 # The scripts are like Heretic's, and so is what compares them.
 sys.dont_write_bytecode = True
@@ -32,7 +32,7 @@ loader.exec_module(heretic)
 heretic.reference, heretic.wad, heretic.numbers, heretic.extra = reference, wad, 1, {"REF_STAGE": str(STAGE)}
 # The C has room for 100 letters in the path of a saved game.
 heretic.theirs_too = ["-savedir", "saved"]
-from_heretic = "Script UP DOWN LEFT RIGHT CTRL SHIFT ALT PAUSE ENTER ESC TAB BACK USE LOOK_UP LOOK_DOWN LOOK_AHEAD FLY_UP FLY_DOWN FLY_STOP"
+from_heretic = "Script mash fresh_keys F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 UP DOWN LEFT RIGHT CTRL SHIFT ALT PAUSE ENTER ESC TAB BACK USE LOOK_UP LOOK_DOWN LOOK_AHEAD FLY_UP FLY_DOWN FLY_STOP"
 globals().update({n: getattr(heretic, n) for n in from_heretic.split()})
 JUMP = ord("/")
 KINDS = dict(lines=1, monsters=2, items=4, weapons=8, pain=16, death=32, rare=128, artifacts=512, pigs=1024, visits=2048, scripts=4096)
@@ -90,13 +90,19 @@ def walk(what, length, seed, keys=()):
     return s
 
 
+def demo(folder, name, players, level, tics, seed, **more):
+    """Writes a demo of `players`, one of each class, with room for the eight that Hexen can have."""
+    head = bytes([3, 1, level]) + bytes(n for i in range(8) for n in (int(i < players), i % 3 if i < players else 0))
+    return heretic.demo(folder, name, players, None, tics, seed, head=head, artifacts=[*range(1, 16), 128, 128, 128, 129], weapons=4, **more)
+
+
 def games(folder):
     """All scripts: a name, the options, and the orders."""
     out = []
-    def add(name, script, level=None, skill=None, options=()):
-        args = (["-warp", str(level)] if level else []) + (["-skill", str(skill)] if skill else []) + list(options)
+    def add(name, script, level=None, skill=None, options=(), demo=None):
+        args = (["-playdemo", demo] if demo else []) + (["-warp", str(level)] if level else []) + (["-skill", str(skill)] if skill else []) + list(options)
         assert name not in [n for n, _, _ in out]
-        out.append((name, args, script.text()))
+        out.append((name, args, script.text() if script else ""))
     # Every level, on foot and then from place to place, as each class.
     for n in LEVELS:
         add(f"level-{n}", walk(0, 600, n), n, n % 5 + 1, ["-class", str(n % 3)])
@@ -219,6 +225,94 @@ def games(folder):
         add(f"tally-{i}", s, i + 1, 3, ["-class", str(i), "-solo-net", "-deathmatch"] + ["-randclass"] * (i == 1))
     for i, options in enumerate((["-nomonsters"], ["-solo-net"], ["-solo-net", "-deathmatch"], ["-solo-net", "-deathmatch", "-randclass"])):
         add(f"options-{i}", walk(KINDS["visits"], 1200, i), i * 5 + 2, 4, options)
+    # The titles, the game's own demos, and every key of the menus.
+    add("title", Script(17000))
+    for n in 1, 2, 3: add(f"demo{n}", None, demo=f"demo{n}")
+    s = Script(120).tap(ESC, *[DOWN] * 6, *[UP] * 6, ESC)
+    for page in range(5): s.tap(ESC, *[DOWN] * page, ENTER, DOWN, DOWN, UP, ENTER, LEFT, LEFT, RIGHT, RIGHT, DOWN, LEFT, RIGHT, RIGHT, ESC, ESC, ESC)
+    s.tap(F1, USE, USE, USE, USE, F1, ESC, F4, LEFT, LEFT, LEFT, DOWN, RIGHT, ESC, F5, ord("n"), F8, F8, F7, ord("n"), F10, ord("n"))
+    s.tap(F2, ENTER).spell("first one").tap(BACK, BACK, ENTER).wait(60).tap(F6).wait(20).tap(ENTER, ord("q"), ENTER).wait(60).hold(UP, 40).tap(F9).wait(20).tap(ord("y")).wait(80)
+    s.tap(F3, ENTER).wait(80).tap(F2, DOWN, DOWN, ENTER).spell("a name that is much too long to fit in it").tap(ENTER).wait(60).tap(F3, DOWN, DOWN, ENTER).wait(80).tap(F6, ord("y")).wait(60)
+    add("menus", s.tap(F7, ord("y")).wait(200).tap(F3, ENTER).wait(100).tap(F10, ord("y")).wait(60), 1, 2, ["-class", "1"])
+    s = Script().tap(ESC, DOWN, DOWN, ENTER, DOWN, ENTER, DOWN, ENTER).spell("the longest name").tap(ESC)
+    for name in "a,b.c", "x", "", "12-3! z": s.tap(ESC, ENTER, ENTER, ENTER).spell(name).tap(BACK, 47, ord("k"), ESC)
+    add("names", s.wait(30), 1, 2)
+    add("gamma", Script().tap(*[F11] * 7).tap(ESC, F11, F11, ESC).tap(PAUSE, F11, PAUSE), 1)
+    s = Script()
+    for n in range(6): s.do(f"harm 0 {[9, 30, 60][n % 3]}").tap(F11).wait(20).do("give 2 1").tap(F11).wait(60).do("harm 0 1")
+    add("gamma-pain", s, 1, 1)
+    # A new game as each class, as hard as can be chosen, and by the first letters.
+    for who in range(3):
+        for skill in range(5): add(f"new-{who}{skill}", Script(100).tap(ESC, ENTER, ENTER, *[DOWN] * who).wait(40).tap(ENTER, *[UP] * 2, *[DOWN] * skill, ENTER).wait(150).tap(ord("y")).wait(90), *[(), (3, 4)][skill % 2])
+        add(f"new-letters-{who}", Script(100).tap(ESC, ord("n"), ENTER, ord("fcm"[who]), ENTER, ord("tpw"[who]), ENTER).wait(200))
+    for i in range(9): add(f"mash-{i}", mash(f"hexen {i}", 500, fresh_keys() + [F12, JUMP]), None if i % 3 == 0 else i * 3, None if i % 3 == 0 else 3, [[], ["-class", "1"], ["-class", "2", "-solo-net"]][i % 3])
+    add("mash-demo", mash("demo", 300, fresh_keys()), demo="demo2")
+    # Dying on purpose, and starting the level again, with monsters and without.
+    s = Script()
+    for key in 0, ALT, SHIFT: s.hold(UP, 40).tap(F5, ord("y")).wait(60).tap(USE).wait(60).do(f"down {key}").tap(F12).do(f"up {key}").wait(80)
+    add("again", s.tap(PAUSE, F5, ord("y"), PAUSE).wait(60), 2, 3)
+    s = Script()
+    for _ in range(4): s.tap(PAUSE).wait(40).tap(TAB, 45, F1, ESC, 61, PAUSE).wait(30)
+    add("pause", s, 1, 3)
+    add("pause-net", s, 1, 3, ["-solo-net"])
+    # Several players, from demos made here, who talk.
+    for name, players, level, options in ("play", 4, 2, []), ("play-two", 2, 13, []), ("play-death", 4, 5, ["-deathmatch"]), ("play-late", 3, 27, []):
+        s = Script().do(f"tour {KINDS['artifacts'] | KINDS['rare'] | KINDS['items']}")
+        for i in range(20): s.wait(60).tap(F12)
+        s.do("say 1 9 " + " ".join(str(ord(c)) for c in "HELLO ALL") + " 13").wait(700)
+        add(name, s, demo=demo(folder, name, players, level, 3600, 1, use=False), options=options)
+        add(f"{name}-plain", None, demo=demo(folder, name + "-plain", players, level, 2400, 2), options=options)
+    s = Script().tap(ord("t")).spell("hello, everyone").tap(BACK, BACK, ENTER).wait(30).tap(ord("g")).spell("to one").tap(ENTER).wait(20).tap(ord("t"), ESC, ord("t")).spell("9 0").do(f"down {ALT}").tap(49, 48).do(f"up {ALT}").tap(ENTER)
+    for who in 1, 2, 3: s.do(f"say {who} {9 if who != 2 else 1} " + " ".join(str(ord(c)) for c in "I AM " + "ABC"[who - 1]) + " 13").wait(40)
+    add("chat", s.wait(500), demo=demo(folder, "talk", 4, 3, 1500, 2))
+    add("chat-net", s, 3, 3, ["-solo-net"])
+    # What a game with others refuses, a line of chat that is given up or too long, and the questions about saving and loading quickly.
+    s = Script().tap(ESC, ENTER, ENTER).wait(20).tap(ESC).tap(F3).wait(20).tap(ESC, F7).wait(20).tap(ESC, DOWN, ENTER).wait(20).tap(ESC)
+    s.tap(ord("t")).spell("never mind").tap(ESC).wait(20).tap(ord("t")).spell("a line that goes on for much longer than there can be any room for, whatever it says").tap(*[BACK] * 90).spell("x").tap(ENTER).wait(40)
+    add("refused", s, 3, 3, ["-solo-net"])
+    s = Script().hold(UP, 40).tap(F2, DOWN, ENTER).spell("one").tap(ENTER).wait(30).tap(F2, DOWN, DOWN, ENTER).spell("another name").tap(ENTER).wait(30).tap(F6, DOWN, ENTER, ENTER).wait(30).tap(F9, DOWN, DOWN, ENTER).wait(60)
+    for key in ord("n"), ESC, ord("y"): s.tap(F6).wait(30).tap(key).wait(40).tap(F9).wait(30).tap(key).wait(60)
+    add("quick", s, 3, 3)
+    # Every level's song for some minutes, in few frames, as its volume changes, down to none and up again, and as it stops for a while.
+    for i, n in enumerate(LEVELS):
+        s = Script().wait(5)
+        def listen(ms):
+            for _ in range(ms // 4000): s.do("wait 4000").wait(2)
+        listen(40000)
+        s.tap(F4, DOWN, DOWN)
+        for k in range(3):
+            s.tap(*[LEFT] * [2, 9, 5][(k + i) % 3]); listen(8000)
+            s.tap(*[RIGHT] * [15, 3, 8][(k + i) % 3]); listen(12000)
+        s.tap(ESC).wait(4).tap(PAUSE); listen(8000)
+        s.tap(PAUSE); listen(40000)
+        add(f"song-{n}", s, n, 1, ["-nomonsters"])
+    # Sounds as their own volume changes, down to none, while everything goes on.
+    for i, n in enumerate((1, 8, 20)):
+        s = Script().do(f"tour {sum(KINDS.values()) - KINDS['pain']}")
+        for k in range(12): s.hold(CTRL, 60).hold([UP, LEFT][k % 2], 60).tap(F4, DOWN, *[[LEFT, RIGHT][k % 2]] * [3, 9, 16, 5][k % 4], ESC)
+        add(f"loud-{n}", s, n, 3, ["-class", str(i)])
+    # Recordings: until Q is pressed, until there's no more room, and one that a new game or a saved one from the menu gives up.
+    for i, options in enumerate(([], ["-longtics"], ["-nomonsters"], ["-respawn"], ["-maxdemo", "1"], ["-longtics", "-solo-net"])):
+        add(f"record-{i}", walk(0, 900, f"record {i}", [CTRL]).tap(ord("q")).wait(20), i * 4 + 1, 3, ["-class", str(i % 3), "-record", "made", *options])
+    s = Script().hold(UP, 60).tap(ESC, ENTER, ENTER, ENTER, ENTER).wait(90).tap(ord("q")).wait(30)
+    add("record-new", s, 2, 3, ["-record", "made"])
+    s = Script().hold(UP, 60).tap(F2, ENTER).spell("kept").tap(ENTER).wait(30).hold(UP, 60).tap(F3, ENTER).wait(90).tap(ord("q")).wait(30)
+    add("record-load", s, 2, 3, ["-record", "made"])
+    r, s = random.Random("record mouse"), Script()
+    for _ in range(200): s.do(f"move {r.randint(-9, 9)} {r.randint(-6, 6)}").wait(r.choice([1, 2, 5]))
+    add("record-mouse", s.tap(ord("q")).wait(20), 1, 3, ["-record", "made"])
+    # By the menu, in every slot, under each other's names, in a hurry, and when there's nothing there.
+    s = Script().tap(F9, ENTER).wait(20).tap(ESC).tap(F3, DOWN, ENTER).wait(20).tap(ESC)
+    for n in range(8): s.hold(UP, 30).tap(F2, *[DOWN] * (n * 5 % 6), ENTER, *[BACK] * n).spell(["one", "2nd", "x!", "", "a name that is long", "b", ".", "-"][n]).tap(ENTER).wait(30).hold(LEFT, 25).tap(F6, ord("y") if n > 2 else ENTER, ENTER, ESC).wait(30)
+    for n in range(8): s.tap(F3, *[DOWN] * (n * 5 % 6), ENTER).wait(50).hold(CTRL, 30).tap(F9, *([ENTER] if not n else [ord("n")] if n % 3 == 2 else [ord("y")])).wait(50).hold(RIGHT, 20)
+    s.do("die 0").wait(90).tap(F6, ord("y")).wait(40).tap(F9, ord("y")).wait(80).tap(USE).wait(60).tap(F3, ENTER).wait(60)
+    add("save-menu", s, 3, 3)
+    # Where there is nothing to save: at the title, and in a story.
+    for name, level, way in ("title", None, ""), ("between", 6, "13 0"), ("story", 31, "-1 -1"):
+        s = Script()
+        if level: s.do(f"leave {way}").wait(300)
+        s.tap(ESC, ord("g"), ENTER, ord("s"), ENTER).wait(90).tap(ESC, ord("g"), ENTER, ord("l"), ENTER, ENTER).wait(30).tap(F10, ord("n")).tap(ESC, USE).wait(200).tap(USE).wait(100)
+        add(f"save-no-level-{name}", s, level, 3 if level else None)
     return out
 
 
@@ -226,9 +320,6 @@ def states(program, wanted):
     with tempfile.TemporaryDirectory(prefix="hexen.") as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         folder = os.path.realpath(folder)
         results = heretic.play_both(pool, program, folder, [(g, {}, {}) for g in games(folder) if not wanted or g[0].startswith(tuple(wanted))])
-    # Sounds come in a later stage.
-    for pair in results:
-        for r in pair: r["sounds"], r["speakers"] = "", ""
     heretic.judge(results)
 
 
@@ -236,24 +327,26 @@ def swap(program, wanted):
     """Has the reference go on with the saved games that Blibbed makes, and Blibbed with the reference's."""
     with tempfile.TemporaryDirectory(prefix="hexen.") as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         folder = os.path.realpath(folder)
-        makers = [g for g in games(folder) if g[0].startswith(("saves-", "coop-", "story-")) and (not wanted or g[0].startswith(tuple(wanted)))]
+        makers = [g for g in games(folder) if g[0].startswith(("saves-", "coop-", "story-", "record-", "save-menu")) and (not wanted or g[0].startswith(tuple(wanted)))]
         some = []
         for maker, (theirs, ours) in zip(makers, heretic.play_both(pool, program, folder, [(g, {}, {}) for g in makers])):
             there = {os.path.basename(p): (p, data) for p, data in theirs["made"].items()}
             here = {os.path.basename(p): (p, data) for p, data in ours["made"].items()}
             if there.keys() != here.keys(): sys.exit(f"hexen: {maker[0]} has other saved games in Blibbed")
             # A slot has a file for the players and one for each level. The last two are the game's own.
-            for slot in "0167":
+            if "made.lmp" in there:
+                path, other = there["made.lmp"][0], here["made.lmp"][0]
+                args = ["-playdemo", "made"] + [o for o in maker[1] if o == "-solo-net"]
+                some.append(((f"{maker[0]}-demo", args, ""), {path: here["made.lmp"][1]}, {other: there["made.lmp"][1]}))
+            for slot in "0123456789":
                 names = [n for n in there if n.startswith(f"hex{slot}")]
                 if f"hex{slot}.hxs" not in names: continue
-                own = f"hex{'0' if slot in '67' else slot}"
+                own = f"hex{'0' if slot in '6789' else slot}"
                 given = lambda paths, data: {os.path.join(os.path.dirname(paths[n][0]), own + n[4:]): data[n][1] for n in names}
                 args = ["-loadgame", own[3]] + [o for o in maker[1] if o in ("-solo-net", "-deathmatch")]
                 s = walk(sum(KINDS.values()), 900, f"{maker[0]} {slot}", [CTRL] * 4)
                 some.append(((f"{maker[0]}-{slot}", args, s.text()), given(there, here), given(here, there)))
         results = heretic.play_both(pool, program, folder, some)
-    for pair in results:
-        for r in pair: r["sounds"], r["speakers"] = "", ""
     heretic.judge(results)
 
 
@@ -273,9 +366,9 @@ def repeat(wanted):
 
 
 def cover(wanted):
-    some = [g for g in games("") if not wanted or g[0].startswith(tuple(wanted))]
     if not os.path.exists(f"{reference}/reference-cover"): sys.exit("hexen: build the reference with REF_COVER=1")
     with tempfile.TemporaryDirectory(prefix="hexen.") as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        some = [g for g in games(folder) if not wanted or g[0].startswith(tuple(wanted))]
         results = list(pool.map(lambda g: heretic.play(f"{reference}/reference-cover", g, folder, folder), some))
         for r in results:
             if heretic.trouble(r): print(f"{r['game']}: {heretic.trouble(r)}")
@@ -284,7 +377,10 @@ def cover(wanted):
 
 what, rest = sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:]
 if what not in ("levels", "states", "swap", "repeat", "cover", "list") or (what == "levels" and len(rest) > 1): sys.exit(__doc__)
-if what == "list": print("\n".join(g[0] if rest != [g[0]] else f"{' '.join(g[1])}\n{g[2]}" for g in games("") if not rest or g[0].startswith(tuple(rest)))); sys.exit()
+if what == "list":
+    with tempfile.TemporaryDirectory(prefix="hexen.") as folder:
+        print("\n".join(g[0] if rest != [g[0]] else f"{' '.join(g[1])}\n{g[2]}" for g in games(folder) if not rest or g[0].startswith(tuple(rest))))
+    sys.exit()
 if not os.path.exists(f"{reference}/reference"): sys.exit(f"hexen: there is no reference in {reference}")
 if not os.path.exists(wad): sys.exit("hexen: set HEXEN_WAD to version 1.1 of HEXEN.WAD")
 if hashlib.md5(open(wad, "rb").read()).hexdigest() != WAD_HASH: sys.exit(f"hexen: {wad} isn't version 1.1")

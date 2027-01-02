@@ -26,6 +26,7 @@ pub fn Story.start(mut s: Story) needs { doom.Play } {
     s.ends_at = FADES_FOR
     s.picture = doom.must_find_named("FINALE1")
     colour_in(0, false)
+    play_named("HALL", false)
 }
 
 /// The lump with the words of the first, second or last part.
@@ -41,9 +42,9 @@ pub fn Story.tic(mut s: Story) needs { doom.Play } {
         s.part += 1
         match s.part {
             FIRST_WORDS => s.ends_at = lasts(1),
-            SECOND_WORDS => { s.ends_at = lasts(2); s.picture = doom.must_find_named("FINALE2") },
+            SECOND_WORDS => { s.ends_at = lasts(2); s.picture = doom.must_find_named("FINALE2"); play_named("ORB", false) },
             GOES => { s.ends_at = FADES_FOR; colour_in(0, true) },
-            CHESS_COMES => { s.ends_at = FADES_FOR + 1; s.picture = doom.must_find_named("FINALE3"); colour_in(0, false) },
+            CHESS_COMES => { s.ends_at = FADES_FOR + 1; s.picture = doom.must_find_named("FINALE3"); colour_in(0, false); play_named("CHESS", true) },
             _ => (),
         }
         return

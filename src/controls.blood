@@ -1,5 +1,6 @@
 /// The picker's page of keys and options, for what Doom's own menu has no place for. Those of Crispy mode have a page of their
-/// own, in `src/choices.blood`. If you have Heretic, a second page has the keys that only it has.
+/// own, in `src/choices.blood`. If you have Heretic or Hexen, each has a page of the keys that Doom
+/// doesn't have.
 namespace doom
 
 /// The rows, and the columns of a deed and its two keys.
@@ -24,6 +25,13 @@ priv const HERETIC_NAMES: [str; 19] = [
     "Quartz Flask", "Mystic Urn", "Time Bomb", "Tome of Power", "Ring of Invincibility", "Chaos Device", "Shadowsphere", "Wings of Wrath",
     "Torch", "Morph Ovum",
 ]
+priv const HEXEN_NAMES: [str; 9] = [
+    "Jump", "Use one of each artifact", "Quartz Flask", "Flechette", "Disc of Repulsion", "Chaos Device", "Banishment Device", "Porkalator", "Icon of the Defender",
+]
+/// The pages: Doom's, and those of the others.
+priv const MAIN_PAGE: i32 = 0
+priv const HERETIC_PAGE: i32 = 1
+priv const HEXEN_PAGE: i32 = 2
 priv const CHOICES: u64 = 2
 priv const CHOICE_NAMES: [str; 2] = ["Always run (the key for running walks)", "Moving the mouse forward and back walks"]
 
@@ -32,9 +40,10 @@ pub struct Controls {
     keys: Bindings,
     /// Those of `CHOICE_NAMES`.
     on: [bool; 2],
-    /// Whether there is a page for Heretic, and whether it shows.
+    /// Whether there is a page for Heretic, and one for Hexen, and which shows.
     has_heretic: bool = false,
-    heretic: bool = false,
+    has_hexen: bool = false,
+    page: i32 = 0,
     /// Which row the keys are at, and whether at its second key.
     at: u64 = 0,
     second: bool = false,
@@ -55,18 +64,29 @@ pub fn Controls.apply(c: Controls) needs { Vars, std.Unsafe } {
     set_mouse_walk(if c.on[1] { 1 } else { 0 })
 }
 
-/// The first deed on the page that shows, how many it has, where they start, and how many rows there are to go to.
-priv fn Controls.first(c: Controls) -> u64 { if c.heretic { DEEDS } else { 0 } }
-priv fn Controls.deeds(c: Controls) -> u64 { if c.heretic { HERETIC_DEEDS } else { DEEDS } }
-priv fn Controls.top(c: Controls) -> u64 { if c.heretic { HERETIC_Y } else { DEEDS_Y } }
-priv fn Controls.rows(c: Controls) -> u64 { if c.heretic { HERETIC_DEEDS } else { DEEDS + CHOICES } }
+/// How many deeds the page that shows has, where they start, and how many rows there are to go to.
+priv fn Controls.deeds(c: Controls) -> u64 { match c.page { MAIN_PAGE => DEEDS, HERETIC_PAGE => HERETIC_DEEDS, _ => SHARED_DEEDS + HEXEN_DEEDS } }
+priv fn Controls.top(c: Controls) -> u64 { if c.page == MAIN_PAGE { DEEDS_Y } else { HERETIC_Y } }
+priv fn Controls.rows(c: Controls) -> u64 { if c.page == MAIN_PAGE { DEEDS + CHOICES } else { c.deeds() } }
 
-priv fn Controls.slot(c: Controls) -> u64 { (c.first() + c.at) * 2 + if c.second { 1 } else { 0 } }
+/// Which deed a row is for, and what it's called.
+priv fn Controls.deed(c: Controls, row: u64) -> u64 {
+    if c.page == MAIN_PAGE { row } else if c.page == HEXEN_PAGE && row >= SHARED_DEEDS { DO_JUMP.to_u64() + row - SHARED_DEEDS } else { DEEDS + row }
+}
+priv fn Controls.name(c: Controls, row: u64) -> str {
+    if c.page == MAIN_PAGE { DEED_NAMES[row] } else if c.page == HEXEN_PAGE && row >= SHARED_DEEDS { HEXEN_NAMES[row - SHARED_DEEDS] } else { HERETIC_NAMES[row] }
+}
 
-/// Goes to the other page, if there is one.
+priv fn Controls.slot(c: Controls) -> u64 { c.deed(c.at) * 2 + if c.second { 1 } else { 0 } }
+
+/// The page after the one that shows, which is the same if there's no other.
+priv fn Controls.next(c: Controls) -> i32 {
+    if c.page == MAIN_PAGE && c.has_heretic { HERETIC_PAGE } else if c.page != HEXEN_PAGE && c.has_hexen { HEXEN_PAGE } else { MAIN_PAGE }
+}
+
 priv fn Controls.turn(mut c: Controls) {
-    if !c.has_heretic { return }
-    c.heretic = !c.heretic
+    if c.next() == c.page { return }
+    c.page = c.next()
     c.at = 0
     c.second = false
 }
@@ -76,10 +96,13 @@ priv fn Controls.change(mut c: Controls) {
     if c.at < c.deeds() { c.waiting = true } else { c.on[c.at - DEEDS] = !c.on[c.at - DEEDS] }
 }
 
-/// Chooses a set of keys, and whether the mouse walks, as it's only in the way of the keys for the mouse. Heretic's page has
-/// one set, and there it changes only that.
+/// Chooses a set of keys, and whether the mouse walks, as it's only in the way of the keys for the mouse. The pages of
+/// Heretic and Hexen have one set, and there it changes only that.
 priv fn Controls.choose(mut c: Controls, keys: Bindings, mouse_walks: bool) {
-    if c.heretic { if mouse_walks { c.keys.give_heretic_first() }; return }
+    if c.page != MAIN_PAGE {
+        if mouse_walks { if c.page == HERETIC_PAGE { c.keys.give_heretic_first() } else { c.keys.give_shared_first(); c.keys.give_hexen_first() } }
+        return
+    }
     c.keys.take_walking(keys)
     c.on[1] = mouse_walks
 }
@@ -90,7 +113,7 @@ priv fn Controls.take(mut c: Controls, sym: i32) {
     let key: i32 = doom_key(sym).to_i32()
     // Those of the number pad are only for typing.
     if key == 0 { return }
-    if !can_do((c.first() + c.at).to_i32(), key) || key_name(key).is_empty() {
+    if !can_do(c.deed(c.at).to_i32(), key) || key_name(key).is_empty() {
         c.note = "The game has another use for that key. Press another, or Esc to leave it."
         return
     }
@@ -141,7 +164,7 @@ pub fn Controls.click(mut c: Controls, x: u64, y: u64) {
         c.at = y - c.top()
         c.second = x >= OTHER_X
         c.change()
-    } else if !c.heretic && y >= CHOICES_Y && y < CHOICES_Y + CHOICES && x >= NAME_X && x < OTHER_X {
+    } else if c.page == MAIN_PAGE && y >= CHOICES_Y && y < CHOICES_Y + CHOICES && x >= NAME_X && x < OTHER_X {
         c.go_to(DEEDS + y - CHOICES_Y)
         c.change()
     }
@@ -150,30 +173,30 @@ pub fn Controls.click(mut c: Controls, x: u64, y: u64) {
 pub fn Controls.draw(c: Controls) -> Sheet {
     let s: Sheet = new_sheet()
     s.band(0, 0, SHEET_W, BAR)
-    s.write(2, 0, 40, if c.heretic { "Heretic's keys" } else { "Keys and options" }, BRIGHT_INK)
+    s.write(2, 0, 40, match c.page { MAIN_PAGE => "Keys and options", HERETIC_PAGE => "Heretic's keys", _ => "Hexen's keys" }, BRIGHT_INK)
     s.write(NAME_X, 2, 30, "To", ACCENT)
     s.write(KEYS_X, 2, KEY_W, "Press", ACCENT)
     s.write(OTHER_X, 2, KEY_W, "Or", ACCENT)
     for i in 0u64..c.deeds() {
         let y: u64 = c.top() + i
-        s.write(NAME_X, y, 32, if c.heretic { HERETIC_NAMES[i] } else { DEED_NAMES[i] }, if i == c.at { BRIGHT_INK } else { PLAIN_INK })
+        s.write(NAME_X, y, 32, c.name(i), if i == c.at { BRIGHT_INK } else { PLAIN_INK })
         for n in 0u64..2 {
             let x: u64 = if n == 0 { KEYS_X } else { OTHER_X }
             let here: bool = i == c.at && c.second == (n == 1)
             if here { s.band(x - 1, y, KEY_W, CURSOR) }
-            let name: str = key_name(c.keys.of[(c.first() + i) * 2 + n])
+            let name: str = key_name(c.keys.of[c.deed(i) * 2 + n])
             s.write(x, y, KEY_W - 2, if here && c.waiting { "Which?" } else if name.is_empty() { "-" } else { name }, if here { BRIGHT_INK } else if name.is_empty() { DIM } else { PLAIN_INK })
         }
     }
-    for i in 0u64..(if c.heretic { 0u64 } else { CHOICES }) {
+    for i in 0u64..(if c.page == MAIN_PAGE { CHOICES } else { 0u64 }) {
         let here: bool = c.at == DEEDS + i
         if here { s.band(NAME_X - 1, CHOICES_Y + i, 48, CURSOR) }
         s.write(NAME_X, CHOICES_Y + i, 46, "${if c.on[i] { "[x]" } else { "[ ]" }} ${CHOICE_NAMES[i]}", if here { BRIGHT_INK } else { PLAIN_INK })
     }
     if !c.note.is_empty() { s.write(2, 22, 76, c.note, ACCENT) }
     s.write(2, SETS_Y, 26, "1: the keys of 1994", PLAIN_INK)
-    if !c.heretic { s.write(SECOND_SET_X, SETS_Y, 32, "2: W, A, S, D and the mouse", PLAIN_INK) }
-    if c.has_heretic { s.write(OTHER_PAGE_X, SETS_Y, 16, if c.heretic { "3: Other keys" } else { "3: Heretic's" }, PLAIN_INK) }
+    if c.page == MAIN_PAGE { s.write(SECOND_SET_X, SETS_Y, 32, "2: W, A, S, D and the mouse", PLAIN_INK) }
+    if c.next() != c.page { s.write(OTHER_PAGE_X, SETS_Y, 16, match c.next() { MAIN_PAGE => "3: Other keys", HERETIC_PAGE => "3: Heretic's", _ => "3: Hexen's" }, PLAIN_INK) }
     s.band(0, 24, SHEET_W, BAR)
     s.write(2, 24, 76, if c.waiting { "Press the key to use   Esc: leave it as it is" }
         else if c.at < c.deeds() { "Arrows: move   Enter: choose a key   Backspace: no key   Esc: back" }
@@ -206,10 +229,10 @@ test "choosing keys" {
 test "Heretic's keys" {
     let c: Controls = Controls { keys: first_keys(), on: [false, true] }
     // Without the game, there is no page for it.
-    assert c.press('3', false) && !c.heretic && c.draw().row(SETS_Y).ends_with("the mouse")
+    assert c.press('3', false) && c.page == MAIN_PAGE && c.draw().row(SETS_Y).ends_with("the mouse")
     c.has_heretic = true
     c.click(OTHER_PAGE_X, SETS_Y)
-    assert c.heretic && c.draw().row(0) == "Heretic's keys" && c.draw().row(HERETIC_Y).starts_with("Look up                           Page Down") && c.draw().row(HERETIC_Y + 8).contains("Enter")
+    assert c.page == HERETIC_PAGE && c.draw().row(0) == "Heretic's keys" && c.draw().row(HERETIC_Y).starts_with("Look up                           Page Down") && c.draw().row(HERETIC_Y + 8).contains("Enter")
     let _ = c.press(0x4000004d, false); let _ = c.press(13, false)
     assert c.at == HERETIC_DEEDS - 1 && c.waiting && c.press(13, false) && c.waiting && c.press('g', false) && !c.waiting && c.keys.of[HEXEN_OWN - 2] == 'g'
     // A key that walks doesn't any more, and Enter only uses artifacts.
@@ -221,7 +244,21 @@ test "Heretic's keys" {
     assert c.on == [false, true]
     // Its set is only its own, and leaves the others alone.
     assert c.press('2', false) && c.keys.of[0] == KEY_UPARROW && c.press('1', false) && c.keys.of[HEXEN_OWN - 2] == 0 && c.keys.of[DO_USE.to_u64() * 2] == 0
-    assert c.press('3', false) && !c.heretic && c.press('1', false) && c.keys == first_keys()
+    assert c.press('3', false) && c.page == MAIN_PAGE && c.press('1', false) && c.keys == first_keys()
+}
+
+test "Hexen's keys" {
+    let c: Controls = Controls { keys: first_keys(), on: [false, true], has_hexen: true }
+    assert c.draw().row(SETS_Y).ends_with("3: Hexen's") && c.press('3', false) && c.page == HEXEN_PAGE && c.draw().row(0) == "Hexen's keys" && c.draw().row(SETS_Y).ends_with("3: Other keys")
+    assert c.draw().row(HERETIC_Y).starts_with("Look up ") && c.draw().row(HERETIC_Y + 9).starts_with("Jump                              /") && c.draw().row(HERETIC_Y + 17).starts_with("Icon of the Defender ")
+    // Its own digits are free to use, and its jump is Hexen's alone.
+    c.click(OTHER_X, HERETIC_Y + 9)
+    assert c.waiting && c.press('8', false) && !c.waiting && c.keys.of[DO_JUMP.to_u64() * 2 + 1] == '8'
+    c.click(KEYS_X, HERETIC_Y)
+    assert c.press('u', false) && c.keys.of[DO_LOOK_UP.to_u64() * 2] == 'u' && c.press('1', false) && c.keys == first_keys()
+    // With both games, one page comes after the other.
+    c.has_heretic = true
+    assert c.press('3', false) && c.page == MAIN_PAGE && c.press('3', false) && c.page == HERETIC_PAGE && c.press('3', false) && c.page == HEXEN_PAGE
 }
 
 test "choosing keys with the mouse" {

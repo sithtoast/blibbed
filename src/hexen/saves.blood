@@ -136,7 +136,7 @@ priv const SCRIPT: [(doom.Part, u64, i32); 5] = [
 priv fn two(n: i32) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 /// Opens the file of a level in a slot, or of what is about all of them. 0 if it can't.
-priv fn open_file(slot: i32, level: i32, how: std.ffi.CStr) -> u64 needs { doom.Play } {
+priv fn open_file(slot: i32, level: i32, how: std.ffi.CStr) -> u64 needs { doom.Raw } {
     let path: std.ffi.Ptr<u8> = doom.c_text(path_of(slot, level))
     let file: u64 = doom.Libc.fopen(path, how)
     doom.free_block(path.raw())
@@ -154,16 +154,25 @@ pub fn has_file(slot: i32, level: i32) -> bool needs { doom.Play } {
 }
 
 /// Whether a slot has a game that this can go on with. The name isn't looked at.
-pub fn has_game(slot: i32) -> bool needs { doom.Play } {
+pub fn has_game(slot: i32) -> bool needs { doom.Raw } {
+    let name: [u8; 16] = [0; 16]
+    read_name(slot, mut name)
+}
+
+/// The same, and puts the start of its name in `name`, or else nothing.
+pub fn read_name(slot: i32, mut name: [u8]) -> bool needs { doom.Raw } {
+    for i in 0u64..name.len() { name[i] = 0 }
     let file: u64 = open_file(slot, NO_LEVEL, c"rb")
     if file == 0 { return false }
     let same: bool = true
     for i in 0i32..TITLE_SIZE + VERSION_SIZE {
         let c: i32 = doom.Libc.fgetc(file)
         let n: i32 = i - TITLE_SIZE
+        if i < name.len().to_i32() && c >= 0 { name[i.to_u64()] = c.to_u8() }
         if n >= 0 && n <= VERSION.len().to_i32() && c != version_letter(n) { same = false }
     }
     let _ = doom.Libc.fclose(file)
+    if !same { for i in 0u64..name.len() { name[i] = 0 } }
     same
 }
 

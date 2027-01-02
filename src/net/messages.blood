@@ -97,7 +97,7 @@ pub fn add_text(mut to: std.bytes.Bytes, text: str) {
     to.push_byte(0)
 }
 
-/// What a player does in a tic, as `Command` has it. The last two are only for Heretic: how they look up and fly, and which
+/// What a player does in a tic, as `Command` has it. The last two are only for Heretic and Hexen: how they look up and fly, and which
 /// artifact they use.
 @derive(Copy, std.Eq)
 @repr(C)
@@ -116,7 +116,7 @@ priv const NEW_TURN: i32 = 4
 priv const NEW_BUTTONS: i32 = 8
 priv const NEW_PLACE: i32 = 16
 priv const HAS_LETTER: i32 = 32
-/// Both of Heretic's. Nobody who plays Doom sends them.
+/// Both of those. Nobody who plays Doom sends them.
 priv const FOR_HERETIC: i32 = 64
 /// Nobody here sends this, but it must be read to get past it.
 priv const FOR_STRIFE: i32 = 128
@@ -202,12 +202,14 @@ pub struct Terms {
     /// How many players there are, and which of them this one is, or -1 for one who only watches.
     players: i32,
     me: i32,
+    /// Which class each player is, in Hexen.
+    classes: [i32; 8],
 }
 
 pub fn usual_terms() -> Terms {
     Terms {
         every: 1, extra: 1, deathmatch: 0, no_monsters: false, fast: false, respawn: false, episode: 1, map: 1, skill: 2, program: 0,
-        coarse: false, new_sync: true, minutes: 0, slot: -1, players: 1, me: 0,
+        coarse: false, new_sync: true, minutes: 0, slot: -1, players: 1, me: 0, classes: [0; 8],
     }
 }
 
@@ -221,8 +223,7 @@ pub fn Terms.write(t: Terms, mut to: std.bytes.Bytes) {
     to.push_u32_be(t.minutes.to_u32())
     // The 0 is for Strife.
     for n in [t.slot, 0, t.players, t.me] { add_byte(mut to, n) }
-    // The kind of hero each player is, in Hexen.
-    for _ in 0i32..t.players { add_byte(mut to, 0) }
+    for i in 0i32..std.num.min(t.players, SEATS.to_i32()) { add_byte(mut to, t.classes[i.to_u64()]) }
 }
 
 pub fn get_terms(from: [u8], mut at: u64) -> Terms fails { Garbled } {
@@ -244,7 +245,7 @@ pub fn get_terms(from: [u8], mut at: u64) -> Terms fails { Garbled } {
     let _ = get_byte(from, mut at)?
     t.players = get_byte(from, mut at)?
     t.me = get_small(from, mut at)?
-    for _ in 0i32..std.num.min(t.players, SEATS.to_i32()) { let _ = get_byte(from, mut at)? }
+    for i in 0i32..std.num.min(t.players, SEATS.to_i32()) { t.classes[i.to_u64()] = get_byte(from, mut at)? }
     t
 }
 
@@ -267,13 +268,15 @@ pub struct Guest {
     /// Sums of the WADs and of the patches, which say whether two players have the same.
     wads: [u8; 20],
     patches: [u8; 20],
+    /// Which class they are, in Hexen.
+    class: i32,
 }
 
 pub fn Guest.write(g: Guest, mut to: std.bytes.Bytes) {
     for n in [g.mode, g.mission, bit_of(g.coarse), bit_of(g.watches), g.most, g.freedoom] { add_byte(mut to, n) }
     to.push_bytes(g.wads)
     to.push_bytes(g.patches)
-    add_byte(mut to, 0)
+    add_byte(mut to, g.class)
 }
 
 pub fn get_guest(from: [u8], mut at: u64) -> Guest fails { Garbled } {
@@ -285,8 +288,8 @@ pub fn get_guest(from: [u8], mut at: u64) -> Guest fails { Garbled } {
     let freedoom: i32 = get_byte(from, mut at)?
     let wads: [u8; 20] = get_sum(from, mut at)?
     let patches: [u8; 20] = get_sum(from, mut at)?
-    let _ = get_byte(from, mut at)?
-    Guest { mode, mission, coarse, watches, most, freedoom, wads, patches }
+    let class: i32 = get_byte(from, mut at)?
+    Guest { mode, mission, coarse, watches, most, freedoom, wads, patches, class }
 }
 
 /// The protocols that the program knows: their number, and their names.
@@ -415,7 +418,7 @@ test "terms, guests and who is there" {
     for n in 0u64..23 { at = 0; assert (try get_terms(out.view_of()[0..n], mut at)).is_err() }
     assert !Terms { every: 0, ..t }.make_sense() && !Terms { skill: 5, ..t }.make_sense() && !Terms { deathmatch: 3, ..t }.make_sense() && !Terms { map: 0, ..t }.make_sense()
 
-    let g: Guest = Guest { mode: 2, mission: 1, coarse: false, watches: true, most: 4, freedoom: 0, wads: [7; 20], patches: [9; 20] }
+    let g: Guest = Guest { mode: 2, mission: 1, coarse: false, watches: true, most: 4, freedoom: 0, wads: [7; 20], patches: [9; 20], class: 2 }
     out.clear()
     g.write(mut out)
     at = 0

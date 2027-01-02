@@ -10,6 +10,9 @@ priv const HEADER: u64 = 13
 priv const LONG_VERSION: i32 = 111
 /// Heretic's header has no version. A later program added these to the byte for the first player.
 priv const HERETIC_HEADER: u64 = 7
+/// Hexen's has room for eight players, each with a class.
+priv const HEXEN_PLAYERS: i32 = 8
+priv const HEXEN_HEADER: u64 = 19
 priv const HERETIC_NO_MONSTERS: i32 = 0x02
 priv const HERETIC_LONG: i32 = 0x10
 priv const HERETIC_RESPAWN: i32 = 0x20
@@ -89,10 +92,10 @@ pub fn Demo.play(mut d: Demo) needs { Play } {
     let name: str = text_of(d.name)
     d.lump = must_find_called(name)
     let size: u64 = lump_at(d.lump.to_u64()).read().size.to_u64()
-    if size < (if is_heretic() { HERETIC_HEADER } else { HEADER }) { stop_with("$name isn't a demo") }
+    if size < (if is_heretic() { HERETIC_HEADER } else if is_hexen() { HEXEN_HEADER } else { HEADER }) { stop_with("$name isn't a demo") }
     d.at = cache_lump(d.lump, PU_STATIC).raw()
     d.end = d.at + size
-    if is_heretic() { d.play_heretic(); return }
+    if is_heretic() || is_hexen() { d.play_heretic(); return }
     let version: i32 = d.next()
     if version == version_code() {
         d.long_turns = false
@@ -123,7 +126,7 @@ pub fn Demo.play(mut d: Demo) needs { Play } {
     set_demoplayback(true)
 }
 
-/// The rest of `play`, for Heretic's demos.
+/// The rest of `play`, for Heretic's demos and Hexen's.
 priv fn Demo.play_heretic(mut d: Demo) needs { Play } {
     let skill: i32 = d.next()
     let episode: i32 = d.next()
@@ -133,7 +136,16 @@ priv fn Demo.play_heretic(mut d: Demo) needs { Play } {
     if (first & HERETIC_RESPAWN) != 0 { set_respawnparm(true) }
     if (first & HERETIC_NO_MONSTERS) != 0 { set_nomonsters(true) }
     set_playing(0, first != 0)
-    for i in 1i32..4 { set_playing(i, d.next() != 0) }
+    if is_hexen() { set_class_of(0, class_in(d.next())) }
+    for i in 1i32..4 {
+        set_playing(i, d.next() != 0)
+        if is_hexen() { set_class_of(i, class_in(d.next())) }
+    }
+    if is_hexen() {
+        // The original can have eight players.
+        for i in 4i32..HEXEN_PLAYERS { if d.next() != 0 { stop_with("This demo has more than four players.") }; let _ = d.next() }
+        hexen.forget_world()
+    }
     if playing(1) || option("-solo-net", 0) > 0 || option("-netdemo", 0) > 0 { set_netgame(true) }
     set_precaching(false)
     begin_game(skill, episode, map)
@@ -144,16 +156,19 @@ priv fn Demo.play_heretic(mut d: Demo) needs { Play } {
     set_netdemo(netgame())
 }
 
-/// Heretic's demos end when a dead player wants to go on, or the level is done. Says whether there was one.
-pub fn heretic_demo_ends() -> bool needs { Parts, Vars, std.Unsafe } {
-    if !is_heretic() || !(demoplayback() || demorecording()) { return false }
+/// A player's class in a demo.
+priv fn class_in(b: i32) -> i32 { if b >= 0 && b < 3 { b } else { 0 } }
+
+/// Heretic's demos and Hexen's end when a dead player wants to go on, or the level is done. Says whether there was one.
+pub fn demo_ends_early() -> bool needs { Parts, Vars, std.Unsafe } {
+    if !(is_heretic() || is_hexen()) || !(demoplayback() || demorecording()) { return false }
     end_demo()
     true
 }
 
 /// Reads what a player does in this tic. At the end of the demo they go on as they were.
 pub fn Demo.read(mut d: Demo, c: Command) needs { Play } {
-    let length: u64 = (if d.long_turns { 5 } else { 4 }) + (if is_heretic() { 2 } else { 0 })
+    let length: u64 = (if d.long_turns { 5 } else { 4 }) + (if is_heretic() || is_hexen() { 2 } else { 0 })
     // The original looked only for the last byte, and read on through memory if a demo was cut short.
     if d.at >= d.end || load<u8>(d.at).to_i32() == STOP || d.at + length > d.end { d.finish(); return }
     c.set_forward(signed(d.next()))
@@ -161,7 +176,7 @@ pub fn Demo.read(mut d: Demo, c: Command) needs { Play } {
     let low: i32 = if d.long_turns { d.next() } else { 0 }
     c.set_turn(signed(d.next()) * 256 + low)
     c.set_buttons(d.next())
-    if is_heretic() {
+    if is_heretic() || is_hexen() {
         c.set_lookfly(d.next())
         c.set_artifact(d.next())
     }
@@ -185,12 +200,17 @@ pub fn Demo.record(mut d: Demo, name: str) needs { Play } {
 pub fn Demo.begin(mut d: Demo) needs { Play } {
     d.long_turns = option("-longtics", 0) != 0
     d.at = d.from
-    if is_heretic() {
+    if is_heretic() || is_hexen() {
         d.put(gameskill())
         d.put(gameepisode())
         d.put(gamemap())
         d.put(1 | (if respawnparm() { HERETIC_RESPAWN } else { 0 }) | (if d.long_turns { HERETIC_LONG } else { 0 }) | (if nomonsters() { HERETIC_NO_MONSTERS } else { 0 }))
-        for i in 1i32..4 { d.put_flag(playing(i)) }
+        if is_hexen() { d.put(class_of(0)) }
+        for i in 1i32..4 {
+            d.put_flag(playing(i))
+            if is_hexen() { d.put(class_of(i)) }
+        }
+        if is_hexen() { for i in 4i32..HEXEN_PLAYERS { d.put(0); d.put(0) } }
         return
     }
     d.put(if d.long_turns { LONG_VERSION } else { version_code() })
@@ -214,7 +234,7 @@ pub fn Demo.write(mut d: Demo, c: Command) needs { Play } {
     if d.long_turns { d.put(c.turn()) }
     d.put(c.turn() >> 8)
     d.put(c.buttons())
-    if is_heretic() {
+    if is_heretic() || is_hexen() {
         d.put(c.lookfly())
         d.put(c.artifact())
     }
@@ -238,8 +258,8 @@ pub fn Demo.finish(mut d: Demo) needs { Play } {
         set_demoplayback(false)
         set_netdemo(false)
         set_netgame(false)
-        // Heretic's leaves the rest as it was.
-        if !is_heretic() {
+        // Heretic's and Hexen's leave the rest as it was.
+        if !is_heretic() && !is_hexen() {
             set_deathmatch(0)
             for i in 1i32..4 { set_playing(i, false) }
             usual_rules()

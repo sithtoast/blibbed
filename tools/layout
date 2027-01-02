@@ -308,7 +308,7 @@ sky_now:i32[2] sky_speed:i32[2] sky_moved:i32[2] two_skies:bool full_bright:bool
 # How hard the ground shakes under each player, and the mixes of colours for what is a little less faint than a shadow.
 quake:i32[4] faint_mixes:u64
 # Whether the key for running has the key for artifacts go on to the next, and whether the player gives up.
-skips_artifacts:bool gives_up:bool
+skips_artifacts:bool gives_up:bool menu_class:i32
 # What changes on walls and floors.
 cycle:Cycle[20] cycles:i32 cycle_frame:CycleFrame[96]
 # Lightning: whether the level has any, how long until the next, how long one still lasts, and how light each sector was.
@@ -323,7 +323,7 @@ level_number:i32[32] world_number:i32[64] later_script:LaterScript[21]
 # The last script that had its turn, the arguments that one gave last, what it's about to say, and the last message of each player.
 script_now:Script script_arg:i32[5] script_print:u8[256] message_room:u8[320]
 # What is heard of things that move, the last to start first.
-sequences:Sequence
+sequences:Sequence sequences_at:i32
 # The flat under the thing that `check_position` tries to move, and the thing it met last. Then what the last shot left.
 tmfloorpic:i32 in_the_way:Mobj last_puff:Mobj
 # What scripts know by numbers: things, to a 0, and lines. Then the bodies that can go, and how many there have been.
@@ -347,7 +347,7 @@ veils:i32[16384] veil_count:i32
 bound_key:u8[80]
 
 # The replay that is running, if one is, and whether the game follows the pointer (src/events.blood).
-replay_next:u64 replay_frame:i32 in_replay:bool hash_file:u64 level_file:u64 heretic_words:u64 note_file:u64 wav_file:u64 follows:bool hash_unmapped:bool
+replay_next:u64 tic_orders:u64 replay_frame:i32 in_replay:bool hash_file:u64 level_file:u64 heretic_words:u64 note_file:u64 wav_file:u64 follows:bool hash_unmapped:bool
 
 # The window (src/host/window.blood): its number, size and state, what happened there, the keys that are down, and the pointer.
 clock_started:bool clock_start:u32 no_console:bool
@@ -468,6 +468,8 @@ set_sound_volume = Sound?.set_volume(i32)
 set_song_volume = Sound?.set_music_volume(i32)
 start_level_music = Sound?.begin_level()
 start_sound = Sound?.make(u64 i32)
+start_sound_at = Sound?.make_at(u64 i32 i32)
+is_sounding = Sound?.is_making(u64 i32) bool
 stop_sound = Sound?.hush(u64)
 update_sounds = Sound?.update(Mobj)
 change_music = Sound?.change_music(i32 bool)

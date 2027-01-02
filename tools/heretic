@@ -69,11 +69,11 @@ def tour(what, length, seed=0, shoots=True):
     return s
 
 
-def demo(folder, name, players, level, tics, seed, skill=2, use=True, saves=()):
+def demo(folder, name, players, level, tics, seed, skill=2, use=True, saves=(), head=None, artifacts=[*range(1, 11), 255], weapons=8):
     """Writes a demo of `players` who walk, shoot, look, fly and use artifacts at random, which the tours give them. Any demo of
     Heretic ends when a dead player wants to go on, so with someone sure to die nobody may `use` anything. At the tics that `saves` has, the last of them saves the game in the slot that it says."""
     r, at = random.Random(f"demo {name} {seed}"), [[0, 0, 0, 0, 0, 0] for _ in range(players)]
-    data = bytes([skill, *level]) + bytes(int(i < players) for i in range(4))
+    data = head or bytes([skill, *level]) + bytes(int(i < players) for i in range(4))
     for n in range(tics):
         for i in range(players):
             c = at[i]
@@ -81,11 +81,11 @@ def demo(folder, name, players, level, tics, seed, skill=2, use=True, saves=()):
             if r.random() < .06: c[1] = r.choice([0, 0, 40, 216])
             if r.random() < .08: c[2] = r.choice([0, 0, 0, 2, 5, 251, 254, 128])
             buttons = (1 if (n + i * 17) % 70 < 30 else 0) | (2 if use and r.random() < .1 else 0)
-            if r.random() < .02: buttons |= 4 | r.randrange(8) << 3
+            if r.random() < .02: buttons |= 4 | r.randrange(weapons) << 3
             look = r.choice([1, 2, 14, 15, 8]) if r.random() < .15 else 0
             fly = r.choice([5, 5, 11, 8]) if r.random() < .15 else 0
             if i == players - 1: buttons = {tic: 0x80 | 2 | slot << 2 for tic, slot in saves}.get(n, buttons)
-            data += bytes([c[0], c[1], c[2], buttons, look | fly << 4, r.choice([*range(1, 11), 255]) if r.random() < .03 else 0])
+            data += bytes([c[0], c[1], c[2], buttons, look | fly << 4, r.choice(artifacts) if r.random() < .03 else 0])
     path = f"{folder}/{name}.lmp"
     with open(path, "wb") as f: f.write(data + b"\x80")
     return path

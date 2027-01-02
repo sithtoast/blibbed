@@ -170,7 +170,7 @@ pub fn Net.meet(mut n: Net, skill: i32, episode: i32, map: i32, slot: i32) needs
     }
     let guest: Guest = Guest {
         mode: gamemode(), mission: gamemission(), coarse: option("-record", 0) > 0 && option("-longtics", 0) == 0, watches: false,
-        most: MAX_PLAYERS, freedoom: if has_lump("FREEDOOM") { 1 } else { 0 }, wads: sum_of_wads(), patches: sum_of_patches(),
+        most: MAX_PLAYERS, freedoom: if has_lump("FREEDOOM") { 1 } else { 0 }, wads: sum_of_wads(), patches: sum_of_patches(), class: if is_hexen() { class_of(0) } else { 0 },
     }
     let name: i32 = option("-playername", 1)
     n.client.join(to, guest, if name != 0 { argument(name + 1) } else { "Player" }, milliseconds())
@@ -308,7 +308,7 @@ pub fn Net.term(n: Net, which: i32) -> i32 {
     match which {
         TERM_SKILL => t.skill, TERM_EPISODE => t.episode, TERM_MAP => t.map, TERM_SLOT => t.slot, TERM_ME => t.me, TERM_PLAYERS => t.players,
         TERM_DEATHMATCH => t.deathmatch, TERM_NO_MONSTERS => if t.no_monsters { 1 } else { 0 }, TERM_FAST => if t.fast { 1 } else { 0 },
-        TERM_RESPAWN => if t.respawn { 1 } else { 0 }, TERM_COARSE => if t.coarse { 1 } else { 0 }, TERM_MINUTES => t.minutes, _ => t.program,
+        TERM_RESPAWN => if t.respawn { 1 } else { 0 }, TERM_COARSE => if t.coarse { 1 } else { 0 }, TERM_MINUTES => t.minutes, TERM_PROGRAM => t.program, _ => t.classes[((which - TERM_CLASS) & 7).to_u64()],
     }
 }
 pub const TERM_SKILL: i32 = 0
@@ -324,6 +324,8 @@ pub const TERM_RESPAWN: i32 = 9
 pub const TERM_COARSE: i32 = 10
 pub const TERM_MINUTES: i32 = 11
 pub const TERM_PROGRAM: i32 = 12
+/// The first player's class, and after it the others'.
+pub const TERM_CLASS: i32 = 13
 
 /// Tells the loop how far everyone's moves are here, and how much to move the clock.
 priv fn Net.show_state(n: Net) needs { Vars, std.Unsafe } {
@@ -343,7 +345,7 @@ pub fn Net.step(mut n: Net) needs { Play, std.os.Libc, std.sys.Net } {
 
 /// Shows a line at the top of the game's screen.
 priv fn show_net_text(text: str) needs { Vars, std.Unsafe } {
-    if !is_heretic() {
+    if !is_heretic() && !is_hexen() {
         put_text(net_text_address(), text, 80)
         if playing(consoleplayer()) { player_at(consoleplayer()).set_message(net_text_address()) }
         return
@@ -352,14 +354,16 @@ priv fn show_net_text(text: str) needs { Vars, std.Unsafe } {
     let out = std.bytes.Bytes.new()
     for i in 0u64..text.len() { out.push_byte(capital(text.byte(i).to_i32()).to_u8()) }
     put_text(net_text_address(), std.text.from_utf8_lossy(out.view_of()), 80)
-    if playing(consoleplayer()) { heretic.insist_on(player_at(consoleplayer()), net_text_address()) }
+    if !playing(consoleplayer()) { return }
+    let p: Player = player_at(consoleplayer())
+    if is_hexen() { hexen.insist_on(p, net_text_address()) } else { heretic.insist_on(p, net_text_address()) }
 }
 
 /// Sends what this player does in step `step`.
 pub fn Net.tell(mut n: Net, step: i32, c: Command) needs { Play, std.os.Libc, std.sys.Net } {
     if n.client.state != IN_GAME { return }
     let m: Moves = Moves { forward: c.forward().to_i8(), side: c.side().to_i8(), turn: c.turn().to_i16(), buttons: c.buttons().to_u8(), place: c.consistancy().to_u8(), letter: c.letter().to_u8(), look: 0, artifact: 0 }
-    if is_heretic() { m.look = c.lookfly().to_u8(); m.artifact = c.artifact().to_u8() }
+    if is_heretic() || is_hexen() { m.look = c.lookfly().to_u8(); m.artifact = c.artifact().to_u8() }
     let out: Vec<Sending> = []
     let said: Said = nothing_said()
     let now: u32 = milliseconds()
@@ -380,7 +384,7 @@ pub fn Net.fetch(mut n: Net, step: i32) needs { Play } {
             c.set_buttons(m.buttons.to_i32())
             c.set_consistancy(m.place.to_i32())
             c.set_letter(m.letter.to_i32())
-            if is_heretic() { c.set_lookfly(m.look.to_i32()); c.set_artifact(m.artifact.to_i32()) }
+            if is_heretic() || is_hexen() { c.set_lookfly(m.look.to_i32()); c.set_artifact(m.artifact.to_i32()) }
         } else if playing(i) { miss(i) }
     }
     n.client.ran = std.num.min(step + 1, n.client.first)
@@ -423,12 +427,12 @@ test "the sheet while waiting" {
     assert waiting_sheet(.None, "there", "", "", 0).row(4) == "Looking for the game at there..."
 }
 
-/// The programs to imitate, as Chocolate Doom numbers them now. It has one more than the C engine had, Doom 1.5. The last is
-/// Heretic 1.3.
-priv const PROGRAM_NUMBERS: [i32; 11] = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+/// The programs to imitate, as Chocolate Doom numbers them now. It has one more than the C engine had, Doom 1.5. The last are
+/// Heretic 1.3 and Hexen 1.1.
+priv const PROGRAM_NUMBERS: [i32; 12] = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 priv fn program_number(program: i32) -> i32 { PROGRAM_NUMBERS[program.to_u64()] }
 /// The program that `number` is, or -1.
 pub fn program_numbered(number: i32) -> i32 {
-    for i in 0i32..11 { if PROGRAM_NUMBERS[i.to_u64()] == number { return i } }
+    for i in 0i32..12 { if PROGRAM_NUMBERS[i.to_u64()] == number { return i } }
     -1
 }

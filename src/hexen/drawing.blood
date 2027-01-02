@@ -157,9 +157,17 @@ pub fn draw_frame(first: bool) needs { doom.Play } {
         doom.draw_view(doom.player_at(doom.displayplayer()))
         if doom.coarse() { doom.widen_coarse() }
     }
-    if level && doom.gametic() != 0 { doom.x_draw_bar() }
+    if level && doom.gametic() != 0 { doom.h_draw_chat(); doom.x_draw_bar() }
     if doom.gamestate() == doom.GS_INTERMISSION { doom.x_draw_between() }
     if doom.gamestate() == doom.GS_FINALE { doom.x_draw_story() }
+    if doom.gamestate() == doom.GS_DEMOSCREEN { doom.draw_title() }
+    if doom.paused() != 0 && !doom.menuactive() && doom.asking() == 0 { heretic.named("PAUSED").draw(160, if doom.netgame() { 70 } else { doom.viewwindowy() + 5 }) }
+    let p: doom.Player = doom.player_at(doom.consoleplayer())
+    if p.messagetics() > 0 {
+        let words: str = heretic.text_at(p.message())
+        heretic.write_in(if p.yellow_message() { heretic.YELLOW } else { heretic.SMALL }, 160 - heretic.width_of(words) / 2, 1, words)
+    }
+    doom.h_draw_menu()
     doom.catch_up()
     doom.set_chip_level(shows_view)
     doom.show_screen()

@@ -1,0 +1,102 @@
+/// Which of Hexen's sounds and songs play. What they have in common with Heretic's is in `src/heretic/sounds.blood`. Once its `s_sound.c`.
+namespace hexen
+
+/// Sounds are heard less far than this, in units of the map.
+priv const REACH: i32 = 2025
+/// A sound matters less for each of these steps it is away, up to this many.
+priv const STEPS: i32 = 10
+priv const STEP: i32 = REACH / STEPS
+
+/// Loads every sound, and sets how loud songs are. Each sound looks for itself what the menu says of theirs.
+pub fn prepare_sounds(mut s: doom.Sound, music_volume: i32) needs { doom.Raw } {
+    for id in 1i32..SOUND_COUNT { s.add(id, doom.find_lump(doom.sound_lump(id))) }
+    s.heretic.curve = doom.read_copy(doom.must_find_named("SNDCURVE"))
+    s.set_loudness(music_volume)
+}
+
+/// What the recording of a sound is called.
+pub fn recording_name(id: i32) -> str needs { doom.Vars, std.Unsafe } {
+    doom.text_of(letters_of(doom.sound_lump(id))).upper()
+}
+
+@overflow(wrap)
+priv fn loudness(s: doom.Sound, far: i32, asked: i32) -> i32 needs { doom.Vars, std.Unsafe } {
+    (doom.load<u8>(s.heretic.curve + far.to_u64()).to_i32() * doom.sfx_volume() * 8 * asked) >> 14
+}
+
+priv fn matters_at(id: i32, far: i32) -> i32 { SOUNDS[id.to_u64()].1 * (STEPS - far / STEP) }
+
+/// Whether what is at `from` can make several sounds at once: players can, sectors and polyobjects, but no other thing.
+priv fn makes_several(from: u64) -> bool needs { doom.Vars, std.Unsafe } {
+    if from == heretic.NOBODY || heretic.is_area(from) { return true }
+    for i in 0i32..doom.polys() { if doom.poly_at(i).middle().at == from { return true } }
+    doom.Mobj { at: from }.player().some()
+}
+
+/// Starts a sound, made by the thing or area at `from`, or by the player when that's 0. `asked` is how loud, from 0 to 127.
+pub fn make_sound(mut s: doom.Sound, from: u64, id: i32, asked: i32) needs { doom.Raw } {
+    if id == 0 || doom.sfx_volume() == 0 || asked == 0 { return }
+    let ears: u64 = heretic.listener()
+    let maker: u64 = if from == 0 { ears } else { from }
+    let far: i32 = heretic.how_far(ears, maker)
+    if far >= REACH { return }
+    let much: i32 = matters_at(id, far)
+    let slot: i32 = heretic.NO_SLOT
+    if !makes_several(maker) {
+        // Its last sound gives way.
+        for i in 0i32..doom.SOUND_SLOTS { if s.heretic.made[i.to_u64()].from == maker { heretic.hush(mut s, maker); slot = i; break } }
+    }
+    if slot == heretic.NO_SLOT { slot = heretic.take_slot(mut s, much) }
+    if slot == heretic.NO_SLOT { return }
+    let pitch: i32 = heretic.AS_RECORDED
+    if SOUNDS[id.to_u64()].3 {
+        pitch += doom.other_random() & 7
+        pitch -= doom.other_random() & 7
+    }
+    s.start_at(slot, id, loudness(s, far, asked), heretic.side_of(ears, maker), pitch)
+    s.heretic.made[slot.to_u64()] = heretic.Made { on: true, id: id, from: maker, matters: much, loud: asked }
+}
+
+/// Whether what is at `from` is making this sound now.
+pub fn is_making(s: doom.Sound, from: u64, id: i32) -> bool {
+    for i in 0i32..doom.SOUND_SLOTS {
+        let m: heretic.Made = s.heretic.made[i.to_u64()]
+        if m.on && m.id == id && m.from == from && s.playing(i) { return true }
+    }
+    false
+}
+
+/// Moves the sounds that play as the player and what makes them move, and frees the slots of those that ended.
+pub fn update_made(mut s: doom.Sound) needs { doom.Raw } {
+    let ears: u64 = heretic.listener()
+    for i in 0i32..doom.SOUND_SLOTS {
+        let n: u64 = i.to_u64()
+        if !s.heretic.made[n].on { continue }
+        if !s.playing(i) { s.heretic.made[n] = heretic.NOTHING_MADE }
+        let m: heretic.Made = s.heretic.made[n]
+        if m.from == 0 || m.from == ears || ears == heretic.NOBODY { continue }
+        let far: i32 = heretic.how_far(ears, m.from)
+        if far >= REACH { heretic.hush(mut s, m.from); continue }
+        s.adjust(i, loudness(s, far, m.loud), heretic.side_of(ears, m.from))
+        s.heretic.made[n].matters = matters_at(m.id, far)
+    }
+}
+
+/// Stops every sound, and starts the level's music unless it plays already.
+pub fn begin_level_sounds(mut s: doom.Sound) needs { doom.Raw } {
+    heretic.hush_all(mut s)
+    let map: i32 = doom.gamemap()
+    if map + 1 == s.heretic.song { return }
+    let key: u64 = doom.key_of(doom.text_at(std.ffi.Ptr.from_raw<u8>(map_info(map).at + doom.WORLDMAP_AT_SONG)))
+    if key != doom.key_of(USUAL_SONG) { heretic.play_lump(mut s, map, doom.must_find_called(doom.text_of(letters_of(key))), true); return }
+    if s.heretic.any_song { s.stop_music(); s.heretic.any_song = false }
+}
+
+/// Plays a song by its name, from the start.
+pub fn play_named(name: str, looping: bool) needs { doom.Play } { doom.change_music(doom.must_find_named(name), looping) }
+
+priv fn letters_of(key: u64) -> [u8; 8] {
+    let letters: [u8; 8] = [0; 8]
+    for i in 0u64..8 { letters[i] = (key >> (i * 8)).to_u8() }
+    letters
+}

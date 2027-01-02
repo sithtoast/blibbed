@@ -132,6 +132,7 @@ priv fn choose_program() needs { Play } {
 }
 
 priv fn game_name() -> str needs { Engine, Vars, std.Unsafe } {
+    if is_hexen() { return "Hexen" }
     if is_heretic() { return match gamemode() { RETAIL => "Heretic: Shadow of the Serpent Riders", REGISTERED => "Heretic", _ => "Heretic Shareware" } }
     let free: bool = has_lump("FREEDOOM")
     if first_doom() {
@@ -301,10 +302,11 @@ priv fn join_others(asked: Place, slot: i32) -> (Place, i32) needs { Play } {
     set_lowres_turn(net_term(TERM_COARSE) != 0)
     let program: i32 = program_numbered(net_term(TERM_PROGRAM))
     if program < 0 { stop_with("The host plays by the rules of a version of the game that isn't known here.") }
-    if (program == EXE_HERETIC) != is_heretic() { stop_with("The host plays another game.") }
+    if (program == EXE_HERETIC) != is_heretic() || (program == EXE_HEXEN) != is_hexen() { stop_with("The host plays another game.") }
     set_gameversion(program)
     set_consoleplayer(net_term(TERM_ME))
     for i in 0i32..MAX_PLAYERS { set_playing(i, i < net_term(TERM_PLAYERS)) }
+    if is_hexen() { for i in 0i32..MAX_PLAYERS { let class: i32 = net_term(TERM_CLASS + i); set_class_of(i, if class < 0 || class > 3 { 0 } else { class }) } }
     print_text("startskill ${to.skill}  deathmatch: ${deathmatch()}  startmap: ${to.map}  startepisode: ${to.episode}\n")
     print_text("player ${consoleplayer() + 1} of ${net_term(TERM_PLAYERS)}\n")
     say_minutes()
@@ -372,19 +374,27 @@ priv fn Demo.start_heretic(mut d: Demo, mut t: Title) -> bool needs { Play } {
     false
 }
 
-/// The same for Hexen. So far only tests can play it: see `check_iwad`.
-priv fn start_hexen() -> bool needs { Play } {
+/// The same for Hexen.
+priv fn Demo.start_hexen(mut d: Demo, mut t: Title) -> bool needs { Play } {
+    name_window()
+    print_title(game_name())
     set_netgame(option("-solo-net", 0) > 0 || wants_others())
     // It has one kind of deathmatch.
     if deathmatch() == 2 { set_deathmatch(0) }
     set_skips_artifacts(option("-artiskip", 0) > 0)
     set_changes_class(option("-randclass", 0) > 0)
+    let demo: Option<[u8; 8]> = add_demo()
     hexen.open_tables()
     make_hash()
     hexen.read_sounds()
     hexen.read_sequences()
+    if replaying() || open_speakers() {
+        set_sound_part(make_room(std.mem.size_of<Sound>()))
+        open_sound()
+    }
     open_renderer()
     hexen.open_play()
+    prepare_sound(sfx_volume() * 8, music_volume() * 8)
     if level_file() != 0 { hexen.try_levels(); quit_game() }
     let asked: Place = choose_place()
     asked.map = hexen.map_or_first(hexen.map_of_warp(asked.map))
@@ -393,9 +403,24 @@ priv fn start_hexen() -> bool needs { Play } {
     let saved: i32 = option("-loadgame", 1)
     let (to, slot) = join(asked, if saved != 0 { to_number(argument(saved + 1)) } else { -1 })
     if net_missed() { return true }
+    h_open_menu()
+    h_open_chat()
     hexen.forget_world()
-    if slot >= 0 { if !hexen.has_game(slot) { stop_with("There is no saved game $slot") }; plan_load(slot); return false }
-    begin_game(to.skill, to.episode, to.map)
+    let record: i32 = option("-record", 1)
+    if record != 0 {
+        begin_game(to.skill, to.episode, to.map)
+        d.record(argument(record + 1))
+        d.begin()
+    } else if demo is .Some(name) {
+        return d.play_only(name)
+    } else if slot >= 0 {
+        if !hexen.has_game(slot) { stop_with("There is no saved game $slot") }
+        plan_load(slot)
+    } else if to.at_once || netgame() {
+        begin_game(to.skill, to.episode, to.map)
+    } else {
+        t.restart()
+    }
     false
 }
 
@@ -432,7 +457,7 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     identify(wad)
     choose_program()
     if is_heretic() { return d.start_heretic(mut t) }
-    if is_hexen() { return start_hexen() }
+    if is_hexen() { return d.start_hexen(mut t) }
     open_states()
     open_kinds()
     open_weapons()
@@ -539,6 +564,7 @@ pub fn start_game() needs { Play } {
 /// Runs the tics that are due and shows a frame.
 pub fn next_frame() needs { Play } {
     run_loop()
+    if is_hexen() { hexen.advance_sequences() }
     update_sounds(player_at(consoleplayer()).mo())
     draw_frame()
 }

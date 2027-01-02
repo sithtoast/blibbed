@@ -1,8 +1,10 @@
-/// Heretic's menus, and the questions it asks before something is lost. Once its `mn_menu.c`.
+/// Heretic's menus, and the questions it asks before something is lost. Hexen's are almost the same: `src/hexen/menu.blood` has what only
+/// they have. Once the `mn_menu.c` of both.
 namespace heretic
 
 /// The menus.
 priv const MAIN: i32 = 0
+/// In Hexen this is where you choose a class.
 priv const EPISODES: i32 = 1
 priv const SKILLS: i32 = 2
 priv const OPTIONS: i32 = 3
@@ -33,6 +35,8 @@ priv const ASKS_QUIT: i32 = 1
 priv const ASKS_END: i32 = 2
 priv const ASKS_SAVE: i32 = 3
 priv const ASKS_LOAD: i32 = 4
+/// Only in Hexen: whether to die.
+priv const ASKS_DEATH: i32 = 5
 
 /// Saved games: how many, how long their names are, and the room for one with the mark where you type and a 0.
 priv const SLOTS: i32 = 6
@@ -67,7 +71,18 @@ pub fn Menu.open(mut m: Menu) needs { doom.Vars, std.Unsafe } {
 
 pub fn Menu.tic(mut m: Menu) needs { doom.Vars, std.Unsafe } { if doom.menuactive() { m.time += 1 } }
 
-priv fn click(sound: i32) needs { doom.Parts, doom.Vars, std.Unsafe } { doom.start_sound(0, sound) }
+/// Makes a sound, which is another in Hexen.
+priv fn click(ours: i32, hexens: i32) needs { doom.Parts, doom.Vars, std.Unsafe } { doom.start_sound(0, if doom.is_hexen() { hexens } else { ours }) }
+
+/// Shows a message whatever you want.
+priv fn tell_player(text: std.ffi.CStr) needs { doom.Vars, std.Unsafe } { if doom.is_hexen() { hexen.insist_on(player(), text.as_ptr()) } else { insist(player(), text) } }
+
+/// Takes away the message that shows.
+priv fn forget() needs { doom.Vars, std.Unsafe } {
+    if !doom.is_hexen() { drop_message(player()); return }
+    player().set_messagetics(0)
+    doom.set_border_top_stale(true)
+}
 
 priv fn player() -> doom.Player needs { doom.Vars, std.Unsafe } { doom.player_at(doom.consoleplayer()) }
 
@@ -83,7 +98,7 @@ priv fn Menu.show_page(mut m: Menu, page: i32) needs { doom.Parts, doom.Vars, st
     m.line = m.last[page.to_u64()]
     m.known = false
     halt()
-    click(SFX_DORCLS)
+    click(SFX_DORCLS, if page == MAIN { hexen.SFX_PLATFORM_STOP } else { hexen.SFX_DOOR_LIGHT_CLOSE })
 }
 
 pub fn Menu.show(mut m: Menu) needs { doom.Parts, doom.Vars, std.Unsafe } {
@@ -96,9 +111,9 @@ priv fn Menu.close(mut m: Menu) needs { doom.Parts, doom.Vars, std.Unsafe } {
     m.last[m.page.to_u64()] = m.line
     doom.set_menuactive(false)
     if !doom.netgame() { doom.set_paused(0) }
-    click(SFX_DORCLS)
+    click(SFX_DORCLS, hexen.SFX_PLATFORM_STOP)
     doom.settle_sound_volume()
-    drop_message(player())
+    forget()
 }
 
 /// Goes from one menu to another.
@@ -113,7 +128,7 @@ priv fn own_episodes() -> i32 needs { doom.Vars, std.Unsafe } { if doom.own_chap
 
 /// The add-on's episode at line `i`, or none.
 priv fn chapter(page: i32, i: i32) -> doom.ChapterInfo needs { doom.Vars, std.Unsafe } {
-    if page == EPISODES && i >= own_episodes() { doom.chapter_at(i - own_episodes()) } else { doom.NO_CHAPTERINFO }
+    if page == EPISODES && !doom.is_hexen() && i >= own_episodes() { doom.chapter_at(i - own_episodes()) } else { doom.NO_CHAPTERINFO }
 }
 
 /// What an add-on's episode is called, or else the level it starts with.
@@ -127,17 +142,30 @@ priv fn chapter_name(c: doom.ChapterInfo) -> str needs { doom.Vars, std.Unsafe }
 priv fn key_for(page: i32, i: i32) -> i32 needs { doom.Vars, std.Unsafe } {
     let c: doom.ChapterInfo = chapter(page, i)
     if c.some() && c.letter() != 0 { return doom.capital(c.letter()) }
-    let text: str = if c.some() { chapter_name(c) } else { doom.worded(text_of(page, i)) }
+    let text: str = if c.some() { chapter_name(c) } else { doom.worded(says(page, i)) }
     if text.is_empty() { 0 } else { doom.capital(text.byte(0).to_i32()) }
 }
 
 /// What line `i` says. Those for saved games say nothing.
 priv fn text_of(page: i32, i: i32) -> str { if page >= LOADING { "" } else { LINES[page.to_u64()][i.to_u64()] } }
 
+/// The same, as it is in this game.
+priv fn says(page: i32, i: i32) -> str needs { doom.Vars, std.Unsafe } {
+    if !doom.is_hexen() { return text_of(page, i) }
+    match page { EPISODES => hexen.CLASS_LINES[i.to_u64()], SKILLS => hexen.SKILL_LINES[doom.menu_class().to_u64()][i.to_u64()], _ => text_of(page, i) }
+}
+
+/// Where a menu is, and the one before it.
+priv fn page_place(page: i32) -> (i32, i32, i32) needs { doom.Vars, std.Unsafe } {
+    if doom.is_hexen() && page == EPISODES { return (66, 66, MAIN) }
+    if doom.is_hexen() && page == SKILLS { return (hexen.SKILLS_X[doom.menu_class().to_u64()], 44, EPISODES) }
+    PAGES[page.to_u64()]
+}
+
 priv fn is_gap(page: i32, i: i32) -> bool { page < LOADING && page != EPISODES && text_of(page, i).is_empty() }
 
 priv fn count_of(page: i32) -> i32 needs { doom.Vars, std.Unsafe } {
-    match page { EPISODES => std.num.min(own_episodes() + doom.chapters(), doom.MOST_CHAPTERS), MORE_OPTIONS | LOADING | SAVING => 6, FILES => 2, _ => 5 }
+    match page { EPISODES => if doom.is_hexen() { 3 } else { std.num.min(own_episodes() + doom.chapters(), doom.MOST_CHAPTERS) }, MORE_OPTIONS | LOADING | SAVING => 6, FILES => 2, _ => 5 }
 }
 
 // Keys.
@@ -147,6 +175,8 @@ pub fn Menu.take(mut m: Menu, key: i32, typed: i32) -> bool needs { doom.Play } 
     if m.info != 0 { m.turn_page(key); return true }
     if doom.asking() != 0 { return m.answer(key) }
     if !doom.menuactive() {
+        // This starts the level again, or shows what another player sees: see `take_event`.
+        if doom.is_hexen() && key == doom.KEY_F12 && !doom.chat_on() { return false }
         if !doom.chat_on() && m.take_shortcut(key) { return true }
         // The map has its own use for these keys.
         if doom.automapactive() && !doom.chat_on() && (key == doom.KEY_MINUS || key == doom.KEY_EQUALS) { return false }
@@ -162,12 +192,12 @@ pub fn Menu.take(mut m: Menu, key: i32, typed: i32) -> bool needs { doom.Play } 
 priv fn Menu.turn_page(mut m: Menu, key: i32) needs { doom.Parts, doom.Vars, std.Unsafe } {
     m.info = if key == doom.KEY_ESCAPE { 0 } else { (m.info + 1) % (if doom.gamemode() == doom.SHAREWARE { 5 } else { 4 }) }
     if m.info == 0 {
-        doom.set_paused(0)
+        if !doom.is_hexen() { doom.set_paused(0) }
         m.close()
         spoil_bar()
         doom.set_border_stale(true)
     }
-    click(SFX_DORCLS)
+    click(SFX_DORCLS, hexen.SFX_DOOR_LIGHT_CLOSE)
 }
 
 priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { doom.Play } {
@@ -182,25 +212,30 @@ priv fn Menu.answer(mut m: Menu, key: i32) -> bool needs { doom.Play } {
         match doom.asking() {
             ASKS_QUIT => { doom.end_demo(); doom.quit_game() },
             ASKS_END => {
-                player().set_messagetics(0)
-                player().set_message(0)
+                if doom.is_hexen() { forget() } else { player().set_messagetics(0); player().set_message(0) }
                 doom.set_paused(0)
                 doom.use_palette(0)
                 doom.start_title()
+                // Then the key goes on to the game, as in the original.
+                if doom.is_hexen() { doom.set_asking(0); return false }
             },
-            ASKS_SAVE => { show_message(player(), c"QUICKSAVING...."); m.save(m.quick_save - 1) },
-            _ => { show_message(player(), c"QUICKLOADING...."); m.load(m.quick_load - 1); doom.set_border_stale(true) },
+            ASKS_DEATH => { doom.set_border_stale(true); doom.set_gives_up(true) },
+            ASKS_SAVE => { mention(c"QUICKSAVING...."); doom.set_border_stale(true); m.save(m.quick_save - 1) },
+            _ => { mention(c"QUICKLOADING...."); m.load(m.quick_load - 1); doom.set_border_stale(true) },
         }
         doom.set_asking(0)
         return true
     }
     if key != 'n' && key != doom.KEY_ESCAPE { return false }
-    player().set_messagetics(1)
+    player().set_messagetics(if doom.is_hexen() { 0 } else { 1 })
     doom.set_asking(0)
     doom.set_paused(0)
     doom.set_border_stale(true)
     true
 }
+
+/// Shows a message, unless you want none.
+priv fn mention(text: std.ffi.CStr) needs { doom.Vars, std.Unsafe } { if doom.is_hexen() { hexen.show_message(player(), text) } else { show_message(player(), text) } }
 
 priv fn ask(what: i32) needs { doom.Vars, std.Unsafe } {
     doom.set_menuactive(false)
@@ -216,7 +251,7 @@ priv fn Menu.take_shortcut(mut m: Menu, key: i32) -> bool needs { doom.Play } {
         doom.KEY_MINUS | doom.KEY_EQUALS => {
             if doom.automapactive() { return false }
             change_size(key == doom.KEY_EQUALS)
-            click(SFX_KEYUP)
+            click(SFX_KEYUP, hexen.SFX_PICKUP_KEY)
             doom.set_border_stale(true)
         },
         doom.KEY_F1 => { m.show_info(); doom.set_menuactive(true) },
@@ -224,24 +259,25 @@ priv fn Menu.take_shortcut(mut m: Menu, key: i32) -> bool needs { doom.Play } {
         doom.KEY_F3 => if can_load() { m.show_page(LOADING) },
         doom.KEY_F4 => m.show_page(MORE_OPTIONS),
         // Doom's changes the detail, which this has none of.
-        doom.KEY_F5 => (),
+        doom.KEY_F5 => if doom.is_hexen() { doom.set_menuactive(false); doom.set_asking(ASKS_DEATH) },
         doom.KEY_F6 => {
             if !alone { return true }
-            if m.quick_save > NOT_YET { ask(ASKS_SAVE); click(SFX_CHAT); return true }
+            if m.quick_save > NOT_YET { ask(ASKS_SAVE); click(SFX_CHAT, hexen.SFX_CHAT); return true }
             m.show_page(SAVING)
             m.quick_save = THE_NEXT
-            insist(player(), c"CHOOSE A QUICKSAVE SLOT")
+            tell_player(c"CHOOSE A QUICKSAVE SLOT")
         },
-        doom.KEY_F7 => if alone { click(SFX_CHAT); end_game() },
+        doom.KEY_F7 => if can_end() && alone { click(SFX_CHAT, hexen.SFX_CHAT); end_game() },
         doom.KEY_F8 => change_messages(),
         doom.KEY_F9 => {
-            if m.quick_load > NOT_YET { ask(ASKS_LOAD); click(SFX_CHAT); return true }
+            if doom.is_hexen() && !can_load() { return true }
+            if m.quick_load > NOT_YET { ask(ASKS_LOAD); click(SFX_CHAT, hexen.SFX_CHAT); return true }
             m.show_page(LOADING)
             m.quick_load = THE_NEXT
-            insist(player(), c"CHOOSE A QUICKLOAD SLOT")
+            tell_player(c"CHOOSE A QUICKLOAD SLOT")
         },
-        doom.KEY_F10 => if playing { ask(ASKS_QUIT); click(SFX_CHAT) },
-        doom.KEY_F11 => { doom.set_usegamma(if doom.usegamma() >= 4 { 0 } else { doom.usegamma() + 1 }); doom.use_palette(0) },
+        doom.KEY_F10 => if playing || (doom.is_hexen() && doom.gamestate() == doom.GS_FINALE) { ask(ASKS_QUIT); click(SFX_CHAT, hexen.SFX_CHAT) },
+        doom.KEY_F11 => { doom.set_usegamma(if doom.usegamma() >= 4 { 0 } else { doom.usegamma() + 1 }); if doom.is_hexen() { hexen.show_gamma() } else { doom.use_palette(0) } },
         _ => return false,
     }
     true
@@ -254,14 +290,14 @@ priv fn Menu.take_in_menu(mut m: Menu, key: i32) -> bool needs { doom.Play } {
             let by: i32 = if key == doom.KEY_DOWNARROW { 1 } else { count - 1 }
             m.line = (m.line + by) % count
             while is_gap(m.page, m.line) { m.line = (m.line + by) % count }
-            click(SFX_SWITCH)
+            click(SFX_SWITCH, hexen.SFX_FIGHTER_HAMMER_HITWALL)
         },
-        doom.KEY_LEFTARROW | doom.KEY_RIGHTARROW => if m.slide(key == doom.KEY_RIGHTARROW) { click(SFX_KEYUP) },
-        doom.KEY_ENTER => { m.last[m.page.to_u64()] = m.line; if !m.slide(true) { m.choose() }; click(SFX_DORCLS) },
+        doom.KEY_LEFTARROW | doom.KEY_RIGHTARROW => if m.slide(key == doom.KEY_RIGHTARROW) { click(SFX_KEYUP, hexen.SFX_PICKUP_KEY) },
+        doom.KEY_ENTER => { m.last[m.page.to_u64()] = m.line; if !m.slide(true) { m.choose() }; click(SFX_DORCLS, hexen.SFX_DOOR_LIGHT_CLOSE) },
         doom.KEY_ESCAPE => m.close(),
         doom.KEY_BACKSPACE => {
-            click(SFX_SWITCH)
-            let (_, _, back) = PAGES[m.page.to_u64()]
+            click(SFX_SWITCH, hexen.SFX_PICKUP_KEY)
+            let (_, _, back) = page_place(m.page)
             if back == NONE { m.close() } else { m.go(back) }
         },
         _ => {
@@ -288,7 +324,7 @@ priv fn Menu.slide(mut m: Menu, up: bool) -> bool needs { doom.Parts, doom.Vars,
     match (m.page, m.line) {
         (OPTIONS, 2) => doom.set_mouse_sensitivity(moved(doom.mouse_sensitivity(), up, 9)),
         (MORE_OPTIONS, 0) => change_size(up),
-        (MORE_OPTIONS, 2) => { doom.set_sfx_volume(moved(doom.sfx_volume(), up, 15)); doom.set_sound_volume(doom.sfx_volume() * 8) },
+        (MORE_OPTIONS, 2) => { doom.set_sfx_volume(moved(doom.sfx_volume(), up, 15)); if !doom.is_hexen() { doom.set_sound_volume(doom.sfx_volume() * 8) } },
         (MORE_OPTIONS, 4) => { doom.set_music_volume(moved(doom.music_volume(), up, 15)); doom.set_song_volume(doom.music_volume() * 8) },
         _ => return false,
     }
@@ -304,6 +340,10 @@ priv fn Menu.choose(mut m: Menu) needs { doom.Play } {
         (MAIN, 3) => m.show_info(),
         (MAIN, _) => ask(ASKS_QUIT),
         (EPISODES, n) => {
+            if doom.is_hexen() {
+                if is_alone(c"YOU CAN'T START A NEW GAME FROM WITHIN A NETGAME!") { doom.set_menu_class(n); m.go(SKILLS) }
+                return
+            }
             let c: doom.ChapterInfo = chapter(EPISODES, n)
             if c.some() {
                 let (episode, map) = doom.level_at_place(c.place())
@@ -317,8 +357,8 @@ priv fn Menu.choose(mut m: Menu) needs { doom.Play } {
             m.map = 0
             m.go(SKILLS)
         },
-        (SKILLS, n) => { doom.plan_game(n, m.episode, if m.map != 0 { m.map } else { std.num.max(doom.first_map(m.episode), 1) }); m.close() },
-        (OPTIONS, 0) => end_game(),
+        (SKILLS, n) => if doom.is_hexen() { hexen.plan_new_game(doom.menu_class(), n); m.close() } else { doom.plan_game(n, m.episode, if m.map != 0 { m.map } else { std.num.max(doom.first_map(m.episode), 1) }); m.close() },
+        (OPTIONS, 0) => if !doom.demoplayback() && can_end() { end_game() },
         (OPTIONS, 1) => change_messages(),
         (OPTIONS, _) => m.go(MORE_OPTIONS),
         (FILES, 0) => if can_load() { m.go(LOADING) },
@@ -331,26 +371,29 @@ priv fn Menu.choose(mut m: Menu) needs { doom.Play } {
 
 priv fn Menu.show_info(mut m: Menu) needs { doom.Parts, doom.Vars, std.Unsafe } {
     m.info = 1
-    click(SFX_DORCLS)
+    click(SFX_DORCLS, hexen.SFX_DOOR_LIGHT_CLOSE)
     halt()
 }
 
 /// With others you can't start a game or load one.
-priv fn can_start() -> bool needs { doom.Vars, std.Unsafe } { is_alone(c"YOU CAN'T START A NEW GAME IN NETPLAY!") }
-priv fn can_load() -> bool needs { doom.Vars, std.Unsafe } { is_alone(c"YOU CAN'T LOAD A GAME IN NETPLAY!") }
+priv fn can_start() -> bool needs { doom.Parts, doom.Vars, std.Unsafe } { is_alone(c"YOU CAN'T START A NEW GAME IN NETPLAY!") }
+priv fn can_load() -> bool needs { doom.Parts, doom.Vars, std.Unsafe } { is_alone(c"YOU CAN'T LOAD A GAME IN NETPLAY!") }
+/// Only Hexen says so.
+priv fn can_end() -> bool needs { doom.Parts, doom.Vars, std.Unsafe } { !doom.is_hexen() || is_alone(c"YOU CAN'T END A GAME IN NETPLAY!") }
 
 /// Between levels there is nothing to save. The original does it all the same, and stops, there or when you load it.
 priv fn Menu.can_save(mut m: Menu) -> bool needs { doom.Parts, doom.Vars, std.Unsafe } {
     if doom.gamestate() == doom.GS_LEVEL { return true }
     m.close()
-    insist(player(), c"YOU CAN ONLY SAVE IN A LEVEL!")
+    tell_player(c"YOU CAN ONLY SAVE IN A LEVEL!")
     false
 }
 
-priv fn is_alone(refusal: std.ffi.CStr) -> bool needs { doom.Vars, std.Unsafe } {
+priv fn is_alone(refusal: std.ffi.CStr) -> bool needs { doom.Parts, doom.Vars, std.Unsafe } {
     if !doom.netgame() { return true }
-    insist(player(), refusal)
+    tell_player(refusal)
     doom.set_menuactive(false)
+    if doom.is_hexen() { doom.start_sound(0, hexen.SFX_CHAT) }
     false
 }
 
@@ -358,15 +401,20 @@ priv fn end_game() needs { doom.Vars, std.Unsafe } { if !doom.demoplayback() && 
 
 priv fn change_messages() needs { doom.Parts, doom.Vars, std.Unsafe } {
     doom.set_show_messages(1 - doom.show_messages())
-    insist(player(), if doom.show_messages() != 0 { c"MESSAGES ON" } else { c"MESSAGES OFF" })
-    click(SFX_CHAT)
+    tell_player(if doom.show_messages() != 0 { c"MESSAGES ON" } else { c"MESSAGES OFF" })
+    click(SFX_CHAT, hexen.SFX_CHAT)
 }
 
 // Saved games.
 
 /// Reads the names of the saved games. A slot without one loses only its first letter, as in the original.
-priv fn Menu.read_names(mut m: Menu) needs { doom.Libc, doom.Vars, std.Unsafe } {
+priv fn Menu.read_names(mut m: Menu) needs { doom.Raw } {
     for slot in 0i32..SLOTS {
+        if doom.is_hexen() {
+            let from: u64 = (slot * NAME_ROOM).to_u64()
+            m.used[slot.to_u64()] = hexen.read_name(slot, mut m.names[from..from + NAME_LEN.to_u64()])
+            continue
+        }
         let file: u64 = doom.Libc.fopen(doom.save_path(slot), c"rb")
         let n: i32 = 0
         if file == 0 { m.names[(slot * NAME_ROOM).to_u64()] = 0 } else {
@@ -391,7 +439,7 @@ priv fn Menu.load(mut m: Menu, slot: i32) needs { doom.Parts, doom.Vars, std.Uns
     doom.set_border_stale(true)
     if m.quick_load == THE_NEXT {
         m.quick_load = slot + 1
-        drop_message(player())
+        forget()
     }
 }
 
@@ -454,7 +502,7 @@ priv fn Menu.save(mut m: Menu, slot: i32) needs { doom.Parts, doom.Vars, std.Uns
     doom.set_border_stale(true)
     if m.quick_save == THE_NEXT {
         m.quick_save = slot + 1
-        drop_message(player())
+        forget()
     }
 }
 
@@ -470,17 +518,19 @@ pub fn Menu.draw(mut m: Menu) needs { doom.Raw } {
         return
     }
     if doom.screenblocks() < 10 { doom.set_border_stale(true) }
-    let (x, top, _) = PAGES[m.page.to_u64()]
+    let (x, top, _) = page_place(m.page)
     // More than three episodes need more room.
-    let y: i32 = if m.page == EPISODES && count_of(EPISODES) > 3 { top - LINE_H } else { top }
+    let y: i32 = if m.page == EPISODES && !doom.is_hexen() && count_of(EPISODES) > 3 { top - LINE_H } else { top }
     match m.page {
-        MAIN => {
+        MAIN => if doom.is_hexen() { hexen.draw_main_page(m.time) } else {
             let frame: i32 = m.time / 3 % 18
             named("M_HTIC").draw(88, 0)
             picture(doom.find_beside("M_SKL00", 17 - frame)).draw(40, 10)
             picture(doom.find_beside("M_SKL00", frame)).draw(232, 10)
         },
-        FILES => { m.quick_save = NOT_YET; m.quick_load = NOT_YET; drop_message(player()) },
+        FILES => { m.quick_save = NOT_YET; m.quick_load = NOT_YET; forget() },
+        EPISODES => if doom.is_hexen() { hexen.draw_class_page(m.line, m.time) },
+        SKILLS => if doom.is_hexen() { hexen.draw_skill_page() },
         LOADING => m.draw_slots(doom.worded("LOAD GAME")),
         SAVING => m.draw_slots(doom.worded("SAVE GAME")),
         OPTIONS => {
@@ -496,7 +546,7 @@ pub fn Menu.draw(mut m: Menu) needs { doom.Raw } {
     }
     for i in 0i32..count_of(m.page) {
         let c: doom.ChapterInfo = chapter(m.page, i)
-        if c.some() { draw_chapter(c, x, y + i * LINE_H) } else { write_large(x, y + i * LINE_H, doom.worded(text_of(m.page, i)), false) }
+        if c.some() { draw_chapter(c, x, y + i * LINE_H) } else { write_large(x, y + i * LINE_H, doom.worded(says(m.page, i)), false) }
     }
     named(if (m.time & 16) != 0 { "M_SLCTR1" } else { "M_SLCTR2" }).draw(x - 28, y + m.line * LINE_H - 1)
 }
@@ -513,12 +563,13 @@ priv fn Menu.draw_question(m: Menu) needs { doom.Raw } {
     write_middle(80, doom.worded(match doom.asking() {
         ASKS_QUIT => "ARE YOU SURE YOU WANT TO QUIT?",
         ASKS_END => "ARE YOU SURE YOU WANT TO END THE GAME?",
+        ASKS_DEATH => "ARE YOU SURE YOU WANT TO SUICIDE?",
         ASKS_SAVE => "DO YOU WANT TO QUICKSAVE THE GAME NAMED",
         _ => "DO YOU WANT TO QUICKLOAD THE GAME NAMED",
     }))
     // The original can't change to another game.
     if doom.asking() == ASKS_QUIT && doom.can_change() { write_middle(90, "PRESS C TO CHANGE GAME, Y TO QUIT.") }
-    if doom.asking() < ASKS_SAVE { return }
+    if doom.asking() < ASKS_SAVE || doom.asking() == ASKS_DEATH { return }
     let slot: i32 = (if doom.asking() == ASKS_SAVE { m.quick_save } else { m.quick_load }) - 1
     write_middle(90, m.name(slot))
     write(160 + width_of(m.name(slot)) / 2, 90, doom.worded("?"))

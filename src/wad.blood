@@ -373,15 +373,15 @@ pub const HERETIC_LUMP: str = "IMPXA1"
 pub const HEXEN_LUMP: str = "ETTNA1"
 /// One that only Heretic's newest version has. That has wider pictures than the original could draw, and more.
 pub const NEWEST_LUMP: str = "KEX_MAPS"
+/// The same for Hexen's.
+pub const NEWEST_HEXEN: str = "WADINFO"
 
 /// Stops with a message when the WAD belongs to a game that can't be played here.
 pub fn check_iwad() needs { Engine, Vars, std.Unsafe } {
-    // Each with a lump only it has.
-    let others: [(str, u64); 2] = [("Hexen", key_of(HEXEN_LUMP)), ("Strife", key_of("AGRDA1"))]
-    for (game, key) in others {
-        // Tests can already play Hexen.
-        if key == key_of(HEXEN_LUMP) && (level_file() != 0 || replaying()) { continue }
-        if find_lump(key) >= 0 { stop_with("\nThis is a $game IWAD file, and this is doom.\nThis isn't going to work.") }
+    if find_lump(key_of("AGRDA1")) >= 0 { stop_with("\nThis is a Strife IWAD file, and this is doom.\nThis isn't going to work.") }
+    if find_lump(key_of(HEXEN_LUMP)) >= 0 {
+        if find_lump(key_of(NEWEST_HEXEN)) >= 0 { stop_with("\nThis is the newest version of Hexen, which can't be played here yet.\nThe one for DOS can. Steam puts it in Heretic + Hexen/dos/base/hexen.") }
+        if !has_lump("MAP40") { stop_with("\nThis is only the first levels of Hexen, and Blibbed needs the whole game.") }
     }
     if find_lump(key_of(HERETIC_LUMP)) >= 0 && find_lump(key_of(NEWEST_LUMP)) >= 0 { stop_with("\nThis is the newest version of Heretic, which can't be played here yet.\nThe one for DOS can. Steam puts it in Heretic + Hexen/dos/base/heretic.") }
 }

@@ -388,7 +388,7 @@ pub fn tour_do(verb: str, a: i32, b: i32) -> bool needs { doom.Play } {
         _ => (),
     }
     if verb == "view" { doom.set_screenblocks(a); doom.set_view(a, 0); return true }
-    let known: [str; 15] = ["visit", "power", "cheat", "light", "die", "harm", "give", "use", "turn", "hurt", "meet", "weapon", "join", "slay", "fall"]
+    let known: [str; 16] = ["supply", "visit", "power", "cheat", "light", "die", "harm", "give", "use", "turn", "hurt", "meet", "weapon", "join", "slay", "fall"]
     let is_known: bool = false
     for k in known { if k == verb { is_known = true } }
     if !is_known { return false }
@@ -404,6 +404,14 @@ pub fn tour_do(verb: str, a: i32, b: i32) -> bool needs { doom.Play } {
         "cheat" => me.set_cheats(me.cheats() ^ a),
         "die" => if who.some() { doom.damage_mobj(who, doom.NO_MOBJ, doom.NO_MOBJ, DEADLY) },
         "harm" => if who.some() { doom.damage_mobj(who, doom.NO_MOBJ, doom.NO_MOBJ, b) },
+        // Every player, with all the weapons too. Only here, not in the reference.
+        "supply" => for i in 0i32..doom.MAX_PLAYERS {
+            if !doom.playing(i) { continue }
+            let p: doom.Player = doom.player_at(i)
+            for kind in 1i32..16 { for _ in 0i32..a { let _ = give_artifact(p, kind) } }
+            for w in 0i32..WEAPONS_OF_EACH { p.set_owns(w, true) }
+            for n in 0i32..MANA_KINDS { p.set_mana(n, MOST_MANA) }
+        },
         "give" => for _ in 0i32..b { let _ = give_artifact(me, a) },
         "use" => use_artifact(me, a),
         "turn" => if a < 0 { let _ = turn_player(me) } else if a == 0 { if me.morphtics() != 0 && me.health() > 0 { let _ = turn_player_back(me) } } else {

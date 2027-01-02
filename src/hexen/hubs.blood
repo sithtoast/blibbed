@@ -80,6 +80,7 @@ priv fn take_leave(p: doom.Player) needs { doom.Play } {
 /// Ends the level, and shows what comes between it and the next, or the end of the game.
 pub fn end_level() needs { doom.Play } {
     doom.set_gameaction(doom.GA_NOTHING)
+    if doom.demo_ends_early() { return }
     for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { take_leave(doom.player_at(i)) } }
     if doom.plans().leave_map() == -1 && doom.plans().leave_group() == -1 { doom.set_gameaction(doom.GA_VICTORY); return }
     doom.set_gamestate(doom.GS_INTERMISSION)

@@ -6,28 +6,34 @@ namespace heretic
 priv const REACH: i32 = 1600
 priv const CENTRE: i32 = 128
 /// The pitch of a sound as it was recorded. Each starts a little higher or lower.
-priv const AS_RECORDED: i32 = 127
-priv const NO_SLOT: i32 = -1
+pub const AS_RECORDED: i32 = 127
+pub const NO_SLOT: i32 = -1
 /// In the place of the address of who hears it all, before there is a player.
-priv const NOBODY: u64 = 1
+pub const NOBODY: u64 = 1
 
 /// What a slot of the mixer is for: whether it plays, or did when last looked at, which sound, the address of what makes it or 0, and
 /// how much it matters.
 @derive(Copy)
 @repr(C)
-pub struct Made { on: bool, id: i32, from: u64, matters: i32 }
+pub struct Made {
+    on: bool, id: i32, from: u64, matters: i32,
+    /// How loud it was asked for, from 0 to 127. Only Hexen's need not be 127.
+    loud: i32,
+}
 
-/// What Heretic's sounds remember. It starts as all zeros.
+pub const NOTHING_MADE: Made = Made { on: false, id: 0, from: 0, matters: 0, loud: 0 }
+
+/// What Heretic's sounds remember, and Hexen's. It starts as all zeros.
 @repr(C)
 pub struct Heard {
-    made: [Made; 8],
+    pub made: [Made; 8],
     /// The slot with the wind or another of its kind, as only one can play, and where to start to look for one to take.
     wind: i32, turn: i32,
     /// How loud a sound is at each distance, in memory of its own, and the volume: of what is as near as can be, and of all else.
     /// The second only changes when the menu closes.
-    curve: u64, near: i32, volume: i32,
+    pub curve: u64, near: i32, volume: i32,
     /// The song that was asked for last, plus 1, and whether there was any. Then whether the volume stopped the music.
-    song: i32, any_song: bool, silent: bool,
+    pub song: i32, any_song: bool, silent: bool,
 }
 
 /// Puts what matters about the sounds where patches can change it.
@@ -60,8 +66,9 @@ pub fn prepare_sounds(mut s: doom.Sound, volume: i32, music_volume: i32) needs {
     s.set_loudness(music_volume)
 }
 
-priv fn listener() -> u64 needs { doom.Vars, std.Unsafe } {
-    let ears: doom.Mobj = doom.player_at(doom.consoleplayer()).mo()
+/// Where the one who hears it all is. In Hexen it's whoever's view shows.
+pub fn listener() -> u64 needs { doom.Vars, std.Unsafe } {
+    let ears: doom.Mobj = doom.player_at(if doom.is_hexen() { doom.displayplayer() } else { doom.consoleplayer() }).mo()
     if ears.some() { ears.at } else { NOBODY }
 }
 
@@ -74,7 +81,7 @@ priv fn place_of(at: u64) -> (i32, i32) needs { std.Unsafe } {
 
 /// How far it is from one to the other, in units of the map.
 @overflow(wrap)
-priv fn how_far(ears: u64, from: u64) -> i32 needs { std.Unsafe } {
+pub fn how_far(ears: u64, from: u64) -> i32 needs { std.Unsafe } {
     let (x, y) = place_of(ears)
     let (there_x, there_y) = place_of(from)
     std.num.max(doom.distance(there_x - x, there_y - y) >> 16, 0)
@@ -86,7 +93,7 @@ priv fn loudness(s: doom.Sound, far: i32) -> i32 needs { std.Unsafe } {
 
 /// From which side something is heard. It goes by where the last frame was seen from. What is just behind you can give more than the 254 of the far right.
 @overflow(wrap)
-priv fn side_of(ears: u64, from: u64) -> i32 needs { doom.Vars, std.Unsafe } {
+pub fn side_of(ears: u64, from: u64) -> i32 needs { doom.Vars, std.Unsafe } {
     if ears == from { return CENTRE }
     let (x, y) = place_of(ears)
     let (there_x, there_y) = place_of(from)
@@ -96,7 +103,7 @@ priv fn side_of(ears: u64, from: u64) -> i32 needs { doom.Vars, std.Unsafe } {
     if place > 192 { 512 - place } else { place }
 }
 
-priv fn is_area(at: u64) -> bool needs { doom.Vars, std.Unsafe } { at >= doom.sector_at(0).at && at < doom.sector_at(doom.numsectors()).at }
+pub fn is_area(at: u64) -> bool needs { doom.Vars, std.Unsafe } { at >= doom.sector_at(0).at && at < doom.sector_at(doom.numsectors()).at }
 
 /// Whether what is at `from` can make several sounds at once. Players can. For an area the original looks in the place where a thing has its
 /// player, and finds the tag of the area after the next.
@@ -145,13 +152,18 @@ priv fn free_slot(s: doom.Sound) -> i32 {
     NO_SLOT
 }
 
-/// Finds a slot for a sound: a free one, or that of one that matters no more. -1 when there's none.
+/// Finds a slot for a sound, or -1. Only one wind can blow.
 priv fn find_slot(mut s: doom.Sound, id: i32, much: i32) -> i32 needs { doom.Libc, doom.Vars, std.Unsafe } {
     if id >= SFX_WIND {
         let wind: i32 = s.heretic.wind
         if wind != NO_SLOT && matters(id) <= matters(s.heretic.made[wind.to_u64()].id) { return NO_SLOT }
         s.heretic.wind = NO_SLOT
     }
+    take_slot(mut s, much)
+}
+
+/// Finds a slot: a free one, or that of a sound that matters no more. -1 when there's none.
+pub fn take_slot(mut s: doom.Sound, much: i32) -> i32 needs { doom.Libc, doom.Vars, std.Unsafe } {
     let free: i32 = free_slot(s)
     if free != NO_SLOT { return free }
     s.heretic.turn = (s.heretic.turn + 1) % doom.SOUND_SLOTS
@@ -186,7 +198,7 @@ pub fn make_sound(mut s: doom.Sound, from: u64, id: i32) needs { doom.Raw } {
     let (loud, place) = (loudness(s, far), side_of(ears, maker))
     let up: i32 = doom.other_random() & 7
     s.start_at(slot, id, loud, place, AS_RECORDED + up - (doom.other_random() & 7))
-    s.heretic.made[slot.to_u64()] = Made { on: true, id: id, from: maker, matters: much }
+    s.heretic.made[slot.to_u64()] = Made { on: true, id: id, from: maker, matters: much, loud: 127 }
     if id >= SFX_WIND { s.heretic.wind = slot }
 }
 
@@ -197,7 +209,7 @@ pub fn make_ambient(mut s: doom.Sound, id: i32, loud: i32) needs { doom.Raw } {
     if slot == NO_SLOT { return }
     let down: i32 = doom.other_random() & 3
     s.start_at(slot, id, (loud * (doom.sfx_volume() + 1) * 8) >> 7, CENTRE, AS_RECORDED - down + (doom.other_random() & 3))
-    s.heretic.made[slot.to_u64()] = Made { on: true, id: id, from: listener(), matters: 1 }
+    s.heretic.made[slot.to_u64()] = Made { on: true, id: id, from: listener(), matters: 1, loud: 127 }
 }
 
 /// Moves the sounds as the player and what makes them move, and frees the slots of those that ended.
@@ -228,8 +240,12 @@ pub fn begin_level_sounds(mut s: doom.Sound) needs { doom.Raw } {
     let i: doom.LevelInfo = doom.info_here()
     let said: i32 = if !i.some() || i.music() == song_key(usual) { -1 } else { doom.lump_if(i.music()) }
     if said >= 0 { play_song(mut s, song_of_lump(said), true) } else { play_song(mut s, usual, true) }
+    hush_all(mut s)
+}
+
+pub fn hush_all(mut s: doom.Sound) needs { doom.Libc, doom.Vars, std.Unsafe } {
     for n in 0u64..doom.SOUND_SLOTS.to_u64() { if s.heretic.made[n].on { let from: u64 = s.heretic.made[n].from; hush(mut s, from) } }
-    for n in 0u64..doom.SOUND_SLOTS.to_u64() { s.heretic.made[n] = Made { on: false, id: 0, from: 0, matters: 0 } }
+    for n in 0u64..doom.SOUND_SLOTS.to_u64() { s.heretic.made[n] = NOTHING_MADE }
 }
 
 /// The name of a song's lump, as a key, or 0.
@@ -247,9 +263,9 @@ pub fn play_song(mut s: doom.Sound, song: i32, looping: bool) needs { doom.Raw }
 priv const FIRST_LUMP: i32 = 10000
 pub fn song_of_lump(n: i32) -> i32 { FIRST_LUMP + n }
 
-/// Plays the song in a lump, which has the number `song` here.
-priv fn play_lump(mut s: doom.Sound, song: i32, lump: i32, looping: bool) needs { doom.Raw } {
-    if song + 1 == s.heretic.song { return }
+/// Plays the song in a lump, which has the number `song` here, unless that's the one asked for last. -1 never is.
+pub fn play_lump(mut s: doom.Sound, song: i32, lump: i32, looping: bool) needs { doom.Raw } {
+    if song + 1 == s.heretic.song && song >= 0 { return }
     if s.heretic.any_song { s.stop_music() }
     s.start_music(lump, looping)
     s.heretic.any_song = true
@@ -270,7 +286,7 @@ pub fn list_made(s: doom.Sound) needs { doom.Raw } {
         let m: Made = s.heretic.made[i.to_u64()]
         let y: i32 = 40 + i * 10
         if m.from == 0 { write(1, y, doom.worded("------")); continue }
-        write(1, y, name_of(m.id).upper())
+        write(1, y, if doom.is_hexen() { hexen.recording_name(m.id) } else { name_of(m.id).upper() })
         let (x, there_y) = place_of(m.from)
         let nothing: bool = m.from == NOBODY || is_area(m.from)
         let kind: i32 = if nothing { 0 } else { doom.Mobj { at: m.from }.kind() }

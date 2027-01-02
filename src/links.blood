@@ -146,6 +146,10 @@ pub extern service Parts {
     @c_symbol("part_start_level_music") fn start_level_music_fn() -> std.ffi.CFn<Kept>
     fn start_sound(at: u64, a0: u64, a1: i32) = "part_start_sound"
     @c_symbol("part_start_sound") fn start_sound_fn() -> std.ffi.CFn<Kept>
+    fn start_sound_at(at: u64, a0: u64, a1: i32, a2: i32) = "part_start_sound_at"
+    @c_symbol("part_start_sound_at") fn start_sound_at_fn() -> std.ffi.CFn<Kept>
+    fn is_sounding(at: u64, a0: u64, a1: i32) -> i32 = "part_is_sounding"
+    @c_symbol("part_is_sounding") fn is_sounding_fn() -> std.ffi.CFn<Kept>
     fn stop_sound(at: u64, a0: u64) = "part_stop_sound"
     @c_symbol("part_stop_sound") fn stop_sound_fn() -> std.ffi.CFn<Kept>
     fn update_sounds(at: u64, a0: u64) = "part_update_sounds"
@@ -796,6 +800,22 @@ pub fn start_sound(a0: u64, a1: i32) needs { Parts, Vars, std.Unsafe } {
     if sound_part() == 0 { return }
     let _ = Parts.start_sound_fn()
     Parts.start_sound(sound_part(), a0, a1)
+}
+
+@c_fn("part_start_sound_at")
+pub fn part_start_sound_at(mut p: Sound, a0: u64, a1: i32, a2: i32) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.make_at(a0, a1, a2) } }
+pub fn start_sound_at(a0: u64, a1: i32, a2: i32) needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return }
+    let _ = Parts.start_sound_at_fn()
+    Parts.start_sound_at(sound_part(), a0, a1, a2)
+}
+
+@c_fn("part_is_sounding")
+pub fn part_is_sounding(mut p: Sound, a0: u64, a1: i32) -> i32 { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { if p.is_making(a0, a1) { 1 } else { 0 } } }
+pub fn is_sounding(a0: u64, a1: i32) -> bool needs { Parts, Vars, std.Unsafe } {
+    if sound_part() == 0 { return false }
+    let _ = Parts.is_sounding_fn()
+    Parts.is_sounding(sound_part(), a0, a1) != 0
 }
 
 @c_fn("part_stop_sound")

@@ -3,16 +3,18 @@ namespace doom
 
 /// The rows of the page, and where each is.
 priv const ROW_NAME: u64 = 0
-priv const ROW_ADDRESS: u64 = 1
-priv const ROW_LEVEL: u64 = 2
-priv const ROW_SKILL: u64 = 3
-priv const ROW_FIGHT: u64 = 4
-priv const ROW_MINUTES: u64 = 5
-priv const ROW_MONSTERS: u64 = 6
-priv const ROW_PORT: u64 = 7
-priv const FIELDS: u64 = 8
-priv const ROWS_Y: [u64; 8] = [3, 7, 11, 12, 13, 14, 15, 16]
-priv const ROW_LABELS: [str; 8] = ["Your name", "Its address", "Level", "Difficulty", "The players", "Each level ends", "Monsters", "UDP port"]
+/// Only for Hexen.
+priv const ROW_CLASS: u64 = 1
+priv const ROW_ADDRESS: u64 = 2
+priv const ROW_LEVEL: u64 = 3
+priv const ROW_SKILL: u64 = 4
+priv const ROW_FIGHT: u64 = 5
+priv const ROW_MINUTES: u64 = 6
+priv const ROW_MONSTERS: u64 = 7
+priv const ROW_PORT: u64 = 8
+priv const FIELDS: u64 = 9
+priv const ROWS_Y: [u64; 9] = [3, 4, 7, 11, 12, 13, 14, 15, 16]
+priv const ROW_LABELS: [str; 9] = ["Your name", "Your class", "Its address", "Level", "Difficulty", "The players", "Each level ends", "Monsters", "UDP port"]
 priv const LABEL_X: u64 = 4
 priv const VALUE_X: u64 = 22
 priv const VALUE_W: u64 = 42
@@ -22,6 +24,13 @@ priv const GO_W: u64 = 12
 
 priv const SKILLS_SAID: [str; 5] = ["I'm too young to die", "Hey, not too rough", "Hurt me plenty", "Ultra-Violence", "Nightmare!"]
 priv const HERETIC_SKILLS_SAID: [str; 5] = ["Thou needeth a wet-nurse", "Yellowbellies-r-us", "Bringest them oneth", "Thou art a smite-meister", "Black plague possesses thee"]
+priv const CLASSES_SAID: [str; 3] = ["Fighter", "Cleric", "Mage"]
+/// Hexen's, which each class has its own names for.
+priv const HEXEN_SKILLS_SAID: [[str; 5]; 3] = [
+    ["Squire", "Knight", "Warrior", "Berserker", "Titan"], ["Altar boy", "Acolyte", "Priest", "Cardinal", "Pope"], ["Apprentice", "Enchanter", "Sorcerer", "Warlock", "Archimage"],
+]
+/// How many levels Hexen can start on.
+priv const HEXEN_LEVELS: i64 = 31
 priv const FIGHTS: [str; 3] = ["Fight the monsters together", "Fight each other", "Fight each other, and items come back"]
 priv const MINUTES: [i64; 8] = [0, 5, 10, 15, 20, 30, 45, 60]
 /// The longest name that the others see, and the longest address.
@@ -32,6 +41,8 @@ priv const LONGEST_ADDRESS: u64 = 60
 @derive(std.Json, std.Eq, std.Show)
 pub struct Party {
     name: str = "",
+    /// Which of `CLASSES_SAID`, in Hexen.
+    class: i64 = 0,
     /// Whether to join a game, at `address`, or else to open one.
     joins: bool = false,
     address: str = "",
@@ -54,8 +65,9 @@ pub struct Others {
     /// Whether the game is like Doom II, with one row of levels, and otherwise how many episodes it can have.
     second: bool = true,
     episodes: i64 = 4,
-    /// Whether it's Heretic, which has only one way to fight each other.
+    /// Whether it's Heretic or Hexen, which have only one way to fight each other.
     heretic: bool = false,
+    hexen: bool = false,
     /// What's played: the game and its add-ons.
     what: str = "",
     /// Whether Shift is down.
@@ -77,12 +89,15 @@ pub fn new_others(kept: Party) -> Others {
 pub fn Others.play(mut o: Others, game: Found, add_ons: Vec<Found>) {
     let second: bool = game.goes_with == SECOND_GAME
     let heretic: bool = game.goes_with == HERETIC_GAME
-    // Its sixth episode is three levels that no menu has.
+    let hexen: bool = game.goes_with == HEXEN_GAME
+    // Heretic's sixth episode is three levels that no menu has.
     let episodes: i64 = if game.shareware { 1 } else if !add_ons.is_empty() { 9 } else if heretic { if game.levels.contains("-E5") || game.levels.contains("-E6") { 5 } else { 3 } } else { 4 }
-    if second != o.second || episodes != o.episodes || heretic != o.heretic { o.party.level = 0 }
-    if heretic && o.party.fight == 2 { o.party.fight = 1 }
+    if second != o.second || episodes != o.episodes || heretic != o.heretic || hexen != o.hexen { o.party.level = 0 }
+    if (heretic || hexen) && o.party.fight == 2 { o.party.fight = 1 }
     o.second = second
     o.heretic = heretic
+    o.hexen = hexen
+    if !hexen && o.at == ROW_CLASS { o.at = ROW_NAME }
     o.episodes = episodes
     o.what = game.title.clone()
     for i in 0u64..add_ons.len() { o.what = "${o.what}${if i == 0 { " with " } else { ", " }}${add_ons[i].title}" }
@@ -90,6 +105,8 @@ pub fn Others.play(mut o: Others, game: Found, add_ons: Vec<Found>) {
 
 priv fn Others.level_name(o: Others, level: i64) -> str {
     if level == 0 { return "The first" }
+    // By the numbers that the original starts them with. They have names, but only in the game.
+    if o.hexen { return "Level $level" }
     if o.second { "MAP${if level < 10 { "0" } else { "" }}$level" } else { "E${(level - 1) / 9 + 1}M${(level - 1) % 9 + 1}" }
 }
 
@@ -98,9 +115,10 @@ priv fn Others.value(o: Others, row: u64) -> str {
     let p: Party = o.party
     match row {
         ROW_NAME => p.name.clone(),
+        ROW_CLASS => CLASSES_SAID[p.class.to_u64()],
         ROW_ADDRESS => p.address.clone(),
         ROW_LEVEL => o.level_name(p.level),
-        ROW_SKILL => (if o.heretic { HERETIC_SKILLS_SAID } else { SKILLS_SAID })[(p.skill - 1).to_u64()],
+        ROW_SKILL => (if o.hexen { HEXEN_SKILLS_SAID[p.class.to_u64()] } else if o.heretic { HERETIC_SKILLS_SAID } else { SKILLS_SAID })[(p.skill - 1).to_u64()],
         ROW_FIGHT => FIGHTS[p.fight.to_u64()],
         ROW_MINUTES => if p.fight == 0 { "at its exit" } else if p.minutes == 0 { "at its exit" } else { "after ${p.minutes} minutes, or at its exit" },
         ROW_MONSTERS => if p.monsters { "Yes" } else { "No" },
@@ -117,9 +135,10 @@ priv fn round(n: i64, by: i64, count: i64) -> i64 { (n + by + count) % count }
 /// Goes to the next choice of the row the keys are at, or to the one before.
 priv fn Others.turn(mut o: Others, by: i64) {
     match o.at {
-        ROW_LEVEL => o.party.level = round(o.party.level, by, if o.second { 33 } else { o.episodes * 9 + 1 }),
+        ROW_CLASS => o.party.class = round(o.party.class, by, 3),
+        ROW_LEVEL => o.party.level = round(o.party.level, by, if o.hexen { HEXEN_LEVELS + 1 } else if o.second { 33 } else { o.episodes * 9 + 1 }),
         ROW_SKILL => o.party.skill = round(o.party.skill - 1, by, 5) + 1,
-        ROW_FIGHT => o.party.fight = round(o.party.fight, by, if o.heretic { 2 } else { 3 }),
+        ROW_FIGHT => o.party.fight = round(o.party.fight, by, if o.heretic || o.hexen { 2 } else { 3 }),
         ROW_MINUTES => {
             if o.party.fight == 0 { return }
             let i: i64 = 0
@@ -167,7 +186,7 @@ priv fn Others.type(mut o: Others, text: str) {
 }
 
 /// Whether Enter joins a game, or opens one, where the keys are.
-priv fn Others.joins_here(o: Others) -> bool { if o.at == ROW_NAME { o.party.joins } else { o.at == ROW_ADDRESS } }
+priv fn Others.joins_here(o: Others) -> bool { if o.at == ROW_NAME || o.at == ROW_CLASS { o.party.joins } else { o.at == ROW_ADDRESS } }
 
 /// Joins or opens a game, if all it needs is there.
 priv fn Others.go(mut o: Others) -> Next {
@@ -185,15 +204,18 @@ priv fn Others.go(mut o: Others) -> Next {
     .Stay
 }
 
+/// `row`, or the one after or before it if that isn't there in this game.
+priv fn Others.beside(o: Others, row: u64, after: bool) -> u64 { if row != ROW_CLASS || o.hexen { row } else if after { ROW_ADDRESS } else { ROW_NAME } }
+
 /// A key was pressed, by SDL's number. `again` says that it's still down from before. `.Leave` goes back to the lists, and
 /// `.Play` starts.
 pub fn Others.press(mut o: Others, sym: i32, again: bool) -> Next {
     if sym == 27 { return if again { .Stay } else { .Leave } }
     if sym == 13 || sym == 0x40000058 { return if again { .Stay } else { o.note = ""; o.go() } }
     match sym {
-        9 => o.at = if o.shift { (o.at + FIELDS - 1) % FIELDS } else { (o.at + 1) % FIELDS },
-        0x40000051 => o.at = std.num.min(o.at + 1, FIELDS - 1),
-        0x40000052 => o.at = std.num.max(o.at, 1) - 1,
+        9 => o.at = if o.shift { o.beside((o.at + FIELDS - 1) % FIELDS, false) } else { o.beside((o.at + 1) % FIELDS, true) },
+        0x40000051 => o.at = o.beside(std.num.min(o.at + 1, FIELDS - 1), true),
+        0x40000052 => o.at = o.beside(std.num.max(o.at, 1) - 1, false),
         0x4000004f => o.turn(1),
         0x40000050 => o.turn(-1),
         8 | 127 => if is_typed(o.at) { o.note = ""; o.type(without_last(o.value(o.at))) },
@@ -209,7 +231,7 @@ pub fn Others.press(mut o: Others, sym: i32, again: bool) -> Next {
 pub fn Others.click(mut o: Others, x: u64, y: u64) -> Next {
     if y == 24 { return if x >= GO_X && x < GO_X + GO_W { o.note = ""; o.go() } else { .Stay } }
     for row in 0u64..FIELDS {
-        if ROWS_Y[row] != y || x < LABEL_X || x >= VALUE_X + VALUE_W { continue }
+        if ROWS_Y[row] != y || (row == ROW_CLASS && !o.hexen) || x < LABEL_X || x >= VALUE_X + VALUE_W { continue }
         o.at = row
         if x >= VALUE_X { o.turn(1) }
     }
@@ -234,6 +256,7 @@ pub fn Others.draw(o: Others) -> Sheet {
     s.write(2, 5, 40, "Join a game", ACCENT)
     s.write(2, 9, 40, "Or open one", ACCENT)
     for row in 0u64..FIELDS {
+        if row == ROW_CLASS && !o.hexen { continue }
         let (y, here) = (ROWS_Y[row], row == o.at)
         // This one only counts when they fight each other.
         let idle: bool = row == ROW_MINUTES && o.party.fight == 0
@@ -280,7 +303,7 @@ priv const OTHERS_FILE: str = "others.json"
 /// Brings what was read within the limits that the page has.
 priv fn Party.within(p: Party) -> Party {
     Party {
-        name: first_letters(p.name, LONGEST_NAME), joins: p.joins, address: first_letters(p.address, LONGEST_ADDRESS), level: 0, skill: std.num.clamp(p.skill, 1, 5),
+        name: first_letters(p.name, LONGEST_NAME), class: std.num.clamp(p.class, 0, 2), joins: p.joins, address: first_letters(p.address, LONGEST_ADDRESS), level: 0, skill: std.num.clamp(p.skill, 1, 5),
         fight: std.num.clamp(p.fight, 0, 2), minutes: if MINUTES.any({ m => m == p.minutes }) { p.minutes } else { 0 }, monsters: p.monsters, port: std.num.clamp(p.port, 1, 65535),
     }
 }
@@ -303,16 +326,17 @@ pub fn save_party(dir: str, p: Party) needs { std.sys.Fs, std.sys.Stdio } {
     }
 }
 
-/// The options that ask for this. `second` says that the game is like Doom II.
-pub fn Party.words(p: Party, second: bool) -> Vec<str> {
+/// The options that ask for this, for a game of the kind that `Found.goes_with` says.
+pub fn Party.words(p: Party, game: i32) -> Vec<str> {
     // If it doesn't work, the picker comes back.
     let out: Vec<str> = ["-askagain"]
     if !p.name.is_empty() { out.push("-playername"); out.push(p.name.clone()) }
+    if game == HEXEN_GAME { out.push("-class"); out.push("${p.class}") }
     if p.joins { out.push("-connect"); out.push(p.address.clone()); return out }
     for w in ["-privateserver", "-port", "${p.port}", "-skill", "${p.skill}"] { out.push(w.clone()) }
     if p.level > 0 {
         out.push("-warp")
-        if second { out.push("${p.level}") } else { out.push("${(p.level - 1) / 9 + 1}"); out.push("${(p.level - 1) % 9 + 1}") }
+        if game == SECOND_GAME || game == HEXEN_GAME { out.push("${p.level}") } else { out.push("${(p.level - 1) / 9 + 1}"); out.push("${(p.level - 1) % 9 + 1}") }
     }
     if p.fight == 1 { out.push("-deathmatch") }
     if p.fight == 2 { out.push("-altdeath") }
@@ -337,7 +361,7 @@ test "joining from the page" {
     assert o.party.address == "10.0.19:77x" && o.note.is_empty()
     let _ = o.press(8, false)
     assert o.draw().row(7).contains("10.0.19:77_") && o.draw().row(24).ends_with("Enter: Join") && o.press(13, true) == .Stay && o.press(13, false) == .Play && o.party.joins
-    assert std.text.join(o.party.words(true), " ") == "-askagain -playername Ann -connect 10.0.19:77" && o.press(27, false) == .Leave
+    assert std.text.join(o.party.words(SECOND_GAME), " ") == "-askagain -playername Ann -connect 10.0.19:77" && o.press(27, false) == .Leave
     for _ in 0i32..90 { o.keys("a") }
     assert o.party.address.len() == LONGEST_ADDRESS && o.draw().row(7).ends_with("aaaa_")
 }
@@ -345,7 +369,7 @@ test "joining from the page" {
 test "opening a game from the page" {
     let o: Others = new_others(Party { name: "Ann" })
     o.play(Found { path: "/d2", title: "Doom II", file: "d2", whole: true, goes_with: SECOND_GAME }, [Found { path: "/a", title: "One", file: "a" }, Found { path: "/b", title: "Two", file: "b" }])
-    assert o.at == ROW_LEVEL && o.draw().row(20) == "Doom II with One, Two" && std.text.join(o.party.words(true), " ") == "-askagain -playername Ann -privateserver -port 2342 -skill 3"
+    assert o.at == ROW_LEVEL && o.draw().row(20) == "Doom II with One, Two" && std.text.join(o.party.words(SECOND_GAME), " ") == "-askagain -playername Ann -privateserver -port 2342 -skill 3"
     let _ = o.press(0x40000050, false)
     assert o.party.level == 32 && o.draw().row(11).contains("< MAP32 >")
     let _ = o.press(0x4000004f, false); let _ = o.press(0x4000004f, false)
@@ -356,7 +380,7 @@ test "opening a game from the page" {
     assert o.party.minutes == 0
     let _ = o.click(VALUE_X, ROWS_Y[ROW_FIGHT]); let _ = o.click(VALUE_X, ROWS_Y[ROW_MINUTES]); let _ = o.click(VALUE_X, ROWS_Y[ROW_MONSTERS]); let _ = o.click(LABEL_X, ROWS_Y[ROW_SKILL])
     assert o.at == ROW_SKILL && o.press(0x40000050, false) == .Stay
-    assert std.text.join(o.party.words(true), " ") == "-askagain -playername Ann -privateserver -port 2342 -skill 2 -warp 1 -deathmatch -timer 5 -keeprules -nomonsters"
+    assert std.text.join(o.party.words(SECOND_GAME), " ") == "-askagain -playername Ann -privateserver -port 2342 -skill 2 -warp 1 -deathmatch -timer 5 -keeprules -nomonsters"
     // A port that can't be.
     let _ = o.click(VALUE_X, ROWS_Y[ROW_PORT])
     o.keys("9")
@@ -369,7 +393,7 @@ test "opening a game from the page" {
     o.play(Found { path: "/d", title: "Doom", file: "d", whole: true, goes_with: FIRST_GAME }, [])
     assert o.party.level == 0
     o.party.level = 17
-    assert o.level_name(17) == "E2M8" && std.text.join(o.party.words(false), " ").contains("-warp 2 8 ")
+    assert o.level_name(17) == "E2M8" && std.text.join(o.party.words(FIRST_GAME), " ").contains("-warp 2 8 ")
     o.party.fight = 2
     o.play(Found { path: "/h", title: "Heretic", file: "h", whole: true, goes_with: HERETIC_GAME, levels: "E1M1-E6M3" }, [])
     assert o.party.level == 0 && o.party.fight == 1 && o.draw().row(12).contains("Yellowbellies-r-us")
@@ -379,6 +403,22 @@ test "opening a game from the page" {
     o.at = ROW_FIGHT
     let _ = o.press(0x4000004f, false)
     assert o.party.fight == 0
+    // Hexen has classes too. No other game stops at that row.
+    o.at = ROW_NAME
+    let _ = o.press(0x40000051, false)
+    assert o.at == ROW_ADDRESS && !o.draw().row(4).contains("class")
+    o.party.level = 3; o.party.skill = 2; o.party.fight = 2
+    o.play(Found { path: "/x", title: "Hexen", file: "x", whole: true, goes_with: HEXEN_GAME }, [])
+    let _ = o.press(0x40000052, false)
+    assert o.at == ROW_CLASS && o.party.level == 0 && o.party.fight == 1 && o.draw().row(4).contains("< Fighter >") && o.draw().row(12).contains("Knight")
+    let _ = o.press(0x40000050, false)
+    assert o.party.class == 2 && o.draw().row(12).contains("Enchanter")
+    o.at = ROW_LEVEL
+    let _ = o.press(0x40000050, false)
+    assert o.draw().row(11).contains("< Level 31 >") && std.text.join(o.party.words(HEXEN_GAME), " ").contains("-class 2 -privateserver") && std.text.join(o.party.words(HEXEN_GAME), " ").contains("-warp 31 -deathmatch")
+    o.at = ROW_CLASS
+    o.play(Found { path: "/h", title: "Heretic", file: "h", whole: true, goes_with: HERETIC_GAME, levels: "E1M1-E6M3" }, [])
+    assert o.at == ROW_NAME
 }
 
 test "how to play with others is kept" {

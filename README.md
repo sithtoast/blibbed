@@ -12,7 +12,7 @@
 
 </div>
 
-Blibbed (blood and gibbed) plays Doom, Doom II, Final Doom and [Heretic](docs/playing.md#heretic) from your own copy of the games. No game data is included. It's the Doom engine, moved from C to [Blood](https://github.com/anomalyco/blood) piece by piece, until no C was left.
+Blibbed (blood and gibbed) plays Doom, Doom II, Final Doom, [Heretic](docs/playing.md#heretic) and [Hexen](docs/playing.md#hexen) from your own copy of the games. No game data is included. It's the Doom engine, moved from C to [Blood](https://github.com/anomalyco/blood) piece by piece, until no C was left.
 
 - **As in 1994.** It looks and plays like the original, and every step was checked against the C engine, frame by frame.
 - **[Crispy mode](docs/playing.md#crispy-mode).** Alt+C gives you a sharper picture, smoother motion and wide screens. Ten extras, from a crosshair to lamps that shine in the dark, are off until you turn them on.
@@ -47,6 +47,6 @@ GPL-2.0, like the Doom source it comes from. See [LICENSE](LICENSE).
 
 - `src/sound/music.blood` follows `i_oplmusic.c` from [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom) by Simon Howard and others, GPL-2.0 or later.
 - `src/net/` and `src/sums.blood` follow Chocolate Doom's network code, GPL-2.0 or later.
-- `src/heretic/`, and what Heretic changes elsewhere, follow the source of Heretic by Raven Software, as it is in Chocolate Doom, GPL-2.0 or later.
+- `src/heretic/` and `src/hexen/`, and what Heretic and Hexen change elsewhere, follow the source of those games by Raven Software, as it is in Chocolate Doom, GPL-2.0 or later.
 - The letters of the picker, in `src/letters.blood`, are from font8x8 by Daniel Hepper and Marcel Sondaar, which is in the public domain.
 - `src/sound/opl.blood` follows [Nuked OPL3](https://github.com/nukeykt/Nuked-OPL3) 1.8 by Nuke.YKT, LGPL-2.1 or later.

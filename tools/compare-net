@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Plays games of two to four players, of Doom and of Heretic, each in a program of their own on this computer, and checks that every tic of the
+"""Plays games of two to four players, of Doom, Heretic and Hexen, each in a program of their own on this computer, and checks that every tic of the
 game is the same for all of them. They have no window and make no sound, and only listen to this computer. In some games
 the network is bad: packets get lost, arrive twice, late or in another order.
 Usage: tools/compare-net [-e PROGRAM] [NAME...]     (default: builds this tree, and plays all of them at once: a minute and a half)
-The games' WADs are looked for in DOOM_WADS (default: Steam's), and Heretic's DOS version is HERETIC_WAD (default: Steam's). What each program said stays in .compare/net."""
+The games' WADs are looked for in DOOM_WADS (default: Steam's), Heretic's DOS version is HERETIC_WAD, and Hexen's is HEXEN_WAD (default: Steam's). What each program said stays in .compare/net."""
 import json, os, random, select, shutil, socket, struct, subprocess, sys, threading, time
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 out = root + "/.compare/net"
 wads = os.environ.get("DOOM_WADS", "/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base")
 heretic = os.environ.get("HERETIC_WAD", wads + "/../../Heretic + Hexen/dos/base/heretic/HERETIC.WAD")
+hexen = os.environ.get("HEXEN_WAD", wads + "/../../Heretic + Hexen/dos/base/hexen/HEXEN.WAD")
 KEYS = [0x40000052, 0x40000051, 0x40000050, 0x4000004F, 0x400000E0, 0x400000E1, 32, 44, 46, 49, 50, 51]
 # In Heretic, also the rest of the weapons, keys to look and to fly, and those for the artifacts: the list, using one, and one for
 # each of them, which has none at first.
@@ -17,8 +18,12 @@ QUICK = dict(quartz_flask="z", mystic_urn="x", time_bomb="c", tome_of_power="v",
     wings_of_wrath="f", torch="h", morph_ovum="a")
 HERETIC_KEYS = KEYS + [52, 53, 54, 55, 0x4000004B, 0x4000004B, 0x40000049, 0x4000004A, 0x4000004E, 127, 0x4000004D, 91, 93, 93, 13, 13] + [ord(k) for k in QUICK.values()]
 
+# Hexen's: looking, flying and the artifacts as in Heretic, jumping, and using one of each or of some kinds, as the keys are at first.
+HEXEN_KEYS = KEYS + [47, 47, 47, 0x4000004B, 0x40000049, 0x4000004A, 0x4000004E, 127, 0x4000004D, 91, 93, 93, 13, 13, 8, 92, 48, 57, 56, 55, 54, 53]
+
 
 def find(name):
+    if name == "hexen.wad" and os.path.exists(hexen): return hexen
     if name == "heretic.wad" and os.path.exists(heretic): return heretic
     for folder, _, files in os.walk(wads):
         for f in files:
@@ -104,12 +109,13 @@ def make_add_on(path, wad, place, other, goes):
     with open(path, "wb") as f: f.write(b"PWAD" + struct.pack("<ii", len(lumps), 12 + len(body)) + body + entries)
 
 
-def play(number, name, lasts, options, network=None, wad="doom2.wad", extra={}, guests=[], again=None, homes=None):
+def play(number, name, lasts, options, network=None, wad="doom2.wad", extra={}, guests=[], again=None, homes=None, tics=None):
     """Plays one game, where player i stops at frame lasts[i]. With `again`, they then go on with the game they saved, with those
-    options. Returns whether all was well, and what to say about it."""
+    options. `tics` are orders for all of them, by tic. Returns whether all was well, and what to say about it."""
     folder, over, programs = f"{out}/{name}", threading.Event(), []
     port, *ways = free_ports(len(lasts))
     magic = wad == "heretic.wad"
+    some = HERETIC_KEYS if magic else HEXEN_KEYS if wad == "hexen.wad" else KEYS
     if homes == "supplies": homes = supply(folder + "-supplies", len(lasts))
     shutil.rmtree(folder, ignore_errors=True)
     if network:
@@ -124,8 +130,10 @@ def play(number, name, lasts, options, network=None, wad="doom2.wad", extra={}, 
             os.makedirs(data_in(home), exist_ok=True)
             with open(data_in(home) + "/keys.json", "w") as f: json.dump({"heretic": {name: [key] for name, key in QUICK.items()}}, f)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED", "DISPLAY", "WAYLAND", "XDG", "PULSE"))}
-        env.update(HOME=home, BLIBBED_LISTEN="127.0.0.1", BLIBBED_HASHES=home + "/hashes", BLIBBED_REPLAY=keys(number * 10 + i, last, extra.get(i, []), HERETIC_KEYS if magic else KEYS))
+        env.update(HOME=home, BLIBBED_LISTEN="127.0.0.1", BLIBBED_HASHES=home + "/hashes", BLIBBED_REPLAY=keys(number * 10 + i, last, extra.get(i, []), some))
+        if tics: env["BLIBBED_TICS"] = tics
         ask = ["--host", "--port", str(port), "--players", str(len(lasts)), *options] if i == 0 else ["--join", f"127.0.0.1:{ways[i - 1] if network else port}", *guests]
+        if wad == "hexen.wad": ask += ["--class", ["mage", "cleric", "fighter"][i % 3]]
         programs.append(subprocess.Popen([program, "--wad", path, *ask], cwd=home, env=env, stdin=subprocess.DEVNULL, stdout=open(home + "/said", "w"), stderr=subprocess.STDOUT))
         if i == 0: time.sleep(0.5)
     end, codes = time.time() + max(90, max(lasts) / 35 + 30), []
@@ -175,9 +183,15 @@ games = {
     "heretic-death": ([2330, 2300, 2330], ["--warp", "1 1", "--deathmatch", "--timer", "1"], (0.1, 0.1, 0.06), "heretic.wad"),
     "heretic-save": ([1000] * 2, ["--warp", "2 1", "--skill", "3"], None, "heretic.wad", {0: save + pause, 1: talk}, [], ["--warp", "2 1", "--skill", "3", "--load", "1"]),
     "heretic-fast": ([1300] * 3, ["--warp", "1 3", "--skill", "4", "--fast", "--respawn"], (0, 0, 0.03), "heretic.wad"),
+    "hexen": ([1300, 1250, 1200, 1300], ["--warp", "2", "--skill", "5"], None, "hexen.wad", {1: talk, 2: talk}),
+    "hexen-artifacts": ([1300] * 4, ["--warp", "5", "--skill", "4"], (0.02, 0, 0.03), "hexen.wad", {}, [], None, None, "20 supply 5, 600 supply 5"),
+    "hexen-death": ([2700, 2650, 2700], ["--warp", "1", "--deathmatch", "--timer", "1"], (0.1, 0.1, 0.06), "hexen.wad"),
+    "hexen-save": ([1000] * 2, ["--warp", "3", "--skill", "3"], None, "hexen.wad", {0: save + pause, 1: talk}, [], ["--warp", "3", "--skill", "3", "--load", "1"]),
+    "hexen-hub": ([1600] * 3, ["--warp", "2", "--skill", "4"], (0, 0, 0.03), "hexen.wad", {}, [], None, None, "400 leave 3 0, 800 leave 2 1, 1200 leave 4 0"),
     "heretic-add-on": ([3000, 2960, 3000], ["--warp", "1 2", "--deathmatch", "--timer", "1", *add_on], (0.02, 0, 0.03), "heretic.wad", {}, add_on),
 }
 if not os.path.exists(heretic): games = {name: game for name, game in games.items() if "heretic.wad" not in game}
+if not os.path.exists(hexen): games = {name: game for name, game in games.items() if "hexen.wad" not in game}
 asked = sys.argv[1:]
 program = None
 if asked[:1] == ["-e"]: program, asked = os.path.abspath(asked[1]), asked[2:]

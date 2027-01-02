@@ -1,0 +1,55 @@
+/// What Hexen's menus have of their own: the three classes, how hard each finds the game, and the pictures. The rest is Heretic's, in
+/// `src/heretic/menu.blood`. Once its `mn_menu.c`.
+namespace hexen
+
+pub const CLASS_LINES: [str; 3] = ["FIGHTER", "CLERIC", "MAGE"]
+/// What each class calls the ways to play, from the easiest, and how far right they start.
+pub const SKILL_LINES: [[str; 5]; 3] = [
+    ["SQUIRE", "KNIGHT", "WARRIOR", "BERSERKER", "TITAN"],
+    ["ALTAR BOY", "ACOLYTE", "PRIEST", "CARDINAL", "POPE"],
+    ["APPRENTICE", "ENCHANTER", "SORCERER", "WARLOCK", "ARCHIMAGE"],
+]
+pub const SKILLS_X: [i32; 3] = [120, 116, 112]
+/// What F11 says of how bright the picture is.
+priv const GAMMAS: [std.ffi.CStr; 5] = [c"GAMMA CORRECTION OFF", c"GAMMA CORRECTION LEVEL 1", c"GAMMA CORRECTION LEVEL 2", c"GAMMA CORRECTION LEVEL 3", c"GAMMA CORRECTION LEVEL 4"]
+
+/// The bull's picture is one of seven.
+priv const BULLS: i32 = 7
+
+pub fn draw_main_page(time: i32) needs { doom.Raw } {
+    let frame: i32 = time / 5 % BULLS
+    heretic.named("M_HTIC").draw(88, 0)
+    heretic.picture(doom.find_beside("FBULA0", (frame + 2) % BULLS)).draw(37, 80)
+    heretic.picture(doom.find_beside("FBULA0", frame)).draw(278, 80)
+}
+
+pub fn draw_class_page(class: i32, time: i32) needs { doom.Raw } {
+    heretic.write_large(34, 24, "CHOOSE CLASS:", false)
+    let (frame, walk) = match class { 0 => ("M_FBOX", "M_FWALK1"), 1 => ("M_CBOX", "M_CWALK1"), _ => ("M_MBOX", "M_MWALK1") }
+    heretic.named(frame).draw(174, 8)
+    heretic.picture(doom.find_beside(walk, time >> 3 & 3)).draw(198, 20)
+}
+
+pub fn draw_skill_page() needs { doom.Raw } { heretic.write_large(74, 16, "CHOOSE SKILL LEVEL:", false) }
+
+/// Starts a new game in the next tic.
+pub fn plan_new_game(class: i32, skill: i32) needs { doom.Vars, std.Unsafe } {
+    doom.set_class_of(doom.consoleplayer(), class)
+    doom.plan_game(skill, 1, 1)
+    heretic.spoil_bar()
+}
+
+/// Shows that the picture is brighter or darker now.
+pub fn show_gamma() needs { doom.Play } {
+    doom.set_bar_palette(-1)
+    flash()
+    show_message(doom.player_at(doom.consoleplayer()), GAMMAS[doom.usegamma().to_u64()])
+}
+
+/// Starts the level again, as F12 does. With the key for running there are monsters in it, and with the one for stepping aside none.
+pub fn reload(with: bool, without: bool) needs { doom.Vars, std.Unsafe } {
+    if with { doom.set_nomonsters(false) }
+    if without { doom.set_nomonsters(true) }
+    plan_level(doom.gameskill(), doom.gamemap())
+    show_message(doom.player_at(doom.consoleplayer()), c"LEVEL WARP")
+}

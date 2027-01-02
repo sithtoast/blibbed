@@ -25,7 +25,7 @@ pub struct Slot {
 @repr(C)
 pub struct Sound {
     music: MusicPlayer,
-    recordings: [Recording; 142],
+    recordings: [Recording; 245],
     slots: [Slot; 8],
     /// The song's lump, or 0.
     song: u64,
@@ -34,14 +34,14 @@ pub struct Sound {
     noises: [Noise; 8],
     volume: i32,
     playing_song: i32, paused: i32,
-    /// The same for Heretic, which `src/heretic/sounds.blood` keeps.
+    /// The same for Heretic and Hexen, which `src/heretic/sounds.blood` keeps.
     heretic: heretic.Heard,
 }
 
 /// Reads the instruments that the music is played on.
 pub fn Sound.open(mut s: Sound) needs { Raw } {
     let genmidi: i32 = find_lump(key_of("genmidi"))
-    if genmidi >= 0 { s.music.start(read_copy(genmidi), is_heretic()) }
+    if genmidi >= 0 { s.music.start(read_copy(genmidi), is_heretic() || is_hexen()) }
 }
 
 /// Before a sound's samples: 3 as 16 bits, the rate as 16 bits and the length as 32.
