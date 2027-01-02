@@ -2,7 +2,7 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
-## Unreleased
+## 0.30.0 - 2027-01-02
 
 - Heretic can have add-ons: levels, pictures, sprites, floors, sounds and music. The picker shows which ones are for Heretic, and `--add` and network games take them too. What they say in `UMAPINFO` works as in Doom: names, skies, music and order of levels, episodes in the menu, stories, pictures between levels, endings, and what happens when bosses die.
 - DeHackEd patches for Heretic work, which are also called HHE: for versions 1.0, 1.2 and 1.3 of it, as files that end in `.hhe` or `.deh`, or inside an add-on. Blibbed works out which version a patch is for. `--hhever` says it for those it gets wrong.
