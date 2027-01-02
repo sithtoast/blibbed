@@ -1,0 +1,206 @@
+/// What flies in Hexen: how it's fired, and how it explodes. Once parts of its `p_mobj.c` and `p_map.c`.
+namespace hexen
+
+/// How high a monster's missile starts.
+@overflow(wrap)
+priv fn start_of_flight(from: doom.Mobj, kind: i32) -> i32 needs { std.Unsafe } {
+    let up: i32 = match kind {
+        MT_MNTRFX2 => return doom.ON_FLOOR,
+        MT_CENTAUR_FX => 45 * FRACUNIT,
+        MT_MNTRFX1 | MT_ICEGUY_FX | MT_HOLY_MISSILE | MT_MSTAFF_FX2 => 40 * FRACUNIT,
+        MT_ICEGUY_FX2 => 3 * FRACUNIT,
+        _ => 32 * FRACUNIT,
+    }
+    from.z() + up - from.floorclip()
+}
+
+/// A new missile from a monster that hasn't moved yet.
+priv fn new_missile(from: doom.Mobj, kind: i32, x: i32, y: i32, z: i32) -> doom.Mobj needs { doom.Play } {
+    let m: doom.Mobj = doom.spawn_mobj(x, y, z, kind)
+    sound_seen(m)
+    m.set_target(from)
+    m
+}
+
+priv fn if_flies(m: doom.Mobj) -> doom.Mobj needs { doom.Play } { if check_missile(m) { m } else { doom.NO_MOBJ } }
+
+/// Sends a missile from (`x`, `y`) to somebody, `rises` higher on the way.
+@overflow(wrap)
+priv fn send(m: doom.Mobj, x: i32, y: i32, to: doom.Mobj, rises: i32) -> doom.Mobj needs { doom.Play } {
+    let angle: u32 = doom.angle_to(x, y, to.x(), to.y())
+    // Hard to see, so hard to hit.
+    if to.has(MF_SHADOW) { angle += heretic.spread(21).to_u32() }
+    m.set_angle(angle)
+    heretic.launch(m, angle, m.info().speed())
+    m.set_momz(rises / std.num.max(doom.distance(to.x() - x, to.y() - y) / m.info().speed(), 1))
+    if_flies(m)
+}
+
+/// Fires a monster's missile at `to`. Nothing when it hits something at once.
+@overflow(wrap)
+pub fn fire_at(from: doom.Mobj, to: doom.Mobj, kind: i32) -> doom.Mobj needs { doom.Play } {
+    send(new_missile(from, kind, from.x(), from.y(), start_of_flight(from, kind)), from.x(), from.y(), to, to.z() - from.z())
+}
+
+/// The same from a place beside the monster.
+@overflow(wrap)
+pub fn fire_from(from: doom.Mobj, x: i32, y: i32, z: i32, to: doom.Mobj, kind: i32) -> doom.Mobj needs { doom.Play } {
+    send(new_missile(from, kind, x, y, z - from.floorclip()), from.x(), from.y(), to, to.z() - from.z())
+}
+
+/// The same from one of Korax's hands, which aims from there.
+@overflow(wrap)
+pub fn fire_from_hand(from: doom.Mobj, x: i32, y: i32, z: i32, to: doom.Mobj, kind: i32) -> doom.Mobj needs { doom.Play } {
+    let low: i32 = z - from.floorclip()
+    send(new_missile(from, kind, x, y, low), x, y, to, to.z() - low + 30 * FRACUNIT)
+}
+
+/// Fires a missile at an angle, rising by `momz` each tic. Nothing when it hits something at once.
+@overflow(wrap)
+pub fn fire_angled(from: doom.Mobj, kind: i32, angle: u32, momz: i32) -> doom.Mobj needs { doom.Play } {
+    let m: doom.Mobj = new_missile(from, kind, from.x(), from.y(), start_of_flight(from, kind))
+    m.set_angle(angle)
+    heretic.launch(m, angle, m.info().speed())
+    m.set_momz(momz)
+    if_flies(m)
+}
+
+/// The same from the feet, at another speed and without a sound.
+@overflow(wrap)
+pub fn shed(from: doom.Mobj, kind: i32, angle: u32, speed: i32) -> doom.Mobj needs { doom.Play } {
+    let m: doom.Mobj = doom.spawn_mobj(from.x(), from.y(), from.z() - from.floorclip(), kind)
+    m.set_target(from)
+    m.set_angle(angle)
+    heretic.launch(m, angle, speed)
+    if_flies(m)
+}
+
+/// A player's missile, aimed but not yet checked.
+@overflow(wrap)
+priv fn aimed_missile(from: doom.Mobj, x: i32, y: i32, z: i32, kind: i32, angle: u32) -> doom.Mobj needs { doom.Play } {
+    let (slope, to) = heretic.aim_ahead(from, angle)
+    let start: i32 = z + 32 * FRACUNIT + heretic.look_slope(from.player()) - from.floorclip()
+    if kind == MT_LIGHTNING_FLOOR { start = doom.ON_FLOOR; slope = 0 }
+    if kind == MT_LIGHTNING_CEILING { start = doom.ON_CEILING; slope = 0 }
+    let m: doom.Mobj = doom.spawn_mobj(x, y, start, kind)
+    m.set_target(from)
+    m.set_angle(to)
+    heretic.launch(m, to, m.info().speed())
+    m.set_momz(doom.mul(m.info().speed(), slope))
+    m
+}
+
+/// Fires a player's missile straight ahead. Nothing when it hits something at once.
+@overflow(wrap)
+pub fn fire_mine(from: doom.Mobj, kind: i32) -> doom.Mobj needs { doom.Play } {
+    let m: doom.Mobj = aimed_missile(from, from.x(), from.y(), from.z(), kind, from.angle())
+    if kind != MT_MWAND_MISSILE && kind != MT_CFLAME_MISSILE { return if_flies(m) }
+    // These are so fast that they move in eight steps. See `blaster_think`.
+    m.set_x(m.x() + (m.momx() >> 3))
+    m.set_y(m.y() + (m.momy() >> 3))
+    m.set_z(m.z() + (m.momz() >> 3))
+    if doom.try_move(m, m.x(), m.y()) { return m }
+    explode_missile(m)
+    doom.NO_MOBJ
+}
+
+/// Fires one to the side, from a height of `up` above the usual.
+@overflow(wrap)
+pub fn fire_beside(from: doom.Mobj, kind: i32, angle: u32, up: i32) -> doom.Mobj needs { doom.Play } {
+    if_flies(aimed_missile(from, from.x(), from.y(), from.z() + up, kind, angle))
+}
+
+/// Hurts `m` if the explosion reaches it.
+@overflow(wrap)
+priv fn blast(m: doom.Mobj) needs { doom.Play } {
+    if !m.has(MF_SHOOTABLE) || (doom.bombspares() && m == doom.bombsource()) { return }
+    let spot: doom.Mobj = doom.bombspot()
+    let reach: i32 = doom.bombreach()
+    if doom.abs((m.z() - spot.z()) >> 16) > 2 * reach { return }
+    let far: i32 = std.num.max(doom.abs(m.x() - spot.x()), doom.abs(m.y() - spot.y()))
+    let near: i32 = std.num.max((far - m.radius()) >> 16, 0)
+    if near >= reach || !doom.can_see(m, spot) { return }
+    let damage: i32 = doom.bombdamage() * (reach - near) / reach + 1
+    doom.damage_mobj(m, spot, doom.bombsource(), if m.player().some() { damage >> 2 } else { damage })
+}
+
+/// Hurts everything within `reach` of `spot`, less the farther away it is. `source` gets the blame, and isn't hurt if it `spares` them.
+@overflow(wrap)
+pub fn explode(spot: doom.Mobj, source: doom.Mobj, damage: i32, reach: i32, spares: bool) needs { doom.Play } {
+    // The original adds a radius that is already shifted, so it's lost here.
+    let far: i32 = (reach + doom.MAX_RADIUS) << 16
+    let y2: i32 = (spot.y() + far - doom.bmaporgy()) >> doom.BLOCK_SHIFT
+    let y1: i32 = (spot.y() - far - doom.bmaporgy()) >> doom.BLOCK_SHIFT
+    let x2: i32 = (spot.x() + far - doom.bmaporgx()) >> doom.BLOCK_SHIFT
+    let x1: i32 = (spot.x() - far - doom.bmaporgx()) >> doom.BLOCK_SHIFT
+    doom.set_bombspot(spot)
+    doom.set_bombsource(source)
+    doom.set_bombdamage(damage)
+    doom.set_bombreach(reach)
+    doom.set_bombspares(spares)
+    for y in y1..y2 + 1 {
+        for x in x1..x2 + 1 {
+            let seen: i32 = 0
+            let m: doom.Mobj = doom.first_in_block(x, y)
+            while m.some() {
+                blast(m)
+                m = doom.next_in_block(m, mut seen)
+            }
+        }
+    }
+}
+
+/// Finds a creature that something which hunts can see, in the blocks of the map around it: the nearest first, up to `far` blocks away.
+@overflow(wrap)
+pub fn find_prey(m: doom.Mobj, far: i32) -> doom.Mobj needs { doom.Play } {
+    let (width, height) = (doom.bmapwidth(), doom.bmapheight())
+    let (at_x, at_y) = ((m.x() - doom.bmaporgx()) >> doom.BLOCK_SHIFT, (m.y() - doom.bmaporgy()) >> doom.BLOCK_SHIFT)
+    if at_x >= 0 && at_x < width && at_y >= 0 && at_y < height {
+        let found: doom.Mobj = prey_in(m, at_y * width + at_x)
+        if found.some() { return found }
+    }
+    for n in 1i32..far + 1 {
+        if at_x + n < 0 || at_y + n < 0 { continue }
+        let (x1, y1) = (std.num.clamp(at_x - n, 0, width - 1), std.num.clamp(at_y - n, 0, height - 1))
+        let (x2, y2) = (std.num.min(at_x + n, width - 1), std.num.min(at_y + n, height - 1))
+        let first: i32 = y1 * width + x1
+        // Round the square: along the top, down the right, back along the bottom and up the left. At the edges of the map that goes over
+        // some of the same blocks again.
+        let i: i32 = first
+        while i <= y1 * width + x2 { let found: doom.Mobj = prey_in(m, i); if found.some() { return found }; i += 1 }
+        i -= 1
+        while i <= y2 * width + x2 { let found: doom.Mobj = prey_in(m, i); if found.some() { return found }; i += width }
+        i -= width
+        while i >= y2 * width + x1 { let found: doom.Mobj = prey_in(m, i); if found.some() { return found }; i -= 1 }
+        i += 1
+        while i > first { let found: doom.Mobj = prey_in(m, i); if found.some() { return found }; i -= width }
+    }
+    doom.NO_MOBJ
+}
+
+/// The same in one block.
+priv fn prey_in(m: doom.Mobj, block: i32) -> doom.Mobj needs { doom.Play } {
+    let other: doom.Mobj = doom.blocklink(block)
+    while other.some() {
+        if is_prey(m, other) { return other }
+        other = other.bnext()
+    }
+    doom.NO_MOBJ
+}
+
+/// Whether `m` goes after `other`. A player looks for their Maulator, which looks for itself too.
+@overflow(wrap)
+priv fn is_prey(m: doom.Mobj, other: doom.Mobj) -> bool needs { doom.Play } {
+    let helps: bool = m.player().some() || m.kind() == MT_MINOTAUR
+    let master: doom.Mobj = if m.player().some() { m } else if helps { other_1(m) } else { m.target() }
+    if !other.has(MF_COUNTKILL) && (!other.player().some() || other == master) { return false }
+    if !other.has(MF_SHOOTABLE) || has_2(other, MF2_DORMANT) { return false }
+    if helps && other.kind() == MT_MINOTAUR && other_1(other) == master { return false }
+    if play_together() && other.player().some() { return false }
+    if !helps && m.kind() != MT_MSTAFF_FX2 && other == master { return false }
+    if !doom.can_see(m, other) { return false }
+    if helps || m.kind() != MT_MSTAFF_FX2 { return true }
+    // The Bloodscourge only finds what its mage has before them.
+    let angle: u32 = (doom.angle_to(master.x(), master.y(), other.x(), other.y()) - master.angle()) >> 24
+    angle > 226 || angle < 30
+}

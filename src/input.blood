@@ -250,10 +250,10 @@ pub fn Input.take_key(mut i: Input, key: i32, typed: i32, down: bool) -> bool ne
         if !inventory_open() { heretic.ready_chosen(player_at(consoleplayer())) }
         i.used = false
     }
-    if gamestate() == GS_LEVEL && !is_hexen() {
-        if h_chat_takes(key, typed, down) { return true }
+    if gamestate() == GS_LEVEL {
+        if !is_hexen() && h_chat_takes(key, typed, down) { return true }
         // The cheats only listen.
-        if down { h_cheat(key.to_u8()) }
+        if down { if is_hexen() { x_cheat(key.to_u8()) } else { h_cheat(key.to_u8()) } }
         if h_map_takes(key, down) { return true }
     }
     if !down { return false }

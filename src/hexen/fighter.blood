@@ -1,0 +1,129 @@
+/// The fighter's weapons. Once part of Hexen's `p_pspr.c`.
+namespace hexen
+
+/// Pushes what was hit away, if it's a creature.
+priv fn push_hit(angle: u32, hard: i32, players: bool) needs { doom.Vars, std.Unsafe } {
+    let m: doom.Mobj = doom.linetarget()
+    if m.has(MF_COUNTKILL) || (players && m.player().some()) { heretic.thrust(m, angle, hard) }
+}
+
+/// Every third blow in a row is twice as hard.
+@overflow(wrap)
+priv fn fist(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    let (damage, hard) = (40 + (doom.random() & 15), 2 * FRACUNIT)
+    doom.set_puff_kind(MT_PUNCHPUFF)
+    let (angle, slope, _) = find_near(m, 16, ANG45 / 16, 2 * doom.MELEE_RANGE)
+    if !doom.linetarget().some() {
+        set_number_1(m, 0)
+        strike_ahead(m, doom.MELEE_RANGE, damage)
+        return
+    }
+    set_number_1(m, number_1(m) + 1)
+    if number_1(m) == 3 {
+        damage = damage << 1
+        hard = 6 * FRACUNIT
+        doom.set_puff_kind(MT_HAMMERPUFF)
+    }
+    doom.shoot(m, angle, 2 * doom.MELEE_RANGE, slope, damage)
+    push_hit(angle, hard, true)
+    turn_to_aim(m)
+    if number_1(m) == 3 {
+        set_number_1(m, 0)
+        doom.set_sprite_state(p, doom.WEAPON, S_PUNCHATK2_1)
+        m.sound(SFX_FIGHTER_GRUNT)
+    }
+}
+
+/// Timon's Axe hits harder with blue mana.
+@overflow(wrap)
+priv fn axe(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    let range: i32 = 144 * FRACUNIT
+    let first: i32 = doom.random()
+    let (damage, hard) = (40 + (first & 15) + (doom.random() & 7), 0i32)
+    let glows: bool = p.mana(MANA_1) > 0
+    doom.set_puff_kind(if glows { MT_AXEPUFF_GLOW } else { MT_AXEPUFF })
+    if glows {
+        damage = damage << 1
+        hard = 6 * FRACUNIT
+    }
+    let (angle, slope, right) = find_near(m, 16, ANG45 / 16, range)
+    if !doom.linetarget().some() {
+        set_number_1(m, 0)
+        strike_ahead(m, doom.MELEE_RANGE, damage)
+        return
+    }
+    doom.shoot(m, angle, range, slope, damage)
+    // To the right it doesn't push players, as in the original.
+    push_hit(angle, hard, !right)
+    turn_to_aim(m)
+    if !glows { return }
+    spend(p, MANA_1)
+    if p.mana(MANA_1) <= 0 { doom.set_sprite_state(p, doom.WEAPON, S_FAXEATK_5) }
+}
+
+/// The Hammer of Retribution. What hits nothing is thrown, if there's mana: `special1` says so.
+@overflow(wrap)
+priv fn hammer(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    let range: i32 = 96 * FRACUNIT
+    let damage: i32 = 60 + (doom.random() & 63)
+    doom.set_puff_kind(MT_HAMMERPUFF)
+    let (angle, slope, _) = find_near(m, 16, ANG45 / 32, range)
+    let throws: bool = false
+    if doom.linetarget().some() {
+        doom.shoot(m, angle, range, slope, damage)
+        turn_to_aim(m)
+        push_hit(angle, 10 * FRACUNIT, true)
+    } else {
+        doom.set_last_puff(doom.NO_MOBJ)
+        strike_ahead(m, range, damage)
+        throws = !doom.last_puff().some()
+    }
+    set_number_1(m, if throws && p.mana(MANA_2) >= uses(p, p.readyweapon()) { 1 } else { 0 })
+}
+
+priv fn throw_hammer(p: doom.Player) needs { doom.Play } {
+    if number_1(p.mo()) == 0 { return }
+    spend(p, MANA_2)
+    let h: doom.Mobj = fire_mine(p.mo(), MT_HAMMER_MISSILE)
+    if h.some() { set_number_1(h, 0) }
+}
+
+/// Quietus throws five green flames, the left ones lower.
+@overflow(wrap)
+priv fn quietus(p: doom.Player) needs { doom.Play } {
+    spend(p, MANA_1)
+    spend(p, MANA_2)
+    let m: doom.Mobj = p.mo()
+    for i in -2i32..3 {
+        let _ = fire_beside(m, MT_FSWORD_MISSILE, m.angle() - ANG45 / 8 * i.to_u32(), i * 5 * FRACUNIT)
+    }
+    m.sound(SFX_FIGHTER_SWORD_FIRE)
+}
+
+/// So does the hero who fights like one.
+@overflow(wrap)
+priv fn hero_quietus(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    let angle: u32 = m.angle()
+    for turn in [ANG45 / 4, ANG45 / 8, 0u32, 0 - ANG45 / 8, 0 - ANG45 / 4] { let _ = fire_angled(m, MT_FSWORD_MISSILE, angle + turn, 0) }
+    m.sound(SFX_FIGHTER_SWORD_FIRE)
+}
+
+/// A place around something: how far up, and to the north and east, in the order in which the original draws them.
+@overflow(wrap)
+priv fn near(m: doom.Mobj, shift: i32, shift_z: i32) -> (i32, i32, i32) needs { doom.Vars, std.Unsafe } {
+    let z: i32 = m.z() + ((doom.random() - 128) << shift_z)
+    let y: i32 = m.y() + ((doom.random() - 128) << shift)
+    (m.x() + ((doom.random() - 128) << shift), y, z)
+}
+
+@overflow(wrap)
+priv fn sword_flames(m: doom.Mobj) needs { doom.Play } {
+    for _ in 0i32..1 + (doom.random() & 3) {
+        let (x, y, z) = near(m, 12, 11)
+        let _ = doom.spawn_mobj(x, y, z, MT_FSWORD_FLAME)
+    }
+}

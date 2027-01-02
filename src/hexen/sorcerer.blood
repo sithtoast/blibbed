@@ -1,0 +1,271 @@
+/// The Heresiarch and the three balls that go round it. Once part of Hexen's `p_enemy.c`.
+namespace hexen
+
+/// What it's doing, in its `args[3]`. Of the others, the first is how long its shield lasts, the second counts turns of the balls, and the
+/// last two are how fast these should be and are. `special1` is where they are, and `special2` the one that is next.
+priv const SLOWS: i32 = 0
+priv const HASTENS: i32 = 1
+priv const STOPS: i32 = 2
+priv const CASTS: i32 = 3
+priv const STOPPED: i32 = 4
+priv const USUAL: i32 = 5
+priv const FIRES: i32 = 6
+
+priv const SLOW: i32 = 7
+priv const FAST: i32 = 25
+/// Before it stops, the balls go round this many times.
+priv const TURNS: i32 = 5
+/// How long it fires quickly, in tics for each.
+priv const RAPID: i32 = 18
+priv const BOUNCE_TICS: i32 = 17
+priv const SHIELD_TICS: i32 = 255
+priv const SHIELD_HEIGHT: i32 = 45 * FRACUNIT
+
+@overflow(wrap)
+priv fn start_balls(m: doom.Mobj) needs { doom.Play } {
+    m.set_arg(2, SLOW)
+    m.set_arg(0, 0)
+    m.set_arg(3, USUAL)
+    m.set_arg(4, SLOW)
+    set_number_1(m, ANG1.to_i32())
+    let z: i32 = m.z() - m.floorclip() + m.info().height()
+    for kind in [MT_SORCBALL1, MT_SORCBALL2, MT_SORCBALL3] {
+        let ball: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), z, kind)
+        ball.set_target(m)
+        if kind == MT_SORCBALL1 { set_number_2(ball, RAPID) }
+    }
+}
+
+priv fn heresiarch_hastens(m: doom.Mobj, speed: i32) needs { std.Unsafe } { m.set_arg(3, HASTENS); m.set_arg(2, speed) }
+
+/// Chooses which ball is next: the one for its shield if it has none, or when it's weak the one that brings bishops.
+@overflow(wrap)
+priv fn stop_balls(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    let often: bool = doom.random() < 200
+    m.set_arg(3, STOPS)
+    m.set_arg(1, 0)
+    set_number_2(m, if m.arg(0) <= 0 && often { MT_SORCBALL2 } else if m.health() < m.info().spawnhealth() >> 1 && often { MT_SORCBALL3 } else { MT_SORCBALL1 })
+}
+
+/// Only the first ball moves them all.
+@overflow(wrap)
+priv fn move_balls(ball: doom.Mobj) needs { std.Unsafe } {
+    let m: doom.Mobj = ball.target()
+    if ball.kind() == MT_SORCBALL1 { set_number_1(m, number_1(m) + ANG1.to_i32() * m.arg(4)) }
+}
+
+/// How far behind the first a ball is.
+priv fn behind(kind: i32) -> u32 { match kind { MT_SORCBALL2 => 0x55555555u32, MT_SORCBALL3 => 0xaaaaaaaau32, _ => 0u32 } }
+
+@overflow(wrap)
+priv fn ball_orbits(ball: doom.Mobj) needs { doom.Play } {
+    let m: doom.Mobj = ball.target()
+    let (mode, was) = (m.arg(3), number_1(ball).to_u32())
+    let far: i32 = m.radius() - (ball.radius() << 1)
+    if m.health() <= 0 { set_state(ball, ball.info().painstate()) }
+    let angle: u32 = number_1(m).to_u32() + behind(ball.kind())
+    ball.set_angle(angle)
+    let a: i32 = doom.fine(angle)
+    let chosen: bool = number_2(m) == ball.kind()
+    match mode {
+        USUAL => move_balls(ball),
+        SLOWS => {
+            if m.arg(4) > m.arg(2) { m.set_arg(4, m.arg(4) - 1) } else { m.set_arg(3, USUAL) }
+            move_balls(ball)
+        },
+        HASTENS => {
+            if m.arg(4) < m.arg(2) {
+                m.set_arg(4, m.arg(4) + 1)
+            } else {
+                m.set_arg(3, USUAL)
+                if m.arg(4) >= FAST { stop_balls(m) }
+            }
+            move_balls(ball)
+        },
+        STOPS => {
+            if chosen && m.arg(1) > TURNS && doom.abs(a - doom.fine(m.angle())) < 960 {
+                m.set_arg(3, CASTS)
+                m.set_arg(4, 0)
+                set_number_1(m, (m.angle() - behind(ball.kind())).to_i32())
+            } else { move_balls(ball) }
+        },
+        CASTS => if chosen {
+            if m.health() > 0 { show_as(m, S_SORC_ATTACK1) }
+            if ball.kind() == MT_SORCBALL1 && doom.random() < 200 {
+                doom.start_sound(0, SFX_SORCERER_SPELLCAST)
+                set_number_2(ball, RAPID)
+                ball.set_arg(4, 128)
+                m.set_arg(3, FIRES)
+            } else {
+                cast(ball)
+                m.set_arg(3, STOPPED)
+            }
+        },
+        FIRES => if chosen {
+            let left: i32 = number_2(ball)
+            set_number_2(ball, left - 1)
+            if left <= 0 {
+                m.set_arg(3, STOPPED)
+                if m.health() > 0 { show_as(m, S_SORC_ATTACK4) }
+            } else { fire_quickly(ball) }
+        },
+        _ => (),
+    }
+    if a.to_u32() < was && m.arg(4) == FAST {
+        m.set_arg(1, m.arg(1) + 1)
+        ball.sound(SFX_SORCERER_BALLWOOSH)
+    }
+    set_number_1(ball, a)
+    ball.set_x(m.x() + doom.mul(far, doom.cos_at(a)))
+    ball.set_y(m.y() + doom.mul(far, doom.sin_at(a)))
+    ball.set_z(m.z() - m.floorclip() + m.info().height())
+}
+
+/// Casts a ball's spell: two missiles that bounce, a shield, or a bishop or two.
+@overflow(wrap)
+priv fn cast(ball: doom.Mobj) needs { doom.Play } {
+    let m: doom.Mobj = ball.target()
+    doom.start_sound(0, SFX_SORCERER_SPELLCAST)
+    if m.health() > 0 { show_as(m, S_SORC_ATTACK4) }
+    match ball.kind() {
+        MT_SORCBALL1 => for turn in [ANG1 * 70, 0 - ANG1 * 70] {
+            let f: doom.Mobj = fire_angled(m, MT_SORCFX1, ball.angle() + turn, 0)
+            if !f.some() { continue }
+            f.set_target(m)
+            set_other_1(f, m.target())
+            f.set_arg(4, BOUNCE_TICS)
+            f.set_arg(3, 15)
+        },
+        MT_SORCBALL2 => {
+            let shield: doom.Mobj = doom.spawn_mobj(ball.x(), ball.y(), m.z() - m.floorclip() + SHIELD_HEIGHT, MT_SORCFX2)
+            turn_on_2(m, MF2_REFLECTIVE | MF2_INVULNERABLE)
+            m.set_arg(0, SHIELD_TICS)
+            shield.set_target(m)
+        },
+        _ => {
+            // The original looks at the ball's health here, which is always more.
+            let both: bool = ball.health() < ball.info().spawnhealth() / 3
+            let first: u32 = if !both && doom.random() < 128 { ball.angle() + ANG45 } else { ball.angle() - ANG45 }
+            let f: doom.Mobj = fire_angled(m, MT_SORCFX3, first, 4 * FRACUNIT)
+            if f.some() { f.set_target(m) }
+            if both {
+                let other: doom.Mobj = fire_angled(m, MT_SORCFX3, ball.angle() + ANG45, 4 * FRACUNIT)
+                if other.some() { other.set_target(m) }
+            }
+        },
+    }
+}
+
+/// Fires from the first ball to all sides in turn.
+@overflow(wrap)
+priv fn fire_quickly(ball: doom.Mobj) needs { doom.Play } {
+    let m: doom.Mobj = ball.target()
+    let to: doom.Mobj = m.target()
+    let wide: i32 = (doom.sin_at(ball.arg(4) << 5) * 20) >> 16
+    ball.set_arg(4, ball.arg(4) + 15)
+    let f: doom.Mobj = fire_angled(m, MT_SORCFX4, ball.angle() + wide.to_u32() * ANG1, 0)
+    if !f.some() { return }
+    set_number_2(f, 87)
+    if to.some() { f.set_momz((to.z() - f.z()) / std.num.max(doom.distance(to.x() - f.x(), to.y() - f.y()) / f.info().speed(), 1)) }
+}
+
+/// Sparks before its chest.
+@overflow(wrap)
+priv fn sparks_fly(m: doom.Mobj) needs { doom.Play } {
+    let a: i32 = doom.fine(m.angle())
+    let (x, y) = (m.x() + doom.mul(5 * FRACUNIT, doom.cos_at(a)), m.y() + doom.mul(5 * FRACUNIT, doom.sin_at(a)))
+    let speed: i32 = m.info().speed()
+    for _ in 0i32..5 {
+        let s: doom.Mobj = doom.spawn_mobj(x, y, m.z() - m.floorclip() + (m.height() >> 1), MT_SORCSPARK1)
+        let way: i32 = (a + (doom.random() % 5 << 1)) & 8191
+        s.set_momx(doom.mul(doom.random() % speed, doom.cos_at(way)))
+        s.set_momy(doom.mul(doom.random() % speed, doom.sin_at(way)))
+        s.set_momz(2 * FRACUNIT)
+    }
+}
+
+/// What bounces does so for a while: `args[3]` times as long as `BOUNCE_TICS`.
+@overflow(wrap)
+priv fn bounces(m: doom.Mobj) needs { doom.Play } {
+    let tics: i32 = m.arg(4)
+    m.set_arg(4, tics - 1)
+    if tics > 0 { return }
+    let times: i32 = m.arg(3)
+    m.set_arg(3, times - 1)
+    if times > 0 { m.set_arg(4, BOUNCE_TICS); return }
+    set_state(m, m.info().deathstate())
+    match m.kind() {
+        MT_SORCBALL1 | MT_SORCBALL2 | MT_SORCBALL3 => doom.start_sound(0, SFX_SORCERER_BIGBALLEXPLODE),
+        MT_SORCFX1 => doom.start_sound(0, SFX_SORCERER_HEADSCREAM),
+        _ => (),
+    }
+}
+
+/// The shield starts as one, and becomes two that go round the other way. `args[0]` says which.
+priv fn shield_splits(m: doom.Mobj) needs { doom.Play } {
+    for i in 0i32..2 {
+        let half: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_SORCFX2)
+        half.set_target(m.target())
+        half.set_arg(0, i)
+        set_number_1(half, m.angle().to_i32())
+        show_as(half, S_SORCFX2_ORBIT1)
+    }
+    show_as(m, S_NULL)
+}
+
+@overflow(wrap)
+priv fn shield_orbits(half: doom.Mobj) needs { doom.Play } {
+    let m: doom.Mobj = half.target()
+    let (far, second) = (m.info().radius(), half.arg(0) != 0)
+    if m.health() <= 0 || m.arg(0) == 0 {
+        show_as(half, half.info().deathstate())
+        m.set_arg(0, 0)
+        turn_off_2(m, MF2_REFLECTIVE | MF2_INVULNERABLE)
+    }
+    if second {
+        let left: i32 = m.arg(0)
+        m.set_arg(0, left - 1)
+        if left <= 0 {
+            show_as(half, half.info().deathstate())
+            m.set_arg(0, 0)
+            turn_off_2(m, MF2_REFLECTIVE)
+        }
+    }
+    let angle: u32 = if second { number_1(half).to_u32() + ANG1 * 10 } else { number_1(half).to_u32() - ANG1 * 10 }
+    set_number_1(half, angle.to_i32())
+    let a: i32 = doom.fine(angle)
+    let (x, y) = (m.x() + doom.mul(far, doom.cos_at(a)), m.y() + doom.mul(far, doom.sin_at(a)))
+    let up: i32 = if second { doom.mul(15 * FRACUNIT, doom.cos_at(a)) } else { doom.mul(20 * FRACUNIT, doom.sin_at(a)) }
+    let z: i32 = m.z() - m.floorclip() + SHIELD_HEIGHT + up
+    let _ = doom.spawn_mobj(x, y, z, MT_SORCFX2_T1)
+    half.set_x(x)
+    half.set_y(y)
+    half.set_z(z)
+}
+
+priv fn bishop_arrives(m: doom.Mobj) needs { doom.Play } {
+    let b: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_BISHOP)
+    if !fits_here(b) { set_state(b, S_NULL) }
+    set_state(m, S_NULL)
+}
+
+@overflow(wrap)
+priv fn quick_shot_ends(m: doom.Mobj) needs { doom.Play } {
+    let left: i32 = number_2(m)
+    set_number_2(m, left - 1)
+    if left <= 0 { show_as(m, m.info().deathstate()) }
+}
+
+/// A ball falls when it's dead.
+@overflow(wrap)
+priv fn ball_falls(m: doom.Mobj) needs { doom.Play } {
+    doom.start_sound(0, SFX_SORCERER_BALLPOP)
+    m.turn_off(MF_NOGRAVITY)
+    turn_on_2(m, MF2_LOGRAV)
+    m.set_momx((doom.random() % 10 - 5) << 16)
+    m.set_momy((doom.random() % 10 - 5) << 16)
+    m.set_momz((2 + doom.random() % 3) << 16)
+    set_number_2(m, 4 * FRACUNIT)
+    m.set_arg(4, BOUNCE_TICS)
+    m.set_arg(3, 5)
+}

@@ -1,0 +1,157 @@
+/// How Hexen's players and monsters scream, lose their heads, freeze and break, and how long their bodies stay. Once part of its `p_enemy.c`.
+namespace hexen
+
+/// How many bodies of monsters a level keeps, and of players.
+pub const CORPSES: i32 = 64
+pub const PLAYER_CORPSES: i32 = 32
+
+/// The screams of each class who dies, is blown up, and falls to pieces, which has two more after it.
+priv const DEATHS: [(i32, i32, i32); 4] = [
+    (SFX_PLAYER_FIGHTER_NORMAL_DEATH, SFX_PLAYER_FIGHTER_CRAZY_DEATH, SFX_PLAYER_FIGHTER_EXTREME1_DEATH),
+    (SFX_PLAYER_CLERIC_NORMAL_DEATH, SFX_PLAYER_CLERIC_CRAZY_DEATH, SFX_PLAYER_CLERIC_EXTREME1_DEATH),
+    (SFX_PLAYER_MAGE_NORMAL_DEATH, SFX_PLAYER_MAGE_CRAZY_DEATH, SFX_PLAYER_MAGE_EXTREME1_DEATH),
+    (0, 0, 0),
+]
+
+@overflow(wrap)
+priv fn scream(m: doom.Mobj) needs { doom.Play } {
+    doom.stop_sound(m.at)
+    let p: doom.Player = m.player()
+    if !p.some() || p.morphtics() != 0 { m.sound(m.info().deathsound()); return }
+    let (normal, crazy, extreme) = DEATHS[p.class().to_u64()]
+    m.sound(
+        if m.momz() <= -39 * FRACUNIT { SFX_PLAYER_FALLING_SPLAT }
+        else if m.health() > -50 { normal }
+        else if m.health() > -100 { crazy }
+        else { extreme + doom.random() % 3 }
+    )
+}
+
+/// A part of a player's body, which they now look from.
+priv fn become(from: doom.Mobj, part: doom.Mobj) needs { doom.Play } {
+    let p: doom.Player = from.player()
+    from.set_player(doom.NO_PLAYER)
+    part.set_player(p)
+    part.set_health(from.health())
+    part.set_angle(from.angle())
+    p.set_mo(part)
+    p.set_lookdir(0)
+}
+
+@overflow(wrap)
+priv fn head_flies_off(m: doom.Mobj) needs { doom.Play } {
+    let p: doom.Player = m.player()
+    if !p.some() { return }
+    m.turn_off(MF_SOLID)
+    let head: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + 48 * FRACUNIT, MT_BLOODYSKULL)
+    head.set_momx(heretic.spread(9))
+    head.set_momy(heretic.spread(9))
+    head.set_momz(2 * FRACUNIT + (doom.random() << 6))
+    become(m, head)
+    set_number_1(m, p.class())
+    p.set_damagecount(32)
+}
+
+priv fn skull_lands(m: doom.Mobj) needs { doom.Play } {
+    if m.z() > m.floorz() { return }
+    set_state(m, S_BLOODYSKULLX1)
+    m.sound(SFX_DRIP)
+}
+
+/// What is left of a player goes on to state `n` once they have left it.
+priv fn if_left(m: doom.Mobj, n: i32) needs { doom.Play } { if number_2(m) == LEFT_BEHIND { set_state(m, n) } }
+
+/// Something has frozen. It can be pushed, and breaks when it's hit, or in time.
+@overflow(wrap)
+priv fn freeze(m: doom.Mobj) needs { doom.Play } {
+    let first: i32 = doom.random()
+    m.set_tics(75 + first + doom.random())
+    m.turn_on(MF_SOLID | MF_SHOOTABLE | MF_NOBLOOD)
+    turn_on_2(m, MF2_PUSHABLE | MF2_TELESTOMP | MF2_PASSMOBJ | MF2_SLIDE)
+    m.set_height(m.height() << 2)
+    m.sound(SFX_FREEZE_DEATH)
+    let p: doom.Player = m.player()
+    if p.some() {
+        p.set_damagecount(0)
+        p.set_poisoncount(0)
+        p.set_bonuscount(0)
+        if is_me(p) { flash() }
+    } else if m.has(MF_COUNTKILL) && m.special() != 0 {
+        let _ = do_special(m.special(), args_of(m), doom.NO_LINEREF, 0, m)
+    }
+}
+
+/// How long a piece of ice lasts.
+@overflow(wrap)
+priv fn start_melting(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    let tics: i32 = 70 + (doom.random() & 63)
+    m.set_tics(match terrain_below(m) { FLOOR_LAVA => tics >> 2, FLOOR_ICE => tics << 1, _ => tics })
+}
+
+@overflow(wrap)
+priv fn ice_flies(m: doom.Mobj, from: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    m.set_momz(doom.div(m.z() - from.z(), from.height()) << 2)
+    m.set_momx(heretic.spread(9))
+    m.set_momy(heretic.spread(9))
+}
+
+@overflow(wrap)
+priv fn ice_breaks(m: doom.Mobj) needs { doom.Play } {
+    // Not while it slides.
+    if m.momx() != 0 || m.momy() != 0 || m.momz() != 0 { m.set_tics(105); return }
+    m.sound(SFX_FREEZE_SHATTER)
+    for _ in 0i32..2 {
+        for _ in 0i32..13 + (doom.random() & 15) {
+            let z: i32 = m.z() + doom.random() * m.height() / 255
+            let y: i32 = m.y() + (((doom.random() - 128) * m.radius()) >> 7)
+            let x: i32 = m.x() + (((doom.random() - 128) * m.radius()) >> 7)
+            let bit: doom.Mobj = doom.spawn_mobj(x, y, z, MT_ICECHUNK)
+            set_state(bit, bit.info().spawnstate() + doom.random() % 3)
+            ice_flies(bit, m)
+            start_melting(bit)
+        }
+    }
+    if m.player().some() {
+        let head: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + VIEW_HEIGHT, MT_ICECHUNK)
+        set_state(head, S_ICECHUNK_HEAD)
+        ice_flies(head, m)
+        turn_on_2(head, MF2_ICEDAMAGE)
+        turn_off_2(head, MF2_FLOORCLIP)
+        become(m, head)
+    }
+    forget_number(m)
+    set_state(m, S_FREETARGMOBJ)
+    turn_on_2(m, MF2_DONTDRAW)
+}
+
+/// A monster's body stays until there are too many.
+@overflow(wrap)
+priv fn keep_corpse(m: doom.Mobj) needs { doom.Play } {
+    let n: i32 = doom.old_bodies()
+    if n >= CORPSES && doom.old_body(n % CORPSES).some() { doom.remove_mobj(doom.old_body(n % CORPSES)) }
+    doom.set_old_body(n % CORPSES, m)
+    doom.set_old_bodies(n + 1)
+}
+
+@overflow(wrap)
+priv fn keep_player_corpse(m: doom.Mobj) needs { doom.Play } {
+    let n: i32 = doom.bodyqueslot()
+    if n >= PLAYER_CORPSES { doom.remove_mobj(doom.body_at(n % PLAYER_CORPSES)) }
+    doom.set_body_at(n % PLAYER_CORPSES, m)
+    doom.set_bodyqueslot(n + 1)
+}
+
+/// Kills all monsters, for a cheat. Says how many.
+pub fn kill_everything() -> i32 needs { doom.Play } {
+    let (count, m) = (0i32, doom.first_mobj())
+    while m.some() {
+        if m.has(MF_COUNTKILL) && m.health() > 0 {
+            turn_off_2(m, MF2_NONSHOOTABLE | MF2_INVULNERABLE)
+            m.turn_on(MF_SHOOTABLE)
+            doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, DEADLY)
+            count += 1
+        }
+        m = doom.next_mobj(doom.Thinker { at: m.at })
+    }
+    count
+}

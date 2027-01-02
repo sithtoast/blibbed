@@ -612,7 +612,11 @@ pub fn Render.draw(mut r: Render, p: Player, mut screen: [u8]) needs { Play } {
     let hides: bool = is_hexen() && quake(displayplayer()) != 0
     if hides { hexen.turn_on_2(p.mo(), hexen.MF2_DONTDRAW) }
     draw_node(mut r, mut screen, w, w.node_count - 1)
-    if hides { hexen.turn_off_2(p.mo(), hexen.MF2_DONTDRAW) }
+    // That also ends how a cleric hides, and so how the weapon looks.
+    if hides {
+        hexen.turn_off_2(p.mo(), hexen.MF2_DONTDRAW)
+        eye.shadowed = hexen.hand_look(p)
+    }
     if chip_on() && sharp() { end_scene(w) }
     catch_up()
     if r.only_look { return }

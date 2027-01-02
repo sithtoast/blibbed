@@ -228,7 +228,7 @@ precaching:bool validcount:i32 opentop:i32 openbottom:i32 openrange:i32 lowfloor
 tmbbox:i32[4] tmthing:Mobj tmflags:i32 tmx:i32 tmy:i32 floatok:bool tmfloorz:i32 tmceilingz:i32
 tmdropoffz:i32 ceilingline:LineRef spechit:LineRef[256]@ numspechit:i32 bestslidefrac:i32 bestslideline:LineRef slidemo:Mobj
 tmxmove:i32 tmymove:i32 linetarget:Mobj shootthing:Mobj shootz:i32 la_damage:i32 attackrange:i32 aimslope:i32
-topslope:i32 bottomslope:i32 usething:Mobj bombsource:Mobj bombspot:Mobj bombdamage:i32 crushchange:u32 nofit:u32
+topslope:i32 bottomslope:i32 usething:Mobj bombsource:Mobj bombspot:Mobj bombdamage:i32 bombreach:i32 bombspares:bool crushchange:u32 nofit:u32
 
 # The memory for the level and pictures (src/zone.blood), and the lumps of the WADs (src/wad.blood).
 zone_at:u64 lump_list:u64 lump_count:u32 lump_hash:u64
@@ -264,7 +264,7 @@ sound_room:i16[4096]
 
 # Tests (src/replay.blood and src/tour.blood).
 replay_ms:u32 replay_late:i32 replay_late_reads:i32 wav_played:u64
-tour_joined:i32 tour_modes:i32 tour_started:i32 tour_seed:i32 tour_last:i32 said:i32[8192] said_in:i32 said_out:i32 said_last:i32
+tour_joined:i32 tour_modes:i32 tour_kind:i32 tour_started:i32 tour_seed:i32 tour_last:i32 said:i32[8192] said_in:i32 said_out:i32 said_last:i32
 state_hash:u64 hashed_tic:i32
 
 # Only for Heretic (src/heretic/). Where the mace can be, and where D'Sparil can go; which players' starts the level has, and what
@@ -310,6 +310,8 @@ skips_artifacts:bool gives_up:bool
 cycle:Cycle[20] cycles:i32 cycle_frame:CycleFrame[96]
 # Lightning: whether the level has any, how long until the next, how long one still lasts, and how light each sector was.
 has_lightning:bool next_lightning:i32 lightning_now:i32 light_before:i32^
+# The piece of a puzzle that a player tries on what is in front of them, and whether it fitted.
+puzzle_piece:i32 puzzle_done:bool
 # The polyobjects, and those in each block.
 poly_at:PolyRef^ polys:i32 poly_block:PolyBlock^@
 # The level's scripts, their code, its words and the numbers it keeps, those that last from one level to the next, and what is to start later.
@@ -485,6 +487,10 @@ h_map_takes = heretic.Map.take(i32 bool) bool
 h_map_tic = heretic.Map.tic()
 h_draw_map = heretic.Map.draw(screen beside)
 h_close_map = heretic.Map.close()
+h_reveal_map = heretic.Map.reveal()
+x_bar_tic = hexen.Bar.tic()
+x_draw_bar = hexen.Bar.draw()
+x_cheat = hexen.Cheats.take(u8)
 h_start_scores = heretic.Scores.start()
 h_scores_tic = heretic.Scores.tic()
 h_draw_scores = heretic.Scores.draw()
@@ -589,7 +595,7 @@ for name, about, _ in STRUCTS:
 
 called = []
 for line in filter(None, PARTS.splitlines()):
-    called.append(re.fullmatch(r"(\w+) = ((?:heretic\.)?\w+)(\??)\.(\w+)\((.*?)\) ?(\w*)", line).groups())
+    called.append(re.fullmatch(r"(\w+) = ((?:heretic\.|hexen\.)?\w+)(\??)\.(\w+)\((.*?)\) ?(\w*)", line).groups())
 parts = list(dict.fromkeys(c[1] for c in called))
 
 

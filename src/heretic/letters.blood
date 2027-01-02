@@ -98,13 +98,22 @@ pub fn draw_letter(x: i32, y: i32, c: u8) needs { doom.Raw } { let p: doom.Pictu
 pub fn text_at(at: u64) -> str needs { std.Unsafe } { doom.text_at(std.ffi.Ptr.from_raw<u8>(at)) }
 
 /// Draws a picture with a shadow, two pixels down and to the right.
-pub fn shadowed(x: i32, y: i32, p: doom.Picture) needs { doom.Raw } { mixed(x, y, p, true) }
+pub fn shadowed(x: i32, y: i32, p: doom.Picture) needs { doom.Raw } { mixed(x, y, p, SHADOW) }
 
 /// Draws a picture through which you see what was there.
-pub fn see_through(x: i32, y: i32, p: doom.Picture) needs { doom.Raw } { mixed(x, y, p, false) }
+pub fn see_through(x: i32, y: i32, p: doom.Picture) needs { doom.Raw } { mixed(x, y, p, CLEAR) }
 
-priv fn mixed(x: i32, y: i32, p: doom.Picture, shadow: bool) needs { doom.Raw } {
+/// The same when more of the picture shows than of what was there.
+pub fn faintly(x: i32, y: i32, p: doom.Picture) needs { doom.Raw } { mixed(x, y, p, FAINTLY) }
+
+priv const CLEAR: i32 = 0
+priv const SHADOW: i32 = 1
+priv const FAINTLY: i32 = 2
+
+priv fn mixed(x: i32, y: i32, p: doom.Picture, way: i32) needs { doom.Raw } {
     let mixes: u64 = doom.mixes_address()
+    // Heretic's table is kept the other way round: what is in front comes first, which is black for a shadow.
+    let darker: i32 = if doom.is_hexen() { 256 } else { 1 }
     let (left, top) = (x - p.leftoffset(), y - p.topoffset())
     if left < 0 || top < 0 || left + p.width() > doom.SCREEN_W || top + p.height() > doom.SCREEN_H { doom.stop_with("Bad V_DrawShadowedPatch") }
     let screen: u64 = doom.screen_at()
@@ -119,13 +128,14 @@ priv fn mixed(x: i32, y: i32, p: doom.Picture, shadow: bool) needs { doom.Raw } 
             for n in 0i32..count {
                 let to: i32 = at + n * doom.SCREEN_W
                 let c: i32 = doom.load_at<u8>(post + 3, n).to_i32()
-                if shadow {
+                if way == SHADOW {
                     let below: i32 = to + 2 * doom.SCREEN_W + 2
-                    if below < end && sharp && is_open(below) { mix_level(0, below) } else if below < end { doom.store_at<u8>(screen, below, doom.load_at<u8>(mixes, doom.load_at<u8>(screen, below).to_i32())) }
+                    if below < end && sharp && is_open(below) { mix_level(0, below) } else if below < end { doom.store_at<u8>(screen, below, doom.load_at<u8>(mixes, doom.load_at<u8>(screen, below).to_i32() * darker)) }
                     doom.store_at<u8>(screen, to, c.to_u8())
                     if sharp { doom.store_at<u8>(doom.cover_at_address(), to, 1) }
                 } else if sharp && is_open(to) { mix_level(c, to) } else {
-                    doom.store_at<u8>(screen, to, doom.load_at<u8>(mixes, c * 256 + doom.load_at<u8>(screen, to).to_i32()))
+                    let there: i32 = doom.load_at<u8>(screen, to).to_i32()
+                    doom.store_at<u8>(screen, to, doom.load_at<u8>(mixes, if way == CLEAR { c * 256 + there } else { there * 256 + c }))
                 }
             }
             post += count.to_u64() + 4

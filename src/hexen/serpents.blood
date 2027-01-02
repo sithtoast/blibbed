@@ -1,0 +1,87 @@
+/// The stalkers, which live in water and only come out of it to attack. Once part of Hexen's `p_enemy.c`.
+namespace hexen
+
+priv fn stalker_shows(m: doom.Mobj) needs { std.Unsafe } { turn_off_2(m, MF2_DONTDRAW); m.set_floorclip(24 * FRACUNIT) }
+priv fn stalker_hides(m: doom.Mobj) needs { std.Unsafe } { turn_on_2(m, MF2_DONTDRAW); m.set_floorclip(0) }
+
+@overflow(wrap)
+priv fn sink_by(m: doom.Mobj, by: i32) needs { std.Unsafe } { m.set_floorclip(m.floorclip() + by) }
+
+/// It swims after somebody, and stays in its own kind of water.
+priv fn stalker_swims(m: doom.Mobj) needs { doom.Play } {
+    if !goes_on(m) || strikes(m, m.info().meleestate()) || changes_mind(m) { return }
+    let (x, y, pic) = (m.x(), m.y(), m.sector().floorpic())
+    walk_on(m)
+    if m.sector().floorpic() != pic {
+        let _ = doom.try_move(m, x, y)
+        doom.choose_way(m)
+    }
+    if m.info().activesound() != 0 && doom.random() < 3 { m.sound(m.info().activesound()) }
+}
+
+/// Above the water it only walks.
+priv fn stalker_walks(m: doom.Mobj) needs { doom.Play } {
+    if !goes_on(m) || strikes(m, S_SERPENT_ATK1) || changes_mind(m) { return }
+    walk_on(m)
+}
+
+/// Now and then its back shows, or the kind that fires comes up.
+priv fn stalker_decides(m: doom.Mobj) needs { doom.Play } {
+    let fires: bool = m.kind() == MT_SERPENTLEADER
+    if fires {
+        if doom.random() > 30 { return }
+        if doom.random() < 40 { set_state(m, S_SERPENT_SURFACE1); return }
+    } else if doom.random() > 3 { return }
+    if heretic.in_reach(m) { return }
+    if fires && doom.random() < 128 { set_state(m, S_SERPENT_SURFACE1); return }
+    set_state(m, S_SERPENT_HUMP1)
+    m.sound(SFX_SERPENT_ACTIVE)
+}
+
+/// Whether the target isn't in reach, but nearly.
+@overflow(wrap)
+priv fn nearly_in_reach(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
+    let to: doom.Mobj = m.target()
+    let far: i32 = doom.distance(to.x() - m.x(), to.y() - m.y())
+    if far >= 2 * doom.MELEE_RANGE || far < doom.MELEE_RANGE || !doom.can_see(m, to) { return false }
+    to.z() <= m.z() + m.height() && m.z() <= to.z() + to.height()
+}
+
+priv fn stalker_attacks(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    if m.kind() == MT_SERPENTLEADER && !heretic.in_reach(m) { set_state(m, S_SERPENT_ATK1); return }
+    if nearly_in_reach(m) { set_state(m, S_SERPENT_WALK1) }
+    else if heretic.in_reach(m) { set_state(m, if doom.random() < 32 { S_SERPENT_WALK1 } else { S_SERPENT_ATK1 }) }
+}
+
+priv fn stalker_chooses(m: doom.Mobj) needs { doom.Play } {
+    if m.target().some() && !heretic.in_reach(m) && m.kind() == MT_SERPENTLEADER { set_state(m, S_SERPENT_MISSILE1) }
+}
+
+priv fn stalker_bites(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    if heretic.in_reach(m) {
+        hurts(m, heretic.dice(5))
+        m.sound(SFX_SERPENT_MELEEHIT)
+    }
+    if doom.random() < 96 { stalker_attacks(m) }
+}
+
+/// Three parts of a dead one float around it.
+@overflow(wrap)
+priv fn stalker_parts(m: doom.Mobj) needs { doom.Play } {
+    for kind in [MT_SERPENT_GIB1, MT_SERPENT_GIB2, MT_SERPENT_GIB3] {
+        let y: i32 = m.y() + about(12)
+        let part: doom.Mobj = doom.spawn_mobj(m.x() + about(12), y, m.floorz() + FRACUNIT, kind)
+        scatter(part, 6)
+        part.set_floorclip(6 * FRACUNIT)
+    }
+}
+
+/// Its head falls into the water, or onto something hard.
+priv fn head_lands(m: doom.Mobj) needs { doom.Play } {
+    if m.z() > m.floorz() { return }
+    if terrain_below(m) < FLOOR_LIQUID { set_state(m, S_SERPENT_HEAD_X1); return }
+    let _ = hit_floor(m)
+    set_state(m, S_NULL)
+}

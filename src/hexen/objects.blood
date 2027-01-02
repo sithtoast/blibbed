@@ -1,0 +1,429 @@
+/// What the objects in Hexen's levels do: pots, bells, leaves, fog, bats, spikes, and what some artifacts leave. Once its `a_action.c`.
+namespace hexen
+
+/// Where something that goes round a place is, 256 times a turn: how far to the east. A quarter of a turn earlier it's as far to the north.
+priv const ORBIT: [i32; 256] = [
+    983025, 982725, 981825, 980340, 978255, 975600, 972330, 968490, 964065, 959070, 953475, 947325, 940590, 933300, 925440, 917025, 908055,
+    898545, 888495, 877905, 866775, 855135, 842985, 830310, 817155, 803490, 789360, 774735, 759660, 744120, 728130, 711690, 694845, 677565,
+    659880, 641805, 623340, 604500, 585285, 565725, 545820, 525600, 505050, 484200, 463065, 441645, 419955, 398010, 375840, 353430, 330810,
+    307995, 285000, 261825, 238485, 215010, 191400, 167685, 143865, 119955, 95970, 71940, 47850, 23745, -375, -24495, -48600, -72690,
+    -96720, -120705, -144600, -168420, -192150, -215745, -239220, -262545, -285720, -308715, -331530, -354135, -376530, -398700, -420630,
+    -442320, -463725, -484860, -505695, -526230, -546450, -566340, -585885, -605085, -623925, -642375, -660435, -678105, -695370, -712215,
+    -728625, -744600, -760125, -775200, -789795, -803925, -817575, -830715, -843375, -855510, -867135, -878235, -888810, -898845, -908340,
+    -917295, -925695, -933540, -940815, -947520, -953670, -959235, -964215, -968625, -972450, -975690, -978330, -980400, -981870, -982740,
+    -983025, -982725, -981825, -980340, -978255, -975600, -972330, -968490, -964065, -959070, -953475, -947325, -940590, -933300, -925440,
+    -917025, -908055, -898545, -888495, -877905, -866775, -855135, -842985, -830310, -817155, -803490, -789360, -774735, -759660, -744120,
+    -728130, -711690, -694845, -677565, -659880, -641805, -623340, -604485, -585285, -565725, -545820, -525600, -505050, -484200, -463065,
+    -441645, -419955, -398010, -375840, -353430, -330810, -307995, -285000, -261825, -238485, -215010, -191400, -167685, -143865, -119955,
+    -95970, -71940, -47850, -23745, 375, 24495, 48600, 72690, 96720, 120705, 144600, 168420, 192150, 215745, 239220, 262545, 285720, 308715,
+    331530, 354135, 376530, 398700, 420630, 442320, 463725, 484860, 505695, 526230, 546450, 566340, 585885, 605085, 623925, 642375, 660435,
+    678105, 695370, 712215, 728625, 744600, 760125, 775200, 789795, 803925, 817575, 830715, 843375, 855510, 867135, 878235, 888810, 898845,
+    908340, 917295, 925695, 933540, 940815, 947520, 953670, 959235, 964215, 968625, 972450, 975690, 978330, 980400, 981870, 982740,
+]
+
+/// A piece of something that breaks flies off, in one of the first `looks` states that it can have.
+@overflow(wrap)
+priv fn break_off(m: doom.Mobj, kind: i32, looks: i32) -> doom.Mobj needs { doom.Play } {
+    let bit: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), kind)
+    set_state(bit, bit.info().spawnstate() + doom.random() % looks)
+    fly_off(bit, 3 * FRACUNIT / 4)
+    bit
+}
+
+@overflow(wrap)
+priv fn fly_off(bit: doom.Mobj, speed: i32) needs { doom.Vars, std.Unsafe } {
+    bit.set_momz(((doom.random() & 7) + 5) * speed)
+    bit.set_momx(heretic.spread(10))
+    bit.set_momy(heretic.spread(10))
+}
+
+/// What was inside something: its first argument has the number that scripts use. A game without monsters still has those in suits of armour,
+/// as in version 1.1 of the original.
+priv fn let_out(m: doom.Mobj) needs { doom.Play } {
+    let kind: i32 = summoned(m.arg(0))
+    if m.arg(0) == 0 || kind < 0 { return }
+    if doom.nomonsters() && (doom.info_at(kind).flags() & MF_COUNTKILL) != 0 && m.kind() != MT_ZSUITOFARMOR { return }
+    let _ = doom.spawn_mobj(m.x(), m.y(), m.z(), kind)
+}
+
+@overflow(wrap)
+priv fn pot_breaks(m: doom.Mobj) needs { doom.Play } {
+    let bit: doom.Mobj = doom.NO_MOBJ
+    for _ in 0i32..(doom.random() & 3) + 3 { bit = break_off(m, MT_POTTERYBIT1, 5) }
+    bit.sound(SFX_POTTERY_EXPLODE)
+    let_out(m)
+    doom.remove_mobj(m)
+}
+
+@overflow(wrap)
+priv fn bit_lands(m: doom.Mobj) needs { doom.Play } {
+    set_state(m, m.info().deathstate() + doom.random() % 5 + 1)
+    m.set_tics(256 + (doom.random() << 1))
+}
+
+/// Bits stay as long as somebody looks at them.
+@overflow(wrap)
+priv fn is_looked_at(m: doom.Mobj, by: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
+    doom.can_see(m, by) && apart(doom.angle_to(by.x(), by.y(), m.x(), m.y()), by.angle()) <= ANG45.to_i32()
+}
+
+priv fn bit_waits(m: doom.Mobj) needs { doom.Play } {
+    for i in 0i32..doom.MAX_PLAYERS {
+        let here: bool = if doom.netgame() { doom.playing(i) } else { i == doom.consoleplayer() }
+        if here && is_looked_at(m, doom.player_at(i).mo()) { set_state(m, m.state().index() - 1); return }
+    }
+}
+
+priv fn corpse_drips(m: doom.Mobj) needs { doom.Play } {
+    if doom.random() <= 128 { let _ = doom.spawn_mobj(m.x(), m.y(), m.z() + m.height() / 2, MT_CORPSEBLOODDRIP) }
+}
+
+@overflow(wrap)
+priv fn corpse_bursts(m: doom.Mobj) needs { doom.Play } {
+    for _ in 0i32..(doom.random() & 3) + 3 { let _ = break_off(m, MT_CORPSEBIT, 3) }
+    let bit: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_CORPSEBIT)
+    set_state(bit, S_CORPSEBIT_4)
+    fly_off(bit, 3 * FRACUNIT / 4)
+    bit.sound(SFX_FIRED_DEATH)
+    doom.remove_mobj(m)
+}
+
+/// A suit of armour falls apart.
+@overflow(wrap)
+priv fn armor_breaks(m: doom.Mobj) needs { doom.Play } {
+    let part: doom.Mobj = doom.NO_MOBJ
+    for i in 0i32..10 {
+        let z: i32 = m.z() + doom.random() * m.height() / 256
+        let y: i32 = m.y() + about(12)
+        part = doom.spawn_mobj(m.x() + about(12), y, z, MT_ZARMORCHUNK)
+        set_state(part, part.info().spawnstate() + i)
+        fly_off(part, FRACUNIT)
+    }
+    let_out(m)
+    part.sound(SFX_SUITOFARMOR_BREAK)
+    doom.remove_mobj(m)
+}
+
+/// Leaves that the wind takes along. Each belongs to where they come from, which has the wind's direction.
+@overflow(wrap)
+priv fn shed_leaves(m: doom.Mobj) needs { doom.Play } {
+    for _ in 0i32..(doom.random() & 3) + 1 {
+        let kind: i32 = MT_LEAF1 + (doom.random() & 1)
+        let z: i32 = m.z() + (doom.random() << 14)
+        let y: i32 = m.y() + heretic.spread(14)
+        let leaf: doom.Mobj = doom.spawn_mobj(m.x() + heretic.spread(14), y, z, kind)
+        heretic.thrust(leaf, m.angle(), (doom.random() << 9) + 3 * FRACUNIT)
+        leaf.set_target(m)
+        set_number_1(leaf, 0)
+    }
+}
+
+@overflow(wrap)
+priv fn leaf_rises(m: doom.Mobj) needs { doom.Vars, std.Unsafe } { if doom.random() <= 96 { m.set_momz(m.momz() + (doom.random() << 9) + FRACUNIT) } }
+
+/// It lies for a while, and the wind may take it again.
+@overflow(wrap)
+priv fn leaf_lies(m: doom.Mobj) needs { doom.Play } {
+    set_number_1(m, number_1(m) + 1)
+    if number_1(m) >= 20 { set_state(m, S_NULL); return }
+    if doom.random() > 64 {
+        if m.momx() == 0 && m.momy() == 0 { heretic.thrust(m, m.target().angle(), (doom.random() << 9) + FRACUNIT) }
+        return
+    }
+    set_state(m, S_LEAF1_8)
+    m.set_momz((doom.random() << 9) + FRACUNIT)
+    heretic.thrust(m, m.target().angle(), (doom.random() << 9) + 2 * FRACUNIT)
+    m.turn_on(MF_MISSILE)
+}
+
+/// The balls that go round a bridge that can't be seen.
+@overflow(wrap)
+priv fn ball_goes_round(m: doom.Mobj) needs { doom.Play } {
+    let bridge: doom.Mobj = m.target()
+    if number_1(bridge) != 0 { set_state(m, S_NULL) }
+    m.set_arg(0, m.arg(0) + 3)
+    m.set_x(bridge.x() + ORBIT[m.arg(0).to_u64()])
+    m.set_y(bridge.y() + ORBIT[((m.arg(0) + 192) & 255).to_u64()])
+    m.set_z(bridge.z())
+}
+
+@overflow(wrap)
+priv fn bridge_starts(m: doom.Mobj) needs { doom.Play } {
+    let first: i32 = doom.random()
+    set_number_1(m, 0)
+    let balls: [doom.Mobj; 3] = [doom.NO_MOBJ; 3]
+    for i in 0i32..3 {
+        let ball: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_BRIDGEBALL)
+        ball.set_arg(0, first + 85 * i)
+        ball.set_target(m)
+        balls[i.to_u64()] = ball
+    }
+    for ball in balls { ball_goes_round(ball) }
+}
+
+priv fn hums(m: doom.Mobj) needs { doom.Play } {
+    match m.kind() {
+        MT_SERPENTFX => m.sound(SFX_SERPENTFX_CONTINUOUS),
+        MT_HAMMER_MISSILE => m.sound(SFX_FIGHTER_HAMMER_CONTINUOUS),
+        MT_QUAKE_FOCUS => m.sound(SFX_EARTHQUAKE),
+        _ => (),
+    }
+}
+
+/// Fog comes out of a place now and then. Its arguments are how fast it can be, how wide it spreads, how often it comes and how long it lasts.
+@overflow(wrap)
+priv fn fog_comes(m: doom.Mobj) needs { doom.Play } {
+    let waits: i32 = number_1(m)
+    set_number_1(m, waits - 1)
+    if waits > 0 { return }
+    set_number_1(m, m.arg(2))
+    let fog: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), match doom.random() % 3 { 0 => MT_FOGPATCHS, 1 => MT_FOGPATCHM, _ => MT_FOGPATCHL })
+    fog.set_angle(any_way(m))
+    fog.set_target(m)
+    if m.arg(0) < 1 { m.set_arg(0, 1) }
+    fog.set_arg(0, doom.random() % m.arg(0) + 1)
+    fog.set_arg(3, m.arg(3))
+    fog.set_arg(4, 1)
+    set_number_2(fog, doom.random() & 63)
+}
+
+/// A direction near to a thing's own. Its second argument says how near.
+@overflow(wrap)
+priv fn any_way(m: doom.Mobj) -> u32 needs { doom.Vars, std.Unsafe } {
+    let wide: i32 = std.num.max(m.arg(1), 1)
+    m.angle() + ((doom.random() % wide - (wide >> 1)) << 24).to_u32()
+}
+
+@overflow(wrap)
+priv fn fog_moves(m: doom.Mobj) needs { doom.Play } {
+    if m.arg(4) == 0 { return }
+    let left: i32 = m.arg(3)
+    m.set_arg(3, left - 1)
+    if left <= 0 { show_as(m, m.info().deathstate()); return }
+    if m.arg(3) % 4 == 0 {
+        let at: i32 = number_2(m)
+        m.set_z(m.z() + (BOBS[at.to_u64()] >> 1))
+        set_number_2(m, (at + 1) & 63)
+    }
+    heretic.launch(m, m.angle(), m.arg(0) << 16)
+}
+
+/// The cleric's Flechette lets out a cloud, which `special1` counts down.
+@overflow(wrap)
+priv fn poison_comes(m: doom.Mobj) needs { doom.Play } {
+    let cloud: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + 28 * FRACUNIT, MT_POISONCLOUD)
+    // So that it hits what is in it.
+    cloud.set_momx(1)
+    set_number_1(cloud, 24 + (doom.random() & 7))
+    set_number_2(cloud, 0)
+    cloud.set_target(m.target())
+    cloud.set_radius(20 * FRACUNIT)
+    cloud.set_height(30 * FRACUNIT)
+    cloud.turn_off(MF_NOCLIP)
+}
+
+@overflow(wrap)
+priv fn poison_goes(m: doom.Mobj) needs { doom.Play } {
+    set_number_1(m, number_1(m) - 1)
+    if number_1(m) == 0 { set_state(m, S_POISONCLOUD_X1) }
+}
+
+@overflow(wrap)
+priv fn poison_hurts(m: doom.Mobj) needs { doom.Play } {
+    explode_thing(m)
+    let at: i32 = number_2(m)
+    m.set_z(m.z() + (BOBS[at.to_u64()] >> 4))
+    set_number_2(m, (at + 1) & 63)
+}
+
+/// The fighter's comes to rest, and explodes in time.
+@overflow(wrap)
+priv fn grenade_rolls(m: doom.Mobj) needs { doom.Play } {
+    let slow: i32 = 3 * FRACUNIT / 2
+    if doom.abs(m.momx()) < slow && doom.abs(m.momy()) < slow && m.momz() < 2 * FRACUNIT && m.state() == doom.state_at(S_THROWINGBOMB6) {
+        set_state(m, S_THROWINGBOMB7)
+        m.set_z(m.floorz())
+        m.set_momz(0)
+        turn_off_2(m, MF2_FLOORBOUNCE)
+        m.turn_off(MF_MISSILE)
+    }
+    m.set_health(m.health() - 1)
+    if m.health() == 0 { set_state(m, m.info().deathstate()) }
+}
+
+/// An earthquake shakes the players near it, and hurts those who are nearer. Its arguments: how hard, how long, and those two distances.
+@overflow(wrap)
+priv fn quake_shakes(m: doom.Mobj) needs { doom.Play } {
+    let left: i32 = m.arg(1)
+    m.set_arg(1, left - 1)
+    if left <= 0 {
+        for i in 0i32..doom.MAX_PLAYERS { doom.set_quake(i, 0) }
+        set_state(m, S_NULL)
+        return
+    }
+    for i in 0i32..doom.MAX_PLAYERS {
+        if !doom.playing(i) { continue }
+        let who: doom.Mobj = doom.player_at(i).mo()
+        let far: i32 = doom.distance(m.x() - who.x(), m.y() - who.y()) >> 22
+        if far < m.arg(3) { doom.set_quake(i, m.arg(0)) }
+        if far >= m.arg(2) || who.z() > who.floorz() { continue }
+        if doom.random() < 50 { doom.damage_mobj(who, doom.NO_MOBJ, doom.NO_MOBJ, heretic.dice(1)) }
+        let way: u32 = who.angle() + ANG1 * doom.random().to_u32()
+        heretic.thrust(who, way, m.arg(0) << 15)
+    }
+}
+
+/// The Banishment Device's missile sheds others, which are slower.
+priv fn banishment_sheds(m: doom.Mobj, kind: i32) needs { doom.Play } {
+    let f: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), kind)
+    set_number_1(f, 1)
+    f.set_angle(m.angle())
+    f.set_target(m.target())
+    f.set_momx(m.momx() >> 1)
+    f.set_momy(m.momy() >> 1)
+    f.set_momz(m.momz() >> 1)
+}
+
+@overflow(wrap)
+priv fn banishment_ends(m: doom.Mobj) needs { doom.Play } {
+    let left: i32 = number_1(m)
+    set_number_1(m, left - 1)
+    if left <= 0 { set_state(m, m.info().deathstate()) }
+}
+
+/// Dirt flies up around something that comes out of the ground.
+@overflow(wrap)
+pub fn throw_dirt(m: doom.Mobj, far: i32) needs { doom.Play } {
+    let a: i32 = doom.random() << 5
+    let z: i32 = m.z() + (doom.random() << 9) + FRACUNIT
+    let kind: i32 = MT_DIRT1 + doom.random() % 6
+    doom.spawn_mobj(m.x() + doom.mul(far, doom.cos_at(a)), m.y() + doom.mul(far, doom.sin_at(a)), z, kind).set_momz(doom.random() << 10)
+}
+
+/// Spikes that rise from the floor. `special2` is how fast, `special1` the dirt above them, and their arguments say whether they're up, and
+/// whether they have blood on them.
+priv fn spike_starts(m: doom.Mobj, up: bool) needs { doom.Play } {
+    set_number_2(m, 5)
+    m.set_arg(0, if up { 1 } else { 0 })
+    m.set_floorclip(if up { 0 } else { m.info().height() })
+    m.set_flags(if up { MF_SOLID } else { 0 })
+    m.set_flags2(MF2_NOTELEPORT | MF2_FLOORCLIP | (if up { 0 } else { MF2_DONTDRAW }))
+    set_other_1(m, if up { doom.NO_MOBJ } else { doom.spawn_mobj(m.x(), m.y(), m.z(), MT_DIRTCLUMP) })
+}
+
+@overflow(wrap)
+priv fn spike_rises(m: doom.Mobj) needs { doom.Play } {
+    if rises(m, number_2(m) * FRACUNIT) {
+        m.set_arg(0, 1)
+        show_as(m, if m.arg(1) != 0 { S_BTHRUSTINIT2_1 } else { S_THRUSTINIT2_1 })
+    }
+    if m.floorclip() < m.height() && other_1(m).some() {
+        doom.remove_mobj(other_1(m))
+        set_other_1(m, doom.NO_MOBJ)
+    }
+    if doom.random() < 40 { throw_dirt(m, m.radius()) }
+    set_number_2(m, number_2(m) + 1)
+}
+
+@overflow(wrap)
+priv fn spike_sinks(m: doom.Mobj) needs { doom.Play } {
+    if m.floorclip() < m.info().height() { m.set_floorclip(m.floorclip() + 6 * FRACUNIT); return }
+    m.set_arg(0, 0)
+    show_as(m, if m.arg(1) != 0 { S_BTHRUSTINIT1_1 } else { S_THRUSTINIT1_1 })
+}
+
+/// Kills what is above it.
+@overflow(wrap)
+priv fn spike_kills(m: doom.Mobj) needs { doom.Play } {
+    let wide: i32 = m.info().radius()
+    let (left, bottom) = (m.x() - doom.bmaporgx(), m.y() - doom.bmaporgy())
+    for x in (left - wide - doom.MAX_RADIUS) >> doom.BLOCK_SHIFT..((left + wide + doom.MAX_RADIUS) >> doom.BLOCK_SHIFT) + 1 {
+        for y in (bottom - wide - doom.MAX_RADIUS) >> doom.BLOCK_SHIFT..((bottom + wide + doom.MAX_RADIUS) >> doom.BLOCK_SHIFT) + 1 {
+            let seen: i32 = 0
+            let other: doom.Mobj = doom.first_in_block(x, y)
+            while other.some() {
+                let near: i32 = other.radius() + m.radius()
+                let above: bool = doom.abs(other.x() - m.x()) < near && doom.abs(other.y() - m.y()) < near && other.z() <= m.z() + m.height()
+                if other.has(MF_SHOOTABLE) && above && other != m {
+                    doom.damage_mobj(other, m, m, DEADLY + 1)
+                    m.set_arg(1, 1)
+                }
+                other = doom.next_in_block(other, mut seen)
+            }
+        }
+    }
+}
+
+/// A flame that burns for a while.
+@overflow(wrap)
+priv fn flame_lasts(m: doom.Mobj) needs { doom.Play } {
+    let left: i32 = m.arg(0)
+    m.set_arg(0, left - 1)
+    if left == 0 { set_state(m, S_NULL) }
+}
+
+/// Bats come out of a place. Its arguments but the third are how often, how wide they spread, how long they live and how far they turn.
+@overflow(wrap)
+priv fn bats_come(m: doom.Mobj) needs { doom.Play } {
+    let waits: i32 = number_1(m)
+    set_number_1(m, waits - 1)
+    if waits > 0 { return }
+    set_number_1(m, m.arg(0))
+    let bat: doom.Mobj = fire_angled(m, MT_BAT, any_way(m), 0)
+    if !bat.some() { return }
+    bat.set_arg(0, doom.random() & 63)
+    bat.set_arg(4, m.arg(4))
+    set_number_2(bat, m.arg(3) << 3)
+    bat.set_target(m)
+}
+
+@overflow(wrap)
+priv fn bat_flies(m: doom.Mobj) needs { doom.Play } {
+    if number_2(m) < 0 { set_state(m, m.info().deathstate()) }
+    set_number_2(m, number_2(m) - 2)
+    let turn: u32 = ANG1 * m.arg(4).to_u32()
+    let way: u32 = if doom.random() < 128 { m.angle() + turn } else { m.angle() - turn }
+    heretic.launch(m, way, doom.mul(m.info().speed(), doom.random() << 10))
+    if doom.random() < 15 { m.sound(SFX_BAT_SCREAM) }
+    m.set_z(m.target().z() + 2 * BOBS[m.arg(0).to_u64()])
+    m.set_arg(0, (m.arg(0) + 3) & 63)
+}
+
+/// A tree only dies of fire.
+@overflow(wrap)
+priv fn tree_dies(m: doom.Mobj) needs { doom.Play } {
+    if has_2(m, MF2_FIREDAMAGE) { set_state(m, m.info().meleestate()); return }
+    m.set_height(m.height() << 2)
+    m.turn_on(MF_SHOOTABLE)
+    m.turn_off(MF_CORPSE | MF_DROPOFF)
+    m.set_health(35)
+}
+
+/// How hard each thing explodes, how far that reaches, and whether it hurts who sent it too.
+@overflow(wrap)
+priv fn explode_thing(m: doom.Mobj) needs { doom.Play } {
+    let (damage, reach, spares) = match m.kind() {
+        MT_FIREBOMB => {
+            m.set_z(m.z() + 32 * FRACUNIT)
+            m.turn_off(MF_SHADOW)
+            (128i32, 128i32, false)
+        },
+        MT_MNTRFX2 => (24i32, 128i32, false),
+        MT_BISHOP => (25 + (doom.random() & 15), 128i32, false),
+        MT_HAMMER_MISSILE => (128i32, 128i32, true),
+        MT_FSWORD_MISSILE => (64i32, 128i32, true),
+        MT_CIRCLEFLAME => (20i32, 128i32, true),
+        MT_SORCBALL1 | MT_SORCBALL2 | MT_SORCBALL3 => { m.set_arg(0, 1); (255i32, 255i32, false) },
+        MT_SORCFX1 => (30i32, 128i32, false),
+        MT_SORCFX4 => (20i32, 128i32, false),
+        MT_TREEDESTRUCTIBLE => (10i32, 128i32, false),
+        MT_DRAGON_FX2 => (80i32, 128i32, true),
+        MT_MSTAFF_FX => (64i32, 192i32, true),
+        MT_MSTAFF_FX2 => (80i32, 192i32, true),
+        MT_POISONCLOUD => (4i32, 40i32, false),
+        MT_ZXMAS_TREE | MT_ZSHRUB2 => (30i32, 64i32, false),
+        _ => (128i32, 128i32, false),
+    }
+    explode(m, m.target(), damage, reach, spares)
+    if m.z() <= m.floorz() + (reach << 16) && m.kind() != MT_POISONCLOUD { let _ = hit_floor(m) }
+}

@@ -118,7 +118,7 @@ priv fn draw_small(value: i32, x: i32, y: i32) needs { doom.Raw } {
 }
 
 /// Draws a number in the large font, with a shadow.
-priv fn draw_large(value: i32, x: i32, y: i32, ink: u64) needs { doom.Raw } {
+pub fn draw_large(value: i32, x: i32, y: i32, ink: u64) needs { doom.Raw } {
     let digits: i32 = doom.must_find_named("FONTB16")
     let v: i32 = std.num.max(value, 0)
     for (part, place, shows) in [(v / 100, 0i32, v > 99), (v % 100 / 10, 12, v > 9), (v % 10, 24, true)] {
@@ -326,7 +326,7 @@ priv fn Bar.draw_powers(mut b: Bar, p: doom.Player) needs { doom.Raw } {
 }
 
 /// A list of the sounds that play, which a cheat shows.
-priv fn list_sounds() needs { doom.Play } {
+pub fn list_sounds() needs { doom.Play } {
     if (doom.leveltime() & 16) != 0 { write(1, 20, doom.worded("*** SOUND DEBUG INFO ***")) }
     for (x, name) in [(1i32, "NAME"), (75, "MO.T"), (112, "MO.X"), (156, "MO.Y"), (200, "ID"), (230, "PRI"), (260, "DIST")] { write(x, 30, doom.worded(name)) }
     doom.list_sounds()

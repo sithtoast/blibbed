@@ -1,0 +1,187 @@
+/// The mage's weapons. Once part of Hexen's `p_pspr.c`.
+namespace hexen
+
+priv fn wand(p: doom.Player) needs { doom.Play } {
+    let f: doom.Mobj = fire_mine(p.mo(), MT_MWAND_MISSILE)
+    if f.some() { doom.Thinker { at: f.at }.set_run(doom.RUN_BLASTER) }
+    p.mo().sound(SFX_MAGE_WAND_FIRE)
+}
+
+/// Where a shard of ice sheds others: bits of its `special1`.
+priv const TO_LEFT: i32 = 1
+priv const TO_RIGHT: i32 = 2
+priv const UPWARDS: i32 = 4
+priv const DOWNWARDS: i32 = 8
+
+/// Frost Shards freeze what is near to the left, or else fly.
+@overflow(wrap)
+priv fn frost(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    spend(p, MANA_1)
+    m.sound(SFX_MAGE_SHARDS_FIRE)
+    let damage: i32 = 90 + (doom.random() & 15)
+    for i in 0u32..16 {
+        let _ = doom.aim(m, m.angle() + i * (ANG45 / 16), doom.MELEE_RANGE)
+        if doom.linetarget().some() {
+            turn_on_2(m, MF2_ICEDAMAGE)
+            doom.damage_mobj(doom.linetarget(), m, m, damage)
+            turn_off_2(m, MF2_ICEDAMAGE)
+            return
+        }
+    }
+    let f: doom.Mobj = fire_mine(m, MT_SHARDFX1)
+    if !f.some() { return }
+    set_number_1(f, TO_LEFT | TO_RIGHT | UPWARDS | DOWNWARDS)
+    set_number_2(f, 3)
+    f.set_target(m)
+    f.set_arg(0, 3)
+}
+
+/// A shard sheds others, which are fewer each time.
+@overflow(wrap)
+priv fn shed_shards(m: doom.Mobj) needs { doom.Play } {
+    let (ways, left) = (number_1(m), number_2(m) - 1)
+    if left < 0 { return }
+    set_number_2(m, 0)
+    let wide: i32 = if (left & 1) != 0 { TO_LEFT | TO_RIGHT } else { 0 }
+    for (way, turn, speed, up, then) in [
+        (TO_LEFT, ANG45 / 9, 20i32, 0i32, 0i32), (TO_RIGHT, 0 - ANG45 / 9, 20i32, 0i32, 0i32),
+        (UPWARDS, 0u32, 15i32, 8i32, wide), (DOWNWARDS, 0u32, 15i32, -4i32, wide),
+    ] {
+        if (ways & way) == 0 { continue }
+        let s: doom.Mobj = shed(m, MT_SHARDFX1, m.angle() + turn, (speed + 2 * left) << 16)
+        if !s.some() { continue }
+        s.set_momz(m.momz())
+        s.set_z(s.z() + up * FRACUNIT)
+        set_number_1(s, way | then)
+        set_number_2(s, left)
+        s.set_target(m.target())
+        s.set_arg(0, if left == 3 { 2 } else { 0 })
+    }
+}
+
+/// The Arc of Death: a bolt along the floor and one along the ceiling, which are each other's `special2`.
+priv fn lightning(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    let low: doom.Mobj = fire_mine(m, MT_LIGHTNING_FLOOR)
+    let high: doom.Mobj = fire_mine(m, MT_LIGHTNING_CEILING)
+    if low.some() {
+        set_other_1(low, doom.NO_MOBJ)
+        set_other_2(low, high)
+        bolt_zaps(low)
+    }
+    if high.some() {
+        set_other_1(high, doom.NO_MOBJ)
+        set_other_2(high, low)
+        bolt_zaps(high)
+    }
+    m.sound(SFX_MAGE_LIGHTNING_FIRE)
+    spend(p, MANA_2)
+}
+
+/// A bolt keeps to its floor or ceiling, and goes after what either of them has found. The one on the floor leads both in zigzags, which its
+/// `special1` counts.
+@overflow(wrap)
+priv fn bolt_clings(m: doom.Mobj) needs { doom.Play } {
+    let found: doom.Mobj = doom.NO_MOBJ
+    if m.kind() == MT_LIGHTNING_FLOOR {
+        m.set_z(m.floorz())
+        let high: doom.Mobj = other_2(m)
+        // The original went wrong when the other had gone at once.
+        if high.some() { found = other_1(high) }
+        let chance: i32 = doom.random()
+        if (chance > 128 && number_1(m) < 2) || number_1(m) < -2 {
+            heretic.thrust(m, m.angle() + ANG90, FRACUNIT)
+            if high.some() { heretic.thrust(high, m.angle() + ANG90, FRACUNIT) }
+            set_number_1(m, number_1(m) + 1)
+        } else {
+            heretic.thrust(m, m.angle() - ANG90, FRACUNIT)
+            if high.some() { heretic.thrust(high, high.angle() - ANG90, FRACUNIT) }
+            set_number_1(m, number_1(m) - 1)
+        }
+    } else if m.kind() == MT_LIGHTNING_CEILING {
+        m.set_z(m.ceilingz() - m.height())
+        found = other_1(m)
+    }
+    if !found.some() { return }
+    if found.health() <= 0 { explode_missile(m); return }
+    m.set_angle(doom.angle_to(m.x(), m.y(), found.x(), found.y()))
+    heretic.launch(m, m.angle(), m.info().speed() >> 1)
+}
+
+/// It also sends sparks to the other, and wears out.
+@overflow(wrap)
+priv fn bolt_zaps(m: doom.Mobj) needs { doom.Play } {
+    bolt_clings(m)
+    m.set_health(m.health() - 8)
+    if m.health() <= 0 { let _ = doom.start_state(m, m.info().deathstate()); return }
+    let low: bool = m.kind() == MT_LIGHTNING_FLOOR
+    let y: i32 = m.y() + (doom.random() - 128) * m.radius() / 256
+    let x: i32 = m.x() + (doom.random() - 128) * m.radius() / 256
+    let z: doom.Mobj = doom.spawn_mobj(x, y, m.z() + (if low { 10 * FRACUNIT } else { -10 * FRACUNIT }), MT_LIGHTNING_ZAP)
+    set_other_2(z, m)
+    z.set_momx(m.momx())
+    z.set_momy(m.momy())
+    z.set_target(m.target())
+    z.set_momz(if low { 20 * FRACUNIT } else { -20 * FRACUNIT })
+    if low && doom.random() < 160 { m.sound(SFX_MAGE_LIGHTNING_CONTINUOUS) }
+}
+
+/// A spark goes along with its bolt, and ends with it.
+priv fn spark_follows(m: doom.Mobj) needs { doom.Play } {
+    let bolt: doom.Mobj = other_2(m)
+    if !bolt.some() { return }
+    if bolt.state().at >= doom.state_at(bolt.info().deathstate()).at || bolt.state() == doom.state_at(S_FREETARGMOBJ) { explode_missile(m); return }
+    m.set_momx(bolt.momx())
+    m.set_momy(bolt.momy())
+}
+
+priv fn last_spark(m: doom.Mobj) needs { doom.Play } {
+    let z: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_LIGHTNING_ZAP)
+    let _ = doom.start_state(z, S_LIGHTNING_ZAP_X1)
+    z.set_momz(40 * FRACUNIT)
+}
+
+/// When one bolt ends, so does the other.
+priv fn end_partner(m: doom.Mobj) needs { doom.Play } {
+    let other: doom.Mobj = other_2(m)
+    if !other.some() { return }
+    set_other_2(other, doom.NO_MOBJ)
+    explode_missile(other)
+}
+
+/// The Bloodscourge fires three balls that find their way.
+@overflow(wrap)
+priv fn bloodscourge(p: doom.Player) needs { doom.Play } {
+    spend(p, MANA_1)
+    spend(p, MANA_2)
+    let m: doom.Mobj = p.mo()
+    for turn in [0u32, 0 - ANG1 * 5, ANG1 * 5] {
+        let f: doom.Mobj = fire_beside(m, MT_MSTAFF_FX2, m.angle() + turn, 0)
+        if f.some() { f.set_target(m); set_other_1(f, find_prey(f, 10)) }
+    }
+    m.sound(SFX_MAGE_STAFF_FIRE)
+    flash_with_weapon(p, SCOURGE_PALETTE)
+}
+
+@overflow(wrap)
+priv fn hero_bloodscourge(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    let angle: u32 = m.angle()
+    for turn in [0u32, 0 - ANG1 * 5, ANG1 * 5] {
+        let f: doom.Mobj = fire_angled(m, MT_MSTAFF_FX2, angle + turn, 0)
+        if f.some() { f.set_target(m); set_other_1(f, find_prey(f, 10)) }
+    }
+    m.sound(SFX_MAGE_STAFF_FIRE)
+}
+
+priv fn scourge_weaves(m: doom.Mobj) needs { doom.Play } {
+    weave(m, 2, 6, 3, false)
+    if m.z() <= m.floorz() { m.set_z(m.floorz() + FRACUNIT) }
+}
+
+@overflow(wrap)
+priv fn scourge_tracks(m: doom.Mobj) needs { doom.Play } {
+    if !other_1(m).some() && doom.random() < 50 { set_other_1(m, find_prey(m, 10)) }
+    let _ = seek(m, ANG1 * 2, ANG1 * 10)
+}

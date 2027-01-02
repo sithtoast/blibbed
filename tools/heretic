@@ -465,8 +465,8 @@ def difference(a, b):
     return next((f"in its {part}: {a[part]!r} and {b[part]!r}"[:300] for part in ("end", "files", "speakers") if a[part] != b[part]), None)
 
 
-def cover(profiles, names):
-    """Tells how much of Heretic's own C was run, and which functions never were."""
+def cover(profiles, names, game="heretic"):
+    """Tells how much of a game's own C was run, and which functions never were."""
     tool = ["xcrun"] if sys.platform == "darwin" else []
     raw = [f"{profiles}/{n}.profraw" for n in names]
     subprocess.run([*tool, "llvm-profdata", "merge", "-sparse", *raw, "-o", f"{profiles}/all"], check=True)
@@ -476,8 +476,8 @@ def cover(profiles, names):
     for f in sorted(data["files"], key=lambda f: f["filename"]):
         # The reference's build puts the files it changes in a folder of its own, as heretic-p_inter.c.
         folder, name = os.path.split(f["filename"])
-        if os.path.basename(folder) != "heretic" and not name.startswith("heretic-"): continue
-        name = name.removeprefix("heretic-")
+        if os.path.basename(folder) != game and not name.startswith(game + "-"): continue
+        name = name.removeprefix(game + "-")
         if not name.endswith(".c") or name.startswith("deh_"): continue
         lines = f["summary"]["lines"]
         total += lines["count"]; done += lines["covered"]

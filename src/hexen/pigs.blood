@@ -1,0 +1,189 @@
+/// Pigs: what the Porkalator makes of players and monsters, for a while. Once parts of Hexen's `p_inter.c`, `p_user.c` and `p_enemy.c`.
+namespace hexen
+
+priv const PIG_LASTS: i32 = 40 * 35
+/// How long one without room to turn back waits before it tries again.
+priv const WAITS_FOR_ROOM: i32 = 2 * 35
+priv const MONSTER_WAITS: i32 = 5 * 35
+
+/// Takes a thing away whose place something else gets. It stays, unseen, for those who still point to it.
+pub fn leave_body(m: doom.Mobj) needs { doom.Play } {
+    m.stop()
+    m.set_z(m.ceilingz() + 4 * FRACUNIT)
+    m.turn_off(MF_SHOOTABLE | MF_FLOAT | MF_SKULLFLY | MF_SOLID | MF_COUNTKILL)
+    m.turn_on(MF_CORPSE | MF_DROPOFF | MF_NOGRAVITY)
+    turn_off_2(m, MF2_PASSMOBJ | MF2_LOGRAV)
+    turn_on_2(m, MF2_DONTDRAW)
+    m.set_player(doom.NO_PLAYER)
+    m.set_health(-1000)
+}
+
+/// Turns a player into a pig. False when that can't be.
+@overflow(wrap)
+priv fn turn_player(p: doom.Player) -> bool needs { doom.Play } {
+    if p.h_power(PW_INVULNERABILITY) != 0 || p.morphtics() != 0 { return false }
+    let old: doom.Mobj = p.mo()
+    let (x, y, z, angle, flew) = (old.x(), old.y(), old.z(), old.angle(), has_2(old, MF2_FLY))
+    let _ = doom.start_state(old, S_FREETARGMOBJ)
+    leave_fog(x, y, z + FOG_HEIGHT)
+    let m: doom.Mobj = doom.spawn_mobj(x, y, z, MT_PIGPLAYER)
+    set_number_1(m, p.readyweapon())
+    m.set_angle(angle)
+    m.set_player(p)
+    m.set_health(PIG_HEALTH)
+    p.set_health(PIG_HEALTH)
+    p.set_mo(m)
+    for i in 0i32..ARMOR_PARTS { p.set_armor(i, 0) }
+    p.set_class(PCLASS_PIG)
+    if flew { turn_on_2(m, MF2_FLY) }
+    p.set_morphtics(PIG_LASTS)
+    p.set_pendingweapon(doom.NO_CHANGE)
+    p.psprite(doom.WEAPON).set_sy(doom.HIGH)
+    p.set_readyweapon(WP_FIRST)
+    doom.set_sprite_state(p, doom.WEAPON, S_SNOUTREADY)
+    true
+}
+
+/// Turns a player back. Where there's no room they stay a pig for a bit longer.
+@overflow(wrap)
+pub fn turn_player_back(p: doom.Player) -> bool needs { doom.Play } {
+    let old: doom.Mobj = p.mo()
+    let (x, y, z, angle, weapon) = (old.x(), old.y(), old.z(), old.angle(), number_1(old))
+    let (flags, flags2, kind) = (old.flags(), old.flags2(), old.kind())
+    let _ = doom.start_state(old, S_FREETARGMOBJ)
+    let n: i32 = p.index()
+    let class: i32 = doom.class_of(n)
+    let m: doom.Mobj = doom.spawn_mobj(x, y, z, match class { PCLASS_CLERIC => MT_PLAYER_CLERIC, PCLASS_MAGE => MT_PLAYER_MAGE, _ => MT_PLAYER_FIGHTER })
+    if !fits_here(m) {
+        doom.remove_mobj(m)
+        m = doom.spawn_mobj(x, y, z, kind)
+        m.set_angle(angle)
+        m.set_health(p.health())
+        set_number_1(m, weapon)
+        m.set_player(p)
+        m.set_flags(flags)
+        m.set_flags2(flags2)
+        p.set_mo(m)
+        p.set_morphtics(WAITS_FOR_ROOM)
+        return false
+    }
+    // The original asks for the class of the pig here, so a fighter comes back in the colour of another class's player.
+    m.turn_on(colour_of(p.class(), n) << doom.COLOUR_SHIFT)
+    m.set_angle(angle)
+    m.set_player(p)
+    m.set_reactiontime(18)
+    if (flags2 & MF2_FLY) != 0 {
+        turn_on_2(m, MF2_FLY)
+        m.turn_on(MF_NOGRAVITY)
+    }
+    p.set_morphtics(0)
+    p.set_health(MOST_HEALTH)
+    m.set_health(MOST_HEALTH)
+    p.set_mo(m)
+    p.set_class(class)
+    let a: i32 = doom.fine(angle)
+    leave_fog(x + FOG_BEFORE * doom.cos_at(a), y + FOG_BEFORE * doom.sin_at(a), z + FOG_HEIGHT)
+    take_up(p, weapon)
+    true
+}
+
+/// A player who is a pig snorts now and then.
+@overflow(wrap)
+priv fn pig_think(p: doom.Player) needs { doom.Play } {
+    if (p.morphtics() & 15) != 0 { return }
+    let m: doom.Mobj = p.mo()
+    if m.momx() + m.momy() == 0 && doom.random() < 64 {
+        // Its snout moves, which doesn't bite yet.
+        show_sprite_state(p, doom.WEAPON, S_SNOUTATK2)
+        m.sound(SFX_PIG_ACTIVE1)
+        return
+    }
+    if doom.random() < 48 { m.sound(if doom.random() < 128 { SFX_PIG_ACTIVE1 } else { SFX_PIG_ACTIVE2 }) }
+}
+
+/// And in time turns back.
+@overflow(wrap)
+priv fn wait_to_turn_back(p: doom.Player) needs { doom.Play } {
+    if p.morphtics() == 0 { return }
+    p.set_morphtics(p.morphtics() - 1)
+    if p.morphtics() == 0 { let _ = turn_player_back(p) }
+}
+
+/// What a monster that changes takes along: where it is and looks, its flags, whom it's after, and its number, special and arguments.
+priv struct Keepsakes { x: i32, y: i32, z: i32, angle: u32, kind: i32, flags: i32, health: i32, target: doom.Mobj, number: i32, special: i32, args: [i32; 5] }
+
+priv fn keepsakes_of(m: doom.Mobj) -> Keepsakes needs { std.Unsafe } {
+    Keepsakes {
+        x: m.x(), y: m.y(), z: m.z(), angle: m.angle(), kind: m.kind(), flags: m.flags(), health: m.health(), target: m.target(),
+        number: m.number(), special: m.special(), args: args_of(m),
+    }
+}
+
+priv fn Keepsakes.give(k: Keepsakes, m: doom.Mobj) needs { doom.Play } {
+    m.set_angle(k.angle)
+    m.set_target(k.target)
+    m.set_special(k.special)
+    for i in 0i32..5 { m.set_arg(i, k.args[i.to_u64()]) }
+    take_number(m, k.number)
+}
+
+/// Turns a monster into a pig. Bosses and heroes stay as they are.
+@overflow(wrap)
+priv fn turn_monster(m: doom.Mobj) -> bool needs { doom.Play } {
+    if m.player().some() || !m.has(MF_COUNTKILL) || has_2(m, MF2_BOSS) { return false }
+    if m.kind() == MT_PIG || hero(m.kind()) >= 0 { return false }
+    let k: Keepsakes = keepsakes_of(m)
+    let master: doom.Mobj = if k.kind == MT_MINOTAUR { other_1(m) } else { doom.NO_MOBJ }
+    forget_number(m)
+    let _ = doom.start_state(m, S_FREETARGMOBJ)
+    leave_fog(k.x, k.y, k.z + FOG_HEIGHT)
+    let pig: doom.Mobj = doom.spawn_mobj(k.x, k.y, k.z, MT_PIG)
+    set_number_2(pig, k.kind)
+    set_number_1(pig, PIG_LASTS + doom.random())
+    pig.turn_on(k.flags & MF_SHADOW)
+    k.give(pig)
+    lose_maulator(master)
+    true
+}
+
+/// Counts down until a monster that is a pig turns back. True when it has. Some never do.
+@overflow(wrap)
+priv fn turns_back(m: doom.Mobj, tics: i32) -> bool needs { doom.Play } {
+    set_number_1(m, number_1(m) - tics)
+    if number_1(m) > 0 { return false }
+    let kind: i32 = number_2(m)
+    match kind { MT_WRAITHB | MT_SERPENT | MT_SERPENTLEADER | MT_MINOTAUR => return false, _ => () }
+    let k: Keepsakes = keepsakes_of(m)
+    forget_number(m)
+    let _ = doom.start_state(m, S_FREETARGMOBJ)
+    let back: doom.Mobj = doom.spawn_mobj(k.x, k.y, k.z, kind)
+    if !fits_here(back) {
+        doom.remove_mobj(back)
+        let pig: doom.Mobj = doom.spawn_mobj(k.x, k.y, k.z, k.kind)
+        pig.set_flags(k.flags)
+        pig.set_health(k.health)
+        set_number_1(pig, MONSTER_WAITS)
+        set_number_2(pig, kind)
+        k.give(pig)
+        return false
+    }
+    k.give(back)
+    leave_fog(k.x, k.y, k.z + FOG_HEIGHT)
+    true
+}
+
+pub fn pig_looks(m: doom.Mobj) needs { doom.Play } { if !turns_back(m, 10) { heretic.watch(m) } }
+pub fn pig_chases(m: doom.Mobj) needs { doom.Play } { if !turns_back(m, 3) { chase(m) } }
+
+@overflow(wrap)
+pub fn pig_attacks(m: doom.Mobj) needs { doom.Play } {
+    if turns_back(m, 18) || !heretic.in_reach(m) { return }
+    doom.damage_mobj(m.target(), m, m, 2 + (doom.random() & 1))
+    m.sound(SFX_PIG_ATTACK)
+}
+
+pub fn pig_pain(m: doom.Mobj) needs { doom.Play } {
+    pain(m)
+    // It jumps, 3.5 high.
+    if m.z() <= m.floorz() { m.set_momz(7 * FRACUNIT / 2) }
+}

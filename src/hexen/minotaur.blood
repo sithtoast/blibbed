@@ -1,0 +1,170 @@
+/// The Maulator, a minotaur that helps whoever called it for a while. Its `special1` is its master, and its first four arguments hold the
+/// tic in which it came. Once part of Hexen's `p_enemy.c`.
+namespace hexen
+
+priv const LOOKS: i32 = 16 * 54 * FRACUNIT
+priv const CHARGE_SPEED: i32 = 23 * FRACUNIT
+
+/// It can be as faint as a ghost, or a bit less.
+priv fn look_faint(m: doom.Mobj, flags: i32) needs { std.Unsafe } { m.turn_off(MF_SHADOW | MF_ALTSHADOW); m.turn_on(flags) }
+
+/// False when its time is over, and then it dies.
+@overflow(wrap)
+priv fn may_stay(m: doom.Mobj) -> bool needs { doom.Play } {
+    look_faint(m, 0)
+    if (doom.leveltime() - came_at(m)).to_u32() < MAULATOR_LIVES.to_u32() { return true }
+    doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, DEADLY)
+    false
+}
+
+@overflow(wrap)
+priv fn is_around(m: doom.Mobj, other: doom.Mobj) -> bool needs { std.Unsafe } { doom.distance(m.x() - other.x(), m.y() - other.y()) <= LOOKS }
+
+/// Finds somebody to go after: in a deathmatch another player, or else a monster near its master, or near itself.
+priv fn maulator_looks(m: doom.Mobj) needs { doom.Play } {
+    let master: doom.Mobj = other_1(m)
+    let found: doom.Mobj = doom.NO_MOBJ
+    if doom.deathmatch() != 0 {
+        for i in 0i32..doom.MAX_PLAYERS {
+            let other: doom.Mobj = doom.player_at(i).mo()
+            if doom.playing(i) && other != master && other.health() > 0 && is_around(m, other) { found = other; break }
+        }
+    }
+    if !found.some() {
+        m.set_target(doom.NO_MOBJ)
+        let helps: bool = master.some() && master.health() > 0 && master.player().some()
+        found = find_prey(if helps { master } else { m }, 20)
+    }
+    if !found.some() {
+        let other: doom.Mobj = doom.first_mobj()
+        while other.some() {
+            let good: bool = other.has(MF_COUNTKILL) && other.health() > 0 && other.has(MF_SHOOTABLE) && is_around(m, other)
+            if good && other != master && other != m && (other.kind() != MT_MINOTAUR || other_1(other) != master) { found = other; break }
+            other = doom.next_mobj(doom.Thinker { at: other.at })
+        }
+    }
+    m.set_target(found)
+    show_as(m, if found.some() { S_MNTR_WALK1 } else { S_MNTR_ROAM1 })
+}
+
+@overflow(wrap)
+priv fn maulator_roams(m: doom.Mobj) needs { doom.Play } {
+    if !may_stay(m) { return }
+    if doom.random() < 30 { maulator_looks(m) }
+    if doom.random() < 6 {
+        m.set_movedir(doom.random() % 8)
+        face_way(m)
+    }
+    if doom.walk(m) { return }
+    m.set_movedir((m.movedir() + (if (doom.random() & 1) != 0 { 1 } else { 7 })) % 8)
+    face_way(m)
+}
+
+priv fn maulator_chases(m: doom.Mobj) needs { doom.Play } {
+    if !may_stay(m) { return }
+    if doom.random() < 30 { maulator_looks(m) }
+    let to: doom.Mobj = m.target()
+    if !to.some() || to.health() <= 0 || !to.has(MF_SHOOTABLE) { set_state(m, S_MNTR_LOOK1); return }
+    face_way(m)
+    m.set_reactiontime(0)
+    if strikes(m, m.info().meleestate()) { return }
+    if m.info().missilestate() != 0 && heretic.wants_to_fire(m) { set_state(m, m.info().missilestate()); return }
+    if !doom.walk(m) { doom.choose_way(m) }
+    if m.info().activesound() != 0 && doom.random() < 6 { m.sound(m.info().activesound()) }
+}
+
+priv fn maulator_swings(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    m.sound(SFX_MAULATOR_HAMMER_SWING)
+    let _ = heretic.hits(m, 4)
+}
+
+/// Chooses whether to charge, to send fire along the floor, or to throw its hammer's missiles.
+@overflow(wrap)
+priv fn maulator_decides(m: doom.Mobj) needs { doom.Play } {
+    let to: doom.Mobj = m.target()
+    if !to.some() { return }
+    let (far, top) = (doom.distance(m.x() - to.x(), m.y() - to.y()), to.z() + to.height())
+    if top > m.z() && top < m.z() + m.height() && far < 1024 * FRACUNIT && far > 64 * FRACUNIT && doom.random() < 230 {
+        show_as(m, S_MNTR_ATK4_1)
+        m.turn_on(MF_SKULLFLY)
+        doom.face_target(m)
+        heretic.launch(m, m.angle(), CHARGE_SPEED)
+        m.set_arg(4, 17)
+    } else if to.z() == to.floorz() && far < 576 * FRACUNIT && doom.random() < 100 {
+        set_state(m, S_MNTR_ATK3_1)
+        set_number_2(m, 0)
+    } else { doom.face_target(m) }
+}
+
+@overflow(wrap)
+priv fn maulator_charges(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    if m.arg(4) > 0 {
+        doom.spawn_mobj(m.x(), m.y(), m.z(), MT_PUNCHPUFF).set_momz(2 * FRACUNIT)
+        m.set_arg(4, m.arg(4) - 1)
+    } else {
+        m.turn_off(MF_SKULLFLY)
+        set_state(m, m.info().seestate())
+    }
+}
+
+@overflow(wrap)
+priv fn maulator_throws(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    m.sound(SFX_MAULATOR_HAMMER_SWING)
+    if heretic.hits(m, 3) { return }
+    let first: doom.Mobj = fire_at(m, m.target(), MT_MNTRFX1)
+    if !first.some() { return }
+    let (angle, momz) = (first.angle(), first.momz())
+    for turn in [0 - ANG45 / 8, ANG45 / 8, 0 - ANG45 / 16, ANG45 / 16] { let _ = fire_angled(m, MT_MNTRFX1, angle + turn, momz) }
+}
+
+/// Hits the floor, so that fire runs along it. Often it does so twice, which `special2` counts.
+priv fn maulator_stamps(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    if heretic.hits(m, 3) {
+        let p: doom.Player = m.target().player()
+        if p.some() { p.set_deltaviewheight(-16 * FRACUNIT) }
+    } else {
+        let f: doom.Mobj = fire_at(m, m.target(), MT_MNTRFX2)
+        if f.some() { f.sound(SFX_MAULATOR_HAMMER_HIT) }
+    }
+    if doom.random() < 192 && number_2(m) == 0 {
+        set_state(m, S_MNTR_ATK3_4)
+        set_number_2(m, 1)
+    }
+}
+
+@overflow(wrap)
+priv fn floor_burns(m: doom.Mobj) needs { doom.Play } {
+    let y: i32 = heretic.spread(10)
+    let x: i32 = heretic.spread(10)
+    m.set_z(m.floorz())
+    let f: doom.Mobj = doom.spawn_mobj(m.x() + x, m.y() + y, doom.ON_FLOOR, MT_MNTRFX3)
+    f.set_target(m.target())
+    f.set_momx(1)
+    let _ = check_missile(f)
+}
+
+/// A Maulator comes, if there's room and its master is still there. If not, what called it can be picked up again.
+@overflow(wrap)
+priv fn summon(from: doom.Mobj) needs { doom.Play } {
+    let m: doom.Mobj = doom.spawn_mobj(from.x(), from.y(), from.z(), MT_MINOTAUR)
+    let master: doom.Mobj = other_1(from)
+    if !fits_here(m) || !master.some() {
+        set_state(m, S_NULL)
+        turn_on_2(doom.spawn_mobj(from.x(), from.y(), from.z(), MT_SUMMONMAULATOR), MF2_DROPPED)
+        return
+    }
+    for i in 0i32..4 { m.set_arg(i, doom.leveltime() >> (i * 8)) }
+    if master.has(MF_CORPSE) {
+        set_other_1(m, doom.NO_MOBJ)
+    } else {
+        set_other_1(m, master)
+        // Not for one who has become a pig since. The original went wrong there.
+        if master.player().some() { let _ = give_power(master.player(), PW_MINOTAUR) }
+    }
+    let _ = doom.spawn_mobj(from.x(), from.y(), from.z(), MT_MNTRSMOKE)
+    from.sound(SFX_MAULATOR_ACTIVE)
+}

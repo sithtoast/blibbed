@@ -199,12 +199,24 @@ priv fn mix_thinker(t: doom.Thinker) needs { doom.Vars, std.Unsafe } {
     }
 }
 
+/// Which of `special1` and `special2` are another thing for a kind, as bits, and not a number.
+priv fn links(kind: i32) -> i32 {
+    match kind {
+        MT_BISH_FX | MT_HOLY_FX | MT_DRAGON | MT_THRUSTFLOOR_UP | MT_THRUSTFLOOR_DOWN | MT_MINOTAUR | MT_SORCFX1 | MT_MSTAFF_FX2 | MT_SUMMON_FX => 1,
+        MT_LIGHTNING_FLOOR | MT_LIGHTNING_ZAP => 2,
+        MT_HOLY_TAIL | MT_LIGHTNING_CEILING => 3,
+        _ => if kind >= MT_KORAX_SPIRIT1 && kind <= MT_KORAX_SPIRIT6 { 1 } else { 0 },
+    }
+}
+
+priv fn special_of(v: u64, is_link: bool) -> i32 needs { doom.Vars, std.Unsafe } { if is_link { doom.trace_of(doom.Mobj { at: v }) } else { v.to_u32().to_i32() } }
+
 priv fn mix_thing(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
     doom.mix_all([m.x(), m.y(), m.z()])
     doom.mix(m.angle().to_i64())
     doom.mix_all([
         m.sprite(), m.frame(), m.floorz(), m.ceilingz(), m.floorpic(), m.radius(), m.height(), m.momx(), m.momy(), m.momz(), m.kind(), m.tics(), m.state().index(),
-        m.damage(), m.flags(), m.flags2(), m.special1().to_u32().to_i32(), m.special2().to_u32().to_i32(), m.health(), m.movedir(), m.movecount(), doom.trace_of(m.target()),
+        m.damage(), m.flags(), m.flags2(), special_of(m.special1(), (links(m.kind()) & 1) != 0), special_of(m.special2(), (links(m.kind()) & 2) != 0), m.health(), m.movedir(), m.movecount(), doom.trace_of(m.target()),
         m.reactiontime(), m.threshold(), if m.player().some() { m.player().index() } else { -1 }, m.lastlook(), m.floorclip(), m.number(), m.special(),
     ])
     for i in 0i32..5 { doom.mix(m.arg(i).to_i64()) }

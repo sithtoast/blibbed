@@ -5,9 +5,10 @@
     tools/hexen states [PROGRAM] [NAME..]  compares every frame of scripted games: its picture, and the state of the game. Only those whose
                                            names start with one of these
     tools/hexen repeat [NAME..]            compares the reference with the one that fills unset memory otherwise
+    tools/hexen cover [NAME..]             says how much of the C the games reach, and lists what they never do (HERETIC_LINES=1 for which lines)
     tools/hexen list                       names the games
 
-So far Blibbed only has Hexen's levels, and what moves in them by lines and scripts: STAGE has the reference leave out the rest.
+So far Blibbed only has what happens in one of Hexen's levels: STAGE has the reference leave out the rest.
 A level comes with how hard it is, from 0 to 4, and which of the ways in src/hexen/trial.blood it was started in. For each there is
 a hash of the state of the game and one of what the level is made of.
 The reference is C, so it isn't here: HEXEN_REFERENCE is its folder (default: hexen-reference, next to this repository), and its
@@ -20,7 +21,7 @@ reference = os.path.abspath(os.environ.get("HEXEN_REFERENCE", os.path.join(here,
 steam = "~/Library/Application Support/Steam" if sys.platform == "darwin" else "/mnt/c/Program Files (x86)/Steam"
 wad = os.environ.get("HEXEN_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/hexen/HEXEN.WAD"))
 WAD_HASH = "abb033caf81e26f12a2103e1fa25453f"
-STAGE = 3
+STAGE = 4
 
 # The scripts are like Heretic's, and so is what compares them.
 sys.dont_write_bytecode = True
@@ -31,7 +32,7 @@ heretic.reference, heretic.wad, heretic.numbers, heretic.extra = reference, wad,
 from_heretic = "Script UP DOWN LEFT RIGHT CTRL SHIFT ALT PAUSE ENTER ESC TAB BACK USE LOOK_UP LOOK_DOWN LOOK_AHEAD FLY_UP FLY_DOWN FLY_STOP"
 globals().update({n: getattr(heretic, n) for n in from_heretic.split()})
 JUMP = ord("/")
-KINDS = dict(lines=1, visits=2048, scripts=4096)
+KINDS = dict(lines=1, monsters=2, items=4, weapons=8, pain=16, death=32, rare=128, artifacts=512, pigs=1024, visits=2048, scripts=4096)
 # By the numbers that -warp has.
 LEVELS = range(1, 32)
 
@@ -106,6 +107,65 @@ def games(folder):
     for n in LEVELS:
         add(f"lines-{n}", walk(every, 2400, n + 300), n, n % 5 + 1, ["-class", str(n % 3)])
         add(f"scripts-{n}", walk(KINDS["visits"] | KINDS["scripts"], 1500, n + 200), n, (n + 1) % 5 + 1, ["-class", str((n + 1) % 3)])
+    # Everything in the rules, on levels with room for it, as each class. A hexad of levels takes turns.
+    for i, n in enumerate((1, 2, 6, 8, 11, 13, 18, 20, 27)):
+        who = ["-class", str(i % 3)]
+        add(f"monsters-{n}", walk(KINDS["monsters"] | KINDS["visits"], 2400, n, [CTRL]), n, i % 5 + 1, who)
+        add(f"items-{n}", walk(KINDS["items"], 1500, n), n, i % 5 + 1, who)
+        add(f"weapons-{n}", walk(KINDS["weapons"], 2400, n, [CTRL] * 8), n, i % 5 + 1, who)
+        add(f"deaths-{n}", walk(KINDS["monsters"] | KINDS["death"], 2400, n, [CTRL]), n, i % 5 + 1, who)
+        add(f"pain-{n}", walk(KINDS["monsters"] | KINDS["pain"], 2400, n, [CTRL]), n, (i + 1) % 5 + 1, who + ["-solo-net"])
+        add(f"rare-{n}", walk(KINDS["rare"] | KINDS["visits"], 2400, n, [CTRL]), n, i % 5 + 1, who)
+        add(f"artifacts-{n}", walk(KINDS["artifacts"] | KINDS["monsters"] | KINDS["visits"], 2400, n), n, i % 5 + 1, who)
+        add(f"pigs-{n}", walk(KINDS["pigs"] | KINDS["monsters"] | KINDS["weapons"], 2400, n, [CTRL] * 4), n, i % 5 + 1, who)
+        add(f"all-{n}", walk(sum(KINDS.values()), 3000, n, [CTRL] * 4), n, i % 5 + 1, who + ["-solo-net"])
+    # Items that come back, and what saves a player who would have died.
+    for i, n in enumerate((1, 6, 13, 20)):
+        who = ["-class", str(i % 3), "-solo-net"] + ["-deathmatch"] * (i % 3 > 0)
+        add(f"net-{n}", walk(KINDS["items"] | KINDS["rare"] | KINDS["weapons"], 4000, n, [CTRL] * 4), n, 1 + i, who)
+        add(f"saved-{n}", walk(KINDS["artifacts"] | KINDS["pain"] | KINDS["monsters"], 2400, n, [CTRL]), n, 1, who if i else who[:2])
+    # Every monster on its own, from when it sees the player to its end, and some that the player can't stop.
+    for i, kind in enumerate((282, 283, 284, 288, 295, 302, 303, 309, 315, 316, 322, 327, 350, 352, 361, 368, 369, 370, 371, 384, 391, 393)):
+        s = Script().do("cheat 2").do(f"meet {kind}").do(f"meet {kind}")
+        for k in range(8): s.do(f"visit {k * 7919 + i * 31}").wait(20).do(f"meet {kind}").hold([UP, LEFT, CTRL, DOWN][k % 4], 60).wait(160).do(f"hurt {[20, 60, 900, 1500][k % 4]}").wait(20)
+        add(f"alone-{kind}", s.do("hurt 6000").wait(200), (1, 2, 11, 20, 8)[i % 5], i % 5 + 1, ["-class", str(i % 3)] + ["-solo-net"] * (i % 2))
+    # Every way to die, for each class and as a pig, alone and among others who stand there.
+    for i in range(6):
+        s = Script().do("join 3").do(f"meet {(350, 361, 322)[i % 3]}").wait(6)
+        for k in range(24):
+            if k % 8 == 5: s.do("turn 900").wait(4)
+            if k % 8 == 3: s.do(f"fall 0 {20 + k}").wait(30)
+            s.do(f"slay {k % 4} {(k * 7 + i * 13) % 84}").wait(70).do(f"slay 0 {(k * 11 + i * 17 + 2) % 84}").hold(LEFT, 50).wait([30, 130][k % 2]).tap(USE).wait(20)
+            if k % 6 == 0: s.do("join 3")
+        add(f"ends-{i}", s, (1, 2, 11, 6, 20, 13)[i], i % 5 + 1, ["-class", str(i % 3), "-solo-net"] + ["-deathmatch"] * (i // 3))
+    # Weapons and artifacts among others, falls, and a player who can't glide.
+    for i, n in enumerate((1, 2, 6, 20)):
+        s = walk(KINDS["weapons"] | KINDS["artifacts"] | KINDS["visits"], 3000, n + 40, [CTRL] * 6)
+        s.orders = [(60, "join 3")] + s.orders
+        for k in range(20): s.orders.append((200 + k * 140, [f"fall {k % 4} {[2, 36, 39, 60][k % 4]}", "cheat 4", "turn -1", "cheat 4", "turn 0"][k % 5]))
+        add(f"among-{n}", s, n, i + 1, ["-class", str(i % 3), "-solo-net"] + ["-deathmatch"] * (i % 2))
+    # The map, with its own bar, while everything goes on, and the list of artifacts.
+    for i, n in enumerate((1, 5, 13, 27, 31)):
+        r, s = random.Random(f"bar {n}"), Script().do(f"tour {KINDS['items'] | KINDS['artifacts'] | KINDS['lines'] | KINDS['scripts'] | KINDS['visits']}")
+        is_open = False
+        while s.t < 2400:
+            what = r.choice([TAB, TAB, ord("["), ord("]"), ord("["), ord("]"), ENTER, ord("v")] + [ord(k) for k in "0f-="] * is_open)
+            if what == TAB: is_open = not is_open
+            if what == ord("v"): s.do(f"view {r.choice([11, 10, 10, 9, 6])}")
+            elif r.random() < 0.3: s.hold(what, r.choice([10, 40]))
+            else: s.tap(what)
+            s.hold(r.choice([UP, DOWN, LEFT, RIGHT]), r.choice([3, 10])).wait(r.choice([2, 10, 40]))
+        add(f"bar-{n}", s, n, i % 4 + 1, ["-class", str(i % 3)] + [[], [], ["-solo-net"], ["-solo-net", "-deathmatch"], []][i])
+    # Every cheat but those that lead to another level, each with the map and without.
+    words = "satan casper nra indiana sherlock locksmith clubmed butcher deliverance deliverance conan shadowcaster0 shadowcaster1 shadowcaster2 shadowcaster3 mrjones where puke01 puke07 "
+    words += "puke99 puke00 mapsco mapsco mapsco visitxx visit99 satan casper martek martekmartek martekmartekmartek"
+    for i, n in enumerate((1, 2, 13)):
+        s = Script().do(f"tour {KINDS['monsters'] | KINDS['items']}")
+        for k, word in enumerate(words.split()):
+            for letter in word: s.tap(ord(letter))
+            if k % 2: s.tap(TAB)
+            s.hold([UP, LEFT, CTRL][k % 3], 20)
+        add(f"cheats-{n}", s.wait(100), n, i + 1, ["-class", str(i)])
     for i, options in enumerate((["-nomonsters"], ["-solo-net"], ["-solo-net", "-deathmatch"], ["-solo-net", "-deathmatch", "-randclass"])):
         add(f"options-{i}", walk(KINDS["visits"], 1200, i), i * 5 + 2, 4, options)
     return out
@@ -133,14 +193,25 @@ def repeat(wanted):
     if bad: sys.exit(1)
 
 
+def cover(wanted):
+    some = [g for g in games("") if not wanted or g[0].startswith(tuple(wanted))]
+    if not os.path.exists(f"{reference}/reference-cover"): sys.exit("hexen: build the reference with REF_COVER=1")
+    with tempfile.TemporaryDirectory(prefix="hexen.") as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        results = list(pool.map(lambda g: heretic.play(f"{reference}/reference-cover", g, folder, folder), some))
+        for r in results:
+            if heretic.trouble(r): print(f"{r['game']}: {heretic.trouble(r)}")
+        heretic.cover(folder, [r["game"] for r in results if os.path.exists(f"{folder}/{r['game']}.profraw")], "hexen")
+
+
 what, rest = sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:]
-if what not in ("levels", "states", "repeat", "list") or (what == "levels" and len(rest) > 1): sys.exit(__doc__)
+if what not in ("levels", "states", "repeat", "cover", "list") or (what == "levels" and len(rest) > 1): sys.exit(__doc__)
 if what == "list": print("\n".join(g[0] if rest != [g[0]] else f"{' '.join(g[1])}\n{g[2]}" for g in games("") if not rest or g[0].startswith(tuple(rest)))); sys.exit()
 if not os.path.exists(f"{reference}/reference"): sys.exit(f"hexen: there is no reference in {reference}")
 if not os.path.exists(wad): sys.exit("hexen: set HEXEN_WAD to version 1.1 of HEXEN.WAD")
 if hashlib.md5(open(wad, "rb").read()).hexdigest() != WAD_HASH: sys.exit(f"hexen: {wad} isn't version 1.1")
 if what == "levels": levels(*rest or ["./blibbed"])
 elif what == "repeat": repeat(rest)
+elif what == "cover": cover(rest)
 else:
     names = [w for w in rest if "/" not in w and not os.path.isfile(w)]
     states(next((w for w in rest if w not in names), "./blibbed"), names)

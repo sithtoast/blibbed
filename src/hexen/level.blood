@@ -50,8 +50,6 @@ priv const SECTOR_LIGHTNING_2: i32 = 199
 priv const MOST_DEATHMATCH_SPOTS: i32 = 16
 priv const MOST_NUMBERED_THINGS: i32 = 200
 priv const MOST_NUMBERED_LINES: i32 = 64
-/// How many bodies stay.
-priv const BODY_ROOM: i32 = 64
 /// How many places to try before a player gets stuck.
 priv const TRIES: i32 = 20
 
@@ -133,7 +131,7 @@ pub fn fill_level(lump: i32) needs { doom.Play } {
     load_things(lump + doom.ML_THINGS)
     number_things()
     doom.set_old_bodies(0)
-    for i in 0i32..BODY_ROOM { doom.set_old_body(i, doom.NO_MOBJ) }
+    for i in 0i32..CORPSES { doom.set_old_body(i, doom.NO_MOBJ) }
     if doom.deathmatch() != 0 {
         let players: i32 = 0
         for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { players += 1 } }
@@ -272,6 +270,20 @@ priv fn number_things() needs { doom.Play } {
     doom.set_thing_number(n, 0)
 }
 
+/// Puts a thing with number `n` on that list, in the first place that is free. As in the original, one without a number ends the list there.
+@overflow(wrap)
+pub fn take_number(m: doom.Mobj, n: i32) needs { doom.Play } {
+    let i: i32 = 0
+    while doom.thing_number(i) != 0 && doom.thing_number(i) != -1 { i += 1 }
+    if doom.thing_number(i) == 0 {
+        if i == MOST_NUMBERED_THINGS { doom.stop_with("P_InsertMobjIntoTIDList: MAX_TID_COUNT ($MOST_NUMBERED_THINGS)exceeded.") }
+        doom.set_thing_number(i + 1, 0)
+    }
+    m.set_number(n)
+    doom.set_thing_number(i, n)
+    doom.set_numbered_thing(i, m)
+}
+
 /// Takes a thing that is about to go off that list. Another can have its place there.
 pub fn forget_number(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
     if m.number() == 0 { return }
@@ -300,6 +312,7 @@ pub fn reborn(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     if p.index() == doom.consoleplayer() {
         doom.set_inventory_at(0)
         doom.set_inventory_place(0)
+        heretic.spoil_bar()
     }
 }
 
@@ -383,7 +396,8 @@ pub fn revive(n: i32) needs { doom.Play } {
 priv fn start_again(p: doom.Player, n: i32) needs { doom.Play } {
     let own: doom.LevelSpot = start_of(doom.start_group(), n)
     if claim(p, own) { spawn_player(own); return }
-    for i in 0i32..doom.MAX_PLAYERS {
+    // Also those of the four players who can't join here.
+    for i in 0i32..START_PLAYERS {
         let t: doom.LevelSpot = start_of(doom.start_group(), i)
         if !claim(p, t) { continue }
         // It says whose start it is, so it's theirs for a moment.

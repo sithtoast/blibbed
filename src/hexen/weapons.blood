@@ -53,6 +53,14 @@ pub fn bring_up(p: doom.Player) needs { doom.Play } {
     doom.set_sprite_state(p, doom.WEAPON, if axe_glows(p, next) { S_FAXEUP_G } else { weapon_of(next, p.class()).up() })
 }
 
+/// Has a player take up a weapon at once.
+pub fn take_up(p: doom.Player, weapon: i32) needs { doom.Play } {
+    p.set_pendingweapon(doom.NO_CHANGE)
+    p.set_readyweapon(weapon)
+    p.psprite(doom.WEAPON).set_sy(doom.LOW)
+    doom.set_sprite_state(p, doom.WEAPON, weapon_of(weapon, p.class()).up())
+}
+
 /// Raises the weapon a little, until it's up.
 @overflow(wrap)
 priv fn raise_weapon(p: doom.Player, w: doom.Psp) needs { doom.Play } {
@@ -63,5 +71,189 @@ priv fn raise_weapon(p: doom.Player, w: doom.Psp) needs { doom.Play } {
     doom.set_sprite_state(p, doom.WEAPON, if axe_glows(p, ready) { S_FAXEREADY_G } else { weapon_of(ready, p.class()).ready() })
 }
 
-/// Does a weapon's action. Only the one that a level starts with is here yet.
-pub fn act_weapon(n: i32, p: doom.Player, w: doom.Psp) needs { doom.Play } { if n == ACT_RAISE { raise_weapon(p, w) } }
+/// The same for lowering it, and then the next comes up. A pig's snout goes at once.
+@overflow(wrap)
+priv fn lower_weapon(p: doom.Player, w: doom.Psp) needs { doom.Play } {
+    w.set_sy(if p.morphtics() != 0 { doom.LOW } else { w.sy() + doom.RAISE_SPEED })
+    if w.sy() < doom.LOW { return }
+    if p.playerstate() == doom.PST_DEAD { w.set_sy(doom.LOW); return }
+    if p.health() == 0 { doom.set_sprite_state(p, doom.WEAPON, S_NULL); return }
+    p.set_readyweapon(p.pendingweapon())
+    bring_up(p)
+}
+
+/// Starts lowering the weapon, to change it or because the player died.
+priv fn drop_weapon(p: doom.Player) needs { doom.Play } { doom.set_sprite_state(p, doom.WEAPON, weapon_of(p.readyweapon(), p.class()).down()) }
+
+/// How much mana each weapon of a class uses, of each kind that it needs.
+priv const USES: [[i32; 4]; 4] = [[0, 2, 3, 14], [0, 1, 4, 18], [0, 3, 5, 15], [0, 0, 0, 0]]
+
+priv fn uses(p: doom.Player, weapon: i32) -> i32 needs { std.Unsafe } { USES[p.class().to_u64()][weapon.to_u64()] }
+
+/// Takes what the player's weapon uses of one kind of mana.
+@overflow(wrap)
+priv fn spend(p: doom.Player, kind: i32) needs { std.Unsafe } { p.set_mana(kind, p.mana(kind) - uses(p, p.readyweapon())) }
+
+/// Whether there's enough mana to fire. If not, changes to another weapon.
+priv fn has_mana(p: doom.Player) -> bool needs { doom.Play } {
+    let (kind, count) = (weapon_of(p.readyweapon(), p.class()).ammo(), uses(p, p.readyweapon()))
+    let (blue, green) = (p.mana(MANA_1), p.mana(MANA_2))
+    if kind == MANA_NONE || (kind == MANA_BOTH && blue >= count && green >= count) || (kind < MANA_KINDS && p.mana(kind) >= count) { return true }
+    p.set_pendingweapon(
+        if p.owns(WP_THIRD) && green >= uses(p, WP_THIRD) { WP_THIRD }
+        else if p.owns(WP_SECOND) && blue >= uses(p, WP_SECOND) { WP_SECOND }
+        else if p.owns(WP_FOURTH) && blue >= uses(p, WP_FOURTH) && green >= uses(p, WP_FOURTH) { WP_FOURTH }
+        else { WP_FIRST }
+    )
+    drop_weapon(p)
+    false
+}
+
+priv fn fire_weapon(p: doom.Player) needs { doom.Play } {
+    if !has_mana(p) { return }
+    let (_, _, strikes, _) = PLAYER_STATES[p.class().to_u64()]
+    let _ = doom.start_state(p.mo(), strikes)
+    let w: doom.Weapon = weapon_of(p.readyweapon(), p.class())
+    let glows: bool = p.class() == PCLASS_FIGHTER && p.readyweapon() == WP_SECOND && p.mana(MANA_1) > 0
+    doom.set_sprite_state(p, doom.WEAPON, if glows { S_FAXEATK_G1 } else if p.refire() != 0 { w.hold() } else { w.attack() })
+    doom.make_noise(p.mo(), p.mo())
+}
+
+/// The weapon is up: it can fire, change, or sway with the player's steps.
+priv fn weapon_ready(p: doom.Player, w: doom.Psp) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    let (standing, _, strikes, struck) = PLAYER_STATES[p.class().to_u64()]
+    if m.state().at >= doom.state_at(strikes).at && m.state().at <= doom.state_at(struck).at { let _ = doom.start_state(m, standing) }
+    if p.pendingweapon() != doom.NO_CHANGE || p.health() == 0 { drop_weapon(p); return }
+    if (p.buttons() & doom.BT_ATTACK) != 0 {
+        p.set_attackdown(1)
+        fire_weapon(p)
+        return
+    }
+    p.set_attackdown(0)
+    if p.morphtics() == 0 { doom.sway(p, w) }
+}
+
+/// Fires again if the button is still down.
+@overflow(wrap)
+priv fn refire(p: doom.Player) needs { doom.Play } {
+    if (p.buttons() & doom.BT_ATTACK) != 0 && p.pendingweapon() == doom.NO_CHANGE && p.health() != 0 {
+        p.set_refire(p.refire() + 1)
+        fire_weapon(p)
+    } else {
+        p.set_refire(0)
+        let _ = has_mana(p)
+    }
+}
+
+/// Shows a state of a weapon, without what it does.
+pub fn show_sprite_state(p: doom.Player, place: i32, first: i32) needs { doom.Vars, std.Unsafe } {
+    let w: doom.Psp = p.psprite(place)
+    let n: i32 = first
+    while n != S_NULL {
+        let state: doom.State = doom.state_at(n)
+        w.set_state(state)
+        w.set_tics(state.tics())
+        if state.misc1() != 0 { w.set_sx(state.misc1() << 16) }
+        if state.misc2() != 0 { w.set_sy(state.misc2() << 16) }
+        if w.tics() != 0 { return }
+        n = state.next()
+    }
+    w.set_state(doom.NO_STATE)
+}
+
+/// Turns a player to what they have just aimed at, by 5 degrees at most.
+@overflow(wrap)
+priv fn turn_to_aim(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    let to: u32 = doom.angle_to(m.x(), m.y(), doom.linetarget().x(), doom.linetarget().y())
+    let off: i32 = (to - m.angle()).to_i32()
+    let most: i32 = (ANG1 * 5).to_i32()
+    m.set_angle(if doom.abs(off) > most { if off > 0 { m.angle() + ANG1 * 5 } else { m.angle() - ANG1 * 5 } } else { to })
+}
+
+/// Looks for somebody near to hit: straight ahead first, then farther and farther to each side. Says at which angle and slope, and whether
+/// it was to the right. `doom.linetarget` is none when there's nobody.
+@overflow(wrap)
+priv fn find_near(m: doom.Mobj, tries: u32, between: u32, range: i32) -> (u32, i32, bool) needs { doom.Play } {
+    for i in 0u32..tries {
+        let left: u32 = m.angle() + i * between
+        let slope: i32 = doom.aim(m, left, range)
+        if doom.linetarget().some() { return (left, slope, false) }
+        let right: u32 = m.angle() - i * between
+        slope = doom.aim(m, right, range)
+        if doom.linetarget().some() { return (right, slope, true) }
+    }
+    (0, 0, false)
+}
+
+priv fn is_creature(m: doom.Mobj) -> bool needs { std.Unsafe } { m.has(MF_COUNTKILL) || m.player().some() }
+
+/// Hits straight ahead, where there's nobody, and maybe a wall.
+priv fn strike_ahead(m: doom.Mobj, range: i32, damage: i32) needs { doom.Play } { doom.shoot(m, m.angle(), range, doom.aim(m, m.angle(), range), damage) }
+
+/// A pig bites.
+@overflow(wrap)
+priv fn bite(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    let damage: i32 = 3 + (doom.random() & 3)
+    let slope: i32 = doom.aim(m, m.angle(), doom.MELEE_RANGE)
+    doom.set_puff_kind(MT_SNOUTPUFF)
+    doom.set_last_puff(doom.NO_MOBJ)
+    doom.shoot(m, m.angle(), doom.MELEE_RANGE, slope, damage)
+    m.sound(SFX_PIG_ACTIVE1 + (doom.random() & 1))
+    if !doom.linetarget().some() { return }
+    turn_to_aim(m)
+    if doom.last_puff().some() { m.sound(SFX_PIG_ATTACK) }
+}
+
+/// The first of each fourth weapon's three palettes, and how many tics its colours are in `tint_with_weapon`.
+priv const HOLY_PALETTE: i32 = 22
+priv const SCOURGE_PALETTE: i32 = 25
+
+/// The screen takes the colours of a fourth weapon that has just been fired. The bar doesn't know, and keeps to what it chose last.
+priv fn flash_with_weapon(p: doom.Player, palette: i32) needs { doom.Play } {
+    if !is_me(p) { return }
+    p.set_damagecount(0)
+    p.set_bonuscount(0)
+    doom.use_palette(palette)
+}
+
+/// Then they fade, one each state.
+@overflow(wrap)
+priv fn tint_with_weapon(p: doom.Player, w: doom.Psp, palette: i32, first: i32) needs { doom.Play } {
+    if !is_me(p) { return }
+    let n: i32 = w.state().index() - first
+    doom.use_palette(if n == 3 { 0 } else { palette + n })
+}
+
+/// Does a weapon's action.
+pub fn act_weapon(n: i32, p: doom.Player, w: doom.Psp) needs { doom.Play } {
+    match n {
+        ACT_RAISE => raise_weapon(p, w),
+        ACT_LOWER => lower_weapon(p, w),
+        ACT_WEAPONREADY => weapon_ready(p, w),
+        ACT_REFIRE => refire(p),
+        ACT_LIGHT0 => p.set_extralight(0),
+        ACT_SNOUTATTACK => bite(p),
+        ACT_FPUNCHATTACK => fist(p),
+        ACT_FAXEATTACK => axe(p),
+        ACT_FHAMMERATTACK => hammer(p),
+        ACT_FHAMMERTHROW => throw_hammer(p),
+        ACT_FSWORDATTACK => quietus(p),
+        ACT_CMACEATTACK => mace(p),
+        ACT_CSTAFFCHECK => staff_bite(p),
+        ACT_CSTAFFATTACK => staff_fire(p),
+        ACT_CSTAFFINITBLINK => set_number_1(p.mo(), (doom.random() >> 1) + 20),
+        ACT_CSTAFFCHECKBLINK => staff_blink(p),
+        ACT_CFLAMEATTACK => firestorm(p),
+        ACT_CHOLYATTACK => wraithverge(p),
+        ACT_CHOLYPALETTE => tint_with_weapon(p, w, HOLY_PALETTE, S_CHOLYATK_6),
+        ACT_MWANDATTACK => wand(p),
+        ACT_FIRECONEPL1 => frost(p),
+        ACT_LIGHTNINGREADY => { weapon_ready(p, w); if doom.random() < 160 { p.mo().sound(SFX_MAGE_LIGHTNING_READY) } },
+        ACT_MLIGHTNINGATTACK => lightning(p),
+        ACT_MSTAFFATTACK => bloodscourge(p),
+        ACT_MSTAFFPALETTE => tint_with_weapon(p, w, SCOURGE_PALETTE, S_MSTAFFATK_2),
+        _ => (),
+    }
+}

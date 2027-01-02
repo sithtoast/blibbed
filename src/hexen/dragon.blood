@@ -1,0 +1,117 @@
+/// The death wyvern, which flies from place to place. Once part of Hexen's `p_enemy.c`.
+namespace hexen
+
+/// Where it goes next is its `special1`. It first leaves for a thing that has its own number.
+priv fn dragon_starts(m: doom.Mobj) needs { doom.Play } {
+    let at: i32 = -1
+    let number: i32 = m.number()
+    while true {
+        set_other_1(m, next_numbered(number, mut at))
+        if at == -1 { set_state(m, m.info().spawnstate()); return }
+        if other_1(m) != m { break }
+    }
+    forget_number(m)
+}
+
+@overflow(wrap)
+priv fn dragon_strikes(m: doom.Mobj, times: i32) needs { doom.Play } {
+    hurts(m, heretic.dice(times))
+    m.sound(SFX_DRAGON_ATTACK)
+}
+
+/// How far apart two angles are, as the original has it: as numbers from -180 to 180 degrees, so that it's not always the short way round.
+@overflow(wrap)
+priv fn apart(a: u32, b: u32) -> i32 { doom.abs(a.to_i32() - b.to_i32()) }
+
+/// Flies to the next place, and attacks whatever is there.
+@overflow(wrap)
+priv fn dragon_heads_on(m: doom.Mobj) needs { doom.Play } {
+    let to: doom.Mobj = other_1(m)
+    if !to.some() { return }
+    let (left, by) = turn_to(m, to)
+    if by > ANG1 * 4 { by = std.num.min(by >> 1, ANG1 * 8) }
+    m.set_angle(if left { m.angle() + by } else { m.angle() - by })
+    heretic.launch(m, m.angle(), m.info().speed())
+    let tics: i32 = doom.distance(to.x() - m.x(), to.y() - m.y()) / m.info().speed()
+    if heretic.passes_over(m, to) {
+        tics = std.num.max(tics, 1)
+        m.set_momz((to.z() - m.z()) / tics)
+    }
+    if to.has(MF_SHOOTABLE) && doom.random() < 64 && apart(m.angle(), doom.angle_to(m.x(), m.y(), to.x(), to.y())) < (ANG45 / 2).to_i32() {
+        let was: doom.Mobj = m.target()
+        m.set_target(to)
+        if heretic.in_reach(m) {
+            dragon_strikes(m, 10)
+        } else if doom.random() < 128 && heretic.wants_to_fire(m) {
+            let _ = fire_at(m, to, MT_DRAGON_FX)
+            m.sound(SFX_DRAGON_ATTACK)
+        }
+        m.set_target(was)
+    }
+    if tics < 4 { dragon_chooses(m, to) }
+}
+
+/// Each place names up to five others to go on to. It takes the one nearest to the way to its target, or any.
+@overflow(wrap)
+priv fn dragon_chooses(m: doom.Mobj, from: doom.Mobj) needs { doom.Play } {
+    let best: i32 = -1
+    if m.target().some() && doom.random() < 200 {
+        let wanted: u32 = doom.angle_to(m.x(), m.y(), m.target().x(), m.target().y())
+        let least: u32 = 0xffffffffu32
+        for i in 0i32..5 {
+            if from.arg(i) == 0 { continue }
+            let spot: doom.Mobj = first_numbered(from.arg(i))
+            if !spot.some() { continue }
+            let off: u32 = apart(doom.angle_to(m.x(), m.y(), spot.x(), spot.y()), wanted).to_u32()
+            if off < least { least = off; best = i }
+        }
+    } else if args_of(from) != [0, 0, 0, 0, 0] {
+        // The original never comes back when there is none.
+        best = (doom.random() >> 2) % 5
+        while from.arg(best) == 0 { best = (doom.random() >> 2) % 5 }
+    }
+    if best != -1 { set_other_1(m, first_numbered(from.arg(best))) }
+}
+
+priv fn first_numbered(number: i32) -> doom.Mobj needs { doom.Vars, std.Unsafe } {
+    let at: i32 = -1
+    next_numbered(number, mut at)
+}
+
+@overflow(wrap)
+priv fn dragon_flies(m: doom.Mobj) needs { doom.Play } {
+    dragon_heads_on(m)
+    let to: doom.Mobj = m.target()
+    if !to.some() { let _ = heretic.find_player(m, true); return }
+    if !to.has(MF_SHOOTABLE) { m.set_target(doom.NO_MOBJ); return }
+    let off: i32 = apart(m.angle(), doom.angle_to(m.x(), m.y(), to.x(), to.y()))
+    if off < (ANG45 / 2).to_i32() && heretic.in_reach(m) { dragon_strikes(m, 8) }
+    else if off <= (ANG1 * 20).to_i32() {
+        set_state(m, m.info().missilestate())
+        m.sound(SFX_DRAGON_ATTACK)
+    }
+}
+
+priv fn dragon_flaps(m: doom.Mobj) needs { doom.Play } {
+    dragon_flies(m)
+    m.sound(if doom.random() < 240 { SFX_DRAGON_WINGFLAP } else { m.info().activesound() })
+}
+
+/// Its fire bursts into more.
+@overflow(wrap)
+priv fn dragon_fire_bursts(m: doom.Mobj) needs { doom.Play } {
+    let wait: i32 = 16 + (doom.random() >> 3)
+    let i: i32 = 1 + (doom.random() & 3)
+    while i > 0 {
+        let (x, y, z) = near(m, 14, 12)
+        let f: doom.Mobj = doom.spawn_mobj(x, y, z, MT_DRAGON_FX2)
+        f.set_tics(wait + (doom.random() & 3) * i * 2)
+        f.set_target(m.target())
+        i -= 1
+    }
+}
+
+priv fn dragon_pain(m: doom.Mobj) needs { doom.Play } {
+    pain(m)
+    if !other_1(m).some() { set_state(m, S_DRAGON_INIT) }
+}

@@ -1,0 +1,285 @@
+/// The cleric's weapons. Once part of Hexen's `p_pspr.c`.
+namespace hexen
+
+@overflow(wrap)
+priv fn mace(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    let damage: i32 = 25 + (doom.random() & 15)
+    doom.set_puff_kind(MT_HAMMERPUFF)
+    let (angle, slope, _) = find_near(m, 16, ANG45 / 16, 2 * doom.MELEE_RANGE)
+    if doom.linetarget().some() {
+        doom.shoot(m, angle, 2 * doom.MELEE_RANGE, slope, damage)
+        turn_to_aim(m)
+        return
+    }
+    set_number_1(m, 0)
+    strike_ahead(m, doom.MELEE_RANGE, damage)
+}
+
+/// The Serpent Staff bites what is near, which heals the player a bit.
+@overflow(wrap)
+priv fn staff_bite(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    let damage: i32 = 20 + (doom.random() & 15)
+    doom.set_puff_kind(MT_CSTAFFPUFF)
+    let (angle, slope, right) = find_near(m, 3, ANG45 / 16, 96 * FRACUNIT)
+    let other: doom.Mobj = doom.linetarget()
+    if !other.some() { return }
+    doom.shoot(m, angle, 96 * FRACUNIT, slope, damage)
+    m.set_angle(doom.angle_to(m.x(), m.y(), other.x(), other.y()))
+    // To the right it heals less, and even from what can't be hurt, as in the original.
+    if is_creature(other) && (right || !has_2(other, MF2_DORMANT | MF2_INVULNERABLE)) {
+        p.set_health(std.num.min(p.health() + (if right { damage >> 4 } else { damage >> 3 }), MOST_HEALTH))
+        m.set_health(p.health())
+        doom.set_sprite_state(p, doom.WEAPON, S_CSTAFFATK2_1)
+    }
+    spend(p, MANA_1)
+}
+
+/// Otherwise it spits two balls, which wind around each other.
+@overflow(wrap)
+priv fn staff_fire(p: doom.Player) needs { doom.Play } {
+    spend(p, MANA_1)
+    let m: doom.Mobj = p.mo()
+    let first: doom.Mobj = fire_beside(m, MT_CSTAFF_MISSILE, m.angle() - ANG45 / 15, 0)
+    if first.some() { set_number_2(first, 32) }
+    let second: doom.Mobj = fire_beside(m, MT_CSTAFF_MISSILE, m.angle() + ANG45 / 15, 0)
+    if second.some() { set_number_2(second, 0) }
+    m.sound(SFX_CLERIC_CSTAFF_FIRE)
+}
+
+/// Moves something from side to side as it flies: `BOBS` of place `at` in it, times a power of 2, and then `by` places farther.
+@overflow(wrap)
+priv fn slither(m: doom.Mobj, at: i32, by: i32, shift: i32) -> i32 needs { doom.Play } {
+    let a: i32 = doom.fine(m.angle() + ANG90)
+    let (next, was) = ((at + by) & 63, BOBS[at.to_u64()] << shift)
+    let now: i32 = BOBS[next.to_u64()] << shift
+    let x: i32 = m.x() - doom.mul(doom.cos_at(a), was) + doom.mul(doom.cos_at(a), now)
+    let y: i32 = m.y() - doom.mul(doom.sin_at(a), was) + doom.mul(doom.sin_at(a), now)
+    let _ = doom.try_move(m, x, y)
+    next
+}
+
+/// The same and up and down too. `special2` has both places. Spirits go on by a random number of them: `wild`.
+@overflow(wrap)
+priv fn weave(m: doom.Mobj, shift: i32, by: i32, by_z: i32, wild: bool) needs { doom.Play } {
+    let (at, at_z) = (number_2(m) >> 16, number_2(m) & 0xffff)
+    let next: i32 = slither(m, at, if wild { doom.random() % 5 } else { by }, shift)
+    m.set_z(m.z() - (BOBS[at_z.to_u64()] << (shift - 1)))
+    let next_z: i32 = (at_z + (if wild { doom.random() % 5 } else { by_z })) & 63
+    m.set_z(m.z() + (BOBS[next_z.to_u64()] << (shift - 1)))
+    set_number_2(m, next_z + (next << 16))
+}
+
+/// Now and then the staff blinks.
+@overflow(wrap)
+priv fn staff_blink(p: doom.Player) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    set_number_1(m, number_1(m) - 1)
+    if number_1(m) != 0 { return }
+    doom.set_sprite_state(p, doom.WEAPON, S_CSTAFFBLINK1)
+    set_number_1(m, (doom.random() + 50) >> 2)
+}
+
+priv fn firestorm(p: doom.Player) needs { doom.Play } {
+    let f: doom.Mobj = fire_mine(p.mo(), MT_CFLAME_MISSILE)
+    if f.some() {
+        doom.Thinker { at: f.at }.set_run(doom.RUN_BLASTER)
+        set_number_1(f, 2)
+    }
+    spend(p, MANA_2)
+    p.mo().sound(SFX_CLERIC_FLAME_FIRE)
+}
+
+priv fn flame_puff(m: doom.Mobj) needs { doom.Play } {
+    turn_off_2(m, MF2_DONTDRAW)
+    m.stop()
+    m.sound(SFX_CLERIC_FLAME_EXPLODE)
+}
+
+/// Around what the flame has hit, eight more go round.
+@overflow(wrap)
+priv fn flame_hits(m: doom.Mobj) needs { doom.Play } {
+    turn_off_2(m, MF2_DONTDRAW)
+    m.sound(SFX_CLERIC_FLAME_EXPLODE)
+    let hit: doom.Mobj = doom.in_the_way()
+    if !hit.some() || !hit.has(MF_SHOOTABLE) { return }
+    let far: i32 = hit.radius() + 18 * FRACUNIT
+    for i in 0u32..4 {
+        let a: i32 = doom.fine(i * ANG45)
+        let (cos, sin) = (doom.cos_at(a), doom.sin_at(a))
+        // 0.45 a tic.
+        circle(m, hit, doom.mul(far, cos), doom.mul(far, sin), i * ANG45, doom.mul(29491, cos), doom.mul(29491, sin))
+        circle(m, hit, 0 - doom.mul(far, cos), 0 - doom.mul(far, sin), ANG180 + i * ANG45, doom.mul(-29491, cos), doom.mul(-29491, sin))
+    }
+    let _ = doom.start_state(m, S_FLAMEPUFF2_1)
+}
+
+@overflow(wrap)
+priv fn circle(from: doom.Mobj, hit: doom.Mobj, x: i32, y: i32, angle: u32, momx: i32, momy: i32) needs { doom.Play } {
+    let m: doom.Mobj = doom.spawn_mobj(hit.x() + x, hit.y() + y, hit.z() + 5 * FRACUNIT, MT_CIRCLEFLAME)
+    m.set_angle(angle)
+    m.set_target(from.target())
+    m.set_momx(momx)
+    m.set_momy(momy)
+    set_number_1(m, momx)
+    set_number_2(m, momy)
+    m.set_tics(m.tics() - (doom.random() & 3))
+}
+
+@overflow(wrap)
+priv fn flame_turns(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    let a: i32 = doom.fine(m.angle() + ANG90)
+    m.set_momx(number_1(m) + doom.mul(2 * FRACUNIT, doom.cos_at(a)))
+    m.set_momy(number_2(m) + doom.mul(2 * FRACUNIT, doom.sin_at(a)))
+    m.set_angle(m.angle() + ANG90 / 15)
+}
+
+priv fn wraithverge(p: doom.Player) needs { doom.Play } {
+    spend(p, MANA_1)
+    spend(p, MANA_2)
+    let _ = fire_mine(p.mo(), MT_HOLY_MISSILE)
+    flash_with_weapon(p, HOLY_PALETTE)
+    p.mo().sound(SFX_CHOLY_FIRE)
+}
+
+priv fn hero_wraithverge(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    let _ = fire_at(m, m.target(), MT_HOLY_MISSILE)
+    m.sound(SFX_CHOLY_FIRE)
+}
+
+/// Gives a spirit its tail, of three parts. Each has the next as its `special1`, and the first has the spirit as its `special2`.
+priv fn grow_tail(m: doom.Mobj) needs { doom.Play } {
+    let tail: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_HOLY_TAIL)
+    set_other_2(tail, m)
+    for _ in 0i32..2 {
+        let next: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_HOLY_TAIL)
+        let _ = doom.start_state(next, next.info().spawnstate() + 1)
+        set_other_1(tail, next)
+        tail = next
+    }
+    set_other_1(tail, doom.NO_MOBJ)
+}
+
+/// A spirit goes after somebody, and now goes through everything.
+priv fn haunts(m: doom.Mobj, to: doom.Mobj) needs { std.Unsafe } {
+    set_other_1(m, to)
+    m.turn_on(MF_NOCLIP | MF_SKULLFLY)
+    m.turn_off(MF_MISSILE)
+}
+
+/// Where the Wraithverge's shot hits, four spirits come out.
+@overflow(wrap)
+priv fn free_spirits(m: doom.Mobj) needs { doom.Play } {
+    for j in 0i32..4 {
+        let s: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), MT_HOLY_FX)
+        let at: i32 = doom.random() & 7
+        set_number_2(s, match j {
+            0 => at,
+            1 => 32 + at,
+            2 => (32 + at) << 16,
+            _ => ((32 + at) << 16) + 32 + (doom.random() & 7),
+        })
+        s.set_z(m.z())
+        s.set_angle(m.angle() + (ANG45 + ANG45 / 2) - ANG45 * j.to_u32())
+        heretic.thrust(s, s.angle(), s.info().speed())
+        s.set_target(m.target())
+        s.set_arg(0, 10)
+        s.set_arg(1, 0)
+        if doom.deathmatch() != 0 { s.set_health(85) }
+        if doom.linetarget().some() { haunts(s, doom.linetarget()) }
+        grow_tail(s)
+    }
+}
+
+priv fn find_haunted(m: doom.Mobj) needs { doom.Play } {
+    let to: doom.Mobj = find_prey(m, 6)
+    if to.some() { haunts(m, to) }
+}
+
+/// A spirit turns to somebody, and rises or sinks to a random place of their `height`.
+@overflow(wrap)
+priv fn drift_to(m: doom.Mobj, to: doom.Mobj, height: i32) needs { doom.Play } {
+    let near: u32 = m.arg(0).to_u32() * ANG1
+    let (left, by) = turn_to(m, to)
+    if by > near { by = std.num.min(by >> 1, near * 2) }
+    m.set_angle(if left { m.angle() + by } else { m.angle() - by })
+    heretic.launch(m, m.angle(), m.info().speed())
+    if (doom.leveltime() & 15) != 0 && m.z() <= to.z() + height && m.z() + m.height() >= to.z() { return }
+    let up: i32 = to.z() + ((doom.random() * height) >> 8) - m.z()
+    if doom.abs(up) > 15 * FRACUNIT { up = if up > 0 { 15 * FRACUNIT } else { -15 * FRACUNIT } }
+    m.set_momz(up / std.num.max(doom.distance(to.x() - m.x(), to.y() - m.y()) / m.info().speed(), 1))
+}
+
+@overflow(wrap)
+priv fn spirit_seeks(m: doom.Mobj) needs { doom.Play } {
+    m.set_health(m.health() - 1)
+    if m.health() <= 0 {
+        m.set_momx(m.momx() >> 2)
+        m.set_momy(m.momy() >> 2)
+        m.set_momz(0)
+        let _ = doom.start_state(m, m.info().deathstate())
+        m.set_tics(m.tics() - (doom.random() & 3))
+        return
+    }
+    let to: doom.Mobj = other_1(m)
+    if to.some() {
+        if to.has(MF_SHOOTABLE) && is_creature(to) {
+            drift_to(m, to, to.height())
+        } else {
+            set_other_1(m, doom.NO_MOBJ)
+            m.turn_off(MF_NOCLIP | MF_SKULLFLY)
+            m.turn_on(MF_MISSILE)
+            find_haunted(m)
+        }
+        if ((doom.leveltime() + 7) & 15) == 0 { m.set_arg(0, 5 + doom.random() / 20) }
+    }
+    weave(m, 2, 0, 0, true)
+}
+
+priv fn spirit_screams(m: doom.Mobj) needs { doom.Play } {
+    spirit_seeks(m)
+    if doom.random() < 20 { m.sound(SFX_SPIRIT_ACTIVE) }
+    if !other_1(m).some() { find_haunted(m) }
+}
+
+/// The parts of a spirit's tail follow it, and each other.
+@overflow(wrap)
+priv fn tail_follows(m: doom.Mobj) needs { doom.Play } {
+    let spirit: doom.Mobj = other_2(m)
+    if !spirit.some() { return }
+    if spirit.state().at >= doom.state_at(spirit.info().deathstate()).at {
+        remove_tail(m)
+        return
+    }
+    let a: i32 = doom.fine(spirit.angle())
+    if doom.try_move(m, spirit.x() - doom.mul(14 * FRACUNIT, doom.cos_at(a)), spirit.y() - doom.mul(14 * FRACUNIT, doom.sin_at(a))) {
+        m.set_z(spirit.z() - 5 * FRACUNIT)
+    }
+    let (at, far) = (m, 10 * FRACUNIT)
+    while other_1(at).some() {
+        pull(at, other_1(at), far)
+        at = other_1(at)
+        far -= FRACUNIT
+    }
+}
+
+/// The last part goes first.
+priv fn remove_tail(m: doom.Mobj) needs { doom.Play } {
+    if other_1(m).some() { remove_tail(other_1(m)) }
+    doom.remove_mobj(m)
+}
+
+@overflow(wrap)
+priv fn pull(m: doom.Mobj, next: doom.Mobj, far: i32) needs { doom.Play } {
+    let a: i32 = doom.fine(doom.angle_to(m.x(), m.y(), next.x(), next.y()))
+    let was: i32 = doom.distance(next.x() - m.x(), next.y() - m.y())
+    if !doom.try_move(next, m.x() + doom.mul(far, doom.cos_at(a)), m.y() + doom.mul(far, doom.sin_at(a))) { return }
+    let now: i32 = doom.distance(next.x() - m.x(), next.y() - m.y()) - FRACUNIT
+    next.set_z(
+        if was >= FRACUNIT { m.z() + doom.mul(doom.div(now, was), next.z() - m.z()) }
+        else if next.z() < m.z() { m.z() - far }
+        else { m.z() + far }
+    )
+}

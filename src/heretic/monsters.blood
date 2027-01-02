@@ -4,6 +4,7 @@ namespace heretic
 
 /// How far monsters look for each other once the player is dead, and at how many.
 priv const LOOKS: i32 = 20 * 64 * FRACUNIT
+priv const LOOKS_IN_HEXEN: i32 = 16 * 64 * FRACUNIT
 priv const LOOKS_AT: i32 = 64
 /// How fast a gargoyle that charges is.
 priv const IMP_CHARGE: i32 = 12 * FRACUNIT
@@ -20,7 +21,7 @@ pub fn in_reach(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
 
 /// Whether to fire now: always when just hurt, otherwise more likely when near.
 @overflow(wrap)
-priv fn wants_to_fire(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
+pub fn wants_to_fire(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
     let to: doom.Mobj = m.target()
     if !doom.can_see(m, to) { return false }
     if m.has(MF_JUSTHIT) { m.turn_off(MF_JUSTHIT); return true }
@@ -28,7 +29,7 @@ priv fn wants_to_fire(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
     let far: i32 = (doom.distance(m.x() - to.x(), m.y() - to.y()) >> 16) - 64
     // Those who can't fight close up fire more.
     if m.info().meleestate() == 0 { far -= 128 }
-    if m.kind() == MT_IMP { far = far >> 1 }
+    if m.kind() == MT_IMP && !doom.is_hexen() { far = far >> 1 }
     doom.random() >= std.num.min(far, 200)
 }
 
@@ -37,9 +38,10 @@ priv fn wants_to_fire(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
 priv fn find_monster(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
     if !doom.can_see(doom.player_at(0).mo(), m) { return false }
     let looked: i32 = 0
+    let range: i32 = if doom.is_hexen() { LOOKS_IN_HEXEN } else { LOOKS }
     let other: doom.Mobj = doom.first_mobj()
     while other.some() {
-        let near: bool = other.has(MF_COUNTKILL) && other != m && other.health() > 0 && doom.distance(m.x() - other.x(), m.y() - other.y()) <= LOOKS
+        let near: bool = other.has(MF_COUNTKILL) && other != m && other.health() > 0 && doom.distance(m.x() - other.x(), m.y() - other.y()) <= range
         if near && doom.random() >= 16 {
             if looked > LOOKS_AT { return false }
             looked += 1
@@ -52,13 +54,14 @@ priv fn find_monster(m: doom.Mobj) -> bool needs { doom.Vars, std.Unsafe } {
 
 /// Finds a player to go after, looking in front or `around`. Checks at most two each time. Who can hardly be seen often isn't.
 @overflow(wrap)
-priv fn find_player(m: doom.Mobj, around: bool) -> bool needs { doom.Vars, std.Unsafe } {
+pub fn find_player(m: doom.Mobj, around: bool) -> bool needs { doom.Vars, std.Unsafe } {
     if !doom.netgame() && doom.player_at(0).health() <= 0 { return find_monster(m) }
     let stop: i32 = (m.lastlook() - 1) & 3
     let looked: i32 = 0
     while true {
         let n: i32 = m.lastlook()
-        if doom.playing(n) {
+        // Hexen's begin with any of eight players, as it once had.
+        if n < doom.MAX_PLAYERS && doom.playing(n) {
             if looked == 2 || n == stop { return false }
             looked += 1
             let who: doom.Mobj = doom.player_at(n).mo()

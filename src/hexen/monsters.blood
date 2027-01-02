@@ -1,0 +1,422 @@
+/// How Hexen's monsters look, chase and attack, where that isn't as in `heretic/monsters.blood`. Once most of its `p_enemy.c`. The bigger
+/// ones are in `dragon.blood`, `minotaur.blood`, `sorcerer.blood` and `korax.blood`, and pigs in `pigs.blood`.
+namespace hexen
+
+priv fn set_state(m: doom.Mobj, state: i32) needs { doom.Play } { let _ = doom.start_state(m, state) }
+
+/// The same without what that state does.
+priv fn show_as(m: doom.Mobj, state: i32) needs { doom.Play } { let _ = show_state(m, state) }
+
+/// Some are heard everywhere.
+priv fn cry(m: doom.Mobj, sound: i32) needs { doom.Parts, doom.Vars, std.Unsafe } { doom.start_sound(if has_2(m, MF2_BOSS) { 0 } else { m.at }, sound) }
+
+priv fn pain(m: doom.Mobj) needs { doom.Play } { if m.info().painsound() != 0 { m.sound(m.info().painsound()) } }
+
+/// Gets ready for a turn of chasing.
+@overflow(wrap)
+priv fn calm_down(m: doom.Mobj) needs { std.Unsafe } {
+    if m.reactiontime() != 0 { m.set_reactiontime(m.reactiontime() - 1) }
+    if m.threshold() != 0 { m.set_threshold(m.threshold() - 1) }
+}
+
+/// The original only has fast monsters in a nightmare.
+priv fn is_fast() -> bool needs { doom.Vars, std.Unsafe } { doom.gameskill() == doom.SK_NIGHTMARE || doom.fastparm() }
+
+/// The same, and turns to where the monster goes. False when there's nobody to chase, or it has just attacked.
+@overflow(wrap)
+priv fn goes_on(m: doom.Mobj) -> bool needs { doom.Play } {
+    calm_down(m)
+    if is_fast() { m.set_tics(std.num.max(m.tics() - m.tics() / 2, 3)) }
+    doom.turn_to_way(m)
+    if !m.target().some() || !m.target().has(MF_SHOOTABLE) {
+        if !heretic.find_player(m, true) { set_state(m, m.info().spawnstate()) }
+        return false
+    }
+    if !m.has(MF_JUSTATTACKED) { return true }
+    m.turn_off(MF_JUSTATTACKED)
+    if !is_fast() { doom.choose_way(m) }
+    false
+}
+
+/// Attacks who is near, starting state `n`.
+priv fn strikes(m: doom.Mobj, n: i32) -> bool needs { doom.Play } {
+    if m.info().meleestate() == 0 || !heretic.in_reach(m) { return false }
+    if m.info().attacksound() != 0 { m.sound(m.info().attacksound()) }
+    set_state(m, n)
+    true
+}
+
+/// Fires, if it can and wants to.
+priv fn fires(m: doom.Mobj) -> bool needs { doom.Play } {
+    if m.info().missilestate() == 0 || (!is_fast() && m.movecount() != 0) || !heretic.wants_to_fire(m) { return false }
+    set_state(m, m.info().missilestate())
+    m.turn_on(MF_JUSTATTACKED)
+    true
+}
+
+/// With several players, one of the others may be in sight.
+priv fn changes_mind(m: doom.Mobj) -> bool needs { doom.Play } {
+    doom.netgame() && m.threshold() == 0 && !doom.can_see(m, m.target()) && heretic.find_player(m, true)
+}
+
+@overflow(wrap)
+priv fn walk_on(m: doom.Mobj) needs { doom.Play } {
+    m.set_movecount(m.movecount() - 1)
+    if m.movecount() < 0 || !doom.walk(m) { doom.choose_way(m) }
+}
+
+/// Goes after its target, and attacks when it can.
+@overflow(wrap)
+priv fn chase(m: doom.Mobj) needs { doom.Play } {
+    if !goes_on(m) || strikes(m, m.info().meleestate()) || fires(m) || changes_mind(m) { return }
+    walk_on(m)
+    if m.info().activesound() == 0 || doom.random() >= 3 { return }
+    if m.kind() == MT_BISHOP && doom.random() < 128 { m.sound(m.info().seesound()) }
+    else if m.kind() == MT_PIG { m.sound(SFX_PIG_ACTIVE1 + (doom.random() & 1)) }
+    else { cry(m, m.info().activesound()) }
+}
+
+/// Steps to one side or the other of its target now and then, when that's nearer than `range`. `special2` counts the tics that takes.
+@overflow(wrap)
+priv fn sidestep(m: doom.Mobj, range: i32, often: i32, speed: i32) needs { doom.Play } {
+    if number_2(m) > 0 { set_number_2(m, number_2(m) - 1); return }
+    let to: doom.Mobj = m.target()
+    set_number_2(m, 0)
+    m.set_momx(0)
+    m.set_momy(0)
+    if doom.distance(m.x() - to.x(), m.y() - to.y()) >= range || doom.random() >= often { return }
+    let angle: u32 = doom.angle_to(m.x(), m.y(), to.x(), to.y())
+    heretic.launch(m, if doom.random() < 128 { angle + ANG90 } else { angle - ANG90 }, speed)
+    set_number_2(m, 3)
+}
+
+/// How the three heroes at the end chase.
+priv fn chase_as_hero(m: doom.Mobj) needs { doom.Play } {
+    if !goes_on(m) { return }
+    sidestep(m, 640 * FRACUNIT, 100, 13 * FRACUNIT)
+    if fires(m) || changes_mind(m) { return }
+    if number_2(m) == 0 { walk_on(m) }
+}
+
+/// With more players, those have five times the health.
+@overflow(wrap)
+priv fn strengthen_hero(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    if !play_together() || number_1(m) != 0 { return }
+    m.set_health(m.health() * 5)
+    set_number_1(m, 1)
+}
+
+priv fn face_way(m: doom.Mobj) needs { std.Unsafe } { if m.movedir() < 8 { m.set_angle(m.movedir().to_u32() << 29) } }
+
+/// Hurts the target if it's in reach.
+@overflow(wrap)
+priv fn hurts(m: doom.Mobj, damage: i32) needs { doom.Play } { doom.damage_mobj(m.target(), m, m, damage) }
+
+/// A new thing at `m`, `up` higher, which comes from it.
+@overflow(wrap)
+priv fn bring(m: doom.Mobj, kind: i32, up: i32) -> doom.Mobj needs { doom.Play } {
+    let new: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + up, kind)
+    new.set_target(m)
+    new
+}
+
+/// A random speed or place around 0.
+@overflow(wrap)
+priv fn about(shift: i32) -> i32 needs { doom.Vars, std.Unsafe } { (doom.random() - 128) << shift }
+
+/// Lets a thing fly off to all sides.
+priv fn scatter(m: doom.Mobj, shift: i32) needs { doom.Vars, std.Unsafe } {
+    m.set_momx(about(shift))
+    m.set_momy(about(shift))
+}
+
+/// Centaurs can't be hurt while they hold their shield up.
+priv fn hold_shield(m: doom.Mobj, up: bool) needs { std.Unsafe } {
+    let flags: i32 = if m.kind() == MT_CENTAUR || m.kind() == MT_CENTAURLEADER { MF2_REFLECTIVE | MF2_INVULNERABLE } else { MF2_REFLECTIVE }
+    if up { turn_on_2(m, flags) } else { turn_off_2(m, flags) }
+}
+
+priv fn centaur_attack(m: doom.Mobj) needs { doom.Play } { if heretic.in_reach(m) { hurts(m, doom.random() % 7 + 3) } }
+
+priv fn centaur_fire(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    let _ = fire_at(m, m.target(), MT_CENTAUR_FX)
+    m.sound(SFX_CENTAURLEADER_ATTACK)
+}
+
+priv fn centaur_defend(m: doom.Mobj) needs { doom.Play } {
+    doom.face_target(m)
+    if heretic.in_reach(m) && doom.random() < 32 {
+        turn_off_2(m, MF2_INVULNERABLE)
+        set_state(m, m.info().meleestate())
+    }
+}
+
+/// A dying centaur loses its shield and sword.
+@overflow(wrap)
+priv fn centaur_drops(m: doom.Mobj) needs { doom.Play } {
+    for (kind, turn) in [(MT_CENTAUR_SHIELD, ANG90), (MT_CENTAUR_SWORD, 0 - ANG90)] {
+        let part: doom.Mobj = bring(m, kind, 45 * FRACUNIT)
+        let a: i32 = doom.fine(m.angle() + turn)
+        part.set_momz(8 * FRACUNIT + (doom.random() << 10))
+        part.set_momx(doom.mul(about(11) + FRACUNIT, doom.cos_at(a)))
+        part.set_momy(doom.mul(about(11) + FRACUNIT, doom.sin_at(a)))
+    }
+}
+
+/// A chaos serpent falls apart. Its parts have five numbers in a row.
+@overflow(wrap)
+priv fn demon_bursts(m: doom.Mobj, first: i32) needs { doom.Play } {
+    for i in 0i32..5 {
+        let part: doom.Mobj = bring(m, first + i, 45 * FRACUNIT)
+        let a: i32 = doom.fine(if i == 0 { m.angle() + ANG90 } else { m.angle() - ANG90 })
+        part.set_momz(8 * FRACUNIT)
+        part.set_momx(doom.mul((doom.random() << 10) + FRACUNIT, doom.cos_at(a)))
+        part.set_momy(doom.mul((doom.random() << 10) + FRACUNIT, doom.sin_at(a)))
+    }
+}
+
+@overflow(wrap)
+priv fn demon_fire(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    let f: doom.Mobj = fire_at(m, m.target(), if m.kind() == MT_DEMON { MT_DEMONFX1 } else { MT_DEMON2FX1 })
+    if !f.some() { return }
+    f.set_z(f.z() + 30 * FRACUNIT)
+    m.sound(SFX_DEMON_MISSILE_FIRE)
+}
+
+/// A dark bishop strikes, or gets ready to fire some missiles, which its `special1` counts.
+@overflow(wrap)
+priv fn bishop_attack(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    m.sound(m.info().attacksound())
+    if heretic.in_reach(m) { hurts(m, heretic.dice(4)); return }
+    set_number_1(m, (doom.random() & 3) + 5)
+}
+
+@overflow(wrap)
+priv fn bishop_fire(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() || number_1(m) == 0 {
+        set_number_1(m, 0)
+        set_state(m, S_BISHOP_WALK1)
+        return
+    }
+    let f: doom.Mobj = fire_at(m, m.target(), MT_BISH_FX)
+    if f.some() {
+        set_other_1(f, m.target())
+        set_number_2(f, 16)
+    }
+    set_number_1(m, number_1(m) - 1)
+}
+
+/// It rushes to one side or ahead, and leaves shapes behind.
+@overflow(wrap)
+priv fn bishop_rush(m: doom.Mobj) needs { doom.Play } {
+    set_number_1(m, (doom.random() & 3) + 3)
+    let way: u32 = if doom.random() < 120 { m.angle() + ANG90 } else if doom.random() > 125 { m.angle() - ANG90 } else { m.angle() }
+    heretic.thrust(m, way, 11 * FRACUNIT)
+    m.sound(SFX_BISHOP_BLUR)
+}
+
+@overflow(wrap)
+priv fn bishop_blurs(m: doom.Mobj) needs { doom.Play } {
+    set_number_1(m, number_1(m) - 1)
+    if number_1(m) == 0 {
+        m.set_momx(0)
+        m.set_momy(0)
+        set_state(m, if doom.random() > 96 { S_BISHOP_WALK1 } else { S_BISHOP_ATK1 })
+    }
+    doom.spawn_mobj(m.x(), m.y(), m.z(), MT_BISHOPBLUR).set_angle(m.angle())
+}
+
+@overflow(wrap)
+priv fn bishop_hovers(m: doom.Mobj) needs { std.Unsafe } {
+    m.set_z(m.z() - (BOBS[number_2(m).to_u64()] >> 1))
+    set_number_2(m, (number_2(m) + 4) & 63)
+    m.set_z(m.z() + (BOBS[number_2(m).to_u64()] >> 1))
+}
+
+@overflow(wrap)
+priv fn bishop_pain(m: doom.Mobj) needs { doom.Play } {
+    if doom.random() < 64 { set_state(m, S_BISHOP_BLUR1); return }
+    let z: i32 = m.z() + heretic.spread(11)
+    let y: i32 = m.y() + heretic.spread(12)
+    doom.spawn_mobj(m.x() + heretic.spread(12), y, z, MT_BISHOPPAINBLUR).set_angle(m.angle())
+}
+
+/// A reiver rises from the ground.
+@overflow(wrap)
+priv fn rises(m: doom.Mobj, by: i32) -> bool needs { std.Unsafe } {
+    if m.floorclip() <= 0 { return true }
+    m.set_floorclip(std.num.max(m.floorclip() - by, 0))
+    m.floorclip() == 0
+}
+
+priv fn reiver_appears(m: doom.Mobj) needs { std.Unsafe } {
+    turn_off_2(m, MF2_DONTDRAW | MF2_NONSHOOTABLE)
+    m.turn_on(MF_SHOOTABLE | MF_SOLID)
+    m.set_floorclip(m.info().height())
+}
+
+priv fn reiver_rises(m: doom.Mobj) needs { doom.Play } {
+    if rises(m, 2 * FRACUNIT) { set_state(m, S_WRAITH_CHASE1) }
+    throw_dirt(m, m.radius())
+}
+
+/// It takes the health that it hurts somebody for.
+@overflow(wrap)
+priv fn reiver_attack(m: doom.Mobj) needs { doom.Play } {
+    if !heretic.in_reach(m) || doom.random() >= 220 { return }
+    let amount: i32 = heretic.dice(2)
+    hurts(m, amount)
+    m.set_health(m.health() + amount)
+}
+
+/// Fires at the target, with a sound if the missile gets away.
+priv fn fire_with(m: doom.Mobj, kind: i32, sound: i32) needs { doom.Play } {
+    if m.target().some() && fire_at(m, m.target(), kind).some() { m.sound(sound) }
+}
+
+@overflow(wrap)
+priv fn reiver_sheds(m: doom.Mobj) needs { doom.Play } {
+    for _ in 0i32..2 {
+        let part: doom.Mobj = bring(m, MT_WRAITHFX2, 0)
+        let left: bool = doom.random() < 128
+        let turn: u32 = (doom.random() << 22).to_u32()
+        let a: i32 = doom.fine(if left { m.angle() + turn } else { m.angle() - turn })
+        part.set_momz(0)
+        part.set_momx(doom.mul((doom.random() << 7) + FRACUNIT, doom.cos_at(a)))
+        part.set_momy(doom.mul((doom.random() << 7) + FRACUNIT, doom.sin_at(a)))
+        part.set_floorclip(10 * FRACUNIT)
+    }
+}
+
+/// Something that falls off it, near to it.
+@overflow(wrap)
+priv fn reiver_loses(m: doom.Mobj, kind: i32, shift: i32) needs { doom.Play } {
+    let part: doom.Mobj = bring(m, kind, 0)
+    part.set_x(part.x() + about(shift))
+    part.set_y(part.y() + about(shift))
+    part.set_z(part.z() + (doom.random() << 10))
+}
+
+priv fn reiver_falls_apart(m: doom.Mobj) needs { doom.Play } { for _ in 0i32..doom.random() % 15 { reiver_loses(m, MT_WRAITHFX3, 11) } }
+
+@overflow(wrap)
+priv fn reiver_chases(m: doom.Mobj) needs { doom.Play } {
+    let at: i32 = number_1(m)
+    m.set_z(m.z() + BOBS[at.to_u64()])
+    set_number_1(m, (at + 2) & 63)
+    chase(m)
+    let chance: i32 = doom.random()
+    if chance < 10 || (chance >= 20 && chance < 25) { reiver_loses(m, MT_WRAITHFX4, 12) }
+    if chance >= 10 && chance < 25 { reiver_loses(m, MT_WRAITHFX5, 11) }
+}
+
+@overflow(wrap)
+priv fn ettin_drops(m: doom.Mobj) needs { doom.Play } {
+    let part: doom.Mobj = bring(m, MT_ETTIN_MACE, m.height() >> 1)
+    scatter(part, 11)
+    part.set_momz(10 * FRACUNIT + (doom.random() << 10))
+}
+
+/// Rocks fly off an afrit as it wakes.
+@overflow(wrap)
+priv fn afrit_rocks(m: doom.Mobj) needs { doom.Play } {
+    for _ in 0i32..5 {
+        let kind: i32 = MT_FIREDEMON_FX1 + doom.random() % 5
+        let x: i32 = m.x() + about(12)
+        let y: i32 = m.y() + about(12)
+        let rock: doom.Mobj = doom.spawn_mobj(x, y, m.z() + (doom.random() << 11), kind)
+        rock.set_target(m)
+        scatter(rock, 10)
+        rock.set_momz(doom.random() << 10)
+        set_number_1(rock, 2)
+        set_number_2(m, 0)
+        m.turn_off(MF_JUSTATTACKED)
+    }
+}
+
+@overflow(wrap)
+priv fn rock_bounces(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    m.set_z(m.floorz() + FRACUNIT)
+    m.set_momz(2 * FRACUNIT + (doom.random() << 10))
+    m.set_momx(doom.random() % 3 << 16)
+    m.set_momy(doom.random() % 3 << 16)
+}
+
+@overflow(wrap)
+priv fn afrit_chases(m: doom.Mobj) needs { doom.Play } {
+    let at: i32 = number_1(m)
+    calm_down(m)
+    m.set_z(m.z() + BOBS[at.to_u64()])
+    set_number_1(m, (at + 2) & 63)
+    // It keeps high.
+    if m.z() < m.floorz() + 64 * FRACUNIT { m.set_z(m.z() + 2 * FRACUNIT) }
+    if !m.target().some() || !m.target().has(MF_SHOOTABLE) { let _ = heretic.find_player(m, true); return }
+    sidestep(m, 512 * FRACUNIT, 30, 8 * FRACUNIT)
+    face_way(m)
+    if number_2(m) == 0 { walk_on(m) }
+    if m.has(MF_JUSTATTACKED) {
+        m.turn_off(MF_JUSTATTACKED)
+    } else if heretic.wants_to_fire(m) && doom.random() < 20 {
+        set_state(m, m.info().missilestate())
+        m.turn_on(MF_JUSTATTACKED)
+        return
+    }
+    if m.info().activesound() != 0 && doom.random() < 3 { m.sound(m.info().activesound()) }
+}
+
+@overflow(wrap)
+priv fn afrit_splits(m: doom.Mobj) needs { doom.Play } {
+    for kind in [MT_FIREDEMON_SPLOTCH1, MT_FIREDEMON_SPLOTCH2] {
+        let part: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z(), kind)
+        scatter(part, 11)
+        part.set_momz(3 * FRACUNIT + (doom.random() << 10))
+    }
+}
+
+/// Cold comes off a wendigo to one side.
+@overflow(wrap)
+priv fn wendigo_wisp(m: doom.Mobj) -> doom.Mobj needs { doom.Play } {
+    let far: i32 = ((doom.random() - 128) * m.radius()) >> 7
+    let a: i32 = doom.fine(m.angle() + ANG90)
+    let kind: i32 = MT_ICEGUY_WISP1 + (doom.random() & 1)
+    doom.spawn_mobj(m.x() + doom.mul(far, doom.cos_at(a)), m.y() + doom.mul(far, doom.sin_at(a)), m.z() + 60 * FRACUNIT, kind)
+}
+
+priv fn wendigo_looks(m: doom.Mobj) needs { doom.Play } {
+    heretic.watch(m)
+    if doom.random() < 64 { let _ = wendigo_wisp(m) }
+}
+
+priv fn wendigo_chases(m: doom.Mobj) needs { doom.Play } {
+    chase(m)
+    if doom.random() >= 128 { return }
+    let w: doom.Mobj = wendigo_wisp(m)
+    w.set_momx(m.momx())
+    w.set_momy(m.momy())
+    w.set_momz(m.momz())
+    w.set_target(m)
+}
+
+/// It fires from both hands.
+@overflow(wrap)
+priv fn wendigo_fires(m: doom.Mobj) needs { doom.Play } {
+    if !m.target().some() { return }
+    for turn in [ANG90, 0 - ANG90] {
+        let a: i32 = doom.fine(m.angle() + turn)
+        let (x, y) = (m.x() + doom.mul(m.radius() >> 1, doom.cos_at(a)), m.y() + doom.mul(m.radius() >> 1, doom.sin_at(a)))
+        let _ = fire_from(m, x, y, m.z() + 40 * FRACUNIT, m.target(), MT_ICEGUY_FX)
+    }
+    m.sound(m.info().attacksound())
+}
+
+@overflow(wrap)
+priv fn ice_bursts(m: doom.Mobj) needs { doom.Play } {
+    for i in 0u32..8 {
+        // It sinks by 0.3 a tic.
+        let f: doom.Mobj = fire_angled(m, MT_ICEGUY_FX2, i * ANG45, -19660)
+        if f.some() { f.set_target(m.target()) }
+    }
+}

@@ -287,6 +287,8 @@ pub fn spawn_mobj(x: i32, y: i32, z: i32, kind: i32) -> Mobj needs { Play } {
 /// Takes a thing out of the level. Items are noted, to come back in some deathmatches.
 @overflow(wrap)
 pub fn remove_mobj(m: Mobj) needs { Play } {
+    // A Hexen monster without a last state can be killed after a script removed it. Twice would tie its sector's list in a ring.
+    if is_hexen() && gone(m) { return }
     if !is_heretic() && !is_hexen() && m.has(MF_SPECIAL) && !m.has(MF_DROPPED) && m.kind() != MT_INV && m.kind() != MT_INS {
         let head: i32 = iquehead()
         itemrespawn(head).set_from(m.spawnpoint())

@@ -255,7 +255,7 @@ pub fn next_in_block(m: Mobj, mut seen: i32) -> Mobj needs { Play } {
 }
 
 /// What a traced ray is for.
-pub enum Purpose { Slide, Aim, Shoot, Use, Bounce }
+pub enum Purpose { Slide, Aim, Shoot, Use, Bounce, Piece }
 
 /// Follows a line from (`ax`, `ay`) to (`bx`, `by`) and acts on what it meets, the nearest first,
 /// until something stops it. True when nothing does.
@@ -334,6 +334,7 @@ pub fn trace_path(ax: i32, ay: i32, bx: i32, by: i32, things: bool, purpose: Pur
             .Shoot => shoot_past(nearest, r),
             .Use => use_past(nearest),
             .Bounce => hexen.bounce_past(nearest),
+            .Piece => hexen.try_piece(nearest),
         }
         if !go_on { return false }
         nearest.set_frac(std.i32.MAX)

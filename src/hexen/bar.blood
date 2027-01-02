@@ -1,0 +1,278 @@
+/// Hexen's bar at the bottom of the screen: the chain with the life gem, and what you have, or what you wear while the map shows. Once its
+/// `sb_bar.c`. See `heretic.Bar`, which stays on the screen in the same way.
+namespace hexen
+
+/// What `doom.bar_shows` can be: nothing that is still right, the usual, or what you carry.
+priv const SHOWS_NOTHING: i32 = 0
+priv const SHOWS_USUAL: i32 = 1
+priv const SHOWS_CARRIED: i32 = 2
+
+priv const SHOWN: i32 = 7
+priv const APART: i32 = 31
+/// How many kinds of keys there are, and where the bar's room for them ends.
+priv const KEYS: i32 = 11
+priv const KEYS_END: i32 = 126
+
+/// The pictures of what you can carry.
+priv const PICTURES: [str; 33] = [
+    "ARTIBOX", "ARTIINVU", "ARTIPTN2", "ARTISPHL", "ARTIHRAD", "ARTISUMN", "ARTITRCH", "ARTIPORK", "ARTISOAR", "ARTIBLST", "ARTIPSBG",
+    "ARTITELO", "ARTISPED", "ARTIBMAN", "ARTIBRAC", "ARTIATLP", "ARTISKLL", "ARTIBGEM", "ARTIGEMR", "ARTIGEMG", "ARTIGMG2", "ARTIGEMB",
+    "ARTIGMB2", "ARTIBOK1", "ARTIBOK2", "ARTISKL2", "ARTIFWEP", "ARTICWEP", "ARTIMWEP", "ARTIGEAR", "ARTIGER2", "ARTIGER3", "ARTIGER4",
+]
+/// How far to the right each class has the pieces of its fourth weapon.
+priv const PIECES_X: [[i32; 3]; 4] = [[190, 225, 234], [190, 212, 225], [190, 205, 224], [0, 0, 0]]
+/// The gems of the classes, which the player's number follows.
+priv const GEMS: [str; 3] = ["LIFEGMF", "LIFEGMC", "LIFEGMM"]
+
+/// Something that no number on the bar is.
+priv const NOT_SHOWN: i32 = -9999
+/// How much health shows in red.
+priv const LITTLE: i32 = 25
+
+@repr(C)
+pub struct Bar {
+    /// How much health the chain shows, which follows the player's.
+    life: i32,
+    /// What it's drawn for: the chain's health, and then each number and picture.
+    chain: i32, health: i32, frags: i32, artifact: i32, count: i32, keys: i32, mana: [i32; 2], weapon: i32, armor: i32, pieces: i32,
+    /// Whether the wings have stopped with the last of their pictures, as they do when you don't fly.
+    folded: bool,
+    /// The tic in which the flash of an artifact went on.
+    flashed_at: i32,
+}
+
+priv fn me() -> doom.Player needs { doom.Vars, std.Unsafe } { doom.player_at(doom.consoleplayer()) }
+priv fn my_class() -> i32 needs { doom.Vars, std.Unsafe } { doom.class_of(doom.consoleplayer()) }
+
+/// The bar's turn. The chain moves towards your health, faster the further that is.
+@overflow(wrap)
+pub fn Bar.tic(mut b: Bar) needs { doom.Vars, std.Unsafe } {
+    let health: i32 = std.num.max(me().mo().health(), 0)
+    if health < b.life { b.life -= std.num.clamp((b.life - health) >> 2, 1, 6) }
+    else if health > b.life { b.life += std.num.clamp((health - b.life) >> 2, 1, 6) }
+}
+
+priv fn put(x: i32, y: i32, name: str) needs { doom.Raw } { heretic.named(name).draw(x, y) }
+/// Draws the lump that is `n` after another.
+priv fn put_after(x: i32, y: i32, name: str, n: i32) needs { doom.Raw } { heretic.picture(doom.find_beside(name, n)).draw(x, y) }
+
+/// Draws a number of up to three digits, or less than none with two.
+priv fn draw_number(value: i32, x: i32, y: i32) needs { doom.Raw } {
+    if value >= 0 { draw_digits(value, x, y, "IN0"); return }
+    let v: i32 = std.num.min(-value, 99)
+    if v > 9 { put_after(x + 8, y, "IN0", v / 10) }
+    put(if v > 9 { x } else { x + 8 }, y, "NEGNUM")
+    put_after(x + 16, y, "IN0", v % 10)
+}
+priv fn draw_digits(value: i32, x: i32, y: i32, first: str) needs { doom.Raw } {
+    if value > 99 { put_after(x, y, first, value / 100) }
+    if value > 9 { put_after(x + 8, y, first, value % 100 / 10) }
+    put_after(x + 16, y, first, value % 10)
+}
+
+/// Draws how many there are of something, in small digits. Nothing for none.
+priv fn draw_small(value: i32, x: i32, y: i32) needs { doom.Raw } {
+    if value <= 0 { return }
+    let v: i32 = if value > 999 { value % 1000 } else { value }
+    if v > 99 { put_after(x, y, "SMALLIN0", v / 100) }
+    if v > 9 { put_after(x + 4, y, "SMALLIN0", v % 100 / 10) }
+    put_after(x + 8, y, "SMALLIN0", v % 10)
+}
+
+/// The bar, over the view or below it, and the pictures of the powers that show at the top.
+pub fn Bar.draw(mut b: Bar) needs { doom.Play } {
+    if doom.lists_sounds() { heretic.list_sounds() }
+    let p: doom.Player = me()
+    if doom.viewheight() == doom.SCREEN_H && !doom.automapactive() {
+        draw_over_view(p)
+        heretic.spoil_bar()
+    } else {
+        b.draw_below(p)
+    }
+    flash()
+    b.draw_powers(p)
+}
+
+priv fn Bar.draw_below(mut b: Bar, p: doom.Player) needs { doom.Raw } {
+    if doom.bar_shows() == SHOWS_NOTHING {
+        put(0, 134, "H2BAR")
+        b.chain = -1
+    }
+    b.draw_chain()
+    if doom.inventory_open() {
+        draw_carried(p, 50, 163, "INVBAR")
+        doom.set_bar_shows(SHOWS_CARRIED)
+        return
+    }
+    if doom.bar_shows() != SHOWS_USUAL {
+        put(38, 162, if doom.automapactive() { "KEYBAR" } else { "STATBAR" })
+        b.artifact = 0
+        b.mana = [-1, -1]
+        b.armor = -1
+        b.pieces = -1
+        b.frags = NOT_SHOWN
+        b.health = -1
+        b.weapon = -1
+        b.keys = -1
+    }
+    if doom.automapactive() { b.draw_worn(p) } else { b.draw_usual(p) }
+    doom.set_bar_shows(SHOWS_USUAL)
+}
+
+/// Draws the top of the bar, and the chain when it has moved.
+priv fn Bar.draw_chain(mut b: Bar) needs { doom.Raw } {
+    put(0, 134, "H2TOP")
+    if b.chain == b.life { return }
+    b.chain = b.life
+    let along: i32 = std.num.clamp(b.life, 0, 100)
+    put_after(28 + along * 196 / 100 % 9, 193, "CHAIN", my_class())
+    // You are the second player's colour when you play alone.
+    let n: i32 = if doom.netgame() { doom.consoleplayer() } else { 1 }
+    put(7 + along * 11 / 5, 193, if my_class() == PCLASS_FIGHTER && n == 0 { "LIFEGEM" } else { "${GEMS[my_class().to_u64()]}${n + 1}" })
+    put(0, 193, "LFEDGE")
+    put(277, 193, "RTEDGE")
+}
+
+priv fn count_chosen(p: doom.Player) -> i32 needs { doom.Vars, std.Unsafe } { if doom.inventory_at() < 0 { 0 } else { p.bag_count(doom.inventory_at()) } }
+
+/// Draws what changed of the usual bar.
+@overflow(wrap)
+priv fn Bar.draw_usual(mut b: Bar, p: doom.Player) needs { doom.Raw } {
+    let count: i32 = count_chosen(p)
+    if doom.bar_flash() != 0 {
+        put(144, 160, "ARTICLS")
+        put_after(148, 164, "USEARTIA", doom.bar_flash() - 1)
+        // With smooth motion there are more frames, so then it only goes on once in a tic.
+        if !doom.wants_smooth() || b.flashed_at != doom.gametic() { doom.set_bar_flash(doom.bar_flash() - 1) }
+        b.flashed_at = doom.gametic()
+        // Then what is ready comes back.
+        b.artifact = -1
+    } else if b.artifact != p.ready_artifact() || b.count != count {
+        put(144, 160, "ARTICLS")
+        if p.ready_artifact() > 0 {
+            put(143, 163, PICTURES[p.ready_artifact().to_u64()])
+            if count > 1 { draw_small(count, 162, 184) }
+        }
+        b.artifact = p.ready_artifact()
+        b.count = count
+    }
+
+    if doom.deathmatch() != 0 {
+        let frags: i32 = heretic.frags_of(p, false)
+        if b.frags != frags { put(38, 162, "KILLS"); draw_number(frags, 40, 176); b.frags = frags }
+    } else {
+        let health: i32 = std.num.clamp(b.life, 0, 100)
+        if b.health != health { put(41, 178, "ARMCLS"); draw_digits(health, 40, 176, if health >= LITTLE { "IN0" } else { "INRED0" }); b.health = health }
+    }
+    b.draw_mana(p)
+    let armor: i32 = armor_of(p)
+    if b.armor != armor { b.armor = armor; put(255, 178, "ARMCLS"); draw_number(doom.div(armor, 5 * FRACUNIT) >> 16, 250, 176) }
+    if b.pieces != p.pieces() { draw_pieces(p.pieces()); b.pieces = p.pieces() }
+}
+
+/// Draws how much mana there is, and a bottle for each kind, which is dim when the weapon doesn't need it.
+@overflow(wrap)
+priv fn Bar.draw_mana(mut b: Bar, p: doom.Player) needs { doom.Raw } {
+    let weapon: i32 = p.readyweapon()
+    let uses: [bool; 2] = [weapon == WP_SECOND || weapon == WP_FOURTH, weapon == WP_THIRD || weapon == WP_FOURTH]
+    let changed: bool = b.weapon != weapon
+    let empty: [bool; 2] = [false, false]
+    for i in 0i32..2 {
+        let (n, mana) = (i.to_u64(), p.mana(i))
+        if b.mana[n] == mana { continue }
+        put(77 + i * 32, 178, "MANACLS")
+        draw_small(mana, 79 + i * 32, 181)
+        empty[n] = mana == 0
+        b.mana[n] = mana
+        changed = true
+    }
+    if !changed { return }
+    // One that is used is bright again after the other changes, as in the original, even if there's none left.
+    for i in 0i32..2 { let n: u64 = i.to_u64(); put(77 + i * 33, 164, "MANA${if uses[n] && !empty[n] { "BRT" } else { "DIM" }}${i + 1}") }
+    for i in 0i32..2 {
+        put(94 + i * 8, 164, "MANAVL${i + 1}${if uses[i.to_u64()] { "" } else { "D" }}")
+        for y in 165i32..187 - 22 * p.mana(i) / MOST_MANA {
+            for x in 95 + i * 8..98 + i * 8 { doom.store_at<u8>(doom.screen_at(), y * doom.SCREEN_W + x, 0) }
+        }
+    }
+    b.weapon = weapon
+}
+
+/// Draws the pieces of the fourth weapon, or all of it.
+priv fn draw_pieces(has: i32) needs { doom.Raw } {
+    if has == WHOLE { put_after(190, 162, "WPFULL0", my_class()); return }
+    put_after(190, 162, "WPSLOT0", my_class())
+    for (i, name) in [(0i32, "WPIECEF1"), (1, "WPIECEF2"), (2, "WPIECEF3")] {
+        if (has & 1 << i) != 0 { put_after(PIECES_X[my_class().to_u64()][i.to_u64()], 162, name, my_class()) }
+    }
+}
+
+/// Draws the keys and the parts of the armour, for when the map shows. Armour that is nearly used up is faint.
+priv fn Bar.draw_worn(mut b: Bar, p: doom.Player) needs { doom.Raw } {
+    if b.keys != p.keys() {
+        let x: i32 = 46
+        for i in 0i32..KEYS {
+            if (p.keys() & 1 << i) == 0 || x > KEYS_END { continue }
+            put_after(x, 164, "KEYSLOT1", i)
+            x += 20
+        }
+        b.keys = p.keys()
+    }
+    if b.armor == armor_of(p) { return }
+    b.armor = armor_of(p)
+    for i in 0i32..4 {
+        let (has, whole) = (p.armor(i), ARMOR_WORTH[p.class().to_u64()][i.to_u64()])
+        if has == 0 { continue }
+        let (x, part) = (150 + APART * i, heretic.picture(doom.find_beside("ARMSLOT1", i)))
+        if has <= whole >> 2 { heretic.see_through(x, 164, part) } else if has <= whole >> 1 { heretic.faintly(x, 164, part) } else { part.draw(x, 164) }
+    }
+}
+
+/// Draws up to seven of the artifacts you carry, with a mark on the one that is chosen. `back` is what is behind them all, or behind each if
+/// it has none.
+priv fn draw_carried(p: doom.Player, left: i32, y: i32, back: str) needs { doom.Raw } {
+    if !back.is_empty() { put(38, 162, back) }
+    let first: i32 = doom.inventory_at() - doom.inventory_place()
+    for i in 0i32..SHOWN {
+        let x: i32 = left + i * APART
+        if back.is_empty() { heretic.see_through(x + 1, y + 1, heretic.named("ARTIBOX")) }
+        if p.artifact_kinds() <= first + i || p.bag_kind(first + i) == 0 { continue }
+        put(x, y, PICTURES[p.bag_kind(first + i).to_u64()])
+        if p.bag_count(first + i) > 1 { draw_small(p.bag_count(first + i), x + if back.is_empty() { 17 } else { 18 }, y + if back.is_empty() { 21 } else { 22 }) }
+    }
+    put(50 + doom.inventory_place() * APART, y, "SELECTBO")
+    // There are more on either side.
+    let light: i32 = if (doom.leveltime() & 4) == 0 { 1 } else { 2 }
+    if first != 0 { put(if back.is_empty() { 40 } else { 42 }, y, "INVGEML$light") }
+    if p.artifact_kinds() - first > SHOWN { put(if back.is_empty() { 268 } else { 269 }, y, "INVGEMR$light") }
+}
+
+/// What shows of the bar when the view fills the screen.
+priv fn draw_over_view(p: doom.Player) needs { doom.Raw } {
+    heretic.draw_large(p.mo().health(), 5, 180, doom.RED_INK)
+    if doom.deathmatch() != 0 { draw_number(heretic.frags_of(p, true), 45, 185) }
+    if doom.inventory_open() { draw_carried(p, 49, 167, ""); return }
+    if p.ready_artifact() <= 0 { return }
+    heretic.see_through(286, 170, heretic.named("ARTIBOX"))
+    put(284, 169, PICTURES[p.ready_artifact().to_u64()])
+    if count_chosen(p) > 1 { draw_small(count_chosen(p), 302, 192) }
+}
+
+/// Draws the turning pictures of flight, speed, the Icon of the Defender and the Maulator, which blink before they end.
+priv fn Bar.draw_powers(mut b: Bar, p: doom.Player) needs { doom.Raw } {
+    let frame: i32 = (doom.leveltime() / 3) & 15
+    for (power, x, name) in [(PW_FLIGHT, 20i32, "SPFLY0"), (PW_SPEED, 60, "SPBOOT0"), (PW_INVULNERABILITY, 260, "SPSHLD0"), (PW_MINOTAUR, 300, "SPMINO0")] {
+        let left: i32 = p.h_power(power)
+        if left == 0 { continue }
+        doom.set_border_top_stale(true)
+        if left <= BLINKS_BELOW && (left & 16) != 0 { continue }
+        let shows: i32 = frame
+        if power == PW_FLIGHT {
+            // They turn while you fly, and otherwise come to rest at the next chance.
+            let at_rest: bool = frame == 15 || frame == 0
+            b.folded = if has_2(p.mo(), MF2_FLY) { b.folded && !at_rest } else { b.folded || at_rest }
+            if b.folded { shows = 15 }
+        }
+        put_after(x, 19, name, shows)
+    }
+}

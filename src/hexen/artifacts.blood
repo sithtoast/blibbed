@@ -1,0 +1,303 @@
+/// The artifacts that Hexen's players carry and use. Going along them is in Heretic's `artifacts.blood`. Once parts of its `p_user.c`,
+/// `p_inter.c` and `p_map.c`.
+namespace hexen
+
+/// How many frames the bar flashes after using one.
+priv const FLASHES: i32 = 4
+/// How far the disc of repulsion and the Mystic Ambit Incant reach.
+priv const AROUND: i32 = 255 * FRACUNIT
+priv const BLAST_SPEED: i32 = 20 * FRACUNIT
+/// A line or thing that waits for a piece of a puzzle.
+priv const SPECIAL_PUZZLE: i32 = 129
+
+/// Takes away one of the artifacts in a slot.
+@overflow(wrap)
+priv fn remove_artifact(p: doom.Player, slot: i32) needs { doom.Vars, std.Unsafe } {
+    p.set_artifacts(p.artifacts() - 1)
+    p.set_bag_count(slot, p.bag_count(slot) - 1)
+    if p.bag_count(slot) != 0 { return }
+    p.set_ready_artifact(0)
+    p.set_bag_kind(slot, 0)
+    for i in slot + 1..p.artifact_kinds() {
+        p.set_bag_kind(i - 1, p.bag_kind(i))
+        p.set_bag_count(i - 1, p.bag_count(i))
+    }
+    p.set_artifact_kinds(p.artifact_kinds() - 1)
+    if !is_me(p) { return }
+    heretic.step_back()
+    doom.set_inventory_at(std.num.max(std.num.min(doom.inventory_at(), p.artifact_kinds() - 1), 0))
+    heretic.ready_chosen(p)
+}
+
+/// Uses an artifact, if the player has one and it's any use now.
+pub fn use_artifact(p: doom.Player, kind: i32) needs { doom.Play } {
+    for i in 0i32..p.artifact_kinds() {
+        if p.bag_kind(i) != kind { continue }
+        if works(p, kind) {
+            remove_artifact(p, i)
+            if is_me(p) {
+                doom.start_sound(0, if kind < FIRST_PUZZLE_PIECE { SFX_ARTIFACT_USE } else { SFX_PUZZLE_SUCCESS })
+                doom.set_bar_flash(FLASHES)
+            }
+        } else if kind < FIRST_PUZZLE_PIECE { heretic.next_artifact(p) }
+        return
+    }
+}
+
+/// Does what an artifact does. False when it's no use.
+@overflow(wrap)
+priv fn works(p: doom.Player, kind: i32) -> bool needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    match kind {
+        ARTI_INVULNERABILITY => give_power(p, PW_INVULNERABILITY),
+        ARTI_HEALTH => give_body(p, 25),
+        ARTI_SUPERHEALTH => give_body(p, 100),
+        ARTI_HEALINGRADIUS => help_all_near(p),
+        ARTI_SUMMON => {
+            let f: doom.Mobj = fire_mine(m, MT_SUMMON_FX)
+            if f.some() { set_other_1(f, m); f.set_momz(5 * FRACUNIT) }
+            true
+        },
+        ARTI_TORCH => give_power(p, PW_INFRARED),
+        ARTI_EGG => {
+            let _ = fire_mine(m, MT_EGGFX)
+            for turn in [0 - ANG45 / 6, ANG45 / 6, 0 - ANG45 / 3, ANG45 / 3] { let _ = fire_beside(m, MT_EGGFX, m.angle() + turn, 0) }
+            true
+        },
+        ARTI_FLY => {
+            if !give_power(p, PW_FLIGHT) { return false }
+            // No more screaming.
+            if m.momz() <= -35 * FRACUNIT { doom.stop_sound(m.at) }
+            true
+        },
+        ARTI_BLASTRADIUS => { repel_all_near(m); true },
+        ARTI_POISONBAG => { use_flechette(p, m); true },
+        ARTI_TELEPORTOTHER => { let _ = fire_mine(m, MT_TELOTHER_FX1); true },
+        ARTI_SPEED => give_power(p, PW_SPEED),
+        ARTI_BOOSTMANA => give_both(p, MOST_MANA),
+        ARTI_BOOSTARMOR => {
+            let more: bool = false
+            for i in 0i32..ARMOR_PARTS { if mend_armor(p, i) { more = true } }
+            more
+        },
+        ARTI_TELEPORT => {
+            if doom.deathmatch() != 0 { go_to_start(m, any_deathmatch_start()) } else { go_to_start(m, start_of(0, 0)) }
+            if p.morphtics() != 0 { let _ = turn_player_back(p) }
+            true
+        },
+        _ => {
+            if kind < FIRST_PUZZLE_PIECE || kind >= ARTIFACTS.len().to_i32() + 1 { return false }
+            if try_puzzle_piece(m, kind - FIRST_PUZZLE_PIECE) { return true }
+            warn(p, c"YOU CANNOT USE THIS HERE")
+            false
+        },
+    }
+}
+
+/// Throws or lays what a Flechette is to each class: poison, a bomb that waits, or a grenade.
+@overflow(wrap)
+priv fn use_flechette(p: doom.Player, m: doom.Mobj) needs { doom.Play } {
+    let low: i32 = m.z() - m.floorclip()
+    if p.class() == PCLASS_CLERIC || p.class() == PCLASS_MAGE {
+        // It's a bit farther to the north and south, as in the original.
+        let a: i32 = doom.fine(m.angle())
+        let kind: i32 = if p.class() == PCLASS_CLERIC { MT_POISONBAG } else { MT_FIREBOMB }
+        doom.spawn_mobj(m.x() + 16 * doom.cos_at(a), m.y() + 24 * doom.sin_at(a), low + 8 * FRACUNIT, kind).set_target(m)
+        return
+    }
+    let b: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), low + 35 * FRACUNIT, MT_THROWINGBOMB)
+    b.set_angle(m.angle() + (((doom.random() & 7) - 4) << 24).to_u32())
+    b.set_momz(4 * FRACUNIT + (p.lookdir() << 12))
+    b.set_z(b.z() + (p.lookdir() << 12))
+    heretic.thrust(b, b.angle(), b.info().speed())
+    b.set_momx(b.momx() + (m.momx() >> 1))
+    b.set_momy(b.momy() + (m.momy() >> 1))
+    b.set_target(m)
+    b.set_tics(b.tics() - (doom.random() & 3))
+    let _ = check_missile(b)
+}
+
+@overflow(wrap)
+priv fn go_to_start(m: doom.Mobj, to: doom.LevelSpot) needs { doom.Play } {
+    let _ = teleport(m, to.x() << 16, to.y() << 16, doom.ANG45 * (to.angle() / 45).to_u32(), true)
+}
+
+priv fn any_deathmatch_start() -> doom.LevelSpot needs { doom.Vars, std.Unsafe } {
+    // The original went wrong where there are none.
+    doom.deathmatch_spot(doom.random() % std.num.max(doom.deathmatch_spots(), 1))
+}
+
+/// Sends somebody away to one of the places where players start. A monster does what it does when it dies.
+@overflow(wrap)
+priv fn banish(m: doom.Mobj) needs { doom.Play } {
+    let plays: bool = m.player().some()
+    if !plays && m.has(MF_COUNTKILL) && m.special() != 0 {
+        forget_number(m)
+        do_its_special(m, m)
+    }
+    if (!plays || doom.deathmatch() != 0) && doom.deathmatch_spots() != 0 { go_to_start(m, any_deathmatch_start()); return }
+    let players: i32 = 0
+    for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { players += 1 } }
+    go_to_start(m, start_of(0, doom.random() % players))
+}
+
+/// Throws something back from a player with the disc of repulsion.
+@overflow(wrap)
+priv fn repel(from: doom.Mobj, m: doom.Mobj) needs { doom.Play } {
+    let flies: bool = m.has(MF_MISSILE)
+    if flies && is_heresiarchs_ball(m) { return }
+    if (flies && m.kind() == MT_MSTAFF_FX2) || (m.kind() == MT_HOLY_FX && other_1(m) == from) {
+        // It now goes after who sent it.
+        set_other_1(m, m.target())
+        m.set_target(from)
+    }
+    heretic.launch(m, doom.angle_to(from.x(), from.y(), m.x(), m.y()), BLAST_SPEED)
+    let back: i32 = doom.fine(doom.angle_to(m.x(), m.y(), from.x(), from.y()))
+    let x: i32 = m.x() + doom.mul(m.radius() + FRACUNIT, doom.cos_at(back))
+    let y: i32 = m.y() + doom.mul(m.radius() + FRACUNIT, doom.sin_at(back))
+    let puff: doom.Mobj = doom.spawn_mobj(x, y, m.z() - m.floorclip() + (m.height() >> 1), MT_BLASTEFFECT)
+    puff.set_momx(m.momx())
+    puff.set_momy(m.momy())
+    if flies {
+        m.set_momz(8 * FRACUNIT)
+        puff.set_momz(m.momz())
+    } else { m.set_momz((1000 / m.info().mass()) << 16) }
+    if !m.player().some() { turn_on_2(m, MF2_SLIDE | MF2_BLASTED) }
+}
+
+/// Whether the disc of repulsion does anything to a thing.
+priv fn can_repel(m: doom.Mobj) -> bool needs { std.Unsafe } {
+    let kind: i32 = m.kind()
+    if has_2(m, MF2_BOSS | MF2_DORMANT) { return false }
+    if kind != MT_POISONCLOUD && kind != MT_HOLY_FX && !m.has(MF_ICECORPSE) {
+        if m.has(MF_COUNTKILL) { if m.health() <= 0 { return false } }
+        else if !m.player().some() && !m.has(MF_MISSILE) { return false }
+    }
+    if kind == MT_WRAITHB && has_2(m, MF2_DONTDRAW) { return false }
+    kind != MT_SPLASHBASE && kind != MT_SPLASH && kind != MT_SERPENT && kind != MT_SERPENTLEADER
+}
+
+@overflow(wrap)
+priv fn repel_all_near(from: doom.Mobj) needs { doom.Play } {
+    from.sound(SFX_ARTIFACT_BLAST)
+    doom.make_noise(from, from)
+    let m: doom.Mobj = doom.first_mobj()
+    while m.some() {
+        if m != from && can_repel(m) && doom.distance(from.x() - m.x(), from.y() - m.y()) <= AROUND { repel(from, m) }
+        m = doom.next_mobj(doom.Thinker { at: m.at })
+    }
+}
+
+/// Gives all players near something: fighters mend armour, clerics heal, and mages give mana. False when nobody needs it.
+@overflow(wrap)
+priv fn help_all_near(p: doom.Player) -> bool needs { doom.Play } {
+    let from: doom.Mobj = p.mo()
+    let helps: bool = false
+    let m: doom.Mobj = doom.first_mobj()
+    while m.some() {
+        let who: doom.Player = m.player()
+        if who.some() && m.health() > 0 && doom.distance(from.x() - m.x(), from.y() - m.y()) <= AROUND {
+            let given: bool = match p.class() {
+                PCLASS_FIGHTER => mend_armor(who, 0) || mend_armor(who, 1) || mend_armor(who, 2) || mend_armor(who, 3),
+                PCLASS_CLERIC => give_body(who, 50 + doom.random() % 50),
+                PCLASS_MAGE => {
+                    let amount: i32 = 50 + doom.random() % 50
+                    give_mana(who, MANA_1, amount) || give_mana(who, MANA_2, amount)
+                },
+                _ => false,
+            }
+            if given { helps = true; m.sound(SFX_MYSTICINCANT) }
+        }
+        m = doom.next_mobj(doom.Thinker { at: m.at })
+    }
+    helps
+}
+
+/// Uses up enough of what heals to save a player from dying, if there is enough. `need` is how much health that takes.
+@overflow(wrap)
+priv fn heal_in_time(p: doom.Player, need: i32) needs { doom.Vars, std.Unsafe } {
+    let (flasks, flask_slot, urns, urn_slot) = (0i32, 0i32, 0i32, 0i32)
+    for i in 0i32..p.artifact_kinds() {
+        if p.bag_kind(i) == ARTI_HEALTH { flask_slot = i; flasks = p.bag_count(i) }
+        else if p.bag_kind(i) == ARTI_SUPERHEALTH { urn_slot = i; urns = p.bag_count(i) }
+    }
+    let baby: bool = doom.gameskill() == doom.SK_BABY
+    if baby && flasks * 25 >= need {
+        use_up(p, flask_slot, (need + 24) / 25, 25)
+    } else if urns * 100 >= need {
+        use_up(p, urn_slot, (need + 99) / 100, 100)
+    } else if baby && urns * 100 + flasks * 25 >= need {
+        let count: i32 = (need + 24) / 25
+        use_up(p, flask_slot, count, 25)
+        // The original takes these from the wrong place.
+        use_up(p, flask_slot, (need - count * 25 + 99) / 100, 100)
+    }
+    p.mo().set_health(p.health())
+}
+
+@overflow(wrap)
+priv fn use_up(p: doom.Player, slot: i32, count: i32, heals: i32) needs { doom.Vars, std.Unsafe } {
+    for _ in 0i32..count {
+        p.set_health(p.health() + heals)
+        remove_artifact(p, slot)
+    }
+}
+
+/// Uses the piece of a puzzle that a line waits for, if the player has it.
+pub fn use_puzzle_piece(line: doom.LineRef, m: doom.Mobj) -> bool needs { doom.Play } {
+    if !m.some() || !m.player().some() { return false }
+    let p: doom.Player = m.player()
+    for i in 0i32..p.artifact_kinds() {
+        let piece: i32 = p.bag_kind(i) - FIRST_PUZZLE_PIECE
+        if piece < 0 || piece != line.arg(0) || !works(p, piece + FIRST_PUZZLE_PIECE) { continue }
+        remove_artifact(p, i)
+        if is_me(p) {
+            doom.start_sound(0, SFX_PUZZLE_SUCCESS)
+            doom.set_bar_flash(FLASHES)
+        }
+        return true
+    }
+    false
+}
+
+/// Uses a piece of a puzzle on a line or thing in front of the player. False when nothing there wants it.
+@overflow(wrap)
+priv fn try_puzzle_piece(m: doom.Mobj, piece: i32) -> bool needs { doom.Play } {
+    doom.set_usething(m)
+    doom.set_puzzle_piece(piece)
+    doom.set_puzzle_done(false)
+    let a: i32 = doom.fine(m.angle())
+    let _ = doom.trace_path(m.x(), m.y(), m.x() + 64 * doom.cos_at(a), m.y() + 64 * doom.sin_at(a), true, .Piece)
+    doom.puzzle_done()
+}
+
+/// Something in front of a player who uses a piece of a puzzle. True to look farther.
+pub fn try_piece(hit: doom.Intercept) -> bool needs { doom.Play } {
+    let m: doom.Mobj = doom.usething()
+    if !hit.isaline() {
+        let other: doom.Mobj = hit.thing()
+        if other.special() != SPECIAL_PUZZLE || other.arg(0) != doom.puzzle_piece() { return true }
+        let _ = start_script(other.arg(1), 0, [other.arg(2), other.arg(3), other.arg(4)], m, doom.NO_LINEREF, 0)
+        other.set_special(0)
+        doom.set_puzzle_done(true)
+        return false
+    }
+    let line: doom.LineRef = hit.line()
+    if line.special() != SPECIAL_PUZZLE {
+        doom.line_opening(line)
+        if doom.openrange() > 0 { return true }
+        m.sound(match m.player().class() {
+            PCLASS_FIGHTER => SFX_PUZZLE_FAIL_FIGHTER,
+            PCLASS_CLERIC => SFX_PUZZLE_FAIL_CLERIC,
+            PCLASS_MAGE => SFX_PUZZLE_FAIL_MAGE,
+            _ => 0,
+        })
+        return false
+    }
+    // Not from the back.
+    if doom.line_side(m.x(), m.y(), line) == 1 || line.arg(0) != doom.puzzle_piece() { return false }
+    let _ = start_script(line.arg(1), 0, [line.arg(2), line.arg(3), line.arg(4)], m, line, 0)
+    line.set_special(0)
+    doom.set_puzzle_done(true)
+    false
+}

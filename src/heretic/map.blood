@@ -1,4 +1,4 @@
-/// The map you see with Tab in Heretic, on parchment that moves with it. Once its `am_map.c`.
+/// The map you see with Tab in Heretic and Hexen, on parchment that moves with it. Once their `am_map.c`.
 ///
 /// Distances are the level's, in fixed point, unless they are said to be in pixels. See `doom.Map`, which has much in common with it.
 namespace heretic
@@ -33,12 +33,24 @@ priv const GREEN_KEY: i32 = 220
 /// Each player's in a network game, and that of one who's nearly invisible.
 priv const PLAYER_COLOURS: [i32; 4] = [GREEN_KEY, YELLOW_KEY, 150, BLUE_KEY]
 priv const FAINT: i32 = 102
+/// The same in Hexen, where the keys' colours are for lines that do something too, and red is for those that lead to another level.
+priv const HEXEN_BLUE: i32 = 157
+priv const HEXEN_RED: i32 = 177
+priv const HEXEN_YELLOW: i32 = 137
+priv const HEXEN_GREEN: i32 = 198
+priv const HEXEN_COLOURS: [i32; 4] = [HEXEN_BLUE, HEXEN_RED, HEXEN_YELLOW, HEXEN_GREEN]
+priv const HEXEN_NAMES: [str; 4] = ["BLUE:", "RED:", "YELLOW:", "GREEN:"]
 
 /// The shades of soft lines, from the line's own to the parchment's.
 priv const SHADES: [[u8; 8]; 3] = [
     [96, 97, 98, 99, 100, 101, 102, 103],
     [110, 109, 108, 107, 106, 105, 104, 103],
     [75, 76, 77, 78, 79, 80, 81, 103],
+]
+priv const HEXEN_SHADES: [[u8; 8]; 3] = [
+    [83, 84, 85, 86, 87, 88, 89, 90],
+    [96, 96, 95, 94, 93, 92, 91, 90],
+    [107, 108, 109, 110, 111, 112, 89, 90],
 ]
 /// How near the edges, in pixels, lines fade.
 priv const FADES: i32 = 32
@@ -79,6 +91,8 @@ priv const TRIANGLE: [doom.Stroke; 3] = [
 
 /// The word for seeing more of the map.
 priv const CHEAT: str = "ravmap"
+/// And in a deathmatch of Hexen, where the other is among the bar's, for how many each player has killed.
+priv const KILLS: str = "kills"
 
 @repr(C)
 pub struct Map {
@@ -108,6 +122,8 @@ pub struct Map {
 
     /// 0, then 1 to see every line and 2 for every thing too, and how far you are through typing that.
     cheat: i32, typed: i32,
+    /// Whether it lists how many each player has killed.
+    kills: bool,
     /// The level that all this is for.
     episode: i32, level: i32,
 }
@@ -175,7 +191,7 @@ priv fn Map.show(mut m: Map) needs { doom.Vars, std.Unsafe } {
     m.remember()
     // Only on the easiest skill does it show the keys.
     for i in 0i32..3 { doom.key_spot(i).set_x(0); doom.key_spot(i).set_y(0) }
-    if doom.gameskill() == doom.SK_BABY { find_keys() }
+    if doom.gameskill() == doom.SK_BABY && !doom.is_hexen() { find_keys() }
 }
 
 priv fn find_keys() needs { doom.Vars, std.Unsafe } {
@@ -269,23 +285,28 @@ priv fn Map.follow(mut m: Map) needs { doom.Vars, std.Unsafe } {
 // Keys.
 
 /// Takes a key. Says whether that was for the map.
-pub fn Map.take(mut m: Map, key: i32, down: bool) -> bool needs { doom.Vars, std.Unsafe } {
+pub fn Map.take(mut m: Map, key: i32, down: bool) -> bool needs { doom.Play } {
     if !doom.automapactive() {
         if !down || key != doom.KEY_TAB { return false }
         m.show()
+        if doom.is_hexen() { spoil_bar() }
         doom.set_viewactive(false)
         return true
     }
     if !down { m.release(key); return false }
     let used: bool = m.press(key)
-    m.typed = if CHEAT.byte(m.typed.to_u64()).to_i32() == key && !doom.netgame() { m.typed + 1 } else { 0 }
-    if m.typed.to_u64() < CHEAT.len() { return used }
+    let (word, can) = if doom.is_hexen() { (KILLS, doom.netgame() && doom.deathmatch() != 0) } else { (CHEAT, !doom.netgame()) }
+    m.typed = if can && word.byte(m.typed.to_u64()).to_i32() == key { m.typed + 1 } else { 0 }
+    if m.typed.to_u64() < word.len() { return used }
     m.typed = 0
-    m.cheat = (m.cheat + 1) % 3
+    if doom.is_hexen() { m.kills = !m.kills } else { m.reveal() }
     false
 }
 
-priv fn Map.press(mut m: Map, key: i32) -> bool needs { doom.Vars, std.Unsafe } {
+/// Shows more, or after everything, no more than you know.
+pub fn Map.reveal(mut m: Map) { m.cheat = (m.cheat + 1) % 3 }
+
+priv fn Map.press(mut m: Map, key: i32) -> bool needs { doom.Play } {
     match key {
         doom.KEY_RIGHTARROW => if m.free { m.pan_x = m.units(PAN) } else { return false },
         doom.KEY_LEFTARROW => if m.free { m.pan_x = -m.units(PAN) } else { return false },
@@ -293,12 +314,14 @@ priv fn Map.press(mut m: Map, key: i32) -> bool needs { doom.Vars, std.Unsafe } 
         doom.KEY_DOWNARROW => if m.free { m.pan_y = -m.units(PAN) } else { return false },
         doom.KEY_MINUS => m.zoom = ZOOM_OUT,
         doom.KEY_EQUALS => m.zoom = ZOOM_IN,
-        doom.KEY_TAB => { m.whole = false; doom.set_viewactive(true); m.close() },
+        doom.KEY_TAB => { m.whole = false; doom.set_viewactive(true); m.close(); if doom.is_hexen() { spoil_bar() } },
         '0' => m.toggle_whole(),
         'f' => {
             m.free = !m.free
             m.seen.x = NEVER_SEEN
-            insist(doom.player_at(doom.consoleplayer()), if m.free { c"FOLLOW MODE OFF" } else { c"FOLLOW MODE ON" })
+            let p: doom.Player = doom.player_at(doom.consoleplayer())
+            if doom.is_hexen() { hexen.insist(p, if m.free { "FOLLOW MODE OFF" } else { "FOLLOW MODE ON" }) }
+            else { insist(p, if m.free { c"FOLLOW MODE OFF" } else { c"FOLLOW MODE ON" }) }
         },
         _ => return false,
     }
@@ -331,12 +354,41 @@ pub fn Map.draw(mut m: Map, mut screen: [u8], mut beside: [u8]) needs { doom.Raw
             for x in 0i32..MAP_W { screen[(y * MAP_W + x).to_u64()] = beside[(y * m.on.row + m.on.corner + x).to_u64()] }
         }
     }
+    if doom.is_hexen() { m.write_around(); return }
     write(20, 145, as_fits(map_title(doom.gameepisode(), doom.gamemap()), doom.SCREEN_W - 24))
 }
 
+/// What is written on Hexen's map: how long the player has played, the level's name, and who killed how many.
+@overflow(wrap)
+priv fn Map.write_around(m: Map) needs { doom.Raw } {
+    let seconds: i32 = doom.player_at(doom.consoleplayer()).worldtimer() / 35
+    let days: i32 = seconds / 86400
+    write(240, 8, "${two(seconds / 3600 % 24)} : ${two(seconds / 60 % 60)} : ${two(seconds % 60)}")
+    if days != 0 { write(240, 20, "${two(days)} DAY${if days == 1 { "" } else { "S" }}") }
+    if days >= 5 { write(230, 35, "YOU FREAK!!!") }
+    write(38, 144, as_fits(text_at(hexen.map_info(doom.gamemap()).at + doom.WORLDMAP_AT_NAME), doom.SCREEN_W - 42))
+    if !m.kills || !doom.netgame() || doom.deathmatch() == 0 { return }
+    // Whoever has most is first, and of two with the same, the first player.
+    let (y, last) = (15i32, std.i32.MAX)
+    for _ in 0i32..doom.MAX_PLAYERS {
+        let most: i32 = std.i32.MIN
+        for i in 0i32..doom.MAX_PLAYERS { let n: i32 = frags_of(doom.player_at(i), true); if doom.playing(i) && n < last && n > most { most = n } }
+        for i in 0i32..doom.MAX_PLAYERS {
+            if !doom.playing(i) || most == std.i32.MIN || frags_of(doom.player_at(i), true) != most { continue }
+            write(8, y, HEXEN_NAMES[i.to_u64()])
+            write(80, y, "$most")
+            y += 10
+        }
+        last = most
+    }
+}
+
+priv fn two(n: i32) -> str { if n < 10 { "0$n" } else { "$n" } }
+
 priv fn Map.draw_on(m: Map, mut screen: [u8]) needs { doom.Raw } {
     let paper: u64 = doom.cache_lump(doom.must_find_named("AUTOPAGE"), doom.PU_CACHE).raw()
-    for y in 0i32..MAP_H {
+    // Hexen's has a few rows more, behind the top of its bar.
+    for y in 0i32..if doom.is_hexen() { MAP_H + 3 } else { MAP_H } {
         let row: i32 = (y + m.paper_y) % MAP_H * MAP_W
         let at: i32 = (m.paper_x - m.on.side + MAP_W) % MAP_W
         for x in -m.on.side..MAP_W + m.on.side {
@@ -352,7 +404,7 @@ priv fn Map.draw_on(m: Map, mut screen: [u8]) needs { doom.Raw } {
             while t.some() { m.draw_shape(mut screen, TRIANGLE, t.x(), t.y(), t.angle(), THING); t = t.snext() }
         }
     }
-    if doom.gameskill() == doom.SK_BABY {
+    if doom.gameskill() == doom.SK_BABY && !doom.is_hexen() {
         for (i, colour) in [(0i32, YELLOW_KEY), (1, GREEN_KEY), (2, BLUE_KEY)] {
             let s: doom.MapSpot = doom.key_spot(i)
             if s.x() != 0 || s.y() != 0 { m.draw_shape(mut screen, KEY, s.x(), s.y(), 0, colour) }
@@ -361,7 +413,7 @@ priv fn Map.draw_on(m: Map, mut screen: [u8]) needs { doom.Raw } {
 }
 
 priv fn Map.draw_walls(m: Map, mut screen: [u8]) needs { doom.Vars, std.Unsafe } {
-    let scroll: bool = doom.player_at(doom.consoleplayer()).h_power(PW_ALLMAP) != 0
+    let scroll: bool = doom.player_at(doom.consoleplayer()).h_power(if doom.is_hexen() { hexen.PW_ALLMAP } else { PW_ALLMAP }) != 0
     for i in 0i32..doom.numlines() {
         let l: doom.LineRef = doom.line_at(i)
         let hidden: bool = (l.flags() & doom.ML_DONTDRAW) != 0
@@ -377,20 +429,24 @@ priv fn Map.draw_walls(m: Map, mut screen: [u8]) needs { doom.Vars, std.Unsafe }
 }
 
 /// The colour for a line you have seen, or -1 if it doesn't show.
-priv fn line_colour(l: doom.LineRef, cheats: bool) -> i32 needs { std.Unsafe } {
+priv fn line_colour(l: doom.LineRef, cheats: bool) -> i32 needs { doom.Vars, std.Unsafe } {
     let front: doom.SectorRef = l.frontsector()
     let back: doom.SectorRef = l.backsector()
     let special: i32 = l.special()
-    if !back.some() || special == TELEPORTS { WALL_COLOUR }
+    if !back.some() || (special == TELEPORTS && !doom.is_hexen()) { WALL_COLOUR }
     // A secret door looks like a wall.
     else if (l.flags() & doom.ML_SECRET) != 0 { if cheats { SECRET_COLOUR } else { WALL_COLOUR } }
-    else if special > 25 && special < 35 {
+    else if doom.is_hexen() && hexen_colour(special) >= 0 { hexen_colour(special) }
+    else if special > 25 && special < 35 && !doom.is_hexen() {
         match special { 26 | 32 => BLUE_KEY, 27 | 34 => YELLOW_KEY, 28 | 33 => GREEN_KEY, _ => -1 }
     }
     else if back.floorheight() != front.floorheight() { FLOOR_COLOUR }
     else if back.ceilingheight() != front.ceilingheight() { CEILING_COLOUR }
     else if cheats { PLAIN } else { -1 }
 }
+
+/// The colours in Hexen for locked doors, and for what leads to another place or another level. -1 for the others.
+priv fn hexen_colour(special: i32) -> i32 { match special { 13 | 83 => HEXEN_GREEN, 70 | 71 => HEXEN_BLUE, 74 | 75 => HEXEN_RED, _ => -1 } }
 
 priv fn Map.draw_players(m: Map, mut screen: [u8]) needs { doom.Vars, std.Unsafe } {
     if !doom.netgame() { let me: doom.Mobj = my_body(); m.draw_shape(mut screen, SWORD, me.x(), me.y(), me.angle(), YOU); return }
@@ -399,7 +455,7 @@ priv fn Map.draw_players(m: Map, mut screen: [u8]) needs { doom.Vars, std.Unsafe
         if !doom.playing(i) || (doom.deathmatch() != 0 && !doom.singledemo() && i != doom.consoleplayer()) { continue }
         let p: doom.Player = doom.player_at(i)
         let t: doom.Mobj = p.mo()
-        m.draw_shape(mut screen, SWORD, t.x(), t.y(), t.angle(), if p.h_power(PW_INVISIBILITY) != 0 { FAINT } else { PLAYER_COLOURS[i.to_u64()] })
+        m.draw_shape(mut screen, SWORD, t.x(), t.y(), t.angle(), if doom.is_hexen() { HEXEN_COLOURS[i.to_u64()] } else if p.h_power(PW_INVISIBILITY) != 0 { FAINT } else { PLAYER_COLOURS[i.to_u64()] })
     }
 }
 
@@ -415,16 +471,17 @@ priv fn Map.draw_shape(m: Map, mut screen: [u8], shape: [doom.Stroke], x: i32, y
 
 /// Draws the part of a line that shows. Walls and steps are soft.
 @overflow(wrap)
-priv fn Map.draw_line(m: Map, mut screen: [u8], x1: i32, y1: i32, x2: i32, y2: i32, colour: i32) {
+priv fn Map.draw_line(m: Map, mut screen: [u8], x1: i32, y1: i32, x2: i32, y2: i32, colour: i32) needs { doom.Vars, std.Unsafe } {
     let (left, right) = (m.x - m.units(m.on.side), m.x + m.w + m.units(m.on.side))
     if (y1 > m.y + m.h && y2 > m.y + m.h) || (y1 < m.y && y2 < m.y) || (x1 < left && x2 < left) || (x1 > right && x2 > right) { return }
     let a: doom.Spot = m.on_screen(x1, y1)
     let b: doom.Spot = m.on_screen(x2, y2)
     if !doom.clip_line(mut a, mut b, m.on.side, MAP_H) { return }
+    let shades: [[u8; 8]; 3] = if doom.is_hexen() { HEXEN_SHADES } else { SHADES }
     match colour {
-        WALL_COLOUR => draw_soft(mut screen, m.on, a, b, SHADES[0]),
-        FLOOR_COLOUR => draw_soft(mut screen, m.on, a, b, SHADES[1]),
-        CEILING_COLOUR => draw_soft(mut screen, m.on, a, b, SHADES[2]),
+        WALL_COLOUR => draw_soft(mut screen, m.on, a, b, shades[0]),
+        FLOOR_COLOUR => draw_soft(mut screen, m.on, a, b, shades[1]),
+        CEILING_COLOUR => draw_soft(mut screen, m.on, a, b, shades[2]),
         _ => doom.draw_dots(mut screen, m.on.corner, m.on.row, a, b, colour.to_u8()),
     }
 }

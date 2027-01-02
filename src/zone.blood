@@ -132,8 +132,8 @@ pub fn free_block(at: u64) needs { Engine, Vars, std.Unsafe } {
     if p.next().free() { swallow_next(p) }
 }
 
-/// How many bytes the block at `at` takes up, with what the zone itself adds.
-pub fn block_size(at: u64) -> i32 needs { Engine, std.Unsafe } { piece_at(at, "Z_Free").size() }
+/// How many bytes can be used at `at`: as many as were asked for, or a few more.
+pub fn block_size(at: u64) -> i32 needs { Engine, std.Unsafe } { piece_at(at, "Z_Free").size() - PADDING - BLOCK_SIZE.to_i32() }
 
 /// The address of `size` new bytes. `owner` is the address of a pointer to keep it in, or 0 for a tag that
 /// lasts. What is in them is left from before, except in a level's moving parts, which start as zeros.

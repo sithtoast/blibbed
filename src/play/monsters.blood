@@ -85,6 +85,8 @@ priv fn step_y(m: Mobj) -> i32 needs { std.Unsafe } { m.y() + m.info().speed() *
 /// Takes a step the way a monster is going, opening doors. False when it can't.
 @overflow(wrap)
 pub fn walk(m: Mobj) -> bool needs { Play } {
+    // What a blast has thrown in Hexen goes its own way.
+    if is_hexen() && hexen.is_blasted(m) { return true }
     let way: i32 = m.movedir()
     if way == NOWHERE { return false }
     if way < 0 || way > 8 { stop_with("Weird actor->movedir!") }
@@ -92,7 +94,10 @@ pub fn walk(m: Mobj) -> bool needs { Play } {
         m.turn_off(MF_INFLOAT)
         if m.has(MF_FLOAT) { return true }
         // Those who step down into something make a splash.
-        if is_heretic() && m.z() > m.floorz() { let _ = heretic.hit_floor(m) }
+        if m.z() > m.floorz() {
+            if is_heretic() { let _ = heretic.hit_floor(m) }
+            if is_hexen() { let _ = hexen.hit_floor(m) }
+        }
         m.set_z(m.floorz())
         return true
     }

@@ -87,6 +87,7 @@ priv fn cross(line: LineRef, side: i32, m: Mobj, player: bool) needs { Play } {
 /// Does what a line does when `m` shoots it.
 pub fn shoot_line(m: Mobj, line: LineRef) needs { Play } {
     if is_heretic() { heretic.shoot_line(m, line); return }
+    if is_hexen() { let _ = hexen.set_off(line, m, 0, hexen.BY_HITTING); return }
     let special: i32 = line.special()
     if !m.player().some() && special != 46 { return }
     match special {
@@ -100,6 +101,7 @@ pub fn shoot_line(m: Mobj, line: LineRef) needs { Play } {
 /// Uses a door or a switch from the given side. False when there's nothing `m` can use.
 pub fn use_line(m: Mobj, line: LineRef, side: i32) -> bool needs { Play } {
     if is_heretic() { return heretic.use_line(m, line) }
+    if is_hexen() { return hexen.set_off(line, m, 0, hexen.BY_USING) }
     use_as(m, line, side, m.player().some())
 }
 

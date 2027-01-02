@@ -1,0 +1,117 @@
+/// Korax, and the spirits that come out of him at the end. Once part of Hexen's `p_enemy.c`.
+namespace hexen
+
+/// The things with these numbers are where he goes: first when he has lost half his health, and then now and again.
+priv const FIRST_PLACE: i32 = 248
+priv const PLACES: i32 = 249
+/// The scripts for that, for his five commands, and for his end.
+priv const HALF_DEAD_SCRIPT: i32 = 249
+priv const FIRST_COMMAND: i32 = 250
+priv const LAST_SCRIPT: i32 = 255
+
+/// His hands: how far from him and how high, right then left.
+priv const HANDS: [(i32, i32); 6] = [
+    (40 * FRACUNIT, 108 * FRACUNIT), (55 * FRACUNIT, 82 * FRACUNIT), (55 * FRACUNIT, 54 * FRACUNIT),
+    (40 * FRACUNIT, 104 * FRACUNIT), (55 * FRACUNIT, 86 * FRACUNIT), (55 * FRACUNIT, 53 * FRACUNIT),
+]
+
+priv fn run_script(number: i32, m: doom.Mobj) needs { doom.Play } { let _ = start_script(number, 0, [0, 0, 0], m, doom.NO_LINEREF, 0) }
+
+@overflow(wrap)
+priv fn korax_chases(m: doom.Mobj) needs { doom.Play } {
+    if number_2(m) == 0 && m.health() <= m.info().spawnhealth() / 2 {
+        // As in the original, the first thing in the list of numbers isn't looked at.
+        let at: i32 = 0
+        let spot: doom.Mobj = next_numbered(FIRST_PLACE, mut at)
+        if spot.some() { let _ = teleport(m, spot.x(), spot.y(), spot.angle(), true) }
+        run_script(HALF_DEAD_SCRIPT, m)
+        set_number_2(m, 1)
+        return
+    }
+    if !m.target().some() { return }
+    if doom.random() < 30 { set_state(m, m.info().missilestate()) }
+    else if doom.random() < 30 { doom.start_sound(0, SFX_KORAX_ACTIVE) }
+    if m.health() >= m.info().spawnhealth() >> 1 || doom.random() >= 10 { return }
+    let at: i32 = number_1(m)
+    let spot: doom.Mobj = next_numbered(PLACES, mut at)
+    set_number_1(m, at)
+    if spot.some() { let _ = teleport(m, spot.x(), spot.y(), spot.angle(), true) }
+}
+
+/// Fires the same from all six hands.
+@overflow(wrap)
+priv fn korax_fires(m: doom.Mobj) needs { doom.Play } {
+    let (kind, sound) = match doom.random() % 6 {
+        0 => (MT_WRAITHFX1, SFX_WRAITH_MISSILE_FIRE),
+        1 => (MT_DEMONFX1, SFX_DEMON_MISSILE_FIRE),
+        2 => (MT_DEMON2FX1, SFX_DEMON_MISSILE_FIRE),
+        3 => (MT_FIREDEMON_FX6, SFX_FIRED_ATTACK),
+        4 => (MT_CENTAUR_FX, SFX_CENTAURLEADER_ATTACK),
+        _ => (MT_SERPENTFX, SFX_CENTAURLEADER_ATTACK),
+    }
+    m.sound(SFX_KORAX_ATTACK)
+    doom.start_sound(0, sound)
+    if !m.target().some() { return }
+    for i in 0u64..6 {
+        let (far, up) = HANDS[i]
+        let a: i32 = doom.fine(if i < 3 { m.angle() - ANG1 * 85 } else { m.angle() + ANG1 * 85 })
+        let (x, y) = (m.x() + doom.mul(far, doom.cos_at(a)), m.y() + doom.mul(far, doom.sin_at(a)))
+        let _ = fire_from_hand(m, x, y, m.z() - m.floorclip() + up, m.target(), kind)
+    }
+}
+
+/// Raises a hand, and one of the level's scripts does something.
+@overflow(wrap)
+priv fn korax_commands(m: doom.Mobj) needs { doom.Play } {
+    m.sound(SFX_KORAX_COMMAND)
+    let a: i32 = doom.fine(m.angle() - ANG90)
+    let (x, y) = (m.x() + doom.mul(27 * FRACUNIT, doom.cos_at(a)), m.y() + doom.mul(27 * FRACUNIT, doom.sin_at(a)))
+    let _ = doom.spawn_mobj(x, y, m.z() + 120 * FRACUNIT, MT_KORAX_BOLT)
+    run_script(FIRST_COMMAND + doom.random() % (if m.health() <= m.info().spawnhealth() >> 1 { 5 } else { 4 }), m)
+}
+
+/// Six spirits leave him when he dies.
+@overflow(wrap)
+priv fn korax_bursts(m: doom.Mobj) needs { doom.Play } {
+    for i in 0i32..6 {
+        let s: doom.Mobj = fire_angled(m, MT_KORAX_SPIRIT1 + i, ANG180 / 3 * i.to_u32(), 5 * FRACUNIT)
+        if !s.some() { continue }
+        s.set_health(35)
+        set_other_1(s, m)
+        set_number_2(s, 32 + (doom.random() & 7))
+        s.set_arg(0, 10)
+        s.set_arg(1, 0)
+        grow_tail(s)
+    }
+    run_script(LAST_SCRIPT, m)
+}
+
+/// They fly around him for a while.
+@overflow(wrap)
+priv fn spirit_roams(m: doom.Mobj) needs { doom.Play } {
+    let left: i32 = m.health()
+    m.set_health(left - 1)
+    if left <= 0 {
+        m.sound(SFX_SPIRIT_DIE)
+        set_state(m, S_KSPIRIT_DEATH1)
+        return
+    }
+    let him: doom.Mobj = other_1(m)
+    if him.some() { drift_to(m, him, him.info().height()) }
+    weave(m, 2, 0, 0, true)
+    if doom.random() < 50 { doom.start_sound(0, SFX_SPIRIT_ACTIVE) }
+}
+
+@overflow(wrap)
+priv fn bolt_ends(m: doom.Mobj) needs { doom.Play } {
+    let left: i32 = number_1(m)
+    set_number_1(m, left - 1)
+    if left <= 0 { set_state(m, S_NULL) }
+}
+
+/// The bolt from his hand grows up to the ceiling.
+@overflow(wrap)
+priv fn bolt_grows(m: doom.Mobj) needs { doom.Play } {
+    let z: i32 = m.z() + 48 * FRACUNIT
+    if z + 48 * FRACUNIT < m.ceilingz() { set_number_1(doom.spawn_mobj(m.x(), m.y(), z, MT_KORAX_BOLT), 3) }
+}

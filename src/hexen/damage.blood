@@ -1,16 +1,310 @@
-/// How things are hurt and killed in Hexen. Once its `p_inter.c`.
+/// How things are hurt and killed in Hexen. Once parts of its `p_inter.c`.
 namespace hexen
 
-/// Hurts `m`. `inflictor` is what hit it, such as a missile, and `source` whose it was; either can be none.
+/// Harm that nothing saves anybody from, and the least that gods feel.
+pub const DEADLY: i32 = 10000
+priv const HURTS_GODS: i32 = 1000
+/// For how many tics of chasing a monster stays angry at who hurt it.
+priv const GRUDGE: i32 = 100
+/// How long a Maulator lives.
+pub const MAULATOR_LIVES: i32 = 25 * 35
+/// The flag in `Mobj.frame` for what shines.
+pub const SHINING: i32 = 0x8000
+
+/// The tic in which a Maulator came, which its arguments hold.
+pub fn came_at(m: doom.Mobj) -> i32 needs { std.Unsafe } { m.arg(0) | m.arg(1) << 8 | m.arg(2) << 16 | m.arg(3) << 24 }
+
+/// Whether a player has a Maulator.
 @overflow(wrap)
-pub fn damage_mobj(m: doom.Mobj, inflictor: doom.Mobj, source: doom.Mobj, amount: i32) needs { doom.Play } { }
+priv fn has_maulator(p: doom.Player) -> bool needs { doom.Vars, std.Unsafe } {
+    let m: doom.Mobj = doom.first_mobj()
+    while m.some() {
+        if m.kind() == MT_MINOTAUR && m.health() > 0 && m.has(MF_COUNTKILL) && !m.has(MF_CORPSE)
+            && (doom.leveltime() - came_at(m)).to_u32() < MAULATOR_LIVES.to_u32() && other_1(m).some() && other_1(m).player() == p { return true }
+        m = doom.next_mobj(doom.Thinker { at: m.at })
+    }
+    false
+}
+
+/// The master of a Maulator that is gone has none any more, unless there is another.
+pub fn lose_maulator(master: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    if !master.some() || master.health() <= 0 || !master.player().some() { return }
+    if !has_maulator(master.player()) { master.player().set_h_power(PW_MINOTAUR, 0) }
+}
+
+/// Counts a player's death for or against somebody.
+@overflow(wrap)
+priv fn count_frag(source: doom.Mobj, m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    let p: doom.Player = m.player()
+    if !p.some() { return }
+    let n: i32 = p.index()
+    if !source.some() || source == m { p.set_frags(n, p.frags(n) - 1) }
+    else if source.player().some() { source.player().set_frags(n, source.player().frags(n) + 1) }
+}
+
+/// The state of each hero who burns, and their scream.
+priv fn burning(class: i32) -> (i32, i32) {
+    match class {
+        PCLASS_FIGHTER => (S_PLAY_F_FDTH1, SFX_PLAYER_FIGHTER_BURN_DEATH),
+        PCLASS_CLERIC => (S_PLAY_C_FDTH1, SFX_PLAYER_CLERIC_BURN_DEATH),
+        PCLASS_MAGE => (S_PLAY_M_FDTH1, SFX_PLAYER_MAGE_BURN_DEATH),
+        _ => (S_NULL, 0),
+    }
+}
+
+/// The class of the heroes at the end, or -1.
+priv fn hero(kind: i32) -> i32 { match kind { MT_FIGHTER_BOSS => PCLASS_FIGHTER, MT_CLERIC_BOSS => PCLASS_CLERIC, MT_MAGE_BOSS => PCLASS_MAGE, _ => -1 } }
+
+/// Something burns to death. False when it has no way to.
+priv fn burn_up(m: doom.Mobj, class: i32) -> bool needs { doom.Play } {
+    let (state, scream) = burning(class)
+    if state == S_NULL { return false }
+    m.sound(scream)
+    let _ = doom.start_state(m, state)
+    true
+}
+
+/// The state of each kind of monster that is frozen, or 0.
+priv fn frozen(kind: i32) -> i32 {
+    match kind {
+        MT_BISHOP => S_BISHOP_ICE,
+        MT_CENTAUR | MT_CENTAURLEADER => S_CENTAUR_ICE,
+        MT_DEMON | MT_DEMON2 => S_DEMON_ICE,
+        MT_SERPENT | MT_SERPENTLEADER => S_SERPENT_ICE,
+        MT_WRAITH | MT_WRAITHB => S_WRAITH_ICE,
+        MT_ETTIN => S_ETTIN_ICE1,
+        MT_FIREDEMON => S_FIRED_ICE1,
+        MT_FIGHTER_BOSS => S_FIGHTER_ICE,
+        MT_CLERIC_BOSS => S_CLERIC_ICE,
+        MT_MAGE_BOSS => S_MAGE_ICE,
+        MT_PIG => S_PIG_ICE,
+        _ => S_NULL,
+    }
+}
+
+/// A player dies. True when they burn or freeze, and nothing else happens to them.
+priv fn player_dies(p: doom.Player, m: doom.Mobj) -> bool needs { doom.Play } {
+    m.turn_off(MF_SOLID)
+    turn_off_2(m, MF2_FLY)
+    p.set_h_power(PW_FLIGHT, 0)
+    p.set_playerstate(doom.PST_DEAD)
+    drop_weapon(p)
+    if has_2(m, MF2_FIREDAMAGE) && burn_up(m, p.class()) { return true }
+    if !has_2(m, MF2_ICEDAMAGE) { return false }
+    // Under the ice nobody has a colour.
+    m.turn_off(7i32 << doom.COLOUR_SHIFT)
+    m.turn_on(MF_ICECORPSE)
+    let _ = doom.start_state(m, match p.class() { PCLASS_FIGHTER => S_FPLAY_ICE, PCLASS_CLERIC => S_CPLAY_ICE, PCLASS_MAGE => S_MPLAY_ICE, _ => S_PIG_ICE })
+    true
+}
+
+/// Something dies. `source` is whose fault it is, if anyone's.
+@overflow(wrap)
+priv fn kill(source: doom.Mobj, m: doom.Mobj) needs { doom.Play } {
+    m.turn_off(MF_SHOOTABLE | MF_FLOAT | MF_SKULLFLY | MF_NOGRAVITY)
+    m.turn_on(MF_CORPSE | MF_DROPOFF)
+    turn_off_2(m, MF2_PASSMOBJ)
+    m.set_height(m.height() >> 2)
+    if (m.has(MF_COUNTKILL) || m.kind() == MT_ZBELL) && m.special() != 0 {
+        // Heresiarch's is the number of a script.
+        if m.kind() == MT_SORCBOSS { let _ = start_script(m.special(), 0, [0, 0, 0], m, doom.NO_LINEREF, 0) }
+        else { let _ = do_special(m.special(), args_of(m), doom.NO_LINEREF, 0, m) }
+    }
+    count_frag(source, m)
+    if m.player().some() && player_dies(m.player(), m) { return }
+    let kind: i32 = m.kind()
+    if has_2(m, MF2_FIREDAMAGE) {
+        if burn_up(m, hero(kind)) { return }
+        if kind == MT_TREEDESTRUCTIBLE {
+            let _ = doom.start_state(m, S_ZTREEDES_X1)
+            m.set_height(24 * FRACUNIT)
+            m.sound(SFX_TREE_EXPLODE)
+            return
+        }
+    }
+    if has_2(m, MF2_ICEDAMAGE) && frozen(kind) != S_NULL {
+        m.turn_on(MF_ICECORPSE)
+        let _ = doom.start_state(m, frozen(kind))
+        return
+    }
+    if kind == MT_MINOTAUR { lose_maulator(other_1(m)) }
+    else if kind == MT_TREEDESTRUCTIBLE { m.set_height(24 * FRACUNIT) }
+    let info: doom.MobjInfo = m.info()
+    let bursts: bool = m.health() < 0 - (info.spawnhealth() >> 1) || (kind == MT_FIREDEMON && m.z() <= m.floorz() + 2 * FRACUNIT)
+    let _ = doom.start_state(m, if bursts && info.xdeathstate() != 0 { info.xdeathstate() } else { info.deathstate() })
+    m.set_tics(m.tics() - (doom.random() & 3))
+}
+
+/// A Maulator that charges hits something.
+@overflow(wrap)
+priv fn hit_by_charge(by: doom.Mobj, m: doom.Mobj) needs { doom.Play } {
+    let angle: u32 = doom.angle_to(by.x(), by.y(), m.x(), m.y())
+    heretic.thrust(m, angle, 16 * FRACUNIT + (doom.random() << 10))
+    doom.damage_mobj(m, doom.NO_MOBJ, by, heretic.dice(4))
+    if m.player().some() { m.set_reactiontime(14 + (doom.random() & 7)) }
+    // It doesn't live as long, as in the original, where this is part of when it came.
+    by.set_arg(0, 0)
+}
+
+/// What some missiles do besides, and how much harm that leaves. -1 is for none.
+@overflow(wrap)
+priv fn special_damage(m: doom.Mobj, by: doom.Mobj, source: doom.Mobj, amount: i32) -> i32 needs { doom.Play } {
+    let p: doom.Player = m.player()
+    match by.kind() {
+        MT_EGGFX => { let _ = if p.some() { turn_player(p) } else { turn_monster(m) }; -1 },
+        MT_TELOTHER_FX1 | MT_TELOTHER_FX2 | MT_TELOTHER_FX3 | MT_TELOTHER_FX4 | MT_TELOTHER_FX5 => {
+            if m.has(MF_COUNTKILL) && m.kind() != MT_SERPENT && m.kind() != MT_SERPENTLEADER && !has_2(m, MF2_BOSS) { banish(m) }
+            -1
+        },
+        MT_MINOTAUR => if by.has(MF_SKULLFLY) { hit_by_charge(by, m); -1 } else { amount },
+        MT_BISH_FX | MT_ICEGUY_FX2 => amount >> 1,
+        // Frost hurts more where it has just started.
+        MT_SHARDFX1 => match number_2(by) { 3 => amount << 3, 2 => amount << 2, 1 => amount << 1, _ => amount },
+        MT_CSTAFF_MISSILE | MT_POISONDART => if p.some() { poison(p, source, 20); amount >> 1 } else { amount },
+        MT_POISONCLOUD => {
+            if !p.some() { return if m.has(MF_COUNTKILL) { amount } else { -1 } }
+            if p.poisoncount() < 4 {
+                hurt_by_poison(p, source, 15 + (doom.random() & 15), false)
+                poison(p, source, 50)
+                m.sound(SFX_PLAYER_POISONCOUGH)
+            }
+            -1
+        },
+        MT_FSWORD_MISSILE => if p.some() { amount - (amount >> 2) } else { amount },
+        _ => amount,
+    }
+}
+
+/// Pushes `m` away from what hit it.
+@overflow(wrap)
+priv fn push(m: doom.Mobj, by: doom.Mobj, damage: i32) needs { doom.Play } {
+    let angle: u32 = doom.angle_to(by.x(), by.y(), m.x(), m.y())
+    let hard: i32 = damage * (FRACUNIT >> 3) * 150 / m.info().mass()
+    // Sometimes what is shot from below falls forwards.
+    if damage < 40 && damage > m.health() && m.z() - by.z() > 64 * FRACUNIT && (doom.random() & 1) != 0 {
+        angle += ANG180
+        hard *= 4
+    }
+    heretic.thrust(m, angle, hard)
+}
+
+/// How much of the harm to a player the armour leaves. It wears off.
+@overflow(wrap)
+priv fn through_armor(p: doom.Player, damage: i32) -> i32 needs { doom.Vars, std.Unsafe } {
+    let share: i32 = std.num.min(armor_of(p), 100 * FRACUNIT)
+    if share == 0 { return damage }
+    for i in 0i32..ARMOR_PARTS {
+        if p.armor(i) == 0 { continue }
+        let left: i32 = p.armor(i) - doom.div(doom.mul(damage << 16, ARMOR_WORTH[p.class().to_u64()][i.to_u64()]), 300 * FRACUNIT)
+        p.set_armor(i, if left < 2 * FRACUNIT { 0 } else { left })
+    }
+    let saved: i32 = doom.div(doom.mul(damage << 16, share), 100 * FRACUNIT)
+    damage - (std.num.min(saved, share * 2) >> 16)
+}
+
+/// Takes health from a player. In an easy game or a deathmatch they first use what heals, if that would kill them.
+@overflow(wrap)
+priv fn lose_health(p: doom.Player, source: doom.Mobj, damage: i32) needs { doom.Play } {
+    if damage >= p.health() && (doom.gameskill() == doom.SK_BABY || doom.deathmatch() != 0) && p.morphtics() == 0 {
+        heal_in_time(p, damage - p.health() + 1)
+    }
+    p.set_health(std.num.max(p.health() - damage, 0))
+    p.set_attacker(source)
+}
+
+/// Whether nothing of this strength hurts a player.
+priv fn is_safe(p: doom.Player, damage: i32) -> bool needs { std.Unsafe } {
+    damage < HURTS_GODS && ((p.cheats() & doom.CF_GODMODE) != 0 || p.h_power(PW_INVULNERABILITY) != 0)
+}
+
+/// Something that lives on shows its pain, and some yelp.
+@overflow(wrap)
+priv fn feel(m: doom.Mobj, by: doom.Mobj) needs { doom.Play } {
+    if doom.random() >= m.info().painchance() || m.has(MF_SKULLFLY) { return }
+    let kind: i32 = if by.some() { by.kind() } else { -1 }
+    if kind >= MT_LIGHTNING_FLOOR && kind <= MT_LIGHTNING_ZAP {
+        if doom.random() >= 96 { m.set_frame(m.frame() | SHINING); yelp(m); return }
+    }
+    m.turn_on(MF_JUSTHIT)
+    let _ = doom.start_state(m, m.info().painstate())
+    if kind == MT_POISONCLOUD { yelp(m) }
+}
+
+priv fn yelp(m: doom.Mobj) needs { doom.Play } {
+    if m.has(MF_COUNTKILL) && doom.random() < 128 && !is_heard(m, SFX_PUPPYBEAT) && yelps(m) { m.sound(SFX_PUPPYBEAT) }
+}
+
+/// Hurts a thing. `by` is what hit it, if anything did, and `source` is whose fault it is, if anyone's.
+@overflow(wrap)
+pub fn damage_mobj(m: doom.Mobj, by: doom.Mobj, source: doom.Mobj, amount: i32) needs { doom.Play } {
+    if !m.has(MF_SHOOTABLE) { return }
+    if m.health() <= 0 {
+        // What is frozen breaks, but not from cold.
+        if m.has(MF_ICECORPSE) && !(by.some() && has_2(by, MF2_ICEDAMAGE)) {
+            m.set_tics(1)
+            m.set_momx(0)
+            m.set_momy(0)
+        }
+        return
+    }
+    let p: doom.Player = m.player()
+    if has_2(m, MF2_INVULNERABLE) && amount < DEADLY {
+        if p.some() || !by.some() { return }
+        if by.kind() != MT_HOLY_FX && by.kind() != MT_POISONCLOUD && by.kind() != MT_FIREBOMB { return }
+    }
+    if p.some() && is_safe(p, amount) { return }
+    if m.has(MF_SKULLFLY) { m.stop() }
+    if has_2(m, MF2_DORMANT) { return }
+    let damage: i32 = if p.some() && doom.gameskill() == doom.SK_BABY { amount >> 1 } else { amount }
+    if by.some() {
+        damage = special_damage(m, by, source, damage)
+        if damage == -1 { return }
+        if !(source.some() && source.player().some()) && !has_2(by, MF2_NODMGTHRUST) { push(m, by, damage) }
+    }
+    if p.some() {
+        damage = through_armor(p, damage)
+        lose_health(p, source, damage)
+        p.set_damagecount(std.num.min(p.damagecount() + damage, 100))
+        if is_me(p) { flash() }
+    }
+    m.set_health(m.health() - damage)
+    if m.health() > 0 {
+        feel(m, by)
+        get_angry(m, source)
+        return
+    }
+    if by.some() {
+        if has_2(by, MF2_FIREDAMAGE) {
+            if !p.some() || p.morphtics() != 0 || (m.health() > -50 && damage > 25) { turn_on_2(m, MF2_FIREDAMAGE) }
+        } else if has_2(by, MF2_ICEDAMAGE) { turn_on_2(m, MF2_ICEDAMAGE) }
+    }
+    let killer: doom.Mobj = source
+    if source.some() && source.kind() == MT_MINOTAUR {
+        // What a Maulator does, its master has done.
+        let master: doom.Mobj = other_1(source)
+        if master.some() && master.player().some() && master.player().mo() == master { killer = master }
+    }
+    if killer.some() && killer.player().some() && killer.player().readyweapon() == WP_FOURTH { m.set_health(-5000) }
+    kill(killer, m)
+}
+
+/// Goes after who hurt it.
+priv fn get_angry(m: doom.Mobj, source: doom.Mobj) needs { doom.Play } {
+    m.set_reactiontime(0)
+    if m.threshold() != 0 || !source.some() || has_2(source, MF2_BOSS) { return }
+    let (kind, by) = (m.kind(), source.kind())
+    if kind == MT_BISHOP || kind == MT_MINOTAUR || (kind == MT_CENTAUR && by == MT_CENTAURLEADER) || (kind == MT_CENTAURLEADER && by == MT_CENTAUR) { return }
+    m.set_target(source)
+    m.set_threshold(GRUDGE)
+    if m.state() == doom.state_at(m.info().spawnstate()) && m.info().seestate() != S_NULL { let _ = doom.start_state(m, m.info().seestate()) }
+}
 
 /// Hurts a player who has fallen far.
 @overflow(wrap)
 pub fn hurt_by_fall(p: doom.Player) needs { doom.Play } {
     let m: doom.Mobj = p.mo()
     let speed: i32 = doom.abs(m.momz())
-    if speed >= 63 * FRACUNIT { doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, 10000); return }
+    if speed >= 63 * FRACUNIT { doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, DEADLY); return }
     let far: i32 = doom.mul(speed, 16 * FRACUNIT / 23)
     let damage: i32 = ((doom.mul(far, far) / 10) >> 16) - 24
     // A fall that isn't very far leaves some life.
@@ -19,21 +313,34 @@ pub fn hurt_by_fall(p: doom.Player) needs { doom.Play } {
     doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, damage)
 }
 
-/// Hurts a player who has been poisoned.
-pub fn hurt_by_poison(p: doom.Player, source: doom.Mobj, amount: i32, groans: bool) needs { doom.Play } { }
+/// Poisons a player, whom it then hurts bit by bit.
+@overflow(wrap)
+priv fn poison(p: doom.Player, source: doom.Mobj, amount: i32) needs { std.Unsafe } {
+    if (p.cheats() & doom.CF_GODMODE) != 0 || p.h_power(PW_INVULNERABILITY) != 0 { return }
+    p.set_poisoncount(std.num.min(p.poisoncount() + amount, 100))
+    p.set_poisoner(source)
+}
 
-/// A thing that can be taken touches `m`.
-pub fn touch_special(item: doom.Mobj, m: doom.Mobj) needs { doom.Play } { }
-
-/// Uses an artifact, if the player has one.
-pub fn use_artifact(p: doom.Player, kind: i32) needs { doom.Play } { }
-
-/// A player who is a pig snorts, and in time turns back.
-priv fn pig_think(p: doom.Player) needs { doom.Play } { }
-priv fn wait_to_turn_back(p: doom.Player) needs { doom.Play } { }
-
-/// Uses a piece of a puzzle that a line wants, if the player has it.
-pub fn use_puzzle_piece(line: doom.LineRef, m: doom.Mobj) -> bool needs { doom.Play } { false }
+/// Hurts a player who has been poisoned. Armour doesn't help.
+@overflow(wrap)
+pub fn hurt_by_poison(p: doom.Player, source: doom.Mobj, amount: i32, groans: bool) needs { doom.Play } {
+    let m: doom.Mobj = p.mo()
+    if m.health() <= 0 || (has_2(m, MF2_INVULNERABLE) && amount < DEADLY) { return }
+    let damage: i32 = if doom.gameskill() == doom.SK_BABY { amount >> 1 } else { amount }
+    if is_safe(p, damage) { return }
+    lose_health(p, source, damage)
+    m.set_health(m.health() - damage)
+    if m.health() > 0 {
+        if groans && (doom.leveltime() & 63) == 0 { let _ = doom.start_state(m, m.info().painstate()) }
+        return
+    }
+    set_number_1(m, damage)
+    if source.some() && p.morphtics() == 0 {
+        if has_2(source, MF2_FIREDAMAGE) && m.health() > -50 && damage > 25 { turn_on_2(m, MF2_FIREDAMAGE) }
+        if has_2(source, MF2_ICEDAMAGE) { turn_on_2(m, MF2_ICEDAMAGE) }
+    }
+    kill(source, m)
+}
 
 /// Whether a sound of a thing can be heard now.
 pub fn is_heard(m: doom.Mobj, sound: i32) -> bool needs { doom.Play } { false }

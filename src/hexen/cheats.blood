@@ -1,0 +1,142 @@
+/// The cheats you type while playing Hexen. Once part of its `sb_bar.c`.
+namespace hexen
+
+/// What you type, and how many more characters after that. They are in the order of `cheat`. The demo has words of its own.
+priv const WORDS: [(str, str, i32); 27] = [
+    // For the CD's music, of which only the sound is left.
+    ("`", "`", 0), ("`", "`", 2),
+    ("satan", "bgokey", 0), ("casper", "rjohnson", 0), ("nra", "crhinehart", 0), ("clubmed", "sgurno", 0), ("locksmith", "mraymondjudy", 0),
+    ("noise", "kschilder", 0), ("ticker", "rrettenmund", 0), ("indiana", "braffel", 0), ("sherlock", "tmoore", 0), ("visit", "bpelletier", 2),
+    ("deliverance", "ebiessman", 0), ("butcher", "cstika", 0), ("conan", "rambo", 0), ("martek", "quicken", 0),
+    ("martekmartek", "quickenquicken", 0), ("martekmartekmartek", "quickenquickenquicken", 0), ("shadowcaster", "plipo", 0),
+    ("shadowcaster", "plipo", 1), ("init", "init", 0), ("mrjones", "pmacarther", 0), ("where", "jsumwalt", 0), ("puke", "mwagabaza", 0),
+    ("puke", "mwagabaza", 1), ("puke", "mwagabaza", 2), ("mapsco", "reveal", 0),
+]
+
+@repr(C)
+pub struct Cheats { typing: [doom.Typing; 27] }
+
+/// Takes a key you pressed while playing. Every cheat sees it, whatever the others make of it.
+pub fn Cheats.take(mut c: Cheats, key: u8) needs { doom.Play } {
+    let p: doom.Player = doom.player_at(doom.consoleplayer())
+    if doom.netgame() || doom.gameskill() == doom.SK_NIGHTMARE || p.health() <= 0 { return }
+    for i in 0u64..27 {
+        let (word, demo, more) = WORDS[i]
+        let t: doom.Typing = c.typing[i]
+        let done: bool = t.take(if doom.gamemode() == doom.SHAREWARE { demo } else { word }, more, key)
+        c.typing[i] = t
+        if done {
+            cheat(p, i, t)
+            doom.start_sound(0, SFX_PLATFORM_STOP)
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn cheat(p: doom.Player, which: u64, t: doom.Typing) needs { doom.Play } {
+    // For those with two digits after them.
+    let number: i32 = (t.first - '0') * 10 + t.second - '0'
+    match which {
+        0 | 1 => (),
+        2 => {
+            p.set_cheats(p.cheats() ^ doom.CF_GODMODE)
+            insist(p, if (p.cheats() & doom.CF_GODMODE) != 0 { "GOD MODE ON" } else { "GOD MODE OFF" })
+            heretic.spoil_bar()
+        },
+        3 => {
+            p.set_cheats(p.cheats() ^ doom.CF_NOCLIP)
+            insist(p, if (p.cheats() & doom.CF_NOCLIP) != 0 { "NO CLIPPING ON" } else { "NO CLIPPING OFF" })
+        },
+        4 => {
+            for i in 0i32..4 { p.set_armor(i, ARMOR_WORTH[p.class().to_u64()][i.to_u64()]); p.set_owns(i, true) }
+            for i in 0i32..2 { p.set_mana(i, MOST_MANA) }
+            insist(p, "ALL WEAPONS")
+        },
+        5 => {
+            p.set_health(if p.morphtics() != 0 { PIG_HEALTH } else { MOST_HEALTH })
+            p.mo().set_health(p.health())
+            insist(p, "FULL HEALTH")
+        },
+        6 => { p.set_keys(EVERY_KEY); insist(p, "ALL KEYS") },
+        7 => {
+            doom.set_lists_sounds(!doom.lists_sounds())
+            insist(p, if doom.lists_sounds() { "SOUND DEBUG ON" } else { "SOUND DEBUG OFF" })
+        },
+        8 => {
+            doom.set_shows_dots(!doom.shows_dots())
+            insist(p, if doom.shows_dots() { "TICKER ON" } else { "TICKER OFF" })
+        },
+        9 => {
+            for kind in 1i32..FIRST_PUZZLE_PIECE { for _ in 0i32..MOST_ALIKE { let _ = give_artifact(p, kind) } }
+            insist(p, "ALL ARTIFACTS")
+        },
+        10 => {
+            for kind in FIRST_PUZZLE_PIECE..PICTURES.len().to_i32() { let _ = give_artifact(p, kind) }
+            insist(p, "ALL ARTIFACTS")
+        },
+        11 => warp(p, t),
+        12 => {
+            let _ = if p.morphtics() != 0 { turn_player_back(p) } else { turn_player(p) }
+            insist(p, "SQUEAL!!")
+        },
+        13 => insist(p, "${kill_everything()} MONSTERS KILLED\n"),
+        14 => {
+            if p.morphtics() != 0 { return }
+            for i in 1i32..4 { p.set_owns(i, false) }
+            for i in 0i32..2 { p.set_mana(i, 0) }
+            p.set_attackdown(0)
+            p.set_usedown(0)
+            p.set_pendingweapon(WP_FIRST)
+            insist(p, "CHEATER - YOU DON'T DESERVE WEAPONS")
+        },
+        15 => insist(p, "TRYING TO CHEAT?  THAT'S ONE...."),
+        16 => insist(p, "THAT'S TWO...."),
+        17 => {
+            doom.damage_mobj(p.mo(), doom.NO_MOBJ, p.mo(), DEADLY)
+            insist(p, "THAT'S THREE!  TIME TO DIE.")
+        },
+        18 => insist(p, "ENTER NEW PLAYER CLASS (0 - 2)"),
+        19 => change_class(p, t.first - '0'),
+        20 => { doom.plan_game(doom.gameskill(), doom.gameepisode(), doom.gamemap()); insist(p, "LEVEL WARP") },
+        21 => insist(p, if doom.gamemode() == doom.SHAREWARE { "DEMO 10 16 95" } else { "VERSION 1.1 MAR 12 1996 (CBI)" }),
+        22 => {
+            let at: fn(i32) -> str = { v => five(v >> 16) }
+            let map: i32 = doom.gamemap()
+            insist(p, "MAP ${map_info(map).warp()} ($map)  X:${at(p.mo().x())}  Y:${at(p.mo().y())}  Z:${at(p.mo().z())}")
+        },
+        23 | 24 => insist(p, "RUN WHICH SCRIPT(01-99)?"),
+        25 => if number >= 1 && number <= 99 && start_script(number, 0, [0, 0, 0], p.mo(), doom.NO_LINEREF, 0) {
+            insist(p, "RUNNING SCRIPT ${if number < 10 { "0" } else { "" }}$number")
+        },
+        _ => doom.h_reveal_map(),
+    }
+}
+
+/// A number in five places.
+priv fn five(n: i32) -> str {
+    let out: str = "$n"
+    while out.len() < 5 { out = " $out" }
+    out
+}
+
+/// Goes to the level with a number that isn't its lump's: it's what "-warp" takes.
+priv fn warp(p: doom.Player, t: doom.Typing) needs { doom.Play } {
+    let (tens, ones) = (t.first - '0', t.second - '0')
+    if tens < 0 || tens > 9 || ones < 0 || ones > 9 { insist(p, "BAD INPUT"); return }
+    let map: i32 = map_of_warp(tens * 10 + ones)
+    if map < 0 { insist(p, "CAN'T FIND MAP"); return }
+    if map == doom.gamemap() { insist(p, "BAD INPUT"); return }
+    if !doom.has_lump(doom.level_lump_name(1, map)) { insist(p, "CAN'T FIND MAP"); return }
+    insist(p, "LEVEL WARP")
+    leave_level(map, 0)
+}
+
+priv fn change_class(p: doom.Player, class: i32) needs { doom.Play } {
+    if p.morphtics() != 0 { return }
+    if class > PCLASS_MAGE || class < 0 { insist(p, "INVALID PLAYER CLASS"); return }
+    p.set_class(class)
+    for i in 0i32..4 { p.set_armor(i, 0) }
+    doom.set_class_of(doom.consoleplayer(), class)
+    take_up(p, WP_FIRST)
+    heretic.spoil_bar()
+}

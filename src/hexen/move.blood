@@ -2,6 +2,8 @@
 /// `p_map.c`.
 namespace hexen
 
+pub fn is_blasted(m: doom.Mobj) -> bool needs { std.Unsafe } { has_2(m, MF2_BLASTED) }
+
 /// Hurts something that a blast has thrown against a wall.
 priv fn bump(m: doom.Mobj) needs { doom.Play } { if has_2(m, MF2_BLASTED) { doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, m.info().mass() >> 5) } }
 
@@ -80,9 +82,11 @@ priv fn slam(mover: doom.Mobj, m: doom.Mobj) -> bool needs { doom.Play } {
     if mover.kind() == MT_HOLY_FX { haunt(mover, m); return true }
     let damage: i32 = (doom.random() % 8 + 1) * mover.damage()
     doom.damage_mobj(m, mover, mover, damage)
-    mover.turn_off(MF_SKULLFLY)
-    mover.stop()
-    let _ = doom.start_state(mover, mover.info().seestate())
+    // Here and below: whatever moved last, which isn't always the same, as something can have moved when what was hit died.
+    let last: doom.Mobj = doom.tmthing()
+    last.turn_off(MF_SKULLFLY)
+    last.stop()
+    let _ = doom.start_state(last, last.info().seestate())
     false
 }
 
@@ -108,12 +112,13 @@ priv fn haunt(spirit: doom.Mobj, m: doom.Mobj) needs { doom.Play } {
         if strong { spirit.set_health(spirit.health() - 6) }
         doom.damage_mobj(m, spirit, spirit.target(), if strong { 3 } else { 12 })
         if doom.random() < 128 {
-            let _ = doom.spawn_mobj(spirit.x(), spirit.y(), spirit.z(), MT_HOLY_PUFF)
-            spirit.sound(SFX_SPIRIT_ATTACK)
+            let last: doom.Mobj = doom.tmthing()
+            let _ = doom.spawn_mobj(last.x(), last.y(), last.z(), MT_HOLY_PUFF)
+            last.sound(SFX_SPIRIT_ATTACK)
             if m.has(MF_COUNTKILL) && doom.random() < 128 && !is_heard(m, SFX_PUPPYBEAT) && yelps(m) { m.sound(SFX_PUPPYBEAT) }
         }
     }
-    if m.health() <= 0 { set_other_1(spirit, doom.NO_MOBJ) }
+    if m.health() <= 0 { set_other_1(doom.tmthing(), doom.NO_MOBJ) }
 }
 
 /// Something that a blast has thrown hits a creature.
@@ -123,7 +128,7 @@ priv fn knock(mover: doom.Mobj, m: doom.Mobj) needs { doom.Play } {
     m.set_momy(m.momy() + mover.momy())
     if m.momx() + m.momy() <= 3 * FRACUNIT { return }
     doom.damage_mobj(m, mover, mover, mover.info().mass() / 100 + 1)
-    doom.damage_mobj(mover, m, m, (m.info().mass() / 100 + 1) >> 2)
+    doom.damage_mobj(doom.tmthing(), m, m, (m.info().mass() / 100 + 1) >> 2)
 }
 
 /// Tells the other half of a mage's lightning what this half has found.
@@ -136,7 +141,8 @@ priv fn tell_partner(m: doom.Mobj, found: doom.Mobj) needs { std.Unsafe } {
 
 /// Lightning goes through something. False when it ends there.
 @overflow(wrap)
-priv fn electrify(bolt: doom.Mobj, m: doom.Mobj) -> bool needs { doom.Play } {
+priv fn electrify(by: doom.Mobj, m: doom.Mobj) -> bool needs { doom.Play } {
+    let bolt: doom.Mobj = by
     if !m.has(MF_SHOOTABLE) || m == bolt.target() { return true }
     if m.info().mass() != std.i32.MAX {
         m.set_momx(m.momx() + (bolt.momx() >> 4))
@@ -145,6 +151,7 @@ priv fn electrify(bolt: doom.Mobj, m: doom.Mobj) -> bool needs { doom.Play } {
     if (!m.player().some() && !has_2(m, MF2_BOSS)) || (doom.leveltime() & 1) == 0 {
         let damage: i32 = if m.kind() == MT_CENTAUR || m.kind() == MT_CENTAURLEADER { 9 } else { 3 }
         doom.damage_mobj(m, bolt, bolt.target(), damage)
+        bolt = doom.tmthing()
         if !is_heard(bolt, SFX_MAGE_LIGHTNING_ZAP) { bolt.sound(SFX_MAGE_LIGHTNING_ZAP) }
         if m.has(MF_COUNTKILL) && doom.random() < 64 && !is_heard(m, SFX_PUPPYBEAT) && yelps(m) { m.sound(SFX_PUPPYBEAT) }
     }
@@ -190,7 +197,7 @@ priv fn missile_passes(mover: doom.Mobj, m: doom.Mobj) -> bool needs { doom.Play
         if bleeds(m) { bleed_through(mover) }
         let damage: i32 = ((doom.random() & 3) + 2) * mover.damage()
         doom.damage_mobj(m, mover, mover.target(), damage)
-        push_along(m, mover)
+        push_along(m, doom.tmthing())
         doom.set_numspechit(0)
         return true
     }
@@ -263,6 +270,8 @@ pub fn try_move(m: doom.Mobj, x: i32, y: i32) -> bool needs { doom.Play } {
     doom.set_floatok(false)
     if !finds_room(m, x, y) { push_touched(m); return false }
     if !m.has(MF_NOCLIP) && shuns(m) { return false }
+    // It was blasted into a wall, and that was the end of it.
+    if doom.gone(m) { return false }
     let (old_x, old_y) = (m.x(), m.y())
     doom.move_to(m, x, y)
     m.set_floorpic(doom.tmfloorpic())
