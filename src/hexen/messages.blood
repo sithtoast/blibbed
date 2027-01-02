@@ -7,10 +7,14 @@ priv const MESSAGE_ROOM: i32 = 80
 
 priv fn capital(c: i32) -> i32 { if c >= 97 && c <= 122 { c - 32 } else { c } }
 
+/// Where a player's message is.
+@overflow(wrap)
+pub fn message_room_of(p: doom.Player) -> u64 needs { doom.Vars, std.Unsafe } { doom.message_room_address() + (p.index() * MESSAGE_ROOM).to_u64() }
+
 /// Shows the text at `from`, in yellow or else in capitals.
 @overflow(wrap)
 priv fn show(p: doom.Player, from: u64, yellow: bool) needs { doom.Vars, std.Unsafe } {
-    let (to, n) = (doom.message_room_address() + (p.index() * MESSAGE_ROOM).to_u64(), 0i32)
+    let (to, n) = (message_room_of(p), 0i32)
     while n < MESSAGE_ROOM - 1 && doom.load_at<u8>(from, n) != 0 {
         let c: i32 = doom.load_at<u8>(from, n).to_i32()
         doom.store_at<u8>(to, n, (if yellow { c } else { capital(c) }).to_u8())

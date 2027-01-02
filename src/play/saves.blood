@@ -9,8 +9,10 @@ namespace doom
 pub enum Part {
     /// A 32-bit number.
     Word,
-    /// A 16-bit number.
-    Half,
+    /// A 16-bit number, and a byte.
+    Half, Byte,
+    /// A 32-bit number of which only 16 bits are written, or 8.
+    Low, Lowest,
     /// A fixed-point number, of which only the whole part is written.
     Whole,
     /// An address, written as 1 or 0. It has to be found again after reading.
@@ -80,7 +82,7 @@ pub fn write_byte(v: i32) needs { Play } {
 pub fn read_byte() -> i32 needs { Play } {
     let v: i32 = Libc.fgetc(save_stream())
     if v >= 0 { return v }
-    if is_heretic() { stop_with("The saved game stops too soon") }
+    if is_heretic() || is_hexen() { stop_with("The saved game stops too soon") }
     if !savegame_error() {
         warn("saveg_read8: Unexpected end of file while reading save game\n")
         set_savegame_error(true)
@@ -105,7 +107,7 @@ pub fn read_number(bytes: i32) -> i32 needs { Play } {
 priv fn padding() -> i32 needs { Play } { (4 - (Libc.ftell(save_stream()).to_i64().to_i32() & 3)) & 3 }
 
 pub fn size_of(p: Part) -> u64 {
-    match p { .Word | .Whole | .Kind => 4, .Half => 2, _ => 8 }
+    match p { .Word | .Whole | .Kind | .Low | .Lowest => 4, .Half => 2, .Byte => 1, _ => 8 }
 }
 
 /// Where the part after `at` starts.
@@ -129,6 +131,9 @@ pub fn write_part(at: u64, p: Part) needs { Play } {
     match p {
         .Word => write_number(load<i32>(at), 4),
         .Half => write_number(load<i16>(at).to_i32(), 2),
+        .Low => write_number(load<i32>(at), 2),
+        .Lowest => write_byte(load<i32>(at)),
+        .Byte => write_byte(load<u8>(at).to_i32()),
         .Whole => write_number(load<i32>(at) >> 16, 2),
         .Address => write_number(if load<u64>(at) != 0 { 1 } else { 0 }, 4),
         .Sector => write_number(SectorRef { at: load<u64>(at) }.index(), 4),
@@ -160,9 +165,10 @@ pub fn read_parts(into: u64, form: [Part]) -> u64 needs { Play } {
 
 @overflow(wrap)
 pub fn read_part(at: u64, p: Part) needs { Play } {
-    let v: i32 = match p { .Half | .Whole => read_number(2), _ => read_number(4) }
+    let v: i32 = match p { .Half | .Whole | .Low => read_number(2), .Byte | .Lowest => read_byte(), _ => read_number(4) }
     match p {
-        .Word => store<i32>(at, v),
+        .Word | .Low | .Lowest => store<i32>(at, v),
+        .Byte => store<u8>(at, v.to_u8()),
         .Half => store<i16>(at, v.to_i16()),
         .Whole => store<i32>(at, v << 16),
         .Address => store<u64>(at, v.to_i64().to_u64()),

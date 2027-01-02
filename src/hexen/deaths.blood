@@ -133,6 +133,28 @@ priv fn keep_corpse(m: doom.Mobj) needs { doom.Play } {
     doom.set_old_bodies(n + 1)
 }
 
+/// Finds those again in a level that was saved.
+priv fn find_corpses() needs { doom.Play } {
+    doom.set_old_bodies(0)
+    for i in 0i32..CORPSES { doom.set_old_body(i, doom.NO_MOBJ) }
+    let m: doom.Mobj = doom.first_mobj()
+    while m.some() {
+        if m.has(MF_CORPSE) && !m.has(MF_ICECORPSE) && stays_dead(m.kind()) { keep_corpse(m) }
+        m = doom.next_mobj(doom.Thinker { at: m.at })
+    }
+}
+
+/// Whether what a kind leaves is one of these.
+priv fn stays_dead(kind: i32) -> bool {
+    match kind {
+        MT_CENTAUR | MT_CENTAURLEADER | MT_DEMON | MT_DEMON2 | MT_WRAITH | MT_WRAITHB | MT_BISHOP | MT_ETTIN | MT_PIG => true,
+        MT_CENTAUR_SHIELD | MT_CENTAUR_SWORD | MT_FIREDEMON_SPLOTCH1 | MT_FIREDEMON_SPLOTCH2 => true,
+        MT_DEMONCHUNK1 | MT_DEMONCHUNK2 | MT_DEMONCHUNK3 | MT_DEMONCHUNK4 | MT_DEMONCHUNK5 => true,
+        MT_DEMON2CHUNK1 | MT_DEMON2CHUNK2 | MT_DEMON2CHUNK3 | MT_DEMON2CHUNK4 | MT_DEMON2CHUNK5 => true,
+        _ => false,
+    }
+}
+
 @overflow(wrap)
 priv fn keep_player_corpse(m: doom.Mobj) needs { doom.Play } {
     let n: i32 = doom.bodyqueslot()

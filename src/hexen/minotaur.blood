@@ -12,7 +12,8 @@ priv fn look_faint(m: doom.Mobj, flags: i32) needs { std.Unsafe } { m.turn_off(M
 @overflow(wrap)
 priv fn may_stay(m: doom.Mobj) -> bool needs { doom.Play } {
     look_faint(m, 0)
-    if (doom.leveltime() - came_at(m)).to_u32() < MAULATOR_LIVES.to_u32() { return true }
+    // In a level that is younger than the one it came in, it lives longer.
+    if doom.leveltime() - came_at(m) < MAULATOR_LIVES { return true }
     doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, DEADLY)
     false
 }

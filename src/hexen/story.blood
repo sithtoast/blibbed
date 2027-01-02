@@ -1,0 +1,82 @@
+/// The end of Hexen: three pictures with a story, which come and go slowly. Once its `f_finale.c`.
+namespace hexen
+
+priv const COMES: i32 = 0
+priv const FIRST_WORDS: i32 = 1
+priv const SECOND_WORDS: i32 = 2
+priv const GOES: i32 = 3
+priv const CHESS_COMES: i32 = 4
+priv const LAST_WORDS: i32 = 5
+
+/// How long a picture takes to come or go, and how long words stay once they are all there.
+priv const FADES_FOR: i32 = 70
+priv const WORDS_STAY: i32 = 250
+
+@repr(C)
+pub struct Story { part: i32, time: i32, ends_at: i32, picture: i32 }
+
+pub fn Story.start(mut s: Story) needs { doom.Play } {
+    doom.set_gameaction(doom.GA_NOTHING)
+    doom.set_gamestate(doom.GS_FINALE)
+    doom.set_viewactive(false)
+    doom.set_automapactive(false)
+    quiet(doom.player_at(doom.consoleplayer()))
+    s.part = COMES
+    s.time = 0
+    s.ends_at = FADES_FOR
+    s.picture = doom.must_find_named("FINALE1")
+    colour_in(0, false)
+}
+
+/// The lump with the words of the first, second or last part.
+priv fn words(n: i32) -> i32 needs { doom.Raw } { doom.must_find_named("WIN${n}MSG") }
+
+priv fn lasts(n: i32) -> i32 needs { doom.Raw } { story_length(words(n)) * LETTER_TICS + WORDS_STAY }
+
+@overflow(wrap)
+pub fn Story.tic(mut s: Story) needs { doom.Play } {
+    s.time += 1
+    if s.part < LAST_WORDS && s.time >= s.ends_at {
+        s.time = 0
+        s.part += 1
+        match s.part {
+            FIRST_WORDS => s.ends_at = lasts(1),
+            SECOND_WORDS => { s.ends_at = lasts(2); s.picture = doom.must_find_named("FINALE2") },
+            GOES => { s.ends_at = FADES_FOR; colour_in(0, true) },
+            CHESS_COMES => { s.ends_at = FADES_FOR + 1; s.picture = doom.must_find_named("FINALE3"); colour_in(0, false) },
+            _ => (),
+        }
+        return
+    }
+    if s.part == COMES || s.part == GOES || s.part == CHESS_COMES { colour_in(s.time, s.part == GOES) }
+}
+
+/// Sets the screen's colours to how they are after so many tics of coming from black, or of going there.
+@overflow(wrap)
+priv fn colour_in(time: i32, goes: bool) needs { doom.Play } {
+    let usual: u64 = doom.cache_lump(doom.must_find_named("PLAYPAL"), doom.PU_CACHE).raw()
+    let room: u64 = doom.alloc(768, doom.PU_STATIC, 0)
+    // Getting the room can take the other out of memory.
+    usual = doom.cache_lump(doom.must_find_named("PLAYPAL"), doom.PU_CACHE).raw()
+    for i in 0i32..768 {
+        let full: i32 = doom.load_at<u8>(usual, i).to_i32() * FRACUNIT
+        let now: i32 = if goes { full + time * doom.div(full, -FADES_FOR * FRACUNIT) } else { time * doom.div(full, FADES_FOR * FRACUNIT) }
+        doom.store_at<u8>(room, i, ((now >> 16) & 255).to_u8())
+    }
+    doom.set_palette(room)
+    doom.free_block(room)
+}
+
+pub fn Story.draw(s: Story) needs { doom.Raw } {
+    heretic.show_lump(s.picture)
+    if s.part >= CHESS_COMES {
+        let class: i32 = doom.class_of(doom.consoleplayer())
+        if doom.netgame() { heretic.named("CHESSALL").draw(20, 0) } else if class != 0 { heretic.picture(doom.find_beside("CHESSC", class - 1)).draw(60, 0) }
+    }
+    match s.part {
+        FIRST_WORDS => write_story(words(1), 20, 5, s.time),
+        SECOND_WORDS => write_story(words(2), 20, 5, s.time),
+        LAST_WORDS => write_story(words(3), 20, 135, s.time),
+        _ => (),
+    }
+}

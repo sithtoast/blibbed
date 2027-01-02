@@ -84,8 +84,10 @@ priv fn open_terrain() needs { doom.Engine, doom.Vars, std.Unsafe } {
     }
 }
 
-/// Forgets what scripts remember from one level to the next, before a new game.
-pub fn forget_world() needs { doom.Vars, std.Unsafe } {
+/// Forgets what scripts remember from one level to the next, and how levels were left, before a new game.
+pub fn forget_world() needs { doom.Play } {
+    empty_slot(NOW_SLOT)
+    empty_slot(REBORN_SLOT)
     for i in 0i32..64 { doom.set_world_number(i, 0) }
     for i in 0i32..21 { doom.later_script(i).set_map(0) }
     doom.set_start_group(0)
@@ -309,6 +311,7 @@ pub fn reborn(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     p.set_readyweapon(WP_FIRST)
     p.set_pendingweapon(WP_FIRST)
     p.set_owns(WP_FIRST, true)
+    doom.set_quake(p.index(), 0)
     if p.index() == doom.consoleplayer() {
         doom.set_inventory_at(0)
         doom.set_inventory_place(0)
@@ -367,9 +370,10 @@ priv fn claim(p: doom.Player, t: doom.LevelSpot) -> bool needs { doom.Play } {
     true
 }
 
-/// Brings player `n` back after dying: alone by starting a new game, else at a start that's free. They keep keys and weapons, but not in a deathmatch.
+/// Brings player `n` back after dying: alone where they came into the level, else at a start that's free. They keep keys and weapons, but
+/// not in a deathmatch.
 pub fn revive(n: i32) needs { doom.Play } {
-    if !doom.netgame() { doom.set_gameaction(doom.GA_NEWGAME); return }
+    if !doom.netgame() { doom.set_gameaction(doom.GA_REBORN); return }
     let p: doom.Player = doom.player_at(n)
     p.mo().set_player(doom.NO_PLAYER)
     if doom.deathmatch() != 0 {
@@ -381,15 +385,9 @@ pub fn revive(n: i32) needs { doom.Play } {
         spawn_player(start_of(0, n))
         return
     }
-    let (keys, pieces) = (p.keys(), p.pieces())
-    let owned: [bool; 4] = [p.owns(0), p.owns(1), p.owns(2), p.owns(3)]
+    let goods: Goods = goods_of(p)
     start_again(p, n)
-    p.set_keys(keys)
-    p.set_pieces(pieces)
-    let best: i32 = 0
-    for w in 0i32..WEAPONS_OF_EACH { if owned[w.to_u64()] { best = w; p.set_owns(w, true) } }
-    for i in 0i32..MANA_KINDS { p.set_mana(i, 25) }
-    if best != 0 { p.set_pendingweapon(best) }
+    goods.give_back(p)
 }
 
 /// Puts a player who died at their own start, or at that of another if something is there.
@@ -461,6 +459,9 @@ priv fn start_specials() needs { doom.Play } {
         line.set_special(0)
     }
     read_cycles()
+    // What the level before had moving.
+    doom.clear_moving()
+    for i in 0i32..doom.MAX_BUTTONS { doom.clear_button(doom.button_at(i)) }
 }
 
 /// Works out when the first lightning comes, if the level has any.

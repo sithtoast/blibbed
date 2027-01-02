@@ -201,6 +201,7 @@ priv fn new_game() needs { Play } {
 /// Ends the level, and shows how everyone did.
 priv fn finish_map() needs { Play } {
     if is_heretic() { heretic.end_level(); return }
+    if is_hexen() { hexen.end_level(); return }
     set_gameaction(GA_NOTHING)
     for i in 0i32..MAX_PLAYERS { if playing(i) { player_at(i).finish_level() } }
     if automapactive() { close_map() }
@@ -280,6 +281,11 @@ priv fn next_map() needs { Play } {
 /// Loads the game `plan_load` asked for. If it isn't there, or is from another version, nothing happens.
 priv fn load_game() needs { Play } {
     set_gameaction(GA_NOTHING)
+    if is_hexen() {
+        hexen.show_icon("LOADICON")
+        hexen.load_slot(plans().load_slot())
+        return
+    }
     let file: u64 = Libc.fopen(save_path(plans().load_slot()), c"rb")
     if file == 0 { return }
     set_save_stream(file)
@@ -304,6 +310,12 @@ priv fn load_game() needs { Play } {
 
 /// Saves the game as `plan_save` asked, or another player did.
 priv fn save_game() needs { Play } {
+    if is_hexen() {
+        hexen.save_slot(plans().save_slot(), plans().at + PLANS_AT_SAVE_NAME)
+        set_gameaction(GA_NOTHING)
+        plans().set_save_name(0, 0)
+        return
+    }
     // To another file first, so that an old one is only lost once there's a new one.
     let temp = new_save()
     let file: u64 = Libc.fopen(temp, c"wb")
@@ -379,8 +391,11 @@ priv fn do_planned() needs { Play } {
             GA_SAVEGAME => save_game(),
             GA_PLAYDEMO => play_demo(),
             GA_COMPLETED => finish_map(),
-            GA_VICTORY => if is_heretic() { h_start_story() } else { start_ending() },
+            GA_VICTORY => if is_heretic() { h_start_story() } else if is_hexen() { x_start_story() } else { start_ending() },
             GA_WORLDDONE => next_map(),
+            GA_INITNEW => hexen.start_planned(),
+            GA_LEAVEMAP => hexen.arrive(),
+            GA_REBORN => hexen.begin_again(),
             _ => return,
         }
     }
@@ -458,8 +473,8 @@ pub fn game_tic(mut t: Loop) needs { Play } {
 
     match gamestate() {
         GS_LEVEL => if is_hexen() { play_tic(); x_bar_tic(); h_map_tic() } else if is_heretic() { play_tic(); h_bar_tic(); h_map_tic(); h_chat_tic() } else { play_tic(); bar_tic(); map_tic(); messages_tic() },
-        GS_INTERMISSION => if is_heretic() { h_scores_tic() } else { scores_tic() },
-        GS_FINALE => if is_heretic() { h_story_tic() } else { ending_tic() },
+        GS_INTERMISSION => if is_heretic() { h_scores_tic() } else if is_hexen() { x_between_tic() } else { scores_tic() },
+        GS_FINALE => if is_heretic() { h_story_tic() } else if is_hexen() { x_story_tic() } else { ending_tic() },
         GS_DEMOSCREEN => title_tic(),
         _ => (),
     }

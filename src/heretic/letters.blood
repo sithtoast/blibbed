@@ -5,7 +5,9 @@
 namespace heretic
 
 /// The small font has letters from ! to _, and [ is the mark where you type. The large one has fewer.
-priv const SMALL: str = "FONTA_S"
+pub const SMALL: str = "FONTA_S"
+/// Hexen has the small font in yellow too.
+pub const YELLOW: str = "FONTAY_S"
 priv const LARGE: str = "FONTB_S"
 priv const LETTERS: i32 = 59
 /// How wide a gap is in each. The original counts on narrower ones in the large font than it draws.
@@ -25,11 +27,13 @@ priv fn letter(font: str, c: u8) -> doom.Picture needs { doom.Raw } {
 }
 
 /// Writes in the small font. Letters overlap by a pixel.
-pub fn write(x: i32, y: i32, text: [u8]) needs { doom.Raw } {
+pub fn write(x: i32, y: i32, text: [u8]) needs { doom.Raw } { write_in(SMALL, x, y, text) }
+
+pub fn write_in(font: str, x: i32, y: i32, text: [u8]) needs { doom.Raw } {
     let at: i32 = x
     for c in text {
         if c == 0 { return }
-        let p: doom.Picture = letter(SMALL, c)
+        let p: doom.Picture = letter(font, c)
         if p.some() { p.draw(at, y); at += p.width() - 1 } else { at += GAP }
     }
 }

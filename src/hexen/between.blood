@@ -1,0 +1,158 @@
+/// What shows between Hexen's levels: the story when a hub is done, and who killed whom in a deathmatch. Once its `in_lude.c`.
+namespace hexen
+
+priv const LETTER_TICS: i32 = 3
+/// How long a deathmatch's numbers show at least.
+priv const SHOWS_AT_LEAST: i32 = 140
+/// The numbers come in from the lower right for so many tics.
+priv const COMES_FOR: i32 = 20
+priv const LEAVES_IN: i32 = 10
+/// How many hubs can have a story.
+priv const STORIES: i32 = 5
+
+@repr(C)
+pub struct Between {
+    on: bool,
+    /// Whether it's on its way out, and for how many tics still.
+    leaves: bool, left: i32,
+    time: i32,
+    /// The story's lump, or 0 without one: the last hub's is the end of the game.
+    story: i32,
+    /// Whether someone pressed a button while it was too soon. As in the original, this stays for the next time.
+    asked: bool,
+    /// In a deathmatch: what each player has, which of them have the most, unless all do, and whether that shows yet.
+    frags: [i32; 4], winners: i32, shows_sums: bool,
+}
+
+pub fn Between.start(mut b: Between) needs { doom.Play } {
+    doom.use_palette(0)
+    b.story = 0
+    if doom.deathmatch() != 0 { b.add_up() } else {
+        let hub: i32 = map_info(doom.gamemap()).cluster()
+        if !same_hub(doom.gamemap(), doom.plans().leave_map()) && hub >= 1 && hub <= STORIES { b.story = std.num.max(doom.find_lump(doom.key_of("CLUS${hub}MSG")), 0) }
+    }
+    b.on = true
+    b.leaves = false
+    b.time = 0
+    doom.h_close_map()
+    for i in 0i32..doom.MAX_PLAYERS {
+        doom.player_at(i).set_messagetics(0)
+        doom.player_at(i).set_message(0)
+    }
+    stop_sequences()
+}
+
+/// Works out who did best.
+@overflow(wrap)
+priv fn Between.add_up(mut b: Between) needs { doom.Vars, std.Unsafe } {
+    let (most, players, best) = (-9999i32, 0i32, 0i32)
+    b.winners = 0
+    for i in 0i32..doom.MAX_PLAYERS {
+        let sum: i32 = 0
+        if doom.playing(i) {
+            players += 1
+            for j in 0i32..doom.MAX_PLAYERS { if doom.playing(j) { sum += doom.player_at(i).frags(j) } }
+        }
+        b.frags[i.to_u64()] = sum
+        if sum > most { b.winners = 0; most = sum; best = 0 }
+        if sum == most { b.winners = b.winners | (1i32 << i); best += 1 }
+    }
+    // The original has four more, who aren't there and have none.
+    if most < 0 { b.winners = 0; best = 4 } else if most == 0 { best += 4 }
+    if players == best { b.winners = 0 }
+}
+
+/// Whether any player wants to go on: once for each time a button goes down.
+priv fn Between.wants_on(mut b: Between) -> bool needs { doom.Vars, std.Unsafe } {
+    let any: bool = heretic.wants_on()
+    if doom.deathmatch() != 0 && b.time < SHOWS_AT_LEAST {
+        if any { b.asked = true }
+        return false
+    }
+    if b.asked { b.asked = false; return true }
+    any
+}
+
+@overflow(wrap)
+pub fn Between.tic(mut b: Between) needs { doom.Play } {
+    if !b.on { return }
+    if b.leaves {
+        b.left -= 1
+        if b.left != 0 { return }
+        b.on = false
+        heretic.spoil_bar()
+        doom.set_border_stale(true)
+        doom.set_gameaction(doom.GA_LEAVEMAP)
+        return
+    }
+    let on: bool = b.wants_on()
+    b.time += 1
+    if on || (doom.deathmatch() == 0 && b.story == 0) { b.leaves = true; b.left = LEAVES_IN }
+}
+
+pub fn Between.draw(mut b: Between) needs { doom.Play } {
+    // Without a story, the last frame of the level stays.
+    if !b.on || b.leaves { return }
+    heretic.show_page("INTERPIC")
+    if doom.deathmatch() != 0 { b.draw_sums() } else if b.story != 0 { write_story(b.story, 10, 5, b.time) }
+}
+
+/// Writes as much of the text in a lump as there is after so many tics.
+pub fn write_story(lump: i32, left: i32, top: i32, time: i32) needs { doom.Raw } {
+    let at: u64 = doom.cache_lump(lump, doom.PU_CACHE).raw()
+    let (x, y) = (left, top)
+    for i in 0i32..std.num.min((time - 10) / LETTER_TICS, doom.lump_size(lump)) {
+        let c: i32 = doom.load_at<u8>(at, i).to_i32()
+        if c == 0 { return }
+        if c == 10 { x = left; y += 9; continue }
+        if c < 32 { continue }
+        if c == 32 { x += 5; continue }
+        let up: u8 = capital(c).to_u8()
+        let wide: i32 = heretic.letter_width(up)
+        if x + wide > doom.SCREEN_W || !heretic.has_letter_room(x, y, up) { return }
+        heretic.draw_letter(x, y, up)
+        x += wide
+    }
+}
+
+/// How many letters a story has.
+pub fn story_length(lump: i32) -> i32 needs { doom.Raw } {
+    let at: u64 = doom.cache_lump(lump, doom.PU_CACHE).raw()
+    for i in 0i32..doom.lump_size(lump) { if doom.load_at<u8>(at, i) == 0 { return i } }
+    doom.lump_size(lump)
+}
+
+/// Writes a number with its middle at `x`. In its column, one has two places.
+priv fn write_number(n: i32, x: i32, y: i32, limit: i32, yellow: bool) needs { doom.Raw } {
+    write_centred(if n < -9 && limit < 1000 { "XX" } else { "${if n >= limit { n % limit } else { n }}" }, x, y, yellow)
+}
+
+priv fn write_centred(text: str, x: i32, y: i32, yellow: bool) needs { doom.Raw } {
+    let letters: [u8] = std.bytes.of_str(text)
+    heretic.write_in(if yellow { heretic.YELLOW } else { heretic.SMALL }, x - heretic.width_of(letters) / 2, y, letters)
+}
+
+/// Draws who killed whom, and how many each.
+@overflow(wrap)
+priv fn Between.draw_sums(mut b: Between) needs { doom.Play } {
+    heretic.named("TALLYTOP").draw(85, 9)
+    heretic.named("TALLYLFT").draw(7, 71)
+    let done: i32 = std.num.min(b.time, COMES_FOR) * FRACUNIT / COMES_FOR
+    let (across, down) = (doom.mul(done, 23 * FRACUNIT), doom.mul(done, 13 * FRACUNIT))
+    let left: i32 = 178 * FRACUNIT - doom.mul(done, 88 * FRACUNIT)
+    let top: i32 = 132 * FRACUNIT - doom.mul(done, 49 * FRACUNIT)
+    if b.time < COMES_FOR { b.shows_sums = false } else if !b.shows_sums { b.shows_sums = true; doom.start_sound(0, SFX_PLATFORM_STOP) }
+    // The picture has room for the original's eight.
+    for i in 0i32..ROOM_FOR_PLAYERS {
+        let y: i32 = (top + i * down) >> 16
+        for j in 0i32..ROOM_FOR_PLAYERS {
+            let x: i32 = (left + j * across) >> 16
+            let mine: bool = i == doom.consoleplayer() || j == doom.consoleplayer()
+            if plays(i) && plays(j) { write_number(doom.player_at(i).frags(j), x, y, 100, mine) } else { write_centred("--", x, y, mine) }
+        }
+        let hidden: bool = plays(i) && (b.winners & (1i32 << i)) != 0 && (b.time & 16) == 0
+        if b.shows_sums && plays(i) && !hidden { write_number(b.frags[i.to_u64()], 291, y, 1000, false) }
+    }
+}
+
+priv fn plays(n: i32) -> bool needs { doom.Vars, std.Unsafe } { n < doom.MAX_PLAYERS && doom.playing(n) }

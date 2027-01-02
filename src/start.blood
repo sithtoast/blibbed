@@ -390,9 +390,11 @@ priv fn start_hexen() -> bool needs { Play } {
     asked.map = hexen.map_or_first(hexen.map_of_warp(asked.map))
     let class: i32 = option("-class", 1)
     for i in 0i32..MAX_PLAYERS { set_class_of(i, if i == 0 && class != 0 { std.num.clamp(to_number(argument(class + 1)), 0, 3) } else { 0 }) }
-    let (to, _) = join(asked, -1)
+    let saved: i32 = option("-loadgame", 1)
+    let (to, slot) = join(asked, if saved != 0 { to_number(argument(saved + 1)) } else { -1 })
     if net_missed() { return true }
     hexen.forget_world()
+    if slot >= 0 { if !hexen.has_game(slot) { stop_with("There is no saved game $slot") }; plan_load(slot); return false }
     begin_game(to.skill, to.episode, to.map)
     false
 }

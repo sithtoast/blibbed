@@ -377,8 +377,16 @@ priv fn hurt_player(p: doom.Player) needs { doom.Play } {
 ///   slay PLAYER HOW       like `die`, by one of `HURTS_BY` or 0 for none, times 4, and by 1 the player, 2 a monster, or 0 nobody
 ///   fall PLAYER SPEED     from the ceiling
 ///   join NUMBER           lets everyone up to that one into the game
+///   leave LEVEL START     ends the level, for one of the starts of another, or with -1 -1 the game
+///   save SLOT             load SLOT           in the next tic
 /// False if it's none of these.
 pub fn tour_do(verb: str, a: i32, b: i32) -> bool needs { doom.Play } {
+    match verb {
+        "load" => { doom.plan_load(a); return true },
+        "leave" => { if doom.gamestate() == doom.GS_LEVEL { leave_level(a, b) }; return true },
+        "save" => { if doom.gamestate() == doom.GS_LEVEL { doom.plan_save(a, std.bytes.of_str("TOUR $a")) }; return true },
+        _ => (),
+    }
     if verb == "view" { doom.set_screenblocks(a); doom.set_view(a, 0); return true }
     let known: [str; 15] = ["visit", "power", "cheat", "light", "die", "harm", "give", "use", "turn", "hurt", "meet", "weapon", "join", "slay", "fall"]
     let is_known: bool = false

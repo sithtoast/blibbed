@@ -97,7 +97,7 @@ priv fn cheat(p: doom.Player, which: u64, t: doom.Typing) needs { doom.Play } {
         },
         18 => insist(p, "ENTER NEW PLAYER CLASS (0 - 2)"),
         19 => change_class(p, t.first - '0'),
-        20 => { doom.plan_game(doom.gameskill(), doom.gameepisode(), doom.gamemap()); insist(p, "LEVEL WARP") },
+        20 => { plan_level(doom.gameskill(), doom.gamemap()); insist(p, "LEVEL WARP") },
         21 => insist(p, if doom.gamemode() == doom.SHAREWARE { "DEMO 10 16 95" } else { "VERSION 1.1 MAR 12 1996 (CBI)" }),
         22 => {
             let at: fn(i32) -> str = { v => five(v >> 16) }
@@ -128,7 +128,7 @@ priv fn warp(p: doom.Player, t: doom.Typing) needs { doom.Play } {
     if map == doom.gamemap() { insist(p, "BAD INPUT"); return }
     if !doom.has_lump(doom.level_lump_name(1, map)) { insist(p, "CAN'T FIND MAP"); return }
     insist(p, "LEVEL WARP")
-    leave_level(map, 0)
+    jump_to(map)
 }
 
 priv fn change_class(p: doom.Player, class: i32) needs { doom.Play } {

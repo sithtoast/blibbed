@@ -1,0 +1,205 @@
+/// How Hexen's players get from one level to another, and back to those they have been in. Once parts of its `g_game.c` and `sv_save.c`.
+///
+/// The levels of a hub, which MAPINFO calls a cluster, stay as they were left: `saves.blood` keeps a file for each.
+namespace hexen
+
+/// Shareware only has this many levels.
+priv const SHAREWARE_LEVELS: i32 = 4
+/// How many wings of wrath a player can have, which don't last beyond a hub.
+priv const MOST_WINGS: i32 = 25
+
+/// Ends the level, for the start `group` of another. Both are -1 at the end of the game.
+pub fn leave_level(map: i32, group: i32) needs { doom.Play } {
+    if doom.gamemode() == doom.SHAREWARE && map > SHAREWARE_LEVELS {
+        insist(doom.player_at(doom.consoleplayer()), "ACCESS DENIED -- DEMO")
+        doom.start_sound(0, SFX_CHAT)
+        return
+    }
+    plan_way(map, group)
+    doom.set_gameaction(doom.GA_COMPLETED)
+}
+
+priv fn plan_way(map: i32, group: i32) needs { doom.Vars, std.Unsafe } {
+    doom.plans().set_leave_map(map)
+    doom.plans().set_leave_group(group)
+}
+
+/// Goes to another level at once, with all that the players have.
+pub fn jump_to(map: i32) needs { doom.Vars, std.Unsafe } {
+    plan_way(map, 0)
+    doom.set_gameaction(doom.GA_LEAVEMAP)
+}
+
+/// Starts a level afresh in the next tic, and its hub.
+pub fn plan_level(skill: i32, map: i32) needs { doom.Vars, std.Unsafe } {
+    doom.plan_game(skill, 1, map)
+    doom.set_gameaction(doom.GA_INITNEW)
+}
+
+/// Starts the level `plan_level` asked for.
+pub fn start_planned() needs { doom.Play } {
+    empty_slot(NOW_SLOT)
+    begin_game(doom.plans().skill(), doom.plans().map())
+    doom.set_gameaction(doom.GA_NOTHING)
+}
+
+priv fn same_hub(a: i32, b: i32) -> bool needs { doom.Vars, std.Unsafe } { map_info(a).cluster() == map_info(b).cluster() }
+
+/// What a player can't take out of a level stays there.
+priv fn take_leave(p: doom.Player) needs { doom.Play } {
+    let wings: i32 = p.h_power(PW_FLIGHT)
+    for i in 0i32..9 { p.set_h_power(i, 0) }
+    if doom.deathmatch() == 0 {
+        if same_hub(doom.gamemap(), doom.plans().leave_map()) { p.set_h_power(PW_FLIGHT, wings) } else {
+            p.set_keys(0)
+            for _ in 0i32..MOST_WINGS {
+                p.set_h_power(PW_FLIGHT, 0)
+                use_artifact(p, ARTI_FLY)
+            }
+            p.set_h_power(PW_FLIGHT, 0)
+        }
+    }
+    if p.morphtics() != 0 {
+        p.set_readyweapon(number_1(p.mo()))
+        p.set_morphtics(0)
+    }
+    p.set_messagetics(0)
+    p.set_lookdir(0)
+    p.mo().turn_off(MF_SHADOW)
+    p.set_extralight(0)
+    p.set_fixedcolormap(0)
+    p.set_damagecount(0)
+    p.set_bonuscount(0)
+    p.set_poisoncount(0)
+    if is_me(p) {
+        heretic.spoil_bar()
+        doom.set_viewangleoffset(0)
+    }
+}
+
+/// Ends the level, and shows what comes between it and the next, or the end of the game.
+pub fn end_level() needs { doom.Play } {
+    doom.set_gameaction(doom.GA_NOTHING)
+    for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { take_leave(doom.player_at(i)) } }
+    if doom.plans().leave_map() == -1 && doom.plans().leave_group() == -1 { doom.set_gameaction(doom.GA_VICTORY); return }
+    doom.set_gamestate(doom.GS_INTERMISSION)
+    doom.x_start_between()
+}
+
+/// Shows a picture over the last frame while the game reads or writes files.
+pub fn show_icon(name: str) needs { doom.Play } {
+    heretic.named(name).draw(100, 68)
+    doom.show_screen()
+}
+
+/// Goes to the level that `plan_way` has.
+pub fn arrive() needs { doom.Play } {
+    show_icon("TELEICON")
+    travel(doom.plans().leave_map(), doom.plans().leave_group())
+    doom.set_gamestate(doom.GS_LEVEL)
+    doom.set_gameaction(doom.GA_NOTHING)
+    doom.set_start_group(doom.plans().leave_group())
+}
+
+@overflow(wrap)
+priv fn travel(map: i32, group: i32) needs { doom.Play } {
+    if group < 0 || group >= START_GROUPS { doom.stop_with("There is no group $group of starts") }
+    let fights: bool = doom.deathmatch() != 0
+    let kept_all: bool = true
+    if !fights {
+        if !same_hub(doom.gamemap(), map) { empty_slot(NOW_SLOT) } else if !save_level(false) {
+            // Rather as it was at first than half of it.
+            remove_file(NOW_SLOT, doom.gamemap())
+            kept_all = false
+        }
+    }
+    let changes: bool = doom.changes_class()
+    doom.set_changes_class(false)
+    let kept: u64 = keep_players()
+    let (at, place) = (doom.inventory_at(), doom.inventory_place())
+    doom.set_gamemap(map)
+    let found: Found = Found { things: [], players: [] }
+    if !fights && has_file(NOW_SLOT, map) { found = load_level() } else {
+        begin_game(doom.gameskill(), map)
+        // They come with what they have instead.
+        for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { doom.remove_mobj(doom.player_at(i).mo()) } }
+    }
+    let first: doom.Mobj = doom.NO_MOBJ
+    for i in 0i32..doom.MAX_PLAYERS {
+        if !doom.playing(i) { continue }
+        give_back_player(kept, i)
+        enter(doom.player_at(i), i, group)
+        if !first.some() { first = doom.player_at(i).mo() }
+    }
+    doom.free_block(kept)
+    doom.set_changes_class(changes)
+    // What was after a player goes on with the first of them, the poor soul.
+    for to in found.players { doom.store<u64>(to, first.at) }
+    // Whatever stands where they arrive is gone.
+    for i in 0i32..doom.MAX_PLAYERS {
+        if !doom.playing(i) { continue }
+        let m: doom.Mobj = doom.player_at(i).mo()
+        let _ = doom.teleport_move(m, m.x(), m.y())
+    }
+    doom.set_inventory_at(at)
+    doom.set_inventory_place(place)
+    if !fights { start_noted() }
+    if !doom.netgame() && !save(REBORN_SLOT, c"TEMP GAME".as_ptr()) { kept_all = false }
+    if !kept_all { insist(doom.player_at(doom.consoleplayer()), "THE LEVEL COULD NOT BE SAVED") }
+}
+
+/// Puts player `n` in a level that the others arrive in too. One who is dead lives again, and together they keep keys and weapons.
+priv fn enter(p: doom.Player, n: i32, group: i32) needs { doom.Play } {
+    quiet(p)
+    forget_enemies(p)
+    if doom.netgame() && p.playerstate() == doom.PST_DEAD { p.set_playerstate(doom.PST_REBORN) }
+    if doom.deathmatch() != 0 {
+        for i in 0i32..doom.MAX_PLAYERS { p.set_frags(i, 0) }
+        place_in_deathmatch(n)
+        return
+    }
+    let goods: Goods = goods_of(p)
+    let fresh: bool = p.playerstate() == doom.PST_REBORN
+    spawn_player(start_of(group, n))
+    if fresh && doom.netgame() { goods.give_back(p) }
+}
+
+/// What a player keeps who is reborn among others.
+pub struct Goods { keys: i32, pieces: i32, owned: [bool; 4] }
+
+pub fn goods_of(p: doom.Player) -> Goods needs { std.Unsafe } { Goods { keys: p.keys(), pieces: p.pieces(), owned: [p.owns(0), p.owns(1), p.owns(2), p.owns(3)] } }
+
+/// Gives a player their keys and weapons back, and a little mana. They take up the best weapon.
+pub fn Goods.give_back(g: Goods, p: doom.Player) needs { std.Unsafe } {
+    p.set_keys(g.keys)
+    p.set_pieces(g.pieces)
+    let best: i32 = 0
+    for w in 0i32..WEAPONS_OF_EACH { if g.owned[w.to_u64()] { best = w; p.set_owns(w, true) } }
+    for i in 0i32..MANA_KINDS { p.set_mana(i, 25) }
+    if best != 0 { p.set_pendingweapon(best) }
+}
+
+// What the menu and the keys can ask for.
+
+/// Goes on with a saved game, if there is one that this can read.
+pub fn load_slot(slot: i32) needs { doom.Play } {
+    if !has_game(slot) { return }
+    load(slot)
+    if !doom.netgame() { let _ = copy_slot(NOW_SLOT, REBORN_SLOT) }
+    heretic.spoil_bar()
+}
+
+/// Has who died alone go on from where they came into the level, or from the beginning.
+pub fn begin_again() needs { doom.Play } {
+    doom.set_gameaction(doom.GA_NOTHING)
+    if !has_game(REBORN_SLOT) { doom.set_gameaction(doom.GA_NEWGAME); return }
+    load(REBORN_SLOT)
+    heretic.spoil_bar()
+}
+
+/// Saves the game, called what's at `title`.
+pub fn save_slot(slot: i32, title: u64) needs { doom.Play } {
+    show_icon("SAVEICON")
+    let saved: bool = save(slot, title)
+    insist(doom.player_at(doom.consoleplayer()), if saved { "GAME SAVED" } else { "THE GAME COULD NOT BE SAVED" })
+}

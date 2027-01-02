@@ -46,13 +46,15 @@ priv const THING_END: [(doom.Part, u64, i32); 9] = [
     (.Half, doom.MOBJ_AT_SPAWNPOINT, 5),
 ]
 
+/// Writes parts of the structure at an address.
 @overflow(wrap)
-priv fn write_form(from: u64, form: [(doom.Part, u64, i32)]) needs { doom.Play } {
+pub fn write_form(from: u64, form: [(doom.Part, u64, i32)]) needs { doom.Play } {
     for (part, at, count) in form { for i in 0i32..count { doom.write_part(from + at + i.to_u64() * doom.size_of(part), part) } }
 }
 
+/// Reads parts of the structure at an address.
 @overflow(wrap)
-priv fn read_form(into: u64, form: [(doom.Part, u64, i32)]) needs { doom.Play } {
+pub fn read_form(into: u64, form: [(doom.Part, u64, i32)]) needs { doom.Play } {
     for (part, at, count) in form { for i in 0i32..count { doom.read_part(into + at + i.to_u64() * doom.size_of(part), part) } }
 }
 

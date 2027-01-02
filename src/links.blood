@@ -198,6 +198,18 @@ pub extern service Parts {
     @c_symbol("part_x_draw_bar") fn x_draw_bar_fn() -> std.ffi.CFn<Kept>
     fn x_cheat(at: u64, a0: u8) = "part_x_cheat"
     @c_symbol("part_x_cheat") fn x_cheat_fn() -> std.ffi.CFn<Kept>
+    fn x_start_between(at: u64) = "part_x_start_between"
+    @c_symbol("part_x_start_between") fn x_start_between_fn() -> std.ffi.CFn<Kept>
+    fn x_between_tic(at: u64) = "part_x_between_tic"
+    @c_symbol("part_x_between_tic") fn x_between_tic_fn() -> std.ffi.CFn<Kept>
+    fn x_draw_between(at: u64) = "part_x_draw_between"
+    @c_symbol("part_x_draw_between") fn x_draw_between_fn() -> std.ffi.CFn<Kept>
+    fn x_start_story(at: u64) = "part_x_start_story"
+    @c_symbol("part_x_start_story") fn x_start_story_fn() -> std.ffi.CFn<Kept>
+    fn x_story_tic(at: u64) = "part_x_story_tic"
+    @c_symbol("part_x_story_tic") fn x_story_tic_fn() -> std.ffi.CFn<Kept>
+    fn x_draw_story(at: u64) = "part_x_draw_story"
+    @c_symbol("part_x_draw_story") fn x_draw_story_fn() -> std.ffi.CFn<Kept>
     fn h_start_scores(at: u64) = "part_h_start_scores"
     @c_symbol("part_h_start_scores") fn h_start_scores_fn() -> std.ffi.CFn<Kept>
     fn h_scores_tic(at: u64) = "part_h_scores_tic"
@@ -245,6 +257,8 @@ pub fn make_parts() needs { Engine, Libc, Vars, std.Unsafe } {
     set_heretic_map_part(make_room(std.mem.size_of<heretic.Map>()))
     set_hexen_bar_part(make_room(std.mem.size_of<hexen.Bar>()))
     set_hexen_cheats_part(make_room(std.mem.size_of<hexen.Cheats>()))
+    set_hexen_between_part(make_room(std.mem.size_of<hexen.Between>()))
+    set_hexen_story_part(make_room(std.mem.size_of<hexen.Story>()))
     set_heretic_scores_part(make_room(std.mem.size_of<heretic.Scores>()))
     set_heretic_story_part(make_room(std.mem.size_of<heretic.Story>()))
     set_heretic_menu_part(make_room(std.mem.size_of<heretic.Menu>()))
@@ -272,6 +286,8 @@ pub fn free_parts() needs { Libc, Vars, std.Unsafe } {
     Libc.free(heretic_map_part())
     Libc.free(hexen_bar_part())
     Libc.free(hexen_cheats_part())
+    Libc.free(hexen_between_part())
+    Libc.free(hexen_story_part())
     Libc.free(heretic_scores_part())
     Libc.free(heretic_story_part())
     Libc.free(heretic_menu_part())
@@ -970,6 +986,48 @@ pub fn part_x_cheat(mut p: hexen.Cheats, a0: u8) { provide { Engine, Host, Libc,
 pub fn x_cheat(a0: u8) needs { Parts, Vars, std.Unsafe } {
     let _ = Parts.x_cheat_fn()
     Parts.x_cheat(hexen_cheats_part(), a0)
+}
+
+@c_fn("part_x_start_between")
+pub fn part_x_start_between(mut p: hexen.Between) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.start() } }
+pub fn x_start_between() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.x_start_between_fn()
+    Parts.x_start_between(hexen_between_part())
+}
+
+@c_fn("part_x_between_tic")
+pub fn part_x_between_tic(mut p: hexen.Between) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.tic() } }
+pub fn x_between_tic() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.x_between_tic_fn()
+    Parts.x_between_tic(hexen_between_part())
+}
+
+@c_fn("part_x_draw_between")
+pub fn part_x_draw_between(mut p: hexen.Between) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw() } }
+pub fn x_draw_between() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.x_draw_between_fn()
+    Parts.x_draw_between(hexen_between_part())
+}
+
+@c_fn("part_x_start_story")
+pub fn part_x_start_story(mut p: hexen.Story) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.start() } }
+pub fn x_start_story() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.x_start_story_fn()
+    Parts.x_start_story(hexen_story_part())
+}
+
+@c_fn("part_x_story_tic")
+pub fn part_x_story_tic(mut p: hexen.Story) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.tic() } }
+pub fn x_story_tic() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.x_story_tic_fn()
+    Parts.x_story_tic(hexen_story_part())
+}
+
+@c_fn("part_x_draw_story")
+pub fn part_x_draw_story(mut p: hexen.Story) { provide { Engine, Host, Libc, Parts, Vars, std.Unsafe } { p.draw() } }
+pub fn x_draw_story() needs { Parts, Vars, std.Unsafe } {
+    let _ = Parts.x_draw_story_fn()
+    Parts.x_draw_story(hexen_story_part())
 }
 
 @c_fn("part_h_start_scores")

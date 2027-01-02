@@ -4,11 +4,12 @@
     tools/hexen levels [PROGRAM]           compares the tables, and every level as it starts, in PROGRAM (default: ./blibbed) and the reference
     tools/hexen states [PROGRAM] [NAME..]  compares every frame of scripted games: its picture, and the state of the game. Only those whose
                                            names start with one of these
+    tools/hexen swap [PROGRAM] [NAME..]    has each go on with the other's saved games
     tools/hexen repeat [NAME..]            compares the reference with the one that fills unset memory otherwise
     tools/hexen cover [NAME..]             says how much of the C the games reach, and lists what they never do (HERETIC_LINES=1 for which lines)
     tools/hexen list                       names the games
 
-So far Blibbed only has what happens in one of Hexen's levels: STAGE has the reference leave out the rest.
+So far Blibbed has no menu or sounds in Hexen, and doesn't show messages: STAGE has the reference leave them out.
 A level comes with how hard it is, from 0 to 4, and which of the ways in src/hexen/trial.blood it was started in. For each there is
 a hash of the state of the game and one of what the level is made of.
 The reference is C, so it isn't here: HEXEN_REFERENCE is its folder (default: hexen-reference, next to this repository), and its
@@ -21,7 +22,7 @@ reference = os.path.abspath(os.environ.get("HEXEN_REFERENCE", os.path.join(here,
 steam = "~/Library/Application Support/Steam" if sys.platform == "darwin" else "/mnt/c/Program Files (x86)/Steam"
 wad = os.environ.get("HEXEN_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/hexen/HEXEN.WAD"))
 WAD_HASH = "abb033caf81e26f12a2103e1fa25453f"
-STAGE = 4
+STAGE = 5
 
 # The scripts are like Heretic's, and so is what compares them.
 sys.dont_write_bytecode = True
@@ -29,12 +30,22 @@ loader = importlib.machinery.SourceFileLoader("heretic", f"{here}/heretic")
 heretic = importlib.util.module_from_spec(importlib.util.spec_from_loader("heretic", loader))
 loader.exec_module(heretic)
 heretic.reference, heretic.wad, heretic.numbers, heretic.extra = reference, wad, 1, {"REF_STAGE": str(STAGE)}
+# The C has room for 100 letters in the path of a saved game.
+heretic.theirs_too = ["-savedir", "saved"]
 from_heretic = "Script UP DOWN LEFT RIGHT CTRL SHIFT ALT PAUSE ENTER ESC TAB BACK USE LOOK_UP LOOK_DOWN LOOK_AHEAD FLY_UP FLY_DOWN FLY_STOP"
 globals().update({n: getattr(heretic, n) for n in from_heretic.split()})
 JUMP = ord("/")
 KINDS = dict(lines=1, monsters=2, items=4, weapons=8, pain=16, death=32, rare=128, artifacts=512, pigs=1024, visits=2048, scripts=4096)
 # By the numbers that -warp has.
 LEVELS = range(1, 32)
+LUMPS = [1, 2, 3, 4, 5, 6, 13, 8, 9, 10, 11, 12, 27, 28, 30, 31, 32, 33, 34, 21, 22, 23, 24, 25, 26, 35, 36, 37, 38, 39, 40]
+# Where the lines of each level lead: to which others, by the numbers of their lumps, and to which starts there.
+EXITS = {1: [(2, 0)], 2: [(6, 0), (13, 0), (3, 0), (4, 0), (5, 0)], 3: [(4, 2), (5, 2), (2, 1)], 4: [(2, 2)], 5: [(2, 3), (2, 4)], 6: [(2, 0)],
+    8: [(9, 0), (10, 0), (13, 1)], 9: [(8, 0), (10, 0), (13, 2)], 10: [(8, 0), (9, 0), (13, 3)], 11: [(13, 5)], 12: [(13, 4), (27, 0)],
+    13: [(8, 0), (9, 0), (10, 0), (11, 0), (12, 0)], 21: [(22, 3), (24, 3), (26, 0)], 22: [(21, 0), (24, 1), (23, 0)], 23: [(22, 1), (25, 0), (35, 0)],
+    24: [(21, 1), (22, 2), (23, 1), (25, 1)], 25: [(23, 1)], 26: [(21, 2)], 27: [(22, 0), (28, 0), (30, 0), (31, 0), (32, 0), (33, 0), (34, 0)],
+    28: [(27, 3), (30, 0), (34, 0)], 30: [(27, 3), (28, 0), (34, 0)], 31: [(27, 4)], 32: [(27, 1)], 33: [(27, 2)], 34: [(27, 3), (28, 0), (30, 0)],
+    35: [(36, 0), (37, 0), (38, 0), (39, 0), (40, 0)], 36: [(35, 1)], 37: [(35, 3)], 38: [(35, 2)], 39: [(35, 0)], 40: [(-1, -1)]}
 
 
 def start_all(name, command, variable, folder):
@@ -156,9 +167,9 @@ def games(folder):
             else: s.tap(what)
             s.hold(r.choice([UP, DOWN, LEFT, RIGHT]), r.choice([3, 10])).wait(r.choice([2, 10, 40]))
         add(f"bar-{n}", s, n, i % 4 + 1, ["-class", str(i % 3)] + [[], [], ["-solo-net"], ["-solo-net", "-deathmatch"], []][i])
-    # Every cheat but those that lead to another level, each with the map and without.
-    words = "satan casper nra indiana sherlock locksmith clubmed butcher deliverance deliverance conan shadowcaster0 shadowcaster1 shadowcaster2 shadowcaster3 mrjones where puke01 puke07 "
-    words += "puke99 puke00 mapsco mapsco mapsco visitxx visit99 satan casper martek martekmartek martekmartekmartek"
+    # Every cheat, each with the map and without.
+    words = "init satan casper nra indiana sherlock locksmith clubmed butcher deliverance deliverance conan shadowcaster0 shadowcaster1 shadowcaster2 shadowcaster3 mrjones where puke01 puke07 "
+    words += "puke99 puke00 mapsco mapsco mapsco visitxx visit99 satan casper martek martekmartek martekmartekmartek visit02 visit13 visit04 init visit31"
     for i, n in enumerate((1, 2, 13)):
         s = Script().do(f"tour {KINDS['monsters'] | KINDS['items']}")
         for k, word in enumerate(words.split()):
@@ -166,6 +177,46 @@ def games(folder):
             if k % 2: s.tap(TAB)
             s.hold([UP, LEFT, CTRL][k % 3], 20)
         add(f"cheats-{n}", s.wait(100), n, i + 1, ["-class", str(i)])
+    # From level to level and back, and through what shows between hubs, with saved games and deaths on the way.
+    everything = sum(KINDS.values()) - KINDS["pain"]
+    for i, first in enumerate((1, 2, 8, 9, 13, 12, 21, 23, 27, 30, 35, 36)):
+        for way in "trip", "saves", "coop":
+            r, here, seen = random.Random(f"{way} {first}"), first, set()
+            s = Script().do("join 3") if way == "coop" and i % 3 == 0 else Script()
+            for k in range(9):
+                what = [everything, KINDS["visits"] | KINDS["monsters"] | KINDS["death"], KINDS["lines"] | KINDS["scripts"] | KINDS["visits"], KINDS["weapons"] | KINDS["visits"]][(k + i) % 4]
+                s.do(f"tour {what}")
+                for _ in range(r.randrange(2, 6)): s.hold(r.choice([UP, LEFT, RIGHT, CTRL, CTRL, JUMP]), r.choice([10, 40, 90]))
+                s.do("tour 0")
+                if way == "saves":
+                    # What comes after the third is from an older file, perhaps of another level.
+                    if k % 3 != 2: s.do(f"save {k % 2}").wait(40)
+                    if k % 3 == 1: s.hold(UP, 60).do(f"load {k % 2}").wait(60)
+                    if k % 3 == 2: s.do(f"load {r.randrange(2)}").wait(50).do("visit 77").do("give 5 3").wait(20)
+                if way != "trip" and k % 2: s.do("cheat 0").do("slay 0 0").wait(60).tap(USE).wait(60)
+                to = r.choice([e for e in EXITS[here] if e[0] not in seen and e[0] > 0] or [e for e in EXITS[here] if e[0] > 0] or EXITS[here])
+                seen.add(here)
+                s.do(f"leave {to[0]} {to[1]}").wait(r.choice([25, 60])).tap(USE).wait(70)
+                here = to[0]
+                if here < 0: break
+            add(f"{way}-{first}", s, LUMPS.index(first) + 1, i % 5 + 1, ["-class", str(i % 3)] + ["-solo-net"] * (way == "coop"))
+    # Dying alone, which leads back to where the level began, or to a new game.
+    for i, n in enumerate((1, 2, 6, 13, 20, 27)):
+        s = walk(KINDS["monsters"] | KINDS["pain"], 2000, n + 70, [CTRL, USE, USE, USE])
+        if i % 2: s.orders = [(50, f"leave {EXITS[LUMPS[n - 1]][0][0]} {EXITS[LUMPS[n - 1]][0][1]}")] + s.orders
+        for k in range(6): s.orders += [(300 * k + 200, "slay 0 1"), (300 * k + 290, f"down {USE}"), (300 * k + 293, f"up {USE}")]
+        add(f"alone-at-{n}", s, n, i % 5 + 1, ["-class", str(i % 3)])
+    # The whole story of each hub, and the end of the game.
+    for i, (first, to) in enumerate(((6, "13 0"), (11, "27 0"), (34, "22 0"), (26, "35 0"), (40, "-1 -1"), (1, "-1 -1"), (5, "-1 -1"))):
+        s = Script().do("turn 300" if i % 2 else "give 1 2").do("give 11 3").do("power 4 500").do(f"leave {to}").wait(7600 if "-" in to else 4400).tap(CTRL).wait(60)
+        add(f"story-{first}", s, LUMPS.index(first) + 1, 3, ["-class", str(i % 3)] + ["-solo-net"] * (i == 6))
+    # Who killed whom.
+    for i in range(3):
+        s = Script().do("join 3")
+        for k in range(3):
+            for n in range([2, 14, 5][k]): s.do(f"slay {[0, 1, 2, 3, 1, 1][(n * (i + 1) + k) % 6]} {[1, 1, 0, 2][n % 4]}").wait(60).tap(USE).wait(6)
+            s.do(f"leave {[2, 5, 8][k]} 0").wait([30, 200, 5][k]).tap(USE).wait([160, 20, 150][k]).tap(CTRL).wait(60)
+        add(f"tally-{i}", s, i + 1, 3, ["-class", str(i), "-solo-net", "-deathmatch"] + ["-randclass"] * (i == 1))
     for i, options in enumerate((["-nomonsters"], ["-solo-net"], ["-solo-net", "-deathmatch"], ["-solo-net", "-deathmatch", "-randclass"])):
         add(f"options-{i}", walk(KINDS["visits"], 1200, i), i * 5 + 2, 4, options)
     return out
@@ -181,12 +232,40 @@ def states(program, wanted):
     heretic.judge(results)
 
 
+def swap(program, wanted):
+    """Has the reference go on with the saved games that Blibbed makes, and Blibbed with the reference's."""
+    with tempfile.TemporaryDirectory(prefix="hexen.") as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        folder = os.path.realpath(folder)
+        makers = [g for g in games(folder) if g[0].startswith(("saves-", "coop-", "story-")) and (not wanted or g[0].startswith(tuple(wanted)))]
+        some = []
+        for maker, (theirs, ours) in zip(makers, heretic.play_both(pool, program, folder, [(g, {}, {}) for g in makers])):
+            there = {os.path.basename(p): (p, data) for p, data in theirs["made"].items()}
+            here = {os.path.basename(p): (p, data) for p, data in ours["made"].items()}
+            if there.keys() != here.keys(): sys.exit(f"hexen: {maker[0]} has other saved games in Blibbed")
+            # A slot has a file for the players and one for each level. The last two are the game's own.
+            for slot in "0167":
+                names = [n for n in there if n.startswith(f"hex{slot}")]
+                if f"hex{slot}.hxs" not in names: continue
+                own = f"hex{'0' if slot in '67' else slot}"
+                given = lambda paths, data: {os.path.join(os.path.dirname(paths[n][0]), own + n[4:]): data[n][1] for n in names}
+                args = ["-loadgame", own[3]] + [o for o in maker[1] if o in ("-solo-net", "-deathmatch")]
+                s = walk(sum(KINDS.values()), 900, f"{maker[0]} {slot}", [CTRL] * 4)
+                some.append(((f"{maker[0]}-{slot}", args, s.text()), given(there, here), given(here, there)))
+        results = heretic.play_both(pool, program, folder, some)
+    for pair in results:
+        for r in pair: r["sounds"], r["speakers"] = "", ""
+    heretic.judge(results)
+
+
 def repeat(wanted):
     with tempfile.TemporaryDirectory(prefix="hexen.") as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         folder = os.path.realpath(folder)
         some = [g for g in games(folder) if not wanted or g[0].startswith(tuple(wanted))]
         jobs = [[pool.submit(heretic.play, f"{reference}/{b}", g, folder) for b in ("reference", "reference-odd")] for g in some]
         results = [[j.result() for j in js] for js in jobs]
+    # A saved game has every part of what moves, also those that nothing set or reads.
+    for pair in results:
+        for r in pair: r["files"] = {}
     bad = [(a["game"], why) for a, b in results if (why := heretic.trouble(a) or heretic.difference(a, b))]
     for name, why in bad: print(f"{name}: {why}")
     print(f"Played {len(results)} games twice. {len(bad)} differ.")
@@ -204,7 +283,7 @@ def cover(wanted):
 
 
 what, rest = sys.argv[1] if len(sys.argv) > 1 else "", sys.argv[2:]
-if what not in ("levels", "states", "repeat", "cover", "list") or (what == "levels" and len(rest) > 1): sys.exit(__doc__)
+if what not in ("levels", "states", "swap", "repeat", "cover", "list") or (what == "levels" and len(rest) > 1): sys.exit(__doc__)
 if what == "list": print("\n".join(g[0] if rest != [g[0]] else f"{' '.join(g[1])}\n{g[2]}" for g in games("") if not rest or g[0].startswith(tuple(rest)))); sys.exit()
 if not os.path.exists(f"{reference}/reference"): sys.exit(f"hexen: there is no reference in {reference}")
 if not os.path.exists(wad): sys.exit("hexen: set HEXEN_WAD to version 1.1 of HEXEN.WAD")
@@ -214,4 +293,4 @@ elif what == "repeat": repeat(rest)
 elif what == "cover": cover(rest)
 else:
     names = [w for w in rest if "/" not in w and not os.path.isfile(w)]
-    states(next((w for w in rest if w not in names), "./blibbed"), names)
+    (swap if what == "swap" else states)(next((w for w in rest if w not in names), "./blibbed"), names)

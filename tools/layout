@@ -40,8 +40,9 @@ STRUCTS = [
      "reactiontime:i32 threshold:i32 player:Player lastlook:i32 spawnpoint:@MapThing tracer:Mobj "
      # What the last two are depends on the kind of thing: a number, or another thing.
      "| flags2:i32 damage:i32 special1:u64 special2:u64 "
-     # The kind of floor it stays on, how deep it stands, the number that scripts know it by, and what it does when it dies or is taken.
-     "| floorpic:i32 floorclip:i32 number:i32 special:i32 arg:u8*5"),
+     # The kind of floor it stays on, how deep it stands, the number that scripts know it by, what it does when it dies or is taken, and its
+     # number in the last saved game.
+     "| floorpic:i32 floorclip:i32 number:i32 special:i32 saved_as:i32 arg:u8*5"),
     ("Command", "What a player does in a tic.",
      "forward:i8 side:i8 turn:i16 letter:u8 buttons:u8 consistancy:u8 | lookfly:u8 artifact:u8 +6"),
     ("Psp", "The weapon in a player's hands, or its flash.",
@@ -67,7 +68,9 @@ STRUCTS = [
     ("Event", "Something a key or the mouse did.",
      "kind:i32 a:i32 b:i32 c:i32"),
     ("Plans", "What `gameaction()` is about, and what else waits for the next tic.",
-     "skill:i32 episode:i32 map:i32 load_slot:i32 save_slot:i32 saving:bool save_name:u8*32 secret:bool started:bool"),
+     "skill:i32 episode:i32 map:i32 load_slot:i32 save_slot:i32 saving:bool save_name:u8*32 secret:bool started:bool "
+     # Where Hexen's players go: the level, and which of its starts.
+     "| | leave_map:i32 leave_group:i32"),
     ("VertexRef", "A corner.",
      "x:i32 y:i32"),
     ("SectorRef", "An area with one floor and ceiling.",
@@ -491,6 +494,12 @@ h_reveal_map = heretic.Map.reveal()
 x_bar_tic = hexen.Bar.tic()
 x_draw_bar = hexen.Bar.draw()
 x_cheat = hexen.Cheats.take(u8)
+x_start_between = hexen.Between.start()
+x_between_tic = hexen.Between.tic()
+x_draw_between = hexen.Between.draw()
+x_start_story = hexen.Story.start()
+x_story_tic = hexen.Story.tic()
+x_draw_story = hexen.Story.draw()
 h_start_scores = heretic.Scores.start()
 h_scores_tic = heretic.Scores.tic()
 h_draw_scores = heretic.Scores.draw()

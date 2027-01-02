@@ -1,0 +1,729 @@
+/// Hexen's saved games, in the same format as the original: a file for the players and what scripts remember, and one for every level of the
+/// hub that they have been in. Once its `sv_save.c`.
+///
+/// The game that goes on has a slot of its own, where each level is as it was left. So has the start of the level, for who dies alone.
+/// Where the original wrote an address, there is a 1 here, or a 0 for none.
+namespace hexen
+
+pub const NOW_SLOT: i32 = 6
+pub const REBORN_SLOT: i32 = 7
+/// Levels have numbers below this. The file that isn't about one has `NO_LEVEL`.
+priv const LEVELS: i32 = 99
+priv const NO_LEVEL: i32 = -1
+
+priv const TITLE_SIZE: i32 = 24
+priv const VERSION: str = "HXS Ver 2.37"
+priv const VERSION_SIZE: i32 = 16
+
+/// What comes before each part of a file.
+priv const MARK_GAME: i32 = 101
+priv const MARK_LEVEL: i32 = 102
+priv const MARK_WORLD: i32 = 103
+priv const MARK_POLYS: i32 = 104
+priv const MARK_THINGS: i32 = 105
+priv const MARK_MOVERS: i32 = 106
+priv const MARK_SCRIPTS: i32 = 107
+priv const MARK_PLAYERS: i32 = 108
+priv const MARK_SOUNDS: i32 = 109
+priv const MARK_MISC: i32 = 110
+priv const MARK_END: i32 = 111
+
+/// The original has up to eight players.
+priv const ROOM_FOR_PLAYERS: i32 = 8
+/// How many scripts can wait for other levels, and one more that ends the list.
+priv const LATER_SCRIPTS: i32 = 21
+
+/// The number in a file for a thing that isn't there, and for a player who isn't in it.
+priv const NO_THING: i32 = -1
+priv const SOME_PLAYER: i32 = -2
+
+/// What each kind of mover has in front.
+priv const NO_MORE: i32 = 0
+priv const A_CEILING: i32 = 1
+priv const A_DOOR: i32 = 2
+priv const A_FLOOR: i32 = 3
+priv const A_LIFT: i32 = 4
+priv const A_SCRIPT: i32 = 5
+priv const A_WAGGLE: i32 = 6
+priv const A_LIGHT: i32 = 7
+priv const A_PHASE: i32 = 8
+priv const A_PILLAR: i32 = 9
+priv const A_POLY_TURN: i32 = 10
+priv const A_POLY_MOVE: i32 = 11
+priv const A_POLY_DOOR: i32 = 12
+
+priv const SECTOR: [doom.Part; 7] = [.Whole, .Whole, .Half, .Half, .Half, .Half, .Half]
+priv const SIDE: [doom.Part; 5] = [.Whole, .Whole, .Half, .Half, .Half]
+priv const IN_RING: [(doom.Part, u64, i32); 1] = [(.Address, 0, 3)]
+
+/// A player from the class on, then from the weapon's sprites on. In between is the message.
+priv const PLAYER_FIRST: [(doom.Part, u64, i32); 10] = [
+    (.Word, doom.PLAYER_AT_CLASS, 1), (.Word, doom.PLAYER_AT_VIEWZ, 1), (.Word, doom.PLAYER_AT_VIEWHEIGHT, 1), (.Word, doom.PLAYER_AT_DELTAVIEWHEIGHT, 1),
+    (.Word, doom.PLAYER_AT_BOB, 1), (.Word, doom.PLAYER_AT_FLYHEIGHT, 1), (.Word, doom.PLAYER_AT_LOOKDIR, 1), (.Word, doom.PLAYER_AT_CENTERING, 1),
+    (.Word, doom.PLAYER_AT_HEALTH, 1), (.Word, doom.PLAYER_AT_ARMOR, 4),
+]
+priv const PLAYER_GOODS: [(doom.Part, u64, i32); 6] = [
+    (.Word, doom.PLAYER_AT_READY_ARTIFACT, 1), (.Word, doom.PLAYER_AT_ARTIFACTS, 1), (.Word, doom.PLAYER_AT_ARTIFACT_KINDS, 1),
+    (.Word, doom.PLAYER_AT_H_POWER, 9), (.Word, doom.PLAYER_AT_KEYS, 1), (.Word, doom.PLAYER_AT_PIECES, 1),
+]
+priv const PLAYER_DEEDS: [(doom.Part, u64, i32); 9] = [
+    (.Word, doom.PLAYER_AT_OWNS, 4), (.Word, doom.PLAYER_AT_MANA, 2),
+    (.Word, doom.PLAYER_AT_ATTACKDOWN, 1), (.Word, doom.PLAYER_AT_USEDOWN, 1), (.Word, doom.PLAYER_AT_CHEATS, 1), (.Word, doom.PLAYER_AT_REFIRE, 1),
+    (.Word, doom.PLAYER_AT_KILLCOUNT, 1), (.Word, doom.PLAYER_AT_ITEMCOUNT, 1), (.Word, doom.PLAYER_AT_SECRETCOUNT, 1),
+]
+priv const PLAYER_PAIN: [(doom.Part, u64, i32); 11] = [
+    (.Word, doom.PLAYER_AT_MESSAGETICS, 1), (.Low, doom.PLAYER_AT_ULTIMATE_MESSAGE, 1), (.Low, doom.PLAYER_AT_YELLOW_MESSAGE, 1),
+    (.Word, doom.PLAYER_AT_DAMAGECOUNT, 1), (.Word, doom.PLAYER_AT_BONUSCOUNT, 1), (.Word, doom.PLAYER_AT_POISONCOUNT, 1),
+    (.Address, doom.PLAYER_AT_POISONER, 1), (.Address, doom.PLAYER_AT_ATTACKER, 1), (.Word, doom.PLAYER_AT_EXTRALIGHT, 1),
+    (.Word, doom.PLAYER_AT_FIXEDCOLORMAP, 1), (.Word, doom.PLAYER_AT_COLORMAP, 1),
+]
+priv const PLAYER_LAST: [(doom.Part, u64, i32); 3] = [(.Word, doom.PLAYER_AT_MORPHTICS, 1), (.Word, doom.PLAYER_AT_JUMPTICS, 1), (.Word, doom.PLAYER_AT_WORLDTIMER, 1)]
+priv const HELD: [doom.Part; 4] = [.MaybeState, .Word, .Word, .Word]
+priv const MOST_ARTIFACTS: i32 = 33
+/// What a file has for no weapon to change to.
+priv const NO_CHANGE: i32 = 5
+
+/// A thing before and after its two special values, and after what it's after.
+priv const THING_START: [(doom.Part, u64, i32); 28] = [
+    (.Address, 0, 3), (.Word, doom.MOBJ_AT_X, 1), (.Word, doom.MOBJ_AT_Y, 1), (.Word, doom.MOBJ_AT_Z, 1),
+    (.Address, doom.MOBJ_AT_SNEXT, 1), (.Address, doom.MOBJ_AT_SPREV, 1), (.Word, doom.MOBJ_AT_ANGLE, 1), (.Word, doom.MOBJ_AT_SPRITE, 1),
+    (.Word, doom.MOBJ_AT_FRAME, 1), (.Address, doom.MOBJ_AT_BNEXT, 1), (.Address, doom.MOBJ_AT_BPREV, 1), (.Address, doom.MOBJ_AT_SUBSECTOR, 1),
+    (.Word, doom.MOBJ_AT_FLOORZ, 1), (.Word, doom.MOBJ_AT_CEILINGZ, 1), (.Word, doom.MOBJ_AT_FLOORPIC, 1), (.Word, doom.MOBJ_AT_RADIUS, 1),
+    (.Word, doom.MOBJ_AT_HEIGHT, 1), (.Word, doom.MOBJ_AT_MOMX, 1), (.Word, doom.MOBJ_AT_MOMY, 1), (.Word, doom.MOBJ_AT_MOMZ, 1),
+    (.Word, doom.MOBJ_AT_VALIDCOUNT, 1), (.Word, doom.MOBJ_AT_KIND, 1), (.Address, doom.MOBJ_AT_INFO, 1), (.Word, doom.MOBJ_AT_TICS, 1),
+    (.State, doom.MOBJ_AT_STATE, 1), (.Word, doom.MOBJ_AT_DAMAGE, 1), (.Word, doom.MOBJ_AT_FLAGS, 1), (.Word, doom.MOBJ_AT_FLAGS2, 1),
+]
+priv const THING_MIDDLE: [(doom.Part, u64, i32); 3] = [(.Word, doom.MOBJ_AT_HEALTH, 1), (.Word, doom.MOBJ_AT_MOVEDIR, 1), (.Word, doom.MOBJ_AT_MOVECOUNT, 1)]
+priv const THING_END: [(doom.Part, u64, i32); 9] = [
+    (.Word, doom.MOBJ_AT_REACTIONTIME, 1), (.Word, doom.MOBJ_AT_THRESHOLD, 1), (.Player, doom.MOBJ_AT_PLAYER, 1), (.Word, doom.MOBJ_AT_LASTLOOK, 1),
+    (.Word, doom.MOBJ_AT_FLOORCLIP, 1), (.Word, doom.MOBJ_AT_SAVED_AS, 1), (.Low, doom.MOBJ_AT_NUMBER, 1), (.Lowest, doom.MOBJ_AT_SPECIAL, 1),
+    (.Byte, doom.MOBJ_AT_ARG, 5),
+]
+
+priv const CEILING: [(doom.Part, u64, i32); 10] = [
+    (.Address, 0, 3), (.Sector, doom.CEILING_AT_SECTOR, 1), (.Word, doom.CEILING_AT_KIND, 1), (.Word, doom.CEILING_AT_BOTTOMHEIGHT, 1),
+    (.Word, doom.CEILING_AT_TOPHEIGHT, 1), (.Word, doom.CEILING_AT_SPEED, 1), (.Word, doom.CEILING_AT_DAMAGE, 1), (.Word, doom.CEILING_AT_DIRECTION, 1),
+    (.Word, doom.CEILING_AT_TAG, 1), (.Word, doom.CEILING_AT_OLDDIRECTION, 1),
+]
+priv const DOOR: [(doom.Part, u64, i32); 8] = [
+    (.Address, 0, 3), (.Sector, doom.DOOR_AT_SECTOR, 1), (.Word, doom.DOOR_AT_KIND, 1), (.Word, doom.DOOR_AT_TOPHEIGHT, 1), (.Word, doom.DOOR_AT_SPEED, 1),
+    (.Word, doom.DOOR_AT_DIRECTION, 1), (.Word, doom.DOOR_AT_TOPWAIT, 1), (.Word, doom.DOOR_AT_TOPCOUNTDOWN, 1),
+]
+priv const FLOOR: [(doom.Part, u64, i32); 16] = [
+    (.Address, 0, 3), (.Sector, doom.FLOOR_AT_SECTOR, 1), (.Word, doom.FLOOR_AT_KIND, 1), (.Word, doom.FLOOR_AT_DAMAGE, 1), (.Word, doom.FLOOR_AT_DIRECTION, 1),
+    (.Word, doom.FLOOR_AT_NEWSPECIAL, 1), (.Half, doom.FLOOR_AT_TEXTURE, 1), (.Word, doom.FLOOR_AT_FLOORDESTHEIGHT, 1), (.Word, doom.FLOOR_AT_SPEED, 1),
+    (.Word, doom.FLOOR_AT_PAUSED, 1), (.Word, doom.FLOOR_AT_PAUSE, 1), (.Word, doom.FLOOR_AT_PAUSE_AT, 1), (.Word, doom.FLOOR_AT_PAUSE_STEP, 1),
+    (.Word, doom.FLOOR_AT_START_AT, 1), (.Low, doom.FLOOR_AT_BACK_WAIT, 1), (.Low, doom.FLOOR_AT_BACK_COUNT, 1),
+]
+priv const LIFT: [(doom.Part, u64, i32); 12] = [
+    (.Address, 0, 3), (.Sector, doom.PLAT_AT_SECTOR, 1), (.Word, doom.PLAT_AT_SPEED, 1), (.Word, doom.PLAT_AT_LOW, 1), (.Word, doom.PLAT_AT_HIGH, 1),
+    (.Word, doom.PLAT_AT_WAIT, 1), (.Word, doom.PLAT_AT_COUNT, 1), (.Word, doom.PLAT_AT_STATUS, 1), (.Word, doom.PLAT_AT_OLDSTATUS, 1),
+    (.Word, doom.PLAT_AT_CRUSH, 1), (.Word, doom.PLAT_AT_TAG, 1), (.Word, doom.PLAT_AT_KIND, 1),
+]
+priv const WAGGLE: [(doom.Part, u64, i32); 3] = [(.Address, 0, 3), (.Sector, doom.WAGGLE_AT_SECTOR, 1), (.Word, doom.WAGGLE_AT_HEIGHT, 8)]
+priv const LIGHT: [(doom.Part, u64, i32); 3] = [(.Address, 0, 3), (.Sector, doom.LIGHTCHANGE_AT_SECTOR, 1), (.Word, doom.LIGHTCHANGE_AT_KIND, 6)]
+priv const PHASE: [(doom.Part, u64, i32); 3] = [(.Address, 0, 3), (.Sector, doom.PHASE_AT_SECTOR, 1), (.Word, doom.PHASE_AT_INDEX, 2)]
+priv const PILLAR: [(doom.Part, u64, i32); 3] = [(.Address, 0, 3), (.Sector, doom.PILLAR_AT_SECTOR, 1), (.Word, doom.PILLAR_AT_CEILING_SPEED, 6)]
+priv const POLY_MOVE: [(doom.Part, u64, i32); 2] = [(.Address, 0, 3), (.Word, doom.POLYMOVE_AT_NUMBER, 6)]
+priv const POLY_DOOR: [(doom.Part, u64, i32); 2] = [(.Address, 0, 3), (.Word, doom.POLYDOOR_AT_NUMBER, 9)]
+/// From `side` to `delay`, then its stack, its variables and where it is.
+priv const SCRIPT: [(doom.Part, u64, i32); 5] = [
+    (.Word, doom.SCRIPT_AT_SIDE, 4), (.Word, doom.SCRIPT_AT_STACK, 32), (.Word, doom.SCRIPT_AT_DEPTH, 1), (.Word, doom.SCRIPT_AT_VARIABLE, 10), (.Word, doom.SCRIPT_AT_AT_WORD, 1),
+]
+
+// Files.
+
+priv fn two(n: i32) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Opens the file of a level in a slot, or of what is about all of them. 0 if it can't.
+priv fn open_file(slot: i32, level: i32, how: std.ffi.CStr) -> u64 needs { doom.Play } {
+    let path: std.ffi.Ptr<u8> = doom.c_text(path_of(slot, level))
+    let file: u64 = doom.Libc.fopen(path, how)
+    doom.free_block(path.raw())
+    file
+}
+
+priv fn path_of(slot: i32, level: i32) -> str { "./${doom.SAVE_FOLDER}/hex$slot${if level == NO_LEVEL { "" } else { two(level) }}.hxs" }
+
+/// Whether a slot has a game, or with a level whether it has that.
+pub fn has_file(slot: i32, level: i32) -> bool needs { doom.Play } {
+    let file: u64 = open_file(slot, level, c"rb")
+    if file == 0 { return false }
+    let _ = doom.Libc.fclose(file)
+    true
+}
+
+/// Whether a slot has a game that this can go on with. The name isn't looked at.
+pub fn has_game(slot: i32) -> bool needs { doom.Play } {
+    let file: u64 = open_file(slot, NO_LEVEL, c"rb")
+    if file == 0 { return false }
+    let same: bool = true
+    for i in 0i32..TITLE_SIZE + VERSION_SIZE {
+        let c: i32 = doom.Libc.fgetc(file)
+        let n: i32 = i - TITLE_SIZE
+        if n >= 0 && n <= VERSION.len().to_i32() && c != version_letter(n) { same = false }
+    }
+    let _ = doom.Libc.fclose(file)
+    same
+}
+
+priv fn version_letter(n: i32) -> i32 { if n < VERSION.len().to_i32() { VERSION.byte(n.to_u64()).to_i32() } else { 0 } }
+
+priv fn remove_file(slot: i32, level: i32) needs { doom.Play } {
+    let path: std.ffi.Ptr<u8> = doom.c_text(path_of(slot, level))
+    let _ = doom.Libc.remove(path)
+    doom.free_block(path.raw())
+}
+
+/// Removes all files of a slot.
+pub fn empty_slot(slot: i32) needs { doom.Play } {
+    for i in 0i32..LEVELS { remove_file(slot, i) }
+    remove_file(slot, NO_LEVEL)
+}
+
+priv const PIECE: i32 = 65536
+
+/// Copies one file, if there is one. False when not all of it could be written.
+priv fn copy_file(from: i32, to: i32, level: i32) -> bool needs { doom.Play } {
+    let source: u64 = open_file(from, level, c"rb")
+    if source == 0 { return true }
+    let target: u64 = open_file(to, level, c"wb")
+    let all: bool = target != 0
+    let room: u64 = doom.alloc(PIECE, doom.PU_STATIC, 0)
+    let (one, most) = (std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(PIECE.to_u64()))
+    while all {
+        let n: u64 = doom.Libc.fread(std.ffi.MutPtr.from_raw<u8>(room), one, most, source).to_u64()
+        if n == 0 { break }
+        all = doom.Libc.fwrite(std.ffi.Ptr.from_raw<u8>(room), one, std.ffi.CSize.from_u64(n), target).to_u64() == n
+    }
+    doom.free_block(room)
+    let _ = doom.Libc.fclose(source)
+    if target != 0 && doom.Libc.fclose(target) != 0 { all = false }
+    all
+}
+
+/// Has slot `to` hold the same as `from`. False when not all of it could be written.
+pub fn copy_slot(from: i32, to: i32) -> bool needs { doom.Play } {
+    empty_slot(to)
+    let all: bool = true
+    for i in 0i32..LEVELS { if !copy_file(from, to, i) { all = false } }
+    copy_file(from, to, NO_LEVEL) && all
+}
+
+// The parts that both kinds of file have.
+
+priv fn write_mark(n: i32) needs { doom.Play } { doom.write_number(n, 4) }
+priv fn read_mark(n: i32) needs { doom.Play } { if doom.read_number(4) != n { doom.stop_with("Corrupt save game: Segment [$n] failed alignment check") } }
+
+/// Writes the text at `from`, and zeros up to `room` bytes.
+priv fn write_text(from: u64, room: i32) needs { doom.Play } {
+    let ended: bool = from == 0
+    for i in 0i32..room {
+        let c: u8 = if ended { 0u8 } else { doom.load_at<u8>(from, i) }
+        if c == 0 { ended = true }
+        doom.write_byte(c.to_i32())
+    }
+}
+
+// The players, and what isn't about one level.
+
+/// Saves the game in a slot, called what's at `title`. False when it couldn't. Then the slot still has what it had, unless there was no room.
+pub fn save(slot: i32, title: u64) -> bool needs { doom.Play } {
+    let file: u64 = open_file(NOW_SLOT, NO_LEVEL, c"wb")
+    if file == 0 { return false }
+    doom.set_save_stream(file)
+    doom.set_savegame_error(false)
+    write_text(title, TITLE_SIZE)
+    for i in 0i32..VERSION_SIZE { doom.write_byte(version_letter(i)) }
+    write_mark(MARK_GAME)
+    doom.write_byte(doom.gamemap())
+    doom.write_byte(doom.gameskill())
+    for i in 0i32..WORLD_NUMBERS { doom.write_number(doom.world_number(i), 4) }
+    for i in 0i32..LATER_SCRIPTS {
+        let s: doom.LaterScript = doom.later_script(i)
+        doom.write_number(s.map(), 4)
+        doom.write_number(s.number(), 4)
+        for n in 0i32..4 { doom.write_byte(s.arg(n)) }
+    }
+    write_mark(MARK_PLAYERS)
+    for i in 0i32..ROOM_FOR_PLAYERS { doom.write_byte(if i < doom.MAX_PLAYERS && doom.playing(i) { 1 } else { 0 }) }
+    for i in 0i32..doom.MAX_PLAYERS {
+        if !doom.playing(i) { continue }
+        doom.write_byte(doom.class_of(i))
+        write_player(doom.player_at(i))
+    }
+    write_mark(MARK_END)
+    let wrong: bool = doom.Libc.fclose(file) != 0 || doom.savegame_error()
+    save_level(true) && !wrong && copy_slot(NOW_SLOT, slot)
+}
+
+priv fn write_player(p: doom.Player) needs { doom.Play } {
+    doom.write_player_start(p)
+    doom.write_byte(p.command().lookfly())
+    doom.write_byte(p.command().artifact())
+    heretic.write_form(p.at, PLAYER_FIRST)
+    for i in 0i32..MOST_ARTIFACTS { doom.write_number(p.bag_kind(i), 4); doom.write_number(p.bag_count(i), 4) }
+    heretic.write_form(p.at, PLAYER_GOODS)
+    for i in 0i32..ROOM_FOR_PLAYERS { doom.write_number(if i < doom.MAX_PLAYERS { p.frags(i) } else { 0 }, 4) }
+    doom.write_number(p.readyweapon(), 4)
+    doom.write_number(if p.pendingweapon() == doom.WP_NOCHANGE { NO_CHANGE } else { p.pendingweapon() }, 4)
+    heretic.write_form(p.at, PLAYER_DEEDS)
+    write_text(p.message(), MESSAGE_ROOM)
+    heretic.write_form(p.at, PLAYER_PAIN)
+    for i in 0i32..2 { let _ = doom.write_parts(p.psprite(i).at, HELD) }
+    heretic.write_form(p.at, PLAYER_LAST)
+}
+
+priv fn read_player(p: doom.Player) needs { doom.Play } {
+    doom.read_player_start(p)
+    p.command().set_lookfly(doom.read_byte())
+    p.command().set_artifact(doom.read_byte())
+    heretic.read_form(p.at, PLAYER_FIRST)
+    for i in 0i32..MOST_ARTIFACTS { p.set_bag_kind(i, doom.read_number(4)); p.set_bag_count(i, doom.read_number(4)) }
+    heretic.read_form(p.at, PLAYER_GOODS)
+    for i in 0i32..ROOM_FOR_PLAYERS { let n: i32 = doom.read_number(4); if i < doom.MAX_PLAYERS { p.set_frags(i, n) } }
+    p.set_readyweapon(doom.read_number(4))
+    let pending: i32 = doom.read_number(4)
+    p.set_pendingweapon(if pending == NO_CHANGE { doom.WP_NOCHANGE } else { pending })
+    heretic.read_form(p.at, PLAYER_DEEDS)
+    let text: u64 = message_room_of(p)
+    for i in 0i32..MESSAGE_ROOM { doom.store_at<u8>(text, i, doom.read_byte().to_u8()) }
+    p.set_message(text)
+    heretic.read_form(p.at, PLAYER_PAIN)
+    for i in 0i32..2 { let _ = doom.read_parts(p.psprite(i).at, HELD) }
+    heretic.read_form(p.at, PLAYER_LAST)
+    p.set_mo(doom.NO_MOBJ)
+    forget_enemies(p)
+}
+
+pub fn forget_enemies(p: doom.Player) needs { std.Unsafe } {
+    p.set_attacker(doom.NO_MOBJ)
+    p.set_poisoner(doom.NO_MOBJ)
+}
+
+/// Goes on with the game in a slot, if there is one: see `has_game`.
+pub fn load(slot: i32) needs { doom.Play } {
+    if slot != NOW_SLOT && !copy_slot(slot, NOW_SLOT) { doom.stop_with("The saved game can't be copied: is the disk full?") }
+    let file: u64 = open_file(NOW_SLOT, NO_LEVEL, c"rb")
+    if file == 0 { doom.stop_with("Could not load savegame ${path_of(slot, NO_LEVEL)}") }
+    doom.set_save_stream(file)
+    for i in 0i32..TITLE_SIZE + VERSION_SIZE { let _ = doom.read_byte() }
+    read_mark(MARK_GAME)
+    doom.set_gameepisode(1)
+    doom.set_gamemap(doom.read_byte())
+    doom.set_gameskill(doom.read_byte())
+    for i in 0i32..WORLD_NUMBERS { doom.set_world_number(i, doom.read_number(4)) }
+    for i in 0i32..LATER_SCRIPTS {
+        let s: doom.LaterScript = doom.later_script(i)
+        s.set_map(doom.read_number(4))
+        s.set_number(doom.read_number(4))
+        for n in 0i32..4 { s.set_arg(n, doom.read_byte()) }
+    }
+    read_mark(MARK_PLAYERS)
+    for i in 0i32..ROOM_FOR_PLAYERS {
+        let plays: bool = doom.read_byte() != 0
+        if i < doom.MAX_PLAYERS { doom.set_playing(i, plays) } else if plays { doom.stop_with("The saved game has more than ${doom.MAX_PLAYERS} players") }
+    }
+    for i in 0i32..doom.MAX_PLAYERS {
+        if !doom.playing(i) { continue }
+        doom.set_class_of(i, doom.read_byte())
+        read_player(doom.player_at(i))
+        quiet(doom.player_at(i))
+    }
+    read_mark(MARK_END)
+    let _ = doom.Libc.fclose(file)
+    // Loading the level starts it afresh, with the players too.
+    let kept: u64 = keep_players()
+    let _ = load_level()
+    for i in 0i32..doom.MAX_PLAYERS {
+        let body: doom.Mobj = doom.player_at(i).mo()
+        give_back_player(kept, i)
+        doom.player_at(i).set_mo(body)
+    }
+    doom.free_block(kept)
+    doom.set_inventory_at(0)
+    doom.set_inventory_place(0)
+    let me: doom.Player = doom.player_at(doom.consoleplayer())
+    me.set_ready_artifact(me.bag_kind(0))
+}
+
+/// Ends the message a player sees.
+pub fn quiet(p: doom.Player) needs { doom.Vars, std.Unsafe } {
+    p.set_messagetics(0)
+    if is_me(p) { doom.set_border_top_stale(true) }
+}
+
+/// Copies what the players are like to new memory.
+pub fn keep_players() -> u64 needs { doom.Engine, doom.Vars, std.Unsafe } {
+    let size: i32 = doom.PLAYER_SIZE * doom.MAX_PLAYERS
+    let to: u64 = doom.alloc(size, doom.PU_STATIC, 0)
+    for i in 0i32..size / 8 { doom.store_at<u64>(to, i, doom.load_at<u64>(doom.player_at(0).at, i)) }
+    to
+}
+
+pub fn give_back_player(kept: u64, n: i32) needs { doom.Vars, std.Unsafe } {
+    let from: u64 = kept + (n * doom.PLAYER_SIZE).to_u64()
+    for i in 0i32..doom.PLAYER_SIZE / 8 { doom.store_at<u64>(doom.player_at(n).at, i, doom.load_at<u64>(from, i)) }
+}
+
+// A level.
+
+/// Saves the level as it is now, with the players in it or without. False when it couldn't.
+pub fn save_level(with_players: bool) -> bool needs { doom.Play } {
+    let file: u64 = open_file(NOW_SLOT, doom.gamemap(), c"wb")
+    if file == 0 { return false }
+    doom.set_save_stream(file)
+    doom.set_savegame_error(false)
+    write_mark(MARK_LEVEL)
+    doom.write_number(doom.leveltime(), 4)
+    let things: i32 = count_things(with_players)
+    write_world()
+    write_polys()
+    write_mark(MARK_THINGS)
+    doom.write_number(things, 4)
+    let t: doom.Thinker = doom.thinkercap().next()
+    while t != doom.thinkercap() { if is_saved(t, with_players) { write_thing(doom.Mobj { at: t.at }, with_players) }; t = t.next() }
+    write_mark(MARK_MOVERS)
+    t = doom.thinkercap().next()
+    while t != doom.thinkercap() { write_mover(t, with_players); t = t.next() }
+    doom.write_byte(NO_MORE)
+    write_mark(MARK_SCRIPTS)
+    for i in 0i32..doom.scripts() {
+        doom.write_number(doom.script_info(i).state(), 2)
+        doom.write_number(doom.script_info(i).awaits(), 2)
+    }
+    for i in 0i32..LEVEL_NUMBERS { doom.write_number(doom.level_number(i), 4) }
+    write_sounds()
+    write_mark(MARK_MISC)
+    for i in 0i32..ROOM_FOR_PLAYERS { doom.write_number(if i < doom.MAX_PLAYERS { doom.quake(i) } else { 0 }, 4) }
+    write_mark(MARK_END)
+    doom.Libc.fclose(file) == 0 && !doom.savegame_error()
+}
+
+/// Where a level's things are that are being loaded, by their number in the file, and who of them was after a player that isn't there.
+pub struct Found { things: Vec<u64>, players: Vec<u64> }
+
+/// Starts the level `doom.gamemap()` as it was saved.
+pub fn load_level() -> Found needs { doom.Play } {
+    begin_game(doom.gameskill(), doom.gamemap())
+    remove_everything()
+    let file: u64 = open_file(NOW_SLOT, doom.gamemap(), c"rb")
+    if file == 0 { doom.stop_with("Could not load savegame ${path_of(NOW_SLOT, doom.gamemap())}") }
+    doom.set_save_stream(file)
+    read_mark(MARK_LEVEL)
+    doom.set_leveltime(doom.read_number(4))
+    read_world()
+    read_polys()
+    let found: Found = Found { things: [], players: [] }
+    read_things(mut found)
+    read_mark(MARK_MOVERS)
+    while read_mover(mut found) { }
+    read_mark(MARK_SCRIPTS)
+    for i in 0i32..doom.scripts() {
+        doom.script_info(i).set_state(doom.read_number(2))
+        doom.script_info(i).set_awaits(doom.read_number(2) & 0xffff)
+    }
+    for i in 0i32..LEVEL_NUMBERS { doom.set_level_number(i, doom.read_number(4)) }
+    read_sounds_on()
+    read_mark(MARK_MISC)
+    for i in 0i32..ROOM_FOR_PLAYERS { let n: i32 = doom.read_number(4); if i < doom.MAX_PLAYERS { doom.set_quake(i, n) } }
+    read_mark(MARK_END)
+    let _ = doom.Libc.fclose(file)
+    found
+}
+
+/// Takes all that moves out of a level that just started.
+priv fn remove_everything() needs { doom.Play } {
+    let t: doom.Thinker = doom.thinkercap().next()
+    while t != doom.thinkercap() {
+        let next: doom.Thinker = t.next()
+        if t.run() == doom.RUN_THING { doom.remove_mobj(doom.Mobj { at: t.at }) }
+        t = next
+    }
+    doom.init_thinkers()
+}
+
+priv fn write_world() needs { doom.Play } {
+    write_mark(MARK_WORLD)
+    for i in 0i32..doom.numsectors() {
+        let _ = doom.write_parts(doom.sector_at(i).at, SECTOR)
+        doom.write_number(doom.sector_at(i).sequence(), 2)
+    }
+    for i in 0i32..doom.numlines() {
+        let line: doom.LineRef = doom.line_at(i)
+        doom.write_number(line.flags(), 2)
+        doom.write_byte(line.special())
+        for n in 0i32..5 { doom.write_byte(line.arg(n)) }
+        for n in 0i32..2 { if line.sidenum(n) != -1 { let _ = doom.write_parts(doom.side_at(line.sidenum(n)).at, SIDE) } }
+    }
+}
+
+priv fn read_world() needs { doom.Play } {
+    read_mark(MARK_WORLD)
+    for i in 0i32..doom.numsectors() {
+        let s: doom.SectorRef = doom.sector_at(i)
+        let _ = doom.read_parts(s.at, SECTOR)
+        s.set_sequence(doom.read_number(2))
+        s.set_specialdata(0)
+        s.set_soundtarget(doom.NO_MOBJ)
+    }
+    for i in 0i32..doom.numlines() {
+        let line: doom.LineRef = doom.line_at(i)
+        line.set_flags(doom.read_number(2))
+        line.set_special(doom.read_byte())
+        for n in 0i32..5 { line.set_arg(n, doom.read_byte()) }
+        for n in 0i32..2 { if line.sidenum(n) != -1 { let _ = doom.read_parts(doom.side_at(line.sidenum(n)).at, SIDE) } }
+    }
+}
+
+priv fn write_polys() needs { doom.Play } {
+    write_mark(MARK_POLYS)
+    doom.write_number(doom.polys(), 4)
+    for i in 0i32..doom.polys() {
+        let p: doom.PolyRef = doom.poly_at(i)
+        doom.write_number(p.number(), 4)
+        doom.write_number(p.angle().to_i32(), 4)
+        doom.write_number(p.middle().x(), 4)
+        doom.write_number(p.middle().y(), 4)
+    }
+}
+
+/// Turns and moves the polyobjects to where they were.
+@overflow(wrap)
+priv fn read_polys() needs { doom.Play } {
+    read_mark(MARK_POLYS)
+    if doom.read_number(4) != doom.polys() { doom.stop_with("UnarchivePolyobjs: Bad polyobj count") }
+    for i in 0i32..doom.polys() {
+        let p: doom.PolyRef = doom.poly_at(i)
+        if doom.read_number(4) != p.number() { doom.stop_with("UnarchivePolyobjs: Invalid polyobj tag") }
+        let _ = turn_poly(p, doom.read_number(4).to_u32())
+        let (x, y) = (doom.read_number(4), doom.read_number(4))
+        let _ = move_poly(p, x - p.middle().x(), y - p.middle().y())
+    }
+}
+
+// Things.
+
+/// Whether a thinker is a thing that gets into the file. What flies so fast that it has several turns a tic doesn't.
+priv fn is_saved(t: doom.Thinker, with_players: bool) -> bool needs { doom.Vars, std.Unsafe } {
+    t.run() == doom.RUN_THING && (with_players || !doom.Mobj { at: t.at }.player().some())
+}
+
+/// Gives each thing its number in the file, and says how many there are.
+priv fn count_things(with_players: bool) -> i32 needs { doom.Vars, std.Unsafe } {
+    let n: i32 = 0
+    let t: doom.Thinker = doom.thinkercap().next()
+    while t != doom.thinkercap() {
+        if is_saved(t, with_players) { doom.Mobj { at: t.at }.set_saved_as(n); n += 1 }
+        t = t.next()
+    }
+    n
+}
+
+/// Writes which thing that is.
+priv fn write_link(m: doom.Mobj, with_players: bool) needs { doom.Play } {
+    doom.write_number(if !m.some() { NO_THING } else if m.player().some() && !with_players { SOME_PLAYER } else { m.saved_as() }, 4)
+}
+
+/// Reads the next number, and has what is at `to` point to the thing it means. The number of one that was gone may be of none now.
+priv fn Found.read_link(mut f: Found, to: u64) needs { doom.Play } {
+    let n: i32 = doom.read_number(4)
+    doom.store<u64>(to, if n >= 0 && n < f.things.len().to_i32() { f.things[n.to_u64()] } else { 0 })
+    if n == SOME_PLAYER { f.players.push(to) }
+}
+
+/// Which of the special values of a kind is another thing: 1 for the first and 2 for the second, or 3 for both.
+priv fn links_of(kind: i32) -> i32 {
+    match kind {
+        MT_BISH_FX | MT_HOLY_FX | MT_DRAGON | MT_THRUSTFLOOR_UP | MT_THRUSTFLOOR_DOWN | MT_MINOTAUR | MT_SORCFX1 | MT_MSTAFF_FX2 | MT_SUMMON_FX => 1,
+        MT_KORAX_SPIRIT1 | MT_KORAX_SPIRIT2 | MT_KORAX_SPIRIT3 | MT_KORAX_SPIRIT4 | MT_KORAX_SPIRIT5 | MT_KORAX_SPIRIT6 => 1,
+        MT_LIGHTNING_FLOOR | MT_LIGHTNING_ZAP => 2,
+        MT_HOLY_TAIL | MT_LIGHTNING_CEILING => 3,
+        _ => 0,
+    }
+}
+
+priv fn write_thing(m: doom.Mobj, with_players: bool) needs { doom.Play } {
+    heretic.write_form(m.at, THING_START)
+    // A body isn't after anyone.
+    let (links, dead) = (links_of(m.kind()), m.has(MF_CORPSE))
+    for (value, one) in [(m.special1(), 1i32), (m.special2(), 2)] {
+        if (links & one) != 0 { write_link(if dead { doom.NO_MOBJ } else { doom.Mobj { at: value } }, with_players) }
+        // Korax then begins again with what he does by himself.
+        else { doom.write_number(if m.kind() == MT_KORAX && one == 1 { 0 } else { value.to_u32().to_i32() }, 4) }
+    }
+    heretic.write_form(m.at, THING_MIDDLE)
+    write_link(if dead { doom.NO_MOBJ } else { m.target() }, with_players)
+    heretic.write_form(m.at, THING_END)
+}
+
+priv fn read_things(mut f: Found) needs { doom.Play } {
+    read_mark(MARK_THINGS)
+    let count: i32 = doom.read_number(4)
+    // Each can know one that comes after it.
+    for _ in 0i32..count { f.things.push(doom.alloc(doom.MOBJ_SIZE, doom.PU_LEVEL, 0)) }
+    for i in 0i32..count {
+        let m: doom.Mobj = doom.Mobj { at: f.things[i.to_u64()] }
+        doom.clear(m.at, doom.MOBJ_SIZE)
+        heretic.read_form(m.at, THING_START)
+        m.set_snext(doom.NO_MOBJ)
+        m.set_sprev(doom.NO_MOBJ)
+        m.set_bnext(doom.NO_MOBJ)
+        m.set_bprev(doom.NO_MOBJ)
+        let links: i32 = links_of(m.kind())
+        for (at, one) in [(m.at + doom.MOBJ_AT_SPECIAL1, 1i32), (m.at + doom.MOBJ_AT_SPECIAL2, 2)] {
+            if (links & one) != 0 { f.read_link(at) } else { doom.store<u64>(at, doom.read_number(4).to_u32().to_u64()) }
+        }
+        heretic.read_form(m.at, THING_MIDDLE)
+        f.read_link(m.at + doom.MOBJ_AT_TARGET)
+        heretic.read_form(m.at, THING_END)
+        if m.player().some() { m.player().set_mo(m) }
+        m.set_info(doom.info_at(m.kind()))
+        doom.place(m)
+        m.set_floorz(m.sector().floorheight())
+        m.set_ceilingz(m.sector().ceilingheight())
+        let t: doom.Thinker = doom.Thinker { at: m.at }
+        t.set_run(doom.RUN_THING)
+        doom.add_thinker(t)
+    }
+    number_things()
+    find_corpses()
+}
+
+// What moves, and scripts.
+
+priv fn write_mover(t: doom.Thinker, with_players: bool) needs { doom.Play } {
+    match t.run() {
+        doom.RUN_CEILING => { doom.write_byte(A_CEILING); heretic.write_form(t.at, CEILING) },
+        doom.RUN_DOOR => { doom.write_byte(A_DOOR); heretic.write_form(t.at, DOOR) },
+        // The last byte is how much a step of stairs changes its picture. None do.
+        doom.RUN_FLOOR => { doom.write_byte(A_FLOOR); heretic.write_form(t.at, FLOOR); doom.write_byte(0) },
+        doom.RUN_LIFT => { doom.write_byte(A_LIFT); heretic.write_form(t.at, LIFT) },
+        doom.RUN_WAGGLE => { doom.write_byte(A_WAGGLE); heretic.write_form(t.at, WAGGLE) },
+        doom.RUN_LIGHT => { doom.write_byte(A_LIGHT); heretic.write_form(t.at, LIGHT) },
+        doom.RUN_PHASE => { doom.write_byte(A_PHASE); heretic.write_form(t.at, PHASE) },
+        doom.RUN_PILLAR => { doom.write_byte(A_PILLAR); heretic.write_form(t.at, PILLAR) },
+        doom.RUN_POLY_TURN => { doom.write_byte(A_POLY_TURN); heretic.write_form(t.at, POLY_MOVE) },
+        doom.RUN_POLY_MOVE => { doom.write_byte(A_POLY_MOVE); heretic.write_form(t.at, POLY_MOVE) },
+        doom.RUN_POLY_DOOR => {
+            let d: doom.PolyDoor = doom.PolyDoor { at: t.at }
+            doom.write_byte(A_POLY_DOOR)
+            heretic.write_form(t.at, POLY_DOOR)
+            doom.write_number(if d.swings() { 2 } else { 1 }, 4)
+            doom.write_number(if d.closes() { 1 } else { 0 }, 4)
+        },
+        doom.RUN_SCRIPT => {
+            let s: doom.Script = doom.Script { at: t.at }
+            doom.write_byte(A_SCRIPT)
+            heretic.write_form(t.at, IN_RING)
+            write_link(s.activator(), with_players)
+            doom.write_number(if s.line().some() { s.line().index() } else { -1 }, 4)
+            heretic.write_form(t.at, SCRIPT)
+        },
+        _ => (),
+    }
+}
+
+/// New memory for a mover, with what is next in the file.
+priv fn read_new(size: i32, form: [(doom.Part, u64, i32)], run: u64) -> u64 needs { doom.Play } {
+    let at: u64 = doom.alloc(size, doom.PU_LEVEL, 0)
+    doom.clear(at, size)
+    heretic.read_form(at, form)
+    doom.Thinker { at: at }.set_run(run)
+    doom.add_thinker(doom.Thinker { at: at })
+    at
+}
+
+/// Reads the next mover. False when there are no more.
+priv fn read_mover(mut f: Found) -> bool needs { doom.Play } {
+    match doom.read_byte() {
+        NO_MORE => return false,
+        A_CEILING => {
+            let c: doom.Ceiling = doom.Ceiling { at: read_new(doom.CEILING_SIZE, CEILING, doom.RUN_CEILING) }
+            c.sector().set_specialdata(c.at)
+            doom.add_ceiling(c)
+        },
+        A_DOOR => {
+            let d: doom.Door = doom.Door { at: read_new(doom.DOOR_SIZE, DOOR, doom.RUN_DOOR) }
+            d.sector().set_specialdata(d.at)
+        },
+        A_FLOOR => {
+            let g: doom.Floor = doom.Floor { at: read_new(doom.FLOOR_SIZE, FLOOR, doom.RUN_FLOOR) }
+            let _ = doom.read_byte()
+            g.sector().set_specialdata(g.at)
+        },
+        A_LIFT => {
+            let lift: doom.Plat = doom.Plat { at: read_new(doom.PLAT_SIZE, LIFT, doom.RUN_LIFT) }
+            lift.sector().set_specialdata(lift.at)
+            doom.add_lift(lift)
+        },
+        A_WAGGLE => {
+            let w: doom.Waggle = doom.Waggle { at: read_new(doom.WAGGLE_SIZE, WAGGLE, doom.RUN_WAGGLE) }
+            w.sector().set_specialdata(w.at)
+        },
+        A_LIGHT => { let _ = read_new(doom.LIGHTCHANGE_SIZE, LIGHT, doom.RUN_LIGHT) },
+        A_PHASE => { let _ = read_new(doom.PHASE_SIZE, PHASE, doom.RUN_PHASE) },
+        A_PILLAR => {
+            let p: doom.Pillar = doom.Pillar { at: read_new(doom.PILLAR_SIZE, PILLAR, doom.RUN_PILLAR) }
+            p.sector().set_specialdata(p.at)
+        },
+        A_POLY_TURN => { let _ = read_new(doom.POLYMOVE_SIZE, POLY_MOVE, doom.RUN_POLY_TURN) },
+        A_POLY_MOVE => { let _ = read_new(doom.POLYMOVE_SIZE, POLY_MOVE, doom.RUN_POLY_MOVE) },
+        A_POLY_DOOR => {
+            let d: doom.PolyDoor = doom.PolyDoor { at: read_new(doom.POLYDOOR_SIZE, POLY_DOOR, doom.RUN_POLY_DOOR) }
+            d.set_swings(doom.read_number(4) == 2)
+            d.set_closes(doom.read_number(4) != 0)
+        },
+        A_SCRIPT => {
+            let s: doom.Script = doom.Script { at: read_new(doom.SCRIPT_SIZE, IN_RING, doom.RUN_SCRIPT) }
+            f.read_link(s.at + doom.SCRIPT_AT_ACTIVATOR)
+            let line: i32 = doom.read_number(4)
+            s.set_line(if line < 0 { doom.NO_LINEREF } else { doom.line_at(line) })
+            heretic.read_form(s.at, SCRIPT)
+        },
+        n => doom.stop_with("UnarchiveThinkers: Unknown tClass $n in savegame"),
+    }
+    true
+}
+
+// What is heard of what moves.
+
+priv fn write_sounds() needs { doom.Play } {
+    write_mark(MARK_SOUNDS)
+    let count: i32 = 0
+    let s: doom.Sequence = doom.sequences()
+    while s.some() { count += 1; s = s.next() }
+    doom.write_number(count, 4)
+    s = doom.sequences()
+    while s.some() {
+        for n in [s.kind(), s.delay(), s.volume(), s.step() - doom.sequence_start(doom.sequence_list(s.kind())), s.sound()] { doom.write_number(n, 4) }
+        // Where it is: 1 and the number of a polyobject, or -1 for nowhere, or 0 and that of a sector.
+        let poly: i32 = -1
+        for i in 0i32..doom.polys() { if doom.poly_at(i).middle().at == s.origin() { poly = i } }
+        let at: doom.Mobj = doom.Mobj { at: s.origin() }
+        let in_sector: bool = poly < 0 && at.some()
+        doom.write_number(if in_sector { 0 } else { 1 }, 4)
+        doom.write_number(if in_sector { doom.subsector_of(at.x(), at.y()).sector().index() } else { poly }, 4)
+        s = s.next()
+    }
+}
+
+@overflow(wrap)
+priv fn read_sounds_on() needs { doom.Play } {
+    read_mark(MARK_SOUNDS)
+    for _ in 0i32..doom.read_number(4) {
+        let kind: i32 = doom.read_number(4)
+        let (delay, volume, step, sound) = (doom.read_number(4), doom.read_number(4), doom.read_number(4), doom.read_number(4))
+        let (on_poly, n) = (doom.read_number(4) != 0, doom.read_number(4))
+        start_sequence(if !on_poly { doom.sector_at(n).soundorg().at } else if n < 0 { 0 } else { doom.poly_at(n).middle().at }, kind)
+        let s: doom.Sequence = doom.sequences()
+        s.set_delay(delay)
+        s.set_volume(volume)
+        s.set_step(s.step() + step)
+        s.set_sound(sound)
+    }
+}
+
+test "names of files" {
+    assert path_of(3, NO_LEVEL) == "./.savegame/hex3.hxs" && path_of(6, 2) == "./.savegame/hex602.hxs" && path_of(0, 31) == "./.savegame/hex031.hxs"
+}

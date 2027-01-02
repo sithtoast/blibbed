@@ -23,7 +23,7 @@ reference = os.environ.get("HERETIC_REFERENCE", os.path.join(here, "../../hereti
 steam = "~/Library/Application Support/Steam" if sys.platform == "darwin" else "/mnt/c/Program Files (x86)/Steam"
 wad = os.environ.get("HERETIC_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/heretic/HERETIC.WAD"))
 # How many numbers a level has, and what else the games' surroundings say. `tools/hexen` has others.
-numbers, extra = 2, {}
+numbers, extra, theirs_too = 2, {}, []
 WAD_HASH = "66d686b1ed6d35ff103f15dbd30e0341"
 
 UP, DOWN, LEFT, RIGHT = 0x40000052, 0x40000051, 0x40000050, 0x4000004f
@@ -399,7 +399,7 @@ def play(program, game, folder, profile=None, ours=False, given={}):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED_", "DOOM", "REF_"))}
     env.update(extra, HOME=home, REF_HOME=home, BLIBBED_HASHES=f"{home}/hashes", BLIBBED_SOUNDS=f"{home}/sounds", BLIBBED_WAV=f"{home}/wav")
     if script: env["BLIBBED_REPLAY"] = script
-    command = [program, "-iwad", wad, *args]
+    command = [program, "-iwad", wad, *args, *theirs_too]
     if ours:
         # Blibbed has some of the options itself, and passes the others on.
         command, rest = [program, "--wad", wad], list(args)
@@ -437,7 +437,7 @@ def play(program, game, folder, profile=None, ours=False, given={}):
     files, made = {}, {}
     for d, _, names in os.walk(home):
         for n in names:
-            if n.endswith((".hsg", ".lmp")): 
+            if n.endswith((".hsg", ".hxs", ".lmp")): 
                 made[os.path.relpath(f"{d}/{n}", home)] = data = open(f"{d}/{n}", "rb").read()
                 files[n] = hashlib.sha256(data).hexdigest()
     parts = [[a.replace(folder, "") for a in args], script]
