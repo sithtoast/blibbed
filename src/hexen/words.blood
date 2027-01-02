@@ -1,0 +1,293 @@
+/// The lumps of Hexen that are text: SNDINFO says which recording each sound has and which song each level, SNDSEQ what is heard when
+/// something moves, MAPINFO what each level is called and looks like, and ANIMDEFS what changes on walls and floors. Once its `sc_man.c`
+/// and parts of `s_sound.c`, `sn_sonix.c`, `p_setup.c` and `p_anim.c`.
+namespace hexen
+
+/// The longest word.
+priv const LONGEST: u64 = 63
+
+/// A lump that is being read, a word at a time.
+priv struct Words {
+    name: str,
+    at: u64, end: u64,
+    line: i32 = 1,
+    /// The last word read, and whether it's to be read again.
+    word: str = "",
+    again: bool = false,
+}
+
+priv fn open_words(name: str) -> Words needs { doom.Play } {
+    let lump: i32 = doom.must_find_named(name)
+    let at: u64 = doom.cache_lump(lump, doom.PU_STATIC).raw()
+    Words { name: name.clone(), at, end: at + doom.lump_size(lump).to_u64() }
+}
+
+priv fn close(w: Words) needs { doom.Play } { doom.release_lump(doom.must_find_named(w.name)) }
+
+priv fn Words.letter(w: Words) -> u8 needs { std.Unsafe } { doom.load<u8>(w.at) }
+
+/// Whether a letter only comes between words. In the C, those that aren't in ASCII do too.
+priv fn is_blank(c: u8) -> bool { c <= 32 || c >= 128 }
+
+/// Reads the next word, or what is between quotes. False at the end.
+priv fn Words.next(mut w: Words) -> bool needs { std.Unsafe } {
+    if w.again { w.again = false; return true }
+    while true {
+        while w.at < w.end && is_blank(w.letter()) {
+            if w.letter() == '\n' { w.line += 1 }
+            w.at += 1
+        }
+        if w.at >= w.end { return false }
+        if w.letter() != ';' { break }
+        while w.at < w.end && w.letter() != '\n' { w.at += 1 }
+    }
+    let out = std.bytes.Bytes.new()
+    let quoted: bool = w.letter() == '"'
+    if quoted { w.at += 1 }
+    while w.at < w.end && out.len() < LONGEST {
+        let c: u8 = w.letter()
+        if if quoted { c == '"' } else { is_blank(c) || c == ';' } { break }
+        out.push_byte(c)
+        w.at += 1
+    }
+    if quoted { w.at += 1 }
+    w.word = std.text.from_utf8_lossy(out.view_of())
+    true
+}
+
+/// Stops, as the lump doesn't say what it should.
+priv fn Words.fail(w: Words, why: str) needs { doom.Engine } { doom.stop_with("$why\nScript ${w.name}, Line ${w.line}") }
+
+/// The next word, which has to be there.
+priv fn Words.need(mut w: Words) -> str needs { doom.Engine, std.Unsafe } {
+    if !w.next() { w.fail("Missing string.") }
+    w.word.clone()
+}
+
+/// The next word as a number.
+priv fn Words.number(mut w: Words) -> i32 needs { doom.Engine, std.Unsafe } {
+    let word: str = w.need()
+    match doom.any_number(word) { .Some(n) => n, .None => { w.fail("SC_GetNumber: Bad numeric constant \"$word\"."); 0 } }
+}
+
+priv fn Words.says(w: Words, word: str) -> bool { doom.alike(w.word, word) }
+
+/// The next word as a sound, by what scripts call it.
+priv fn Words.sound(mut w: Words) -> i32 needs { doom.Engine, std.Unsafe } {
+    let tag: str = w.need()
+    for i in 0i32..SOUND_COUNT { if doom.alike(SOUNDS[i.to_u64()].0, tag) { return i } }
+    w.fail("GetSoundOffset:  Unknown sound name\n")
+    0
+}
+
+/// The song of a level that SNDINFO doesn't name one for, and a sound's recording.
+priv const USUAL_SONG: str = "DEFSONG"
+priv const USUAL_SOUND: str = "default"
+/// The last level that SNDINFO can name a song for.
+priv const LAST_SONG: i32 = 98
+
+priv fn set_song(map: i32, song: str) needs { doom.Vars, std.Unsafe } { doom.put_text(doom.world_map(map).at + doom.WORLDMAP_AT_SONG, song, 10) }
+
+/// Reads which recording each sound has, and which song each level.
+pub fn read_sounds() needs { doom.Play } {
+    for i in 0i32..LAST_SONG + 1 { set_song(i, USUAL_SONG) }
+    for i in 0i32..SOUND_COUNT { doom.set_sound_lump(i, 0) }
+    let w: Words = open_words("SNDINFO")
+    while w.next() {
+        if w.word.len() > 0 && w.word.byte(0) == '$' {
+            if w.says("$$ARCHIVEPATH") { let _ = w.need() }
+            else if w.says("$$MAP") {
+                let map: i32 = w.number()
+                let song: str = w.need()
+                if map >= 1 && map <= LAST_SONG { set_song(map, song) }
+            }
+            continue
+        }
+        let tag: str = w.word.clone()
+        let recording: str = w.need()
+        // Unlike elsewhere, capitals matter here.
+        for i in 0i32..SOUND_COUNT {
+            if SOUNDS[i.to_u64()].0 != tag { continue }
+            doom.set_sound_lump(i, doom.key_of(if recording.len() > 0 && recording.byte(0) == '?' { USUAL_SOUND } else { recording }))
+            break
+        }
+    }
+    close(w)
+    for i in 0i32..SOUND_COUNT { if doom.sound_lump(i) == 0 { doom.set_sound_lump(i, doom.key_of(USUAL_SOUND)) } }
+}
+
+/// What SNDSEQ calls the sounds of each kind of thing that moves. The first ten are for platforms and floors and the next ten for doors: a
+/// sector, or a polyobject, says which of ten it has. Where a name is here twice, the second has the first's place, as in the C.
+priv const MOVES: [str; 21] = [
+    "Platform", "Platform", "PlatformMetal", "Platform", "Silence", "Lava", "Water", "Ice", "Earth", "PlatformMetal2",
+    "DoorNormal", "DoorHeavy", "DoorMetal", "DoorCreak", "Silence", "Lava", "Water", "Ice", "Earth", "DoorMetal2", "Wind",
+]
+pub const MOVE_KINDS: i32 = 21
+/// How many kinds of sounds a sector can have for what moves in it.
+pub const SECTOR_KINDS: i32 = 10
+
+/// How many numbers each part of a list takes with its own.
+pub const LENGTHS: [i32; 10] = [1, 2, 1, 3, 2, 2, 3, 2, 1, 1]
+
+/// The room for lists, and for the numbers in all of them.
+priv const MOST_LISTS: i32 = 128
+priv const MOST_STEPS: i32 = 4096
+
+/// Adds a number to the lists.
+priv fn add_step(mut n: i32, step: i32) needs { doom.Engine, doom.Vars, std.Unsafe } {
+    if n == MOST_STEPS { doom.stop_with("SN_InitSequenceScript: the sequences are too long") }
+    doom.set_sequence_step(n, step)
+    n += 1
+}
+
+/// Reads what is heard when something moves.
+pub fn read_sequences() needs { doom.Play } {
+    for i in 0i32..MOVE_KINDS { doom.set_sequence_list(i, 0); doom.set_sequence_end(i, 0) }
+    let w: Words = open_words("SNDSEQ")
+    let (lists, n, kind) = (0i32, 0i32, -1i32)
+    while w.next() {
+        if w.word.len() > 0 && w.word.byte(0) == ':' {
+            if kind != -1 { w.fail("SN_InitSequenceScript:  Nested Script Error") }
+            if lists == MOST_LISTS { doom.stop_with("Number of SS Scripts >= SS_MAX_SCRIPTS") }
+            for i in 0i32..MOVE_KINDS {
+                if !doom.alike(":${MOVES[i.to_u64()]}", w.word) { continue }
+                doom.set_sequence_list(i, lists)
+                doom.set_sequence_start(lists, n)
+                kind = i
+                break
+            }
+            continue
+        }
+        if kind == -1 { continue }
+        if w.says("playuntildone") { add_step(mut n, SEQ_PLAY); add_step(mut n, w.sound()); add_step(mut n, SEQ_WAIT) }
+        else if w.says("play") { add_step(mut n, SEQ_PLAY); add_step(mut n, w.sound()) }
+        else if w.says("playtime") {
+            add_step(mut n, SEQ_PLAY)
+            add_step(mut n, w.sound())
+            add_step(mut n, SEQ_DELAY)
+            add_step(mut n, w.number())
+        }
+        else if w.says("playrepeat") { add_step(mut n, SEQ_REPEAT); add_step(mut n, w.sound()) }
+        else if w.says("delay") { add_step(mut n, SEQ_DELAY); add_step(mut n, w.number()) }
+        else if w.says("delayrand") { add_step(mut n, SEQ_ANY_DELAY); add_step(mut n, w.number()); add_step(mut n, w.number()) }
+        else if w.says("volume") { add_step(mut n, SEQ_VOLUME); add_step(mut n, w.number()) }
+        else if w.says("stopsound") { doom.set_sequence_end(kind, w.sound()); add_step(mut n, SEQ_STOP) }
+        else if w.says("end") { add_step(mut n, SEQ_END); lists += 1; kind = -1 }
+        else { w.fail("SN_InitSequenceScript:  Unknown commmand.\n") }
+    }
+    close(w)
+}
+
+/// The most a level's number can be.
+priv const LAST_MAP: i32 = 99
+/// What a level is called that MAPINFO doesn't say, and the lump with the light of most.
+priv const NO_NAME: str = "DEVELOPMENT MAP"
+priv const USUAL_LIGHT: str = "COLORMAP"
+
+priv fn set_name(m: doom.WorldMap, name: str) needs { std.Unsafe } { doom.put_text(m.at + doom.WORLDMAP_AT_NAME, name, 32) }
+
+/// Makes level `to` as `from`, but for its song.
+priv fn copy_map(to: doom.WorldMap, from: doom.WorldMap) needs { std.Unsafe } {
+    for i in 0i32..doom.WORLDMAP_AT_SONG.to_i32() { doom.store_at<u8>(to.at, i, doom.load_at<u8>(from.at, i)) }
+}
+
+/// What the CD's tracks that don't belong to a level are for, by their places in `cd_track`.
+priv const TRACKS: [str; 6] = ["cd_start_track", "cd_end1_track", "cd_end2_track", "cd_end3_track", "cd_intermission_track", "cd_title_track"]
+
+/// Reads what each level is called, looks like and leads to.
+pub fn read_maps() needs { doom.Play } {
+    for i in 0i32..6 { doom.set_cd_track(i, 0) }
+    let usual: doom.WorldMap = doom.world_map(0)
+    usual.set_cluster(0)
+    usual.set_warp(0)
+    usual.set_next(1)
+    usual.set_track(1)
+    for i in 0i32..2 { usual.set_sky(i, doom.texture_named("SKY1")); usual.set_sky_speed(i, 0) }
+    usual.set_two_skies(false)
+    usual.set_lightning(false)
+    usual.set_fade(doom.must_find_named(USUAL_LIGHT))
+    set_name(usual, NO_NAME)
+    let last: i32 = 1
+    let w: Words = open_words("MAPINFO")
+    while w.next() {
+        if !w.says("map") { w.fail("MAP expected") }
+        let map: i32 = w.number()
+        if map < 1 || map > LAST_MAP { w.fail("There is no map $map") }
+        let m: doom.WorldMap = doom.world_map(map)
+        copy_map(m, usual)
+        m.set_warp(map)
+        set_name(m, w.need())
+        while w.next() {
+            if w.says("map") { w.again = true; break }
+            if w.says("sky1") || w.says("sky2") {
+                let i: i32 = if w.says("sky1") { 0 } else { 1 }
+                m.set_sky(i, doom.texture_named(w.need()))
+                m.set_sky_speed(i, w.number() << 8)
+            }
+            else if w.says("doublesky") { m.set_two_skies(true) }
+            else if w.says("lightning") { m.set_lightning(true) }
+            else if w.says("fadetable") { m.set_fade(doom.must_find_named(w.need())) }
+            else if w.says("cluster") { m.set_cluster(w.number()) }
+            else if w.says("warptrans") { m.set_warp(w.number()) }
+            else if w.says("next") { m.set_next(w.number()) }
+            else if w.says("cdtrack") { m.set_track(w.number()) }
+            else {
+                let track: i32 = -1
+                for i in 0i32..6 { if w.says(TRACKS[i.to_u64()]) { track = i } }
+                if track < 0 { w.fail("Unknown word ${w.word}") }
+                doom.set_cd_track(track, w.number())
+            }
+        }
+        last = std.num.max(last, map)
+    }
+    close(w)
+    doom.set_world_maps(last)
+}
+
+/// What MAPINFO says about level `map`, or about those it doesn't name.
+pub fn map_info(map: i32) -> doom.WorldMap needs { doom.Vars, std.Unsafe } { doom.world_map(if map < 1 || map > doom.world_maps() { 0 } else { map }) }
+
+priv const MOST_CYCLES: i32 = 20
+priv const MOST_CYCLE_FRAMES: i32 = 96
+
+/// Reads what changes on walls and floors, and starts it from the beginning.
+@overflow(wrap)
+pub fn read_cycles() needs { doom.Play } {
+    let (n, frames) = (0i32, 0i32)
+    let w: Words = open_words("ANIMDEFS")
+    while w.next() {
+        if n == MOST_CYCLES { doom.stop_with("P_InitFTAnims: too many AnimDefs.") }
+        let on_walls: bool = w.says("texture")
+        if !on_walls && !w.says("flat") { w.fail("FLAT or TEXTURE expected") }
+        let name: str = w.need()
+        // What the WAD doesn't have is passed over.
+        let known: bool = if on_walls { doom.find_texture(doom.key_of(name)) != -1 } else { doom.find_lump(doom.key_of(name)) != -1 }
+        let picture: i32 = if !known { 0 } else if on_walls { doom.texture_named(name) } else { doom.flat_named(name) }
+        let first: i32 = frames
+        while w.next() {
+            if !w.says("pic") { w.again = true; break }
+            if frames == MOST_CYCLE_FRAMES { doom.stop_with("P_InitFTAnims: too many FrameDefs.") }
+            let f: doom.CycleFrame = doom.cycle_frame(frames)
+            f.set_picture(picture + w.number() - 1)
+            let _ = w.need()
+            if w.says("tics") { f.set_tics(w.number()) }
+            else if w.says("rand") {
+                let least: i32 = w.number()
+                f.set_tics((least << 16) + ((w.number() - least + 1) << 8))
+            } else { w.fail("TICS or RAND expected") }
+            if known { frames += 1 }
+        }
+        if !known { continue }
+        if frames - first < 2 { doom.stop_with("P_InitFTAnims: AnimDef has framecount < 2.") }
+        let c: doom.Cycle = doom.cycle(n)
+        c.set_on_walls(on_walls)
+        c.set_picture(picture)
+        c.set_tics(1)
+        c.set_now(frames - 1)
+        c.set_first(first)
+        c.set_last(frames - 1)
+        n += 1
+    }
+    close(w)
+    doom.set_cycles(n)
+}

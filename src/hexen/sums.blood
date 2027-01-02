@@ -1,0 +1,120 @@
+/// Sums of Hexen's tables, to check that they are still those of the C they came from.
+namespace hexen
+
+priv const FIRST: u64 = 0xcbf29ce484222325
+
+/// Adds a name's letters, without capitals, and how many there are.
+priv fn mix_name(name: str) needs { doom.Vars, std.Unsafe } {
+    for i in 0u64..name.len() { doom.mix(doom.lower(name.byte(i)).to_i64()) }
+    doom.mix(name.len().to_i64())
+}
+
+/// The same for the name that starts at an address.
+priv fn mix_name_at(at: u64) needs { doom.Vars, std.Unsafe } { mix_name(doom.text_at(std.ffi.Ptr.from_raw<u8>(at))) }
+
+/// And for the name of a lump.
+priv fn mix_key(key: u64) needs { doom.Vars, std.Unsafe } {
+    let (rest, count) = (key, 0i64)
+    while rest != 0 { doom.mix((rest & 255).to_i64()); rest = rest >> 8; count += 1 }
+    doom.mix(count)
+}
+
+/// The name of each table that is in the code, and a hash of all that is in it as the game starts. The C has the same numbers.
+pub fn table_sums() -> Vec<(str, u64)> needs { doom.Vars, std.Unsafe } {
+    let all: Vec<(str, u64)> = []
+    doom.set_state_hash(FIRST)
+    for name in SPRITE_NAMES { mix_name(name) }
+    all.push(("sprites", doom.state_hash()))
+    doom.set_state_hash(FIRST)
+    for i in 0i32..STATES.len().to_i32() {
+        let s: doom.State = doom.state_at(i)
+        doom.mix_all([s.sprite(), s.frame(), s.tics(), s.action().to_i32(), s.next(), s.misc1(), s.misc2()])
+    }
+    all.push(("states", doom.state_hash()))
+    doom.set_state_hash(FIRST)
+    for i in 0i32..MOBJ_KINDS {
+        let k: doom.MobjInfo = doom.info_at(i)
+        doom.mix_all([
+            k.doomednum(), k.spawnstate(), k.spawnhealth(), k.seestate(), k.seesound(), k.reactiontime(), k.attacksound(), k.painstate(), k.painchance(),
+            k.painsound(), k.meleestate(), k.missilestate(), k.crashstate(), k.deathstate(), k.xdeathstate(), k.deathsound(), k.speed(), k.radius(),
+            k.height(), k.mass(), k.damage(), k.activesound(), k.flags(), k.flags2(),
+        ])
+    }
+    all.push(("kinds", doom.state_hash()))
+    doom.set_state_hash(FIRST)
+    for i in 0i32..WEAPONS_OF_EACH * CLASSES {
+        let w: doom.Weapon = doom.weapon_at(i)
+        doom.mix_all([w.ammo(), w.up(), w.down(), w.ready(), w.attack(), w.hold(), w.flash()])
+    }
+    all.push(("weapons", doom.state_hash()))
+    all
+}
+
+/// The same for what the game works out from the WAD with them: which recording each sound has, what is heard when something moves, what
+/// each level is like, and what is special about the pictures of walls and floors.
+pub fn lump_sums() -> Vec<(str, u64)> needs { doom.Vars, std.Unsafe } {
+    let all: Vec<(str, u64)> = []
+    doom.set_state_hash(FIRST)
+    for i in 0i32..SOUND_COUNT {
+        let (tag, priority, most, pitched) = SOUNDS[i.to_u64()]
+        mix_name(tag)
+        mix_key(doom.sound_lump(i))
+        doom.mix_all([priority, most, doom.bit(pitched)])
+    }
+    all.push(("sounds", doom.state_hash()))
+    doom.set_state_hash(FIRST)
+    for i in 0i32..MOVE_KINDS {
+        doom.mix_all([doom.sequence_list(i), doom.sequence_end(i)])
+        let at: i32 = doom.sequence_start(doom.sequence_list(i))
+        while true {
+            let step: i32 = doom.sequence_step(at)
+            for n in 0i32..LENGTHS[step.to_u64()] { doom.mix(doom.sequence_step(at + n).to_i64()) }
+            at += LENGTHS[step.to_u64()]
+            if step == SEQ_END { break }
+        }
+    }
+    all.push(("sequences", doom.state_hash()))
+    doom.set_state_hash(FIRST)
+    doom.mix(doom.world_maps().to_i64())
+    for i in 0i32..doom.world_maps() + 1 {
+        let m: doom.WorldMap = doom.world_map(i)
+        doom.mix_all([
+            m.cluster(), m.warp(), m.next(), m.track(), m.sky(0), m.sky(1), m.sky_speed(0), m.sky_speed(1), doom.bit(m.two_skies()), doom.bit(m.lightning()), m.fade(),
+        ])
+        mix_name_at(m.at + doom.WORLDMAP_AT_NAME)
+        mix_name_at(m.at + doom.WORLDMAP_AT_SONG)
+    }
+    for i in 0i32..6 { doom.mix(doom.cd_track(i).to_i64()) }
+    all.push(("maps", doom.state_hash()))
+    doom.set_state_hash(FIRST)
+    doom.mix(doom.numflats().to_i64())
+    for i in 0i32..doom.numflats() { doom.mix(doom.terrain(i).to_i64()) }
+    doom.mix(doom.numswitches().to_i64())
+    for i in 0i32..doom.numswitches() * 2 { doom.mix(doom.switchlist(i).to_i64()) }
+    for (_, _, sound) in SWITCHES { doom.mix(sound.to_i64()) }
+    doom.mix(doom.cycles().to_i64())
+    for i in 0i32..doom.cycles() {
+        mix_cycle(doom.cycle(i))
+        for n in doom.cycle(i).first()..doom.cycle(i).last() + 1 { doom.mix_all([doom.cycle_frame(n).picture(), doom.cycle_frame(n).tics()]) }
+    }
+    all.push(("pictures", doom.state_hash()))
+    all
+}
+
+priv fn mix_cycle(c: doom.Cycle) needs { doom.Vars, std.Unsafe } { doom.mix_all([doom.bit(c.on_walls()), c.picture(), c.tics(), c.now(), c.first(), c.last()]) }
+
+test "Hexen's tables are those of the C" {
+    provide { doom.Engine, doom.Libc, doom.Vars, std.Unsafe } {
+        let _ = doom.make_memory()
+        open_tables()
+        // From the reference: see `tools/hexen levels`.
+        let wanted: [(str, u64); 4] = [
+            ("sprites", 0x3d0d86bafce29bad), ("states", 0xe0be8731b73fbbe1), ("kinds", 0x45bdc20951d8139d), ("weapons", 0xd4925b076db5234c),
+        ]
+        let found: Vec<(str, u64)> = table_sums()
+        for i in 0u64..wanted.len() { assert found[i].0 == wanted[i].0 && found[i].1 == wanted[i].1 }
+        doom.open_states()
+        doom.open_kinds()
+        doom.open_weapons()
+    }
+}

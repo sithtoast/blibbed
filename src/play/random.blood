@@ -29,7 +29,7 @@ priv const NUMBERS: [u8; 256] = [
 pub fn random() -> i32 needs { Vars, std.Unsafe } {
     let i: i32 = (prndindex() + 1) & 255
     set_prndindex(i)
-    NUMBERS[i.to_u64()].to_i32()
+    if is_hexen() { hexen.random_number(i) } else { NUMBERS[i.to_u64()].to_i32() }
 }
 
 /// From -255 to 255, mostly near 0. Takes two numbers.
@@ -44,7 +44,7 @@ pub fn random_spread() -> i32 needs { Vars, std.Unsafe } {
 pub fn other_random() -> i32 needs { Vars, std.Unsafe } {
     let i: i32 = (rndindex() + 1) & 255
     set_rndindex(i)
-    NUMBERS[i.to_u64()].to_i32()
+    if is_hexen() { hexen.random_number(i) } else { NUMBERS[i.to_u64()].to_i32() }
 }
 
 pub fn clear_random() needs { Vars, std.Unsafe } { set_rndindex(0); set_prndindex(0) }

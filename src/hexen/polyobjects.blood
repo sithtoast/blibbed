@@ -1,0 +1,205 @@
+/// Polyobjects: walls that move through the level together, such as doors that swing. In the level they stand apart, where nobody goes. Each
+/// has an anchor there and a start, and is moved from the one to the other as the level loads. Once Hexen's `po_man.c`.
+namespace hexen
+
+/// `LineRef.special`: the first line of a polyobject, whose others follow from corner to corner, and one that says its place among them.
+priv const LINE_FIRST: i32 = 1
+priv const LINE_IN_ORDER: i32 = 5
+/// The most parts of walls that one can have.
+priv const MOST_PARTS: i32 = 64
+
+/// Part `i` of a polyobject's walls.
+pub fn doom.PolyRef.part(p: doom.PolyRef, i: i32) -> doom.SegRef needs { std.Unsafe } { doom.SegRef { at: doom.load_at<u64>(p.parts(), i) } }
+
+/// Where its part `i` starts, from its middle.
+pub fn doom.PolyRef.corner(p: doom.PolyRef, i: i32) -> doom.VertexRef needs { std.Unsafe } { doom.VertexRef { at: p.corners() + i.to_u64() * doom.VERTEXREF_SIZE.to_u64() } }
+
+/// Makes the level's polyobjects from its things, which are in `lump`.
+@overflow(wrap)
+pub fn open_polys(lump: i32) needs { doom.Play } {
+    doom.set_poly_at_array(doom.level_memory(doom.polys(), doom.POLYREF_SIZE))
+    let at: u64 = doom.cache_lump(lump, doom.PU_STATIC).raw()
+    let count: i32 = doom.lump_size(lump) / doom.LEVELSPOT_SIZE
+    let n: i32 = 0
+    for i in 0i32..count {
+        let t: doom.LevelSpot = doom.LevelSpot { at: at + (i * doom.LEVELSPOT_SIZE).to_u64() }
+        if t.kind() != POLY_START && t.kind() != POLY_CRUSHER { continue }
+        let p: doom.PolyRef = doom.poly_at(n)
+        p.middle().set_x(t.x() << 16)
+        p.middle().set_y(t.y() << 16)
+        p.set_number(t.angle())
+        p.set_crush(t.kind() == POLY_CRUSHER)
+        find_parts(p)
+        n += 1
+    }
+    for i in 0i32..count {
+        let t: doom.LevelSpot = doom.LevelSpot { at: at + (i * doom.LEVELSPOT_SIZE).to_u64() }
+        if t.kind() == POLY_ANCHOR { bring_to_start(t.angle(), t.x() << 16, t.y() << 16) }
+    }
+    doom.release_lump(lump)
+    for i in 0i32..n { if doom.poly_at(i).corners() == 0 { doom.stop_with("PO_Init:  StartSpot located without an Anchor point: ${doom.poly_at(i).number()}\n") } }
+    doom.set_poly_block_array(doom.level_memory(doom.bmapwidth() * doom.bmapheight(), 8))
+    for i in 0i32..n { link(doom.poly_at(i)) }
+}
+
+/// Gives a polyobject its walls.
+priv fn find_parts(p: doom.PolyRef) needs { doom.Play } {
+    let found: Vec<u64> = follow(p)
+    if found.len() == 0 { found = in_order(p) }
+    if found.len() == 0 { doom.stop_with("SpawnPolyobj:  Poly ${p.number()} has no lines\n") }
+    let at: u64 = doom.alloc(found.len().to_i32() * 8, doom.PU_LEVEL, 0)
+    for i in 0u64..found.len() { doom.store_at<u64>(at, i.to_i32(), found[i]) }
+    p.set_parts(at)
+    p.set_numparts(found.len().to_i32())
+}
+
+/// The walls from a polyobject's first line on, from corner to corner until they are back where they began. None if no line says it's first.
+priv fn follow(p: doom.PolyRef) -> Vec<u64> needs { doom.Play } {
+    let found: Vec<u64> = []
+    let first: doom.SegRef = doom.NO_SEGREF
+    for i in 0i32..doom.numsegs() {
+        let line: doom.LineRef = doom.seg_at(i).linedef()
+        if line.special() == LINE_FIRST && line.arg(0) == p.number() { first = doom.seg_at(i); break }
+    }
+    if !first.some() { return found }
+    first.linedef().set_special(0)
+    first.linedef().set_arg(0, 0)
+    found.push(first.at)
+    let (x, y) = (first.v1().x(), first.v1().y())
+    let now: doom.VertexRef = first.v2()
+    while now.x() != x || now.y() != y {
+        let next: doom.SegRef = doom.NO_SEGREF
+        for i in 0i32..doom.numsegs() {
+            let v: doom.VertexRef = doom.seg_at(i).v1()
+            if v.x() == now.x() && v.y() == now.y() { next = doom.seg_at(i); break }
+        }
+        if !next.some() || found.len().to_i32() > doom.numsegs() { doom.stop_with("IterFindPolySegs:  Non-closed Polyobj located.\n") }
+        found.push(next.at)
+        now = next.v2()
+    }
+    let sounds: i32 = first.linedef().arg(2)
+    p.set_sequence(if sounds >= SECTOR_KINDS { 0 } else { sounds })
+    found
+}
+
+/// The walls whose lines say that they are a polyobject's, by the places those say.
+priv fn in_order(p: doom.PolyRef) -> Vec<u64> needs { doom.Play } {
+    let found: Vec<u64> = []
+    for place in 1i32..MOST_PARTS {
+        let (before, more) = (found.len(), false)
+        for i in 0i32..doom.numsegs() {
+            let line: doom.LineRef = doom.seg_at(i).linedef()
+            if line.special() != LINE_IN_ORDER || line.arg(0) != p.number() { continue }
+            if line.arg(1) == 0 { doom.stop_with("SpawnPolyobj:  Explicit line missing order number (probably ${place + 1}) in poly ${p.number()}.\n") }
+            if line.arg(1) != place { more = true; continue }
+            if found.len().to_i32() == MOST_PARTS { doom.stop_with("SpawnPolyobj:  psIndex > PO_MAXPOLYSEGS\n") }
+            found.push(doom.seg_at(i).at)
+        }
+        for i in before..found.len() {
+            let line: doom.LineRef = doom.SegRef { at: found[i] }.linedef()
+            line.set_special(0)
+            line.set_arg(0, 0)
+        }
+        if before == found.len() && more { doom.stop_with("SpawnPolyobj:  Missing explicit line $place for poly ${p.number()}\n") }
+    }
+    if found.len() == 0 { return found }
+    let first: doom.LineRef = doom.SegRef { at: found[0] }.linedef()
+    p.set_sequence(first.arg(3))
+    // The line now says which polyobject does as this one does.
+    first.set_arg(1, first.arg(2))
+    found
+}
+
+/// Moves polyobject `number` from its anchor at (`x`, `y`) to where it starts.
+@overflow(wrap)
+priv fn bring_to_start(number: i32, x: i32, y: i32) needs { doom.Play } {
+    let p: doom.PolyRef = doom.NO_POLYREF
+    for i in 0i32..doom.polys() { if doom.poly_at(i).number() == number { p = doom.poly_at(i); break } }
+    if !p.some() { doom.stop_with("TranslateToStartSpot:  Unable to match polyobj tag: $number\n") }
+    let count: i32 = p.numparts()
+    p.set_corners(doom.level_memory(count, doom.VERTEXREF_SIZE))
+    p.set_before(doom.level_memory(count, doom.VERTEXREF_SIZE))
+    let (dx, dy) = (x - p.middle().x(), y - p.middle().y())
+    let (sum_x, sum_y) = (0i32, 0i32)
+    doom.set_validcount(doom.validcount() + 1)
+    for i in 0i32..count {
+        let v: doom.VertexRef = p.part(i).v1()
+        let line: doom.LineRef = p.part(i).linedef()
+        if line.validcount() != doom.validcount() {
+            line.set_validcount(doom.validcount())
+            for side in [doom.BOX_TOP, doom.BOX_BOTTOM] { line.set_bbox(side, line.bbox(side) - dy) }
+            for side in [doom.BOX_LEFT, doom.BOX_RIGHT] { line.set_bbox(side, line.bbox(side) - dx) }
+        }
+        let moved: bool = false
+        for k in 0i32..i { if p.part(k).v1() == v { moved = true; break } }
+        if !moved {
+            v.set_x(v.x() - dx)
+            v.set_y(v.y() - dy)
+        }
+        sum_x += v.x() >> 16
+        sum_y += v.y() >> 16
+        p.corner(i).set_x(v.x() - p.middle().x())
+        p.corner(i).set_y(v.y() - p.middle().y())
+    }
+    let ss: doom.SubsectorRef = doom.subsector_of((sum_x / count) << 16, (sum_y / count) << 16)
+    if ss.poly().some() { doom.stop_with("PO_TranslateToStartSpot:  Multiple polyobjs in a single subsector.\n") }
+    ss.set_poly(p)
+}
+
+/// Puts a polyobject in the list of each block that it's in.
+@overflow(wrap)
+pub fn link(p: doom.PolyRef) needs { doom.Play } {
+    let first: doom.VertexRef = p.part(0).v1()
+    let (left, right, top, bottom) = (first.x(), first.x(), first.y(), first.y())
+    for i in 1i32..p.numparts() {
+        let v: doom.VertexRef = p.part(i).v1()
+        left = std.num.min(left, v.x())
+        right = std.num.max(right, v.x())
+        top = std.num.max(top, v.y())
+        bottom = std.num.min(bottom, v.y())
+    }
+    p.set_bbox(doom.BOX_LEFT, (left - doom.bmaporgx()) >> doom.BLOCK_SHIFT)
+    p.set_bbox(doom.BOX_RIGHT, (right - doom.bmaporgx()) >> doom.BLOCK_SHIFT)
+    p.set_bbox(doom.BOX_TOP, (top - doom.bmaporgy()) >> doom.BLOCK_SHIFT)
+    p.set_bbox(doom.BOX_BOTTOM, (bottom - doom.bmaporgy()) >> doom.BLOCK_SHIFT)
+    for y in p.bbox(doom.BOX_BOTTOM)..p.bbox(doom.BOX_TOP) + 1 {
+        for x in p.bbox(doom.BOX_LEFT)..p.bbox(doom.BOX_RIGHT) + 1 {
+            if x < 0 || x >= doom.bmapwidth() || y < 0 || y >= doom.bmapheight() { continue }
+            add_to_block(p, y * doom.bmapwidth() + x)
+        }
+    }
+}
+
+/// Puts a polyobject at the end of a block's list, or in a place that another has left.
+priv fn add_to_block(p: doom.PolyRef, block: i32) needs { doom.Play } {
+    let last: doom.PolyBlock = doom.NO_POLYBLOCK
+    let b: doom.PolyBlock = doom.poly_block(block)
+    while b.some() {
+        if !b.poly().some() { b.set_poly(p); return }
+        last = b
+        b = b.next()
+    }
+    b = doom.PolyBlock { at: doom.level_memory(1, doom.POLYBLOCK_SIZE) }
+    b.set_poly(p)
+    b.set_prev(last)
+    if last.some() { last.set_next(b) } else { doom.set_poly_block(block, b) }
+}
+
+/// Whether the moving thing can cross the walls of the polyobjects in a block, as `doom.check_line` has it.
+pub fn check_polys(x: i32, y: i32) -> bool needs { doom.Play } {
+    if x < 0 || y < 0 || x >= doom.bmapwidth() || y >= doom.bmapheight() { return true }
+    let b: doom.PolyBlock = doom.poly_block(y * doom.bmapwidth() + x)
+    while b.some() {
+        let p: doom.PolyRef = b.poly()
+        b = b.next()
+        if !p.some() || p.validcount() == doom.validcount() { continue }
+        p.set_validcount(doom.validcount())
+        for i in 0i32..p.numparts() {
+            let line: doom.LineRef = p.part(i).linedef()
+            if line.validcount() == doom.validcount() { continue }
+            line.set_validcount(doom.validcount())
+            if !doom.check_line(line) { return false }
+        }
+    }
+    true
+}

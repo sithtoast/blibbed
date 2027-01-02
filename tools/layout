@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Writes the three files that say where the game keeps what its parts share:
+"""Writes the four files that say where the game keeps what its parts share:
 
 src/play/layout.blood      the game's memory: its structures and variables, and the numbers of its things
 src/heretic/layout.blood   the numbers of Heretic's things
+src/hexen/layout.blood     the numbers of Hexen's things
 src/links.blood            how one part of the game asks another to do something
 
 Run it after changing the lists below, or after using a state, thing, picture, sound, song or action that
@@ -16,7 +17,8 @@ os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 # Types: i32 u32 u64 bool, i16 and smaller (which Blood code sees as i32), a name from this list (a
 # pointer to one), @Name (one held inside), and TYPE*N for N of them. "name=other:type" is a field in the
 # same place as another, or inside one, as in "other.field", and "+N" is N bytes that nothing uses.
-# Doom and Heretic share them. What only Heretic has is at the end of each, after a |, so that Doom's stay where they were.
+# The games share them. What only Heretic has is at the end of each, after a |, and what only Hexen has after another, so that the
+# others stay where they were.
 STRUCTS = [
     ("Picture", "A picture in the WAD.",
      "width:i16 height:i16 leftoffset:i16 topoffset:i16"),
@@ -37,7 +39,9 @@ STRUCTS = [
      "kind:i32 info:MobjInfo tics:i32 state:State flags:i32 health:i32 movedir:i32 movecount:i32 target:Mobj "
      "reactiontime:i32 threshold:i32 player:Player lastlook:i32 spawnpoint:@MapThing tracer:Mobj "
      # What the last two are depends on the kind of thing: a number, or another thing.
-     "| flags2:i32 damage:i32 special1:u64 special2:u64"),
+     "| flags2:i32 damage:i32 special1:u64 special2:u64 "
+     # The kind of floor it stays on, how deep it stands, the number that scripts know it by, and what it does when it dies or is taken.
+     "| floorpic:i32 floorclip:i32 number:i32 special:i32 arg:u8*5"),
     ("Command", "What a player does in a tic.",
      "forward:i8 side:i8 turn:i16 letter:u8 buttons:u8 consistancy:u8 | lookfly:u8 artifact:u8 +6"),
     ("Psp", "The weapon in a player's hands, or its flash.",
@@ -53,7 +57,10 @@ STRUCTS = [
      # Heretic has more powers and kinds of ammunition, so it has lists of its own for them, which start with h_.
      "| h_power:i32*9 h_ammo:i32*6 h_maxammo:i32*6 flyheight:i32 lookdir:i32 centering:bool artifact_kind:i32*14 "
      "artifact_count:i32*14 artifact_kinds:i32 artifacts:i32 ready_artifact:i32 messagetics:i32 flamecount:i32 "
-     "chickentics:i32 chickenpeck:i32 rain:Mobj*2"),
+     "chickentics:i32 chickenpeck:i32 rain:Mobj*2 "
+     # Hexen's armour is in four parts, and its keys and the pieces of the fourth weapon are bits. It has Heretic's list of powers.
+     "| class:i32 armor:i32*4 bag_kind:i32*33 bag_count:i32*33 keys:i32 pieces:i32 mana:i32*2 ultimate_message:bool "
+     "yellow_message:bool poisoncount:i32 poisoner:Mobj morphtics:i32 jumptics:i32 worldtimer:i32"),
     ("Weapon", "A kind of weapon: what it shoots, and the states in which it comes up, goes down, waits, shoots and flashes. "
      "Then, for Heretic, the state for when it goes on shooting.",
      "ammo:i32 up:i32 down:i32 ready:i32 attack:i32 flash:i32 | hold:i32"),
@@ -66,16 +73,16 @@ STRUCTS = [
     ("SectorRef", "An area with one floor and ceiling.",
      "floorheight:i32 ceilingheight:i32 floorpic:i16 ceilingpic:i16 lightlevel:i16 special:i16 tag:i16 "
      "soundtraversed:i32 soundtarget:Mobj blockbox:i32*4 soundorg:@SoundOrigin validcount:i32 thinglist:Mobj "
-     "specialdata:u64 linecount:i32 lines:u64"),
+     "specialdata:u64 linecount:i32 lines:u64 | | sequence:i32"),
     ("SoundOrigin", "Where an area's sounds come from.",
      "thinker:@Thinker x:i32 y:i32 +4"),
     ("SideRef", "One side of a line.",
      "textureoffset:i32 rowoffset:i32 toptexture:i16 bottomtexture:i16 midtexture:i16 sector:SectorRef"),
     ("LineRef", "A line: a wall, or an edge you can cross.",
      "v1:VertexRef v2:VertexRef dx:i32 dy:i32 flags:i16 special:i16 tag:i16 sidenum:i32*2 bbox:i32*4 slopetype:i32 "
-     "frontsector:SectorRef backsector:SectorRef validcount:i32 +8"),
+     "frontsector:SectorRef backsector:SectorRef validcount:i32 +8 | | arg:u8*5"),
     ("SubsectorRef", "Part of a sector, with no inward corners.",
-     "sector:SectorRef numlines:i32 firstline:i32"),
+     "sector:SectorRef numlines:i32 firstline:i32 | | poly:PolyRef"),
     ("SegRef", "Part of a side.",
      "v1:VertexRef v2:VertexRef offset:i32 angle:u32 sidedef:SideRef linedef:LineRef frontsector:SectorRef "
      "backsector:SectorRef"),
@@ -119,6 +126,31 @@ STRUCTS = [
      "thinker:@Thinker sector:SectorRef minlight:i32 maxlight:i32 direction:i32"),
     ("MapSpot", "A place in a level of Heretic where something may appear later.",
      "x:i32 y:i32 angle:u32"),
+    ("LevelSpot", "Where a level of Hexen says to put a thing, as it is in the WAD: the number that scripts know it by, and what it does.",
+     "number:i16 x:i16 y:i16 height:i16 angle:i16 kind:i16 options:i16 special:u8 arg:u8*5"),
+    ("WorldMap", "What Hexen's MAPINFO says about a level. The song is as in SNDINFO.",
+     "cluster:i16 warp:i16 next:i16 track:i16 name:u8*32 sky:i32*2 sky_speed:i32*2 two_skies:bool lightning:bool "
+     "fade:i32 song:u8*10"),
+    ("Cycle", "A wall or flat of Hexen's that changes, and which of `cycle_frame` it goes through.",
+     "on_walls:bool picture:i32 tics:i32 now:i32 first:i32 last:i32"),
+    ("CycleFrame", "One picture of those, and how long it shows: up to 65535 tics, or from that times 65536.",
+     "picture:i32 tics:i32"),
+    ("NumberedLine", "A line that Hexen's scripts know by a number.",
+     "line:LineRef number:i32"),
+    ("PolyRef", "A polyobject: walls that move together through a level of Hexen's. `corners` has where each of its parts starts, from the middle.",
+     "parts:u64 numparts:i32 middle:@SoundOrigin corners:u64 before:u64 angle:u32 number:i32 bbox:i32*4 validcount:i32 "
+     "crush:bool sequence:i32 specialdata:u64"),
+    ("PolyBlock", "One of the polyobjects in a block.",
+     "poly:PolyRef next:PolyBlock prev:PolyBlock"),
+    ("Phase", "A light that glows through a list of levels.",
+     "thinker:@Thinker sector:SectorRef index:i32 base:i32"),
+    ("Script", "A script of a level of Hexen's that runs: who and what started it, and where it is.",
+     "thinker:@Thinker activator:Mobj line:LineRef side:i32 number:i32 place:i32 delay:i32 stack:i32*32 depth:i32 "
+     "variable:i32*10 at_word:i32"),
+    ("ScriptInfo", "A script that a level of Hexen's has: where it starts, and whether it runs.",
+     "number:i32 start:i32 args:i32 state:i32 awaits:i32"),
+    ("LaterScript", "A script that is to start once another level does.",
+     "map:i32 number:i32 arg:u8*4"),
 ]
 
 # The game's variables, as "name:type". TYPE[N] is an array and TYPE^ a pointer to the first of many; both
@@ -169,8 +201,8 @@ numvertexes:i32 numsegs:i32 numsectors:i32 numsubsectors:i32 numnodes:i32 numlin
 bmapwidth:i32 bmapheight:i32 bmaporgx:i32 bmaporgy:i32 blockmap:i32^ blockmaplump:i32^ blocklink:Mobj^@ rejectmatrix:u8^
 null_sector:@SectorRef
 
-# The things in it, and what moves. Heretic has the most states and kinds of things.
-state_at:State[1208] info_at:MobjInfo[161] thinkercap:@Thinker nobody:@Mobj
+# The things in it, and what moves. Hexen has the most states and kinds of things.
+state_at:State[2846] info_at:MobjInfo[398] thinkercap:@Thinker nobody:@Mobj
 itemrespawn:MapThing[128] itemrespawntime:i32[128] iquehead:i32 iquetail:i32
 active_plat:Plat[1024]@ active_ceiling:Ceiling[30]@ button_at:Button[256] switchlist:i32[2050] numswitches:i32
 anim_at:Anim[1025] lastanim:u64 numlinespecials:i16 linespecial:LineRef[8192]@ level_timer:bool level_time_count:i32 donut_told:bool
@@ -247,6 +279,28 @@ lava:Mobj
 ammo_most:i32[6] weapon_brings:i32[9] sound_matters:i32[142] sound_most:i32[142]
 # What has left the level but may still be pointed to: the last of a chain, how many, and how many make it look for some to free.
 dropped:Thinker drops:i32 drop_limit:i32 puff_kind:i32
+
+# Only for Hexen (src/hexen/). The kind of hero each player is, whether that changes each time in a deathmatch, and which of the level's
+# eight groups of starts is used, of eight players each.
+class_of:i32[4] changes_class:bool start_group:i32 start_spot:LevelSpot[64] deathmatch_spot:LevelSpot[16] deathmatch_spots:i32
+# What MAPINFO says: about each level, how many there are, and the CD's tracks for what isn't a level.
+world_map:WorldMap[100] world_maps:i32 cd_track:i32[6]
+# The two skies, how fast each moves and how far it has, whether both show, and whether what glows does so in this level's light.
+sky_now:i32[2] sky_speed:i32[2] sky_moved:i32[2] two_skies:bool full_bright:bool
+# What changes on walls and floors.
+cycle:Cycle[20] cycles:i32 cycle_frame:CycleFrame[96]
+# Lightning: whether the level has any, how long until the next, how long one still lasts, and how light each sector was.
+has_lightning:bool next_lightning:i32 lightning_now:i32 light_before:i32^
+# The polyobjects, and those in each block.
+poly_at:PolyRef^ polys:i32 poly_block:PolyBlock^@
+# The level's scripts, their code, its words and the numbers it keeps, those that last from one level to the next, and what is to start later.
+script_info:ScriptInfo^ scripts:i32 script_code:u64 script_size:i32 script_text:i32^ script_texts:i32
+level_number:i32[32] world_number:i32[64] later_script:LaterScript[21]
+# What scripts know by numbers: things, to a 0, and lines. Then the bodies that can go, and how many there have been.
+thing_number:i32[201] numbered_thing:Mobj[200]@ numbered_line:NumberedLine[64] numbered_lines:i32 old_body:Mobj[64]@ old_bodies:i32
+# The name of the recording for each sound, as a key. Then the sounds of what moves: which list each kind has and the sound at its end, and
+# where each list starts in the last.
+sound_lump:u64[245] sequence_list:i32[21] sequence_end:i32[21] sequence_start:i32[128] sequence_step:i32[4096]
 """
 
 # What stays when the program goes from one game to another: a second list like that.
@@ -424,8 +478,8 @@ SMALL = {"i8": "to_i8", "u8": "to_u8", "i16": "to_i16", "u16": "to_u16"}
 SIZES = {"i8": 1, "u8": 1, "i16": 2, "u16": 2, "i32": 4, "u32": 4, "bool": 4, "u64": 8, "i64": 8}
 names = {s[0] for s in STRUCTS}
 
-# All the Blood code but what this writes, to see what it uses. What is in src/heretic/ has a namespace of its own.
-WRITTEN = ("src/play/layout.blood", "src/links.blood", "src/heretic/layout.blood")
+# All the Blood code but what this writes, to see what it uses. What is in src/heretic/ and src/hexen/ has a namespace of its own.
+WRITTEN = ("src/play/layout.blood", "src/links.blood", "src/heretic/layout.blood", "src/hexen/layout.blood")
 code = {}
 for folder, _, files in sorted(os.walk("src")):
     for f in sorted(files):
@@ -578,22 +632,29 @@ numbers = {
         "SFX": table("src/heretic/names.blood", "pub const SOUNDS", r"// SFX_(\w+)$"),
         "MUS": table("src/heretic/names.blood", "pub const SONGS", r"// MUS_(\w+)$"),
     },
+    # Its songs have no numbers: SNDINFO says which each level has.
+    "hexen": {
+        "S": table("src/hexen/states.blood", "pub const STATES", r"// S_(\w+)$"),
+        "SPR": table("src/hexen/states.blood", "pub const SPRITE_NAMES", r'"(\w{4})"'),
+        "MT": table("src/hexen/kinds.blood", "priv const KINDS", r"// MT_(\w+)$"),
+        "SFX": table("src/hexen/names.blood", "pub const SOUNDS", r"// SFX_(\w+)$"),
+    },
 }
 # What states do. The numbers go by the order in that table, so nothing should save them.
-for game, path in ("doom", "src/play/states.blood"), ("heretic", "src/heretic/states.blood"):
+for game, path in ("doom", "src/play/states.blood"), ("heretic", "src/heretic/states.blood"), ("hexen", "src/hexen/states.blood"):
     numbers[game]["ACT"] = [None] + list(dict.fromkeys(re.findall(r"\bACT_([A-Z0-9_]+)", code[path])))
     for name, kind in ("state_at", "S"), ("info_at", "MT"):
         if len(numbers[game][kind]) > int(re.search(rf"\b{name}:\w+\[(\d+)\]", GLOBALS)[1]): sys.exit(f"layout: {name} has too little room for {game}")
 
 
 def constants(game):
-    """The numbers that a game's code uses, or the other's with its name before them."""
+    """The numbers that a game's code uses, or another's with its name before them."""
     used, own = set(), set()
     for path, text in bare.items():
-        here = "heretic" if path.startswith("src/heretic/") else "doom"
+        here = next((g for g in numbers if path.startswith(f"src/{g}/")), "doom")
         if here == game: own |= set(re.findall(r"const (\w+)", text))
-        used |= {n for of, n in re.findall(r"(?:\b(doom|heretic)\.)?\b((?:%s)_[A-Z0-9_]+)\b" % "|".join(numbers[game]), text) if (of or here) == game}
-    out = [f"pub const {what}: i32 = {len(numbers[game][kind])}" for what, kind in (("MOBJ_KINDS", "MT"), ("SOUND_COUNT", "SFX"), ("SONG_COUNT", "MUS"))]
+        used |= {n for of, n in re.findall(r"(?:\b(doom|heretic|hexen)\.)?\b((?:%s)_[A-Z0-9_]+)\b" % "|".join(numbers[game]), text) if (of or here) == game}
+    out = [f"pub const {what}: i32 = {len(numbers[game][kind])}" for what, kind in (("MOBJ_KINDS", "MT"), ("SOUND_COUNT", "SFX"), ("SONG_COUNT", "MUS")) if kind in numbers[game]]
     for n in sorted(used - own):
         kind, _, rest = n.partition("_")
         if rest not in numbers[game][kind]: sys.exit(f"layout: there is no {n} in {game}")
@@ -623,6 +684,11 @@ with open(WRITTEN[2], "w") as f:
 namespace heretic
 
 """ + constants("heretic"))
+with open(WRITTEN[3], "w") as f:
+    f.write("""/// The numbers of Hexen's states, things, pictures, sounds and actions. Written by tools/layout; don't edit.
+namespace hexen
+
+""" + constants("hexen"))
 
 ALL = "Engine, Host, Libc, Parts, Vars, std.Unsafe"
 # Sockets and the names of computers, only for the part that plays with others.

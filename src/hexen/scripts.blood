@@ -1,0 +1,63 @@
+/// A level's scripts, which are in its lump BEHAVIOR. Once part of Hexen's `p_acs.c`.
+namespace hexen
+
+/// Scripts with numbers from here on start with the level. Their own numbers are less by this.
+priv const STARTS_ITSELF: i32 = 1000
+priv const MOST_ARGS: i32 = 3
+/// What is in the level has a second to get ready.
+priv const WAITS: i32 = 35
+
+/// The next number of the lump, where `at` is.
+priv fn next_number(mut at: i32) -> i32 needs { doom.Engine, doom.Vars, std.Unsafe } {
+    if at < 0 || at > doom.script_size() - 4 { doom.stop_with("ACS: unexpectedly reached end of ACS lump") }
+    let n: i32 = doom.lump_i32(doom.script_code() + at.to_u64())
+    at += 4
+    n
+}
+
+/// The same, where that is a place in the lump.
+priv fn next_place(mut at: i32) -> i32 needs { doom.Engine, doom.Vars, std.Unsafe } {
+    let n: i32 = next_number(mut at)
+    if n < 0 || n >= doom.script_size() { doom.stop_with("ACS: invalid lump offset: $n >= ${doom.script_size()}") }
+    n
+}
+
+/// Loads the scripts, and starts those that start with the level.
+pub fn load_scripts(lump: i32) needs { doom.Play } {
+    doom.set_script_code(doom.cache_lump(lump, doom.PU_LEVEL).raw())
+    doom.set_script_size(doom.lump_size(lump))
+    let start: i32 = 4
+    let at: i32 = next_number(mut start)
+    let count: i32 = next_number(mut at)
+    doom.set_scripts(count)
+    doom.set_script_texts(0)
+    if count == 0 { return }
+    doom.set_script_info_array(doom.alloc(count * doom.SCRIPTINFO_SIZE, doom.PU_LEVEL, 0))
+    for i in 0i32..count {
+        let s: doom.ScriptInfo = doom.script_info(i)
+        let number: i32 = next_number(mut at)
+        let itself: bool = number >= STARTS_ITSELF
+        s.set_number(if itself { number - STARTS_ITSELF } else { number })
+        s.set_start(next_place(mut at))
+        s.set_args(std.num.min(next_number(mut at), MOST_ARGS))
+        s.set_state(if itself { SCRIPT_RUNNING } else { SCRIPT_RESTING })
+        s.set_awaits(0)
+        if itself { start_by_itself(i) }
+    }
+    let texts: i32 = next_number(mut at)
+    if texts < 0 { doom.stop_with("ACS: negative string count $texts") }
+    doom.set_script_texts(texts)
+    doom.set_script_text_array(doom.alloc(texts * 4, doom.PU_LEVEL, 0))
+    for i in 0i32..texts { doom.set_script_text(i, next_place(mut at)) }
+    for i in 0i32..32 { doom.set_level_number(i, 0) }
+}
+
+/// Starts script `i` of the level, which nobody and nothing has set off.
+priv fn start_by_itself(i: i32) needs { doom.Play } {
+    let s: doom.Script = doom.Script { at: doom.new_thinker(doom.SCRIPT_SIZE, doom.RUN_SCRIPT).at }
+    doom.clear(s.at + doom.THINKER_SIZE.to_u64(), doom.SCRIPT_SIZE - doom.THINKER_SIZE)
+    s.set_number(doom.script_info(i).number())
+    s.set_delay(WAITS)
+    s.set_place(i)
+    s.set_at_word(doom.script_info(i).start())
+}

@@ -76,8 +76,8 @@ priv fn game_called(name: str) -> i32 {
 
 /// Works out which game it is, and how much of it, from its name and its lumps.
 priv fn identify(wad: str) needs { Play } {
-    // Heretic's levels are called as Doom's are, so look for its own lump first.
-    let game: i32 = if has_lump(HERETIC_LUMP) { HERETIC } else { game_called(file_name(wad)) }
+    // Heretic's levels are called as Doom's are, and Hexen's as Doom II's, so look for their own lumps first.
+    let game: i32 = if has_lump(HERETIC_LUMP) { HERETIC } else if has_lump(HEXEN_LUMP) { HEXEN } else { game_called(file_name(wad)) }
     if game == UNKNOWN {
         for i in 0u64..lump_count().to_u64() {
             let key: u64 = key_of(lump_at(i).read().name)
@@ -87,6 +87,7 @@ priv fn identify(wad: str) needs { Play } {
         if game == UNKNOWN { stop_with("Unknown or invalid IWAD file.") }
     }
     set_gamemission(game)
+    if game == HEXEN { set_gamemode(COMMERCIAL); return }
     if game == HERETIC { set_gamemode(if !has_lump("E2M1") { SHAREWARE } else if has_lump("EXTENDED") { RETAIL } else { REGISTERED }); return }
     if first_doom() {
         set_gamemode(if find_lump(key_of("e4m1")) > 0 { RETAIL } else if find_lump(key_of("e3m1")) > 0 { REGISTERED } else { SHAREWARE })
@@ -105,6 +106,7 @@ priv fn identify(wad: str) needs { Play } {
 /// Chooses which of the original programs to imitate.
 priv fn choose_program() needs { Play } {
     if is_heretic() { set_gameversion(EXE_HERETIC); return }
+    if is_hexen() { set_gameversion(EXE_HEXEN); return }
     let p: i32 = option("-gameversion", 1)
     if p != 0 {
         let asked: str = argument(p + 1)
@@ -370,6 +372,18 @@ priv fn Demo.start_heretic(mut d: Demo, mut t: Title) -> bool needs { Play } {
     false
 }
 
+/// Loads each of Hexen's levels, for tests, and then quits. Nobody can play it yet: see `check_iwad`.
+priv fn try_hexen() needs { Play } {
+    hexen.open_tables()
+    make_hash()
+    hexen.read_sounds()
+    hexen.read_sequences()
+    open_renderer()
+    hexen.open_play()
+    hexen.try_levels()
+    quit_game()
+}
+
 /// Plays a demo and then quits, or with "-timedemo" times it. Says whether nothing should be drawn.
 priv fn Demo.play_only(mut d: Demo, name: [u8; 8]) -> bool needs { Play } {
     d.play_later(name)
@@ -403,6 +417,7 @@ pub fn Demo.start_up(mut d: Demo, mut t: Title) -> bool needs { Play } {
     identify(wad)
     choose_program()
     if is_heretic() { return d.start_heretic(mut t) }
+    if is_hexen() { try_hexen() }
     open_states()
     open_kinds()
     open_weapons()

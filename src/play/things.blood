@@ -55,8 +55,8 @@ priv fn run_states(m: Mobj, first: i32) -> bool needs { Play } {
         m.set_frame(state.frame())
         if state.action() != 0 { act(state.action().to_i32(), m) }
         n = state.next()
-        // In Heretic, a state with no time only ends in the thing's turn.
-        if m.tics() != 0 || is_heretic() { return true }
+        // In Heretic and Hexen, a state with no time only ends in the thing's turn.
+        if m.tics() != 0 || is_heretic() || is_hexen() { return true }
     }
     true
 }
@@ -265,7 +265,7 @@ pub fn spawn_mobj(x: i32, y: i32, z: i32, kind: i32) -> Mobj needs { Play } {
     m.set_flags(info.flags())
     m.set_health(info.spawnhealth())
     if gameskill() != SK_NIGHTMARE { m.set_reactiontime(info.reactiontime()) }
-    m.set_lastlook(random() % MAX_PLAYERS)
+    m.set_lastlook(random() % (if is_hexen() { hexen.START_PLAYERS } else { MAX_PLAYERS }))
     // The state's action doesn't run, as the thing isn't in the level yet.
     let state: State = state_at(info.spawnstate())
     m.set_state(state)
@@ -276,7 +276,7 @@ pub fn spawn_mobj(x: i32, y: i32, z: i32, kind: i32) -> Mobj needs { Play } {
     m.set_floorz(m.sector().floorheight())
     m.set_ceilingz(m.sector().ceilingheight())
     m.set_z(if z == ON_FLOOR { m.floorz() } else if z == ON_CEILING { m.ceilingz() - info.height() } else { z })
-    if is_heretic() { heretic.finish_mobj(m, z) }
+    if is_heretic() { heretic.finish_mobj(m, z) } else if is_hexen() { hexen.finish_mobj(m, z) }
     let t: Thinker = Thinker { at: m.at }
     t.set_run(RUN_THING)
     add_thinker(t)
@@ -286,7 +286,7 @@ pub fn spawn_mobj(x: i32, y: i32, z: i32, kind: i32) -> Mobj needs { Play } {
 /// Takes a thing out of the level. Items are noted, to come back in some deathmatches.
 @overflow(wrap)
 pub fn remove_mobj(m: Mobj) needs { Play } {
-    if !is_heretic() && m.has(MF_SPECIAL) && !m.has(MF_DROPPED) && m.kind() != MT_INV && m.kind() != MT_INS {
+    if !is_heretic() && !is_hexen() && m.has(MF_SPECIAL) && !m.has(MF_DROPPED) && m.kind() != MT_INV && m.kind() != MT_INS {
         let head: i32 = iquehead()
         itemrespawn(head).set_from(m.spawnpoint())
         set_itemrespawntime(head, leveltime())
@@ -300,7 +300,7 @@ pub fn remove_mobj(m: Mobj) needs { Play } {
 }
 
 /// How many kinds of things the game has.
-pub fn kind_count() -> i32 needs { Vars, std.Unsafe } { if is_heretic() { heretic.MOBJ_KINDS } else { MOBJ_KINDS } }
+pub fn kind_count() -> i32 needs { Vars, std.Unsafe } { if is_heretic() { heretic.MOBJ_KINDS } else if is_hexen() { hexen.MOBJ_KINDS } else { MOBJ_KINDS } }
 
 /// The kind of thing with a number in the level format, or `kind_count()`.
 pub fn kind_numbered(n: i32) -> i32 needs { Vars, std.Unsafe } {

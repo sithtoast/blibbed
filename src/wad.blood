@@ -185,7 +185,7 @@ priv fn need_lump(n: u32, who: str) needs { Engine, Vars, std.Unsafe } {
     if n >= lump_count() { stop_with("$who: ${n.to_i32()} >= numlumps") }
 }
 
-priv fn read_lump(n: u32, into: std.ffi.MutPtr<u8>) needs { Engine, Libc, Vars, std.Unsafe } {
+pub fn read_lump(n: u32, into: std.ffi.MutPtr<u8>) needs { Engine, Libc, Vars, std.Unsafe } {
     need_lump(n, "W_ReadLump")
     let lump: Lump = lump_at(n.to_u64()).read()
     let got: i32 = read_file(lump.file, lump.position.to_u32().to_u64(), into, lump.size.to_i64().to_u64()).to_i32()
@@ -369,14 +369,18 @@ priv fn replace_lump(mut lumps: Vec<Lump>, between: (i64, i64), lump: Lump) -> b
 
 /// A lump that only Heretic has.
 pub const HERETIC_LUMP: str = "IMPXA1"
-/// One that only its newest version has. That has wider pictures than the original could draw, and more.
+/// One that only Hexen has.
+pub const HEXEN_LUMP: str = "ETTNA1"
+/// One that only Heretic's newest version has. That has wider pictures than the original could draw, and more.
 pub const NEWEST_LUMP: str = "KEX_MAPS"
 
 /// Stops with a message when the WAD belongs to a game that can't be played here.
 pub fn check_iwad() needs { Engine, Vars, std.Unsafe } {
     // Each with a lump only it has.
-    let others: [(str, u64); 2] = [("Hexen", key_of("ETTNA1")), ("Strife", key_of("AGRDA1"))]
+    let others: [(str, u64); 2] = [("Hexen", key_of(HEXEN_LUMP)), ("Strife", key_of("AGRDA1"))]
     for (game, key) in others {
+        // Tests can already load Hexen's levels.
+        if key == key_of(HEXEN_LUMP) && level_file() != 0 { continue }
         if find_lump(key) >= 0 { stop_with("\nThis is a $game IWAD file, and this is doom.\nThis isn't going to work.") }
     }
     if find_lump(key_of(HERETIC_LUMP)) >= 0 && find_lump(key_of(NEWEST_LUMP)) >= 0 { stop_with("\nThis is the newest version of Heretic, which can't be played here yet.\nThe one for DOS can. Steam puts it in Heretic + Hexen/dos/base/heretic.") }

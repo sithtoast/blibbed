@@ -1,0 +1,67 @@
+/// Hexen's weapons. Once its `p_pspr.c`.
+namespace hexen
+
+/// What each weapon uses up, and the states in which it comes up, goes down, waits, strikes, goes on striking and flashes: each of the
+/// four weapons for the fighter, the cleric, the mage and a pig.
+priv const WEAPONS: [(i32, i32, i32, i32, i32, i32, i32); 16] = [
+    (MANA_NONE, S_PUNCHUP, S_PUNCHDOWN, S_PUNCHREADY, S_PUNCHATK1_1, S_PUNCHATK1_1, S_NULL),
+    (MANA_NONE, S_CMACEUP, S_CMACEDOWN, S_CMACEREADY, S_CMACEATK_1, S_CMACEATK_1, S_NULL),
+    (MANA_NONE, S_MWANDUP, S_MWANDDOWN, S_MWANDREADY, S_MWANDATK_1, S_MWANDATK_1, S_NULL),
+    (MANA_NONE, S_SNOUTUP, S_SNOUTDOWN, S_SNOUTREADY, S_SNOUTATK1, S_SNOUTATK1, S_NULL),
+    (MANA_NONE, S_FAXEUP, S_FAXEDOWN, S_FAXEREADY, S_FAXEATK_1, S_FAXEATK_1, S_NULL),
+    (MANA_1, S_CSTAFFUP, S_CSTAFFDOWN, S_CSTAFFREADY, S_CSTAFFATK_1, S_CSTAFFATK_1, S_NULL),
+    (MANA_1, S_CONEUP, S_CONEDOWN, S_CONEREADY, S_CONEATK1_1, S_CONEATK1_3, S_NULL),
+    (MANA_NONE, S_SNOUTUP, S_SNOUTDOWN, S_SNOUTREADY, S_SNOUTATK1, S_SNOUTATK1, S_NULL),
+    (MANA_NONE, S_FHAMMERUP, S_FHAMMERDOWN, S_FHAMMERREADY, S_FHAMMERATK_1, S_FHAMMERATK_1, S_NULL),
+    (MANA_2, S_CFLAMEUP, S_CFLAMEDOWN, S_CFLAMEREADY1, S_CFLAMEATK_1, S_CFLAMEATK_1, S_NULL),
+    (MANA_2, S_MLIGHTNINGUP, S_MLIGHTNINGDOWN, S_MLIGHTNINGREADY, S_MLIGHTNINGATK_1, S_MLIGHTNINGATK_1, S_NULL),
+    (MANA_NONE, S_SNOUTUP, S_SNOUTDOWN, S_SNOUTREADY, S_SNOUTATK1, S_SNOUTATK1, S_NULL),
+    (MANA_BOTH, S_FSWORDUP, S_FSWORDDOWN, S_FSWORDREADY, S_FSWORDATK_1, S_FSWORDATK_1, S_NULL),
+    (MANA_BOTH, S_CHOLYUP, S_CHOLYDOWN, S_CHOLYREADY, S_CHOLYATK_1, S_CHOLYATK_1, S_NULL),
+    (MANA_BOTH, S_MSTAFFUP, S_MSTAFFDOWN, S_MSTAFFREADY, S_MSTAFFATK_1, S_MSTAFFATK_1, S_NULL),
+    (MANA_NONE, S_SNOUTUP, S_SNOUTDOWN, S_SNOUTREADY, S_SNOUTATK1, S_SNOUTATK1, S_NULL),
+]
+
+/// Puts the weapons where the game keeps them.
+pub fn open_weapons() needs { doom.Vars, std.Unsafe } {
+    let i: i32 = 0
+    for (mana, up, down, ready, attack, hold, flash) in WEAPONS {
+        let w: doom.Weapon = doom.weapon_at(i)
+        w.set_ammo(mana)
+        w.set_up(up)
+        w.set_down(down)
+        w.set_ready(ready)
+        w.set_attack(attack)
+        w.set_hold(hold)
+        w.set_flash(flash)
+        i += 1
+    }
+}
+
+/// Weapon `n` of a player of some class.
+pub fn weapon_of(n: i32, class: i32) -> doom.Weapon needs { doom.Vars, std.Unsafe } { doom.weapon_at(n * CLASSES + class) }
+
+/// Whether a fighter's axe glows, which it does with blue mana.
+priv fn axe_glows(p: doom.Player, weapon: i32) -> bool needs { std.Unsafe } { p.class() == PCLASS_FIGHTER && weapon == WP_SECOND && p.mana(MANA_1) != 0 }
+
+/// Starts raising the weapon the player is changing to.
+pub fn bring_up(p: doom.Player) needs { doom.Play } {
+    if p.pendingweapon() == doom.NO_CHANGE { p.set_pendingweapon(p.readyweapon()) }
+    let next: i32 = p.pendingweapon()
+    p.set_pendingweapon(doom.NO_CHANGE)
+    p.psprite(doom.WEAPON).set_sy(doom.LOW)
+    doom.set_sprite_state(p, doom.WEAPON, if axe_glows(p, next) { S_FAXEUP_G } else { weapon_of(next, p.class()).up() })
+}
+
+/// Raises the weapon a little, until it's up.
+@overflow(wrap)
+priv fn raise_weapon(p: doom.Player, w: doom.Psp) needs { doom.Play } {
+    w.set_sy(w.sy() - doom.RAISE_SPEED)
+    if w.sy() > doom.HIGH { return }
+    w.set_sy(doom.HIGH)
+    let ready: i32 = p.readyweapon()
+    doom.set_sprite_state(p, doom.WEAPON, if axe_glows(p, ready) { S_FAXEREADY_G } else { weapon_of(ready, p.class()).ready() })
+}
+
+/// Does a weapon's action. Only the one that a level starts with is here yet.
+pub fn act_weapon(n: i32, p: doom.Player, w: doom.Psp) needs { doom.Play } { if n == ACT_RAISE { raise_weapon(p, w) } }

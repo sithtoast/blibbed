@@ -1,0 +1,251 @@
+/// For tests: a hash of the state of a game of Hexen and one of the shape of its level, and a try at loading each level, for
+/// `tools/hexen levels`. The C that it's compared with mixes in the same numbers.
+namespace hexen
+
+priv const FIRST_HASH: u64 = 0xcbf29ce484222325
+
+/// How each level is tried: with how many players, whether there are monsters, whether it's a deathmatch, whether that changes what
+/// each player is, and what the four are.
+priv const WAYS: [(i32, bool, i32, bool, [i32; 4]); 8] = [
+    (1, true, 0, false, [0, 0, 0, 0]), (1, true, 0, false, [1, 0, 0, 0]), (1, true, 0, false, [2, 0, 0, 0]), (1, false, 0, false, [0, 0, 0, 0]),
+    (4, true, 0, false, [0, 1, 2, 0]), (2, true, 0, false, [1, 1, 0, 0]), (4, true, 1, false, [2, 0, 1, 1]), (3, true, 1, true, [0, 1, 2, 0]),
+]
+
+priv fn number_of(s: doom.SectorRef) -> i32 needs { doom.Vars, std.Unsafe } { if s.some() { s.index() } else { -1 } }
+
+/// The state of the game, as `doom.tour_hash` has it for Doom.
+pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
+    doom.set_hashed_tic(doom.gametic())
+    doom.set_state_hash(FIRST_HASH)
+    doom.mix_all([
+        doom.gamestate(), doom.gamemap(), doom.rndindex(), doom.prndindex(), doom.leveltime(), doom.gameepisode(), doom.gameskill(), doom.paused(),
+        doom.bit(doom.usergame()), doom.bit(doom.viewactive()), doom.bit(doom.netgame()), doom.bit(doom.deathmatch() != 0), doom.bit(doom.demoplayback()),
+        doom.consoleplayer(), doom.displayplayer(), doom.bit(doom.inventory_open()), doom.inventory_at(), doom.inventory_place(), doom.torch(),
+        doom.torch_change(), doom.level_time_count(), doom.start_group(),
+    ])
+    if doom.gamestate() != doom.GS_LEVEL || !doom.thinkercap().next().some() { return doom.state_hash() }
+    doom.mix_all([
+        doom.sky_now(0), doom.sky_now(1), doom.sky_speed(0), doom.sky_speed(1), doom.sky_moved(0), doom.sky_moved(1), doom.bit(doom.two_skies()),
+        doom.bit(doom.full_bright()), doom.bit(doom.has_lightning()), doom.lightning_now(), if doom.has_lightning() { doom.next_lightning() } else { 0 },
+    ])
+    for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { mix_player(doom.player_at(i)) } }
+    for i in 0i32..doom.numsectors() {
+        let s: doom.SectorRef = doom.sector_at(i)
+        doom.mix_all([
+            s.floorheight(), s.ceilingheight(), s.floorpic(), s.ceilingpic(), s.lightlevel(), s.special(), s.tag(), s.soundtraversed(),
+            doom.trace_of(s.soundtarget()), s.sequence(), doom.bit(s.specialdata() != 0),
+        ])
+        let m: doom.Mobj = s.thinglist()
+        while m.some() { doom.mix(doom.trace_of(m).to_i64()); m = m.snext() }
+    }
+    for i in 0i32..doom.numlines() {
+        let line: doom.LineRef = doom.line_at(i)
+        doom.mix_all([line.special(), line.flags(), line.arg(0), line.arg(1), line.arg(2), line.arg(3), line.arg(4)])
+    }
+    for i in 0i32..doom.numsides() {
+        let s: doom.SideRef = doom.side_at(i)
+        doom.mix_all([s.toptexture(), s.midtexture(), s.bottomtexture(), s.textureoffset(), s.rowoffset()])
+    }
+    for i in 0i32..doom.polys() { mix_poly(doom.poly_at(i)) }
+    mix_scripts()
+    for i in 0i32..doom.numlinespecials() { doom.mix(doom.linespecial(i).index().to_i64()) }
+    for i in 0i32..doom.cycles() { mix_cycle(doom.cycle(i)) }
+    doom.mix(doom.old_bodies().to_i64())
+    let t: doom.Thinker = doom.thinkercap().next()
+    while t != doom.thinkercap() { mix_thinker(t); t = t.next() }
+    doom.state_hash()
+}
+
+priv fn mix_player(p: doom.Player) needs { doom.Vars, std.Unsafe } {
+    let c: doom.Command = p.command()
+    doom.mix_all([
+        c.forward(), c.side(), c.turn(), c.buttons(), c.letter(), c.consistancy(), c.lookfly(), c.artifact(), doom.trace_of(p.mo()), p.playerstate(), p.class(),
+        p.viewz(), p.viewheight(), p.deltaviewheight(), p.bob(), p.flyheight(), p.lookdir(), doom.bit(p.centering()), p.health(),
+    ])
+    for i in 0i32..ARMOR_PARTS { doom.mix(p.armor(i).to_i64()) }
+    doom.mix_all([p.ready_artifact(), p.artifacts(), p.artifact_kinds()])
+    for i in 0i32..p.artifact_kinds() { doom.mix_all([p.bag_kind(i), p.bag_count(i)]) }
+    for i in 0i32..POWER_KINDS { doom.mix(p.h_power(i).to_i64()) }
+    doom.mix_all([p.keys(), p.pieces()])
+    for i in 0i32..doom.MAX_PLAYERS { doom.mix(p.frags(i).to_i64()) }
+    doom.mix_all([p.readyweapon(), in_c(p.pendingweapon())])
+    for i in 0i32..WEAPONS_OF_EACH { doom.mix(doom.bit(p.owns(i)).to_i64()) }
+    for i in 0i32..MANA_KINDS { doom.mix(p.mana(i).to_i64()) }
+    doom.mix_all([p.attackdown(), p.usedown(), p.cheats(), p.refire(), p.killcount(), p.itemcount(), p.secretcount()])
+    if p.messagetics() != 0 {
+        let i: i32 = 0
+        while doom.load_at<u8>(p.message(), i) != 0 { doom.mix(doom.load_at<i8>(p.message(), i).to_i64()); i += 1 }
+    }
+    doom.mix_all([
+        p.messagetics(), doom.bit(p.ultimate_message()), doom.bit(p.yellow_message()), p.damagecount(), p.bonuscount(), p.poisoncount(),
+        if p.poisoncount() != 0 { doom.trace_of(p.poisoner()) } else { 1 }, if p.damagecount() != 0 { doom.trace_of(p.attacker()) } else { 1 },
+        p.extralight(), p.fixedcolormap(), p.colormap(), p.morphtics(), p.jumptics(), p.worldtimer(),
+    ])
+    doom.mix_weapons(p)
+}
+
+/// The C's number for a weapon to change to, where none has another than in Doom.
+priv fn in_c(weapon: i32) -> i32 { if weapon == doom.NO_CHANGE { WEAPONS_OF_EACH + 1 } else { weapon } }
+
+priv fn mix_poly(p: doom.PolyRef) needs { doom.Vars, std.Unsafe } {
+    doom.mix_all([
+        p.middle().x(), p.middle().y(), p.angle().to_i32(), p.number(), p.bbox(doom.BOX_TOP), p.bbox(doom.BOX_BOTTOM), p.bbox(doom.BOX_LEFT), p.bbox(doom.BOX_RIGHT),
+        doom.bit(p.crush()), p.sequence(), doom.bit(p.specialdata() != 0),
+    ])
+    for i in 0i32..p.numparts() {
+        let s: doom.SegRef = p.part(i)
+        doom.mix_all([s.index(), s.v1().x(), s.v1().y(), s.angle().to_i32(), p.corner(i).x(), p.corner(i).y()])
+    }
+}
+
+/// The scripts, the numbers they keep, and what they know by numbers.
+priv fn mix_scripts() needs { doom.Vars, std.Unsafe } {
+    doom.mix(doom.scripts().to_i64())
+    for i in 0i32..doom.scripts() {
+        let s: doom.ScriptInfo = doom.script_info(i)
+        doom.mix_all([s.number(), s.start(), s.args(), s.state(), s.awaits()])
+    }
+    for i in 0i32..32 { doom.mix(if doom.scripts() != 0 { doom.level_number(i).to_i64() } else { 0 }) }
+    for i in 0i32..64 { doom.mix(doom.world_number(i).to_i64()) }
+    for i in 0i32..21 {
+        let s: doom.LaterScript = doom.later_script(i)
+        if s.map() == 0 { break }
+        doom.mix_all([s.map(), s.number(), s.arg(0), s.arg(1), s.arg(2)])
+    }
+    let i: i32 = 0
+    while doom.thing_number(i) != 0 {
+        doom.mix_all([doom.thing_number(i), if doom.thing_number(i) == -1 { 1 } else { doom.trace_of(doom.numbered_thing(i)) }])
+        i += 1
+    }
+    for n in 0i32..doom.numbered_lines() { doom.mix_all([doom.numbered_line(n).line().index(), doom.numbered_line(n).number()]) }
+}
+
+priv fn mix_thinker(t: doom.Thinker) needs { doom.Vars, std.Unsafe } {
+    match t.run() {
+        doom.RUN_THING => mix_thing(doom.Mobj { at: t.at }),
+        doom.RUN_PHASE => {
+            let p: doom.Phase = doom.Phase { at: t.at }
+            doom.mix_all([2, number_of(p.sector()), p.index(), p.base()])
+        },
+        doom.RUN_SCRIPT => {
+            let s: doom.Script = doom.Script { at: t.at }
+            doom.mix_all([
+                3, doom.trace_of(s.activator()), if s.line().some() { s.line().index() } else { -1 }, s.side(), s.number(), s.place(), s.delay(), s.depth(), s.at_word(),
+            ])
+            for i in 0i32..s.depth() { doom.mix(s.stack(i).to_i64()) }
+            for i in 0i32..10 { doom.mix(s.variable(i).to_i64()) }
+        },
+        doom.GONE => doom.mix(-1),
+        _ => doom.mix(0),
+    }
+}
+
+priv fn mix_thing(m: doom.Mobj) needs { doom.Vars, std.Unsafe } {
+    doom.mix_all([1, m.x(), m.y(), m.z()])
+    doom.mix(m.angle().to_i64())
+    doom.mix_all([
+        m.sprite(), m.frame(), m.floorz(), m.ceilingz(), m.floorpic(), m.radius(), m.height(), m.momx(), m.momy(), m.momz(), m.kind(), m.tics(), m.state().index(),
+        m.damage(), m.flags(), m.flags2(), m.special1().to_u32().to_i32(), m.special2().to_u32().to_i32(), m.health(), m.movedir(), m.movecount(), doom.trace_of(m.target()),
+        m.reactiontime(), m.threshold(), if m.player().some() { m.player().index() } else { -1 }, m.lastlook(), m.floorclip(), m.number(), m.special(),
+    ])
+    for i in 0i32..5 { doom.mix(m.arg(i).to_i64()) }
+}
+
+priv fn mix_spot(t: doom.LevelSpot) needs { doom.Vars, std.Unsafe } {
+    doom.mix_all([
+        t.number(), t.x(), t.y(), t.height(), t.angle(), t.kind(), t.options(), t.special(), t.arg(0), t.arg(1), t.arg(2), t.arg(3), t.arg(4),
+    ])
+}
+
+/// What a level is made of, which hardly changes while it's played.
+@overflow(wrap)
+priv fn hash_shape() -> u64 needs { doom.Vars, std.Unsafe } {
+    doom.set_state_hash(FIRST_HASH)
+    doom.mix_all([
+        doom.numvertexes(), doom.numsegs(), doom.numsectors(), doom.numsubsectors(), doom.numnodes(), doom.numlines(), doom.numsides(), doom.polys(),
+        doom.bmaporgx(), doom.bmaporgy(), doom.bmapwidth(), doom.bmapheight(),
+    ])
+    for i in 0i32..doom.numvertexes() { doom.mix_all([doom.vertex_at(i).x(), doom.vertex_at(i).y()]) }
+    for i in 0i32..doom.numsegs() {
+        let s: doom.SegRef = doom.seg_at(i)
+        doom.mix_all([
+            s.v1().index(), s.v2().index(), s.offset(), s.angle().to_i32(), s.sidedef().index(), s.linedef().index(), number_of(s.frontsector()), number_of(s.backsector()),
+        ])
+    }
+    for i in 0i32..doom.numsectors() {
+        let s: doom.SectorRef = doom.sector_at(i)
+        doom.mix_all([
+            s.linecount(), s.soundorg().x(), s.soundorg().y(), s.blockbox(doom.BOX_TOP), s.blockbox(doom.BOX_BOTTOM), s.blockbox(doom.BOX_LEFT), s.blockbox(doom.BOX_RIGHT),
+        ])
+        for n in 0i32..s.linecount() { doom.mix(s.line(n).index().to_i64()) }
+    }
+    for i in 0i32..doom.numsubsectors() {
+        let s: doom.SubsectorRef = doom.subsector_at(i)
+        doom.mix_all([number_of(s.sector()), s.numlines(), s.firstline(), if s.poly().some() { s.poly().index() } else { -1 }])
+    }
+    for i in 0i32..doom.numnodes() {
+        let n: doom.NodeRef = doom.node_at(i)
+        doom.mix_all([n.x(), n.y(), n.dx(), n.dy()])
+        for s in 0i32..2 {
+            for k in 0i32..4 { doom.mix(n.bbox(s * 4 + k).to_i64()) }
+            doom.mix_all([doom.bit((n.child(s) & doom.IS_SUBSECTOR) != 0), n.child(s) & (doom.IS_SUBSECTOR ^ -1)])
+        }
+    }
+    for i in 0i32..doom.numlines() {
+        let line: doom.LineRef = doom.line_at(i)
+        doom.mix_all([
+            line.v1().index(), line.v2().index(), line.dx(), line.dy(), line.sidenum(0), line.sidenum(1), line.bbox(doom.BOX_TOP), line.bbox(doom.BOX_BOTTOM),
+            line.bbox(doom.BOX_LEFT), line.bbox(doom.BOX_RIGHT), line.slopetype(), number_of(line.frontsector()), number_of(line.backsector()),
+        ])
+    }
+    for i in 0i32..doom.numsides() { doom.mix(number_of(doom.side_at(i).sector()).to_i64()) }
+    for y in 0i32..doom.bmapheight() {
+        for x in 0i32..doom.bmapwidth() {
+            let at: u64 = doom.lines_in_block(x, y)
+            while doom.load<i32>(at) != -1 { doom.mix(doom.load<i32>(at).to_i64()); at += 4 }
+            doom.mix(-1)
+            let m: doom.Mobj = doom.first_in_block(x, y)
+            while m.some() { doom.mix(doom.trace_of(m).to_i64()); m = m.bnext() }
+            let b: doom.PolyBlock = doom.poly_block(y * doom.bmapwidth() + x)
+            while b.some() { doom.mix(if b.poly().some() { b.poly().index().to_i64() } else { -1 }); b = b.next() }
+        }
+    }
+    for i in 0i32..(doom.numsectors() * doom.numsectors() + 7) / 8 { doom.mix(doom.rejectmatrix(i).to_i64()) }
+    for i in 0i32..START_GROUPS * START_PLAYERS { mix_spot(doom.start_spot(i)) }
+    for i in 0i32..doom.deathmatch_spots() { mix_spot(doom.deathmatch_spot(i)) }
+    for i in 0i32..doom.script_texts() {
+        let at: u64 = doom.script_code() + doom.script_text(i).to_u64()
+        while doom.load<u8>(at) != 0 { doom.mix(doom.load<i8>(at).to_i64()); at += 1 }
+        doom.mix(0)
+    }
+    doom.state_hash()
+}
+
+/// Writes sums of the tables, and then loads every level that the WAD has in each of `WAYS`, however hard, and writes two hashes of each
+/// game as it starts.
+pub fn try_levels() needs { doom.Play } {
+    for (name, sum) in table_sums() { doom.put(doom.level_file(), "$name ${doom.hash_text(sum)}\n") }
+    for (name, sum) in lump_sums() { doom.put(doom.level_file(), "$name ${doom.hash_text(sum)}\n") }
+    doom.set_precaching(false)
+    for map in 1i32..100 {
+        let name: str = doom.level_lump_name(1, map)
+        if doom.find_lump(doom.key_of(name)) < 0 { continue }
+        for skill in doom.SK_BABY..doom.SK_NIGHTMARE + 1 {
+            for way in 0i32..WAYS.len().to_i32() {
+                let (players, monsters, death, changes, classes) = WAYS[way.to_u64()]
+                for i in 0i32..doom.MAX_PLAYERS {
+                    doom.set_playing(i, i < players)
+                    doom.set_class_of(i, classes[i.to_u64()])
+                }
+                doom.set_netgame(players > 1)
+                doom.set_nomonsters(!monsters)
+                doom.set_deathmatch(death)
+                doom.set_changes_class(changes)
+                forget_world()
+                begin_game(skill, map)
+                let state: u64 = hash_state()
+                doom.put(doom.level_file(), "MAP${if map < 10 { "0" } else { "" }}$map $skill $way ${doom.hash_text(state)} ${doom.hash_text(hash_shape())}\n")
+            }
+        }
+    }
+}

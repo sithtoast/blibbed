@@ -8,6 +8,8 @@ priv const MAP_SUBSECTOR: i32 = 4
 priv const MAP_SECTOR: i32 = 26
 priv const MAP_NODE: i32 = 28
 priv const MAP_LINE: i32 = 14
+/// Hexen's have five numbers for what they do, and no tag.
+priv const MAP_LINE_HEXEN: i32 = 16
 priv const MAP_SIDE: i32 = 30
 
 /// One of a level's lumps: a list of things that are all `size` bytes.
@@ -99,7 +101,8 @@ priv fn load_sides(lump: i32) needs { Play } {
 
 @overflow(wrap)
 priv fn load_lines(lump: i32) needs { Play } {
-    let t: Table = open_table(lump, MAP_LINE)
+    let in_hexen: bool = is_hexen()
+    let t: Table = open_table(lump, if in_hexen { MAP_LINE_HEXEN } else { MAP_LINE })
     set_numlines(t.count)
     set_line_at_array(level_memory(t.count, LINEREF_SIZE))
     for i in 0i32..t.count {
@@ -110,8 +113,13 @@ priv fn load_lines(lump: i32) needs { Play } {
         line.set_v1(v1)
         line.set_v2(v2)
         line.set_flags(half(from, 2))
-        line.set_special(half(from, 3))
-        line.set_tag(half(from, 4))
+        if in_hexen {
+            line.set_special(load_at<u8>(from, 6).to_i32())
+            for k in 0i32..5 { line.set_arg(k, load_at<u8>(from, 7 + k).to_i32()) }
+        } else {
+            line.set_special(half(from, 3))
+            line.set_tag(half(from, 4))
+        }
         let dx: i32 = v2.x() - v1.x()
         let dy: i32 = v2.y() - v1.y()
         line.set_dx(dx)
@@ -121,7 +129,7 @@ priv fn load_lines(lump: i32) needs { Play } {
         line.set_bbox(BOX_RIGHT, std.num.max(v1.x(), v2.x()))
         line.set_bbox(BOX_BOTTOM, std.num.min(v1.y(), v2.y()))
         line.set_bbox(BOX_TOP, std.num.max(v1.y(), v2.y()))
-        for side in 0i32..2 { line.set_sidenum(side, or_none(count_of(from, 5 + side))) }
+        for side in 0i32..2 { line.set_sidenum(side, or_none(count_of(from, (if in_hexen { 6i32 } else { 5i32 }) + side))) }
         if line.sidenum(0) != -1 { line.set_frontsector(line.side(0).sector()) }
         if line.sidenum(1) != -1 { line.set_backsector(line.side(1).sector()) }
     }
@@ -394,6 +402,7 @@ pub fn load_level(episode: i32, map: i32) needs { Play } {
     }
     check_nodes()
     load_reject(lump + ML_REJECT, group_lines())
+    if is_hexen() { hexen.fill_level(lump); return }
     set_bodyqueslot(0)
     set_deathmatch_p(deathmatchstart(0).at)
     if is_heretic() { heretic.before_things() }

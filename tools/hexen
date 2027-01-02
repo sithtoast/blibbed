@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Compares Hexen in Blibbed with a reference: Chocolate Doom's C, without a window. So far Blibbed only loads Hexen's levels.
+
+    tools/hexen levels [PROGRAM]      compares the tables, and every level as it starts, in PROGRAM (default: ./blibbed) and the reference
+
+A level comes with how hard it is, from 0 to 4, and which of the ways in src/hexen/trial.blood it was started in. For each there is
+a hash of the state of the game and one of what the level is made of.
+The reference is C, so it isn't here: HEXEN_REFERENCE is its folder (default: hexen-reference, next to this repository), and its
+README says how to build it. HEXEN_WAD is version 1.1 of the game's WAD (default: the one for DOS in Steam's Heretic + Hexen).
+Each game has a scratch HOME, and nothing is heard: the C has its sounds off, as they would draw random numbers for their pitch."""
+import concurrent.futures, hashlib, os, subprocess, sys, tempfile
+
+here = os.path.dirname(os.path.abspath(__file__))
+reference = os.path.abspath(os.environ.get("HEXEN_REFERENCE", os.path.join(here, "../../hexen-reference")))
+steam = "~/Library/Application Support/Steam" if sys.platform == "darwin" else "/mnt/c/Program Files (x86)/Steam"
+wad = os.environ.get("HEXEN_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/hexen/HEXEN.WAD"))
+WAD_HASH = "abb033caf81e26f12a2103e1fa25453f"
+
+
+def start_all(name, command, variable, folder):
+    """Has a program start every level, and returns what it wrote, by the table or by the level and the way."""
+    home = f"{folder}/{name}"
+    os.makedirs(home)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("BLIBBED_", "DOOM", "REF_"))}
+    env.update({"HOME": home, "REF_HOME": home, variable: f"{home}/levels"})
+    r = subprocess.run(command, env=env, cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    if r.returncode or not os.path.exists(f"{home}/levels"): sys.exit(f"hexen: {name} stopped with {r.returncode}: {r.stdout.decode(errors='replace')[-300:]}")
+    found = {}
+    for words in map(str.split, open(f"{home}/levels")):
+        if words[0].startswith("MAP"): found.update({" ".join(words[:3]): words[3], " ".join(words[:3]) + " shape": words[4]})
+        else: found[words[0]] = words[1]
+    return found
+
+
+def levels(program):
+    with tempfile.TemporaryDirectory(prefix="hexen.") as folder, concurrent.futures.ThreadPoolExecutor() as pool:
+        folder = os.path.realpath(folder)
+        theirs = pool.submit(start_all, "reference", [f"{reference}/reference", "-iwad", wad], "REF_LEVELS", folder)
+        ours = pool.submit(start_all, "blibbed", [os.path.abspath(program), "--wad", wad], "BLIBBED_LEVELS", folder)
+        ours, theirs = ours.result(), theirs.result()
+    wrong = [k for k in {**theirs, **ours} if ours.get(k) != theirs.get(k)]
+    for k in wrong[:20]: print(f"{k}: {ours.get(k, 'missing')} and not {theirs.get(k, 'missing')}")
+    starts = [k for k in theirs if k.startswith("MAP") and not k.endswith("shape")]
+    maps = len({k.split()[0] for k in starts})
+    if not starts: sys.exit("hexen: the reference started no levels")
+    print(f"Compared {sum(not k.startswith('MAP') for k in theirs)} tables and {maps} levels, each started in {len(starts) // maps} ways. {len(wrong)} differ.")
+    if wrong: sys.exit(1)
+
+
+if sys.argv[1:2] != ["levels"] or len(sys.argv) > 3: sys.exit(__doc__)
+if not os.path.exists(f"{reference}/reference"): sys.exit(f"hexen: there is no reference in {reference}")
+if not os.path.exists(wad): sys.exit("hexen: set HEXEN_WAD to version 1.1 of HEXEN.WAD")
+if hashlib.md5(open(wad, "rb").read()).hexdigest() != WAD_HASH: sys.exit(f"hexen: {wad} isn't version 1.1")
+levels(*sys.argv[2:] or ["./blibbed"])

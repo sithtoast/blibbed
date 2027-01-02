@@ -98,7 +98,7 @@ priv fn sky_1(episode: i32) -> str needs { Vars, std.Unsafe } {
 
 /// Starts the level that the game has got to.
 pub fn start_level() needs { Play } {
-    set_skyflatnum(flat_named(worded("F_SKY1")))
+    set_skyflatnum(flat_named(worded(if is_hexen() { "F_SKY" } else { "F_SKY1" })))
     // Only later versions change Doom II's sky with the level. The others do so when you start or load a game.
     if gamemode() == COMMERCIAL && (gameversion() == EXE_FINAL2 || gameversion() == EXE_CHEX) { set_skytexture(texture_named(worded(sky_2(gamemap())))) }
     if level_infos() > 0 {
@@ -139,6 +139,7 @@ priv fn are_hurried() -> bool needs { Vars, std.Unsafe } { info_at(MT_TROOPSHOT)
 /// Starts a game at once.
 pub fn begin_game(skill: i32, episode: i32, map: i32) needs { Play } {
     if is_heretic() { heretic.begin_game(skill, episode, map); return }
+    if is_hexen() { hexen.begin_game(skill, map); return }
     if paused() != 0 {
         set_paused(0)
         pause_sound(false)

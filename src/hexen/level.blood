@@ -1,0 +1,415 @@
+/// How Hexen starts a game and a level: what is in it, where the players are, and what begins by itself. Once parts of its `g_game.c`,
+/// `p_setup.c`, `p_mobj.c`, `p_spec.c`, `p_switch.c` and `p_anim.c`. The shared `play/level.blood` loads what a level is made of.
+namespace hexen
+
+/// A height for `doom.spawn_mobj` that means anywhere from the floor up.
+pub const ON_FLOAT: i32 = std.i32.MAX - 1
+
+/// The flats that aren't plain ground, by the first of those they change into.
+priv const LIQUIDS: [(str, i32); 4] = [("X_005", FLOOR_WATER), ("X_001", FLOOR_LAVA), ("X_009", FLOOR_SLUDGE), ("F_033", FLOOR_ICE)]
+
+/// The pictures of each switch, as it is and once used, and its sound.
+pub const SWITCHES: [(str, str, i32); 10] = [
+    ("SW_1_UP", "SW_1_DN", SFX_SWITCH1), ("SW_2_UP", "SW_2_DN", SFX_SWITCH1), ("VALVE1", "VALVE2", SFX_VALVE_TURN),
+    ("SW51_OFF", "SW51_ON", SFX_SWITCH2), ("SW52_OFF", "SW52_ON", SFX_SWITCH2), ("SW53_UP", "SW53_DN", SFX_ROPE_PULL),
+    ("PUZZLE5", "PUZZLE9", SFX_SWITCH1), ("PUZZLE6", "PUZZLE10", SFX_SWITCH1), ("PUZZLE7", "PUZZLE11", SFX_SWITCH1),
+    ("PUZZLE8", "PUZZLE12", SFX_SWITCH1),
+]
+
+/// The numbers of things in a level that aren't things: where a deathmatch starts, where players 5 to 8 do, which sounds a sector has, and
+/// the three for polyobjects.
+priv const DEATHMATCH_START: i32 = 11
+priv const FIFTH_START: i32 = 9100
+priv const EIGHTH_START: i32 = 9103
+priv const FIRST_SOUNDS: i32 = 1400
+priv const LAST_SOUNDS: i32 = 1409
+pub const POLY_ANCHOR: i32 = 3000
+pub const POLY_START: i32 = 3001
+pub const POLY_CRUSHER: i32 = 3002
+
+/// `LevelSpot.options`: how hard the game is, whether it waits or sleeps, for which classes it is, and for how many players.
+priv const IS_EASY: i32 = 1
+priv const IS_NORMAL: i32 = 2
+priv const IS_HARD: i32 = 4
+priv const IS_AMBUSH: i32 = 8
+priv const IS_DORMANT: i32 = 16
+priv const FOR_FIGHTER: i32 = 32
+priv const IS_ALONE: i32 = 256
+priv const IS_TOGETHER: i32 = 512
+priv const IS_DEATHMATCH: i32 = 1024
+
+/// Lines that only do something as the level starts: those whose walls move, and those that scripts know by a number.
+priv const LINE_MOVES_LEFT: i32 = 100
+priv const LINE_MOVES_DOWN: i32 = 103
+priv const LINE_HAS_NUMBER: i32 = 121
+
+/// Sectors that flash with the lightning, besides those under the sky.
+priv const SECTOR_LIGHTNING: i32 = 198
+priv const SECTOR_LIGHTNING_2: i32 = 199
+
+priv const MOST_DEATHMATCH_SPOTS: i32 = 16
+priv const MOST_NUMBERED_THINGS: i32 = 200
+priv const MOST_NUMBERED_LINES: i32 = 64
+/// How many bodies stay.
+priv const BODY_ROOM: i32 = 64
+/// How many places to try before a player gets stuck.
+priv const TRIES: i32 = 20
+
+/// Puts Hexen's tables where the game keeps them.
+pub fn open_tables() needs { doom.Vars, std.Unsafe } {
+    open_states()
+    open_kinds()
+    open_weapons()
+}
+
+/// Reads what the WAD says about levels, walls and floors, and finds the pictures.
+pub fn open_play() needs { doom.Play } {
+    // Each level says what its light looks like, so it can't be in the lump's own memory.
+    let light: i32 = doom.must_find_named("COLORMAP")
+    doom.set_colormaps(doom.alloc(doom.lump_size(light), doom.PU_STATIC, 0))
+    read_maps()
+    for i in 0i32..SWITCHES.len().to_i32() { doom.add_switch(i, SWITCHES[i.to_u64()].0, SWITCHES[i.to_u64()].1) }
+    doom.end_switches(SWITCHES.len().to_i32())
+    read_cycles()
+    open_terrain()
+    doom.find_sprites()
+}
+
+/// Works out what each flat is to stand in.
+priv fn open_terrain() needs { doom.Engine, doom.Vars, std.Unsafe } {
+    let count: i32 = doom.numflats() + 1
+    doom.set_terrain_array(doom.alloc(count * 4, doom.PU_STATIC, 0))
+    for i in 0i32..count { doom.set_terrain(i, FLOOR_SOLID) }
+    for (name, what) in LIQUIDS {
+        let lump: i32 = doom.find_lump(doom.key_of(name))
+        if lump >= 0 { doom.set_terrain(lump - doom.first_flat(), what) }
+    }
+}
+
+/// Forgets what scripts remember from one level to the next, before a new game.
+pub fn forget_world() needs { doom.Vars, std.Unsafe } {
+    for i in 0i32..64 { doom.set_world_number(i, 0) }
+    for i in 0i32..21 { doom.later_script(i).set_map(0) }
+    doom.set_start_group(0)
+}
+
+/// Starts a game at once.
+pub fn begin_game(skill: i32, map: i32) needs { doom.Play } {
+    if doom.paused() != 0 {
+        doom.set_paused(0)
+        doom.pause_sound(false)
+    }
+    doom.clear_random()
+    for i in 0i32..doom.MAX_PLAYERS {
+        doom.player_at(i).set_playerstate(doom.PST_REBORN)
+        doom.player_at(i).set_worldtimer(0)
+    }
+    doom.set_usergame(true)
+    doom.set_demorecording(false)
+    doom.set_demoplayback(false)
+    doom.set_netdemo(false)
+    doom.set_viewactive(true)
+    doom.set_gameepisode(1)
+    doom.set_gamemap(std.num.clamp(map, 1, 99))
+    doom.set_gameskill(std.num.clamp(skill, doom.SK_BABY, doom.SK_NIGHTMARE))
+    doom.set_border_stale(true)
+    let m: doom.WorldMap = map_info(doom.gamemap())
+    for i in 0i32..2 {
+        doom.set_sky_now(i, m.sky(i))
+        doom.set_sky_speed(i, m.sky_speed(i))
+        doom.set_sky_moved(i, 0)
+    }
+    doom.set_two_skies(m.two_skies())
+    doom.start_level()
+}
+
+/// Puts everything in a level whose walls and floors are there, and starts what begins by itself. `lump` is the one with its name.
+pub fn fill_level(lump: i32) needs { doom.Play } {
+    doom.set_polys(0)
+    doom.set_deathmatch_spots(0)
+    load_things(lump + doom.ML_THINGS)
+    number_things()
+    doom.set_old_bodies(0)
+    for i in 0i32..BODY_ROOM { doom.set_old_body(i, doom.NO_MOBJ) }
+    if doom.deathmatch() != 0 {
+        let players: i32 = 0
+        for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { players += 1 } }
+        if doom.deathmatch_spots() < players { doom.stop_with("P_LoadThings: Player count ($players) exceeds deathmatch spots (${doom.deathmatch_spots()})") }
+    }
+    open_polys(lump + doom.ML_THINGS)
+    load_scripts(lump + doom.ML_BEHAVIOR)
+    doom.set_level_timer(doom.timelimit() > 0 && doom.deathmatch() != 0)
+    doom.set_level_time_count(if doom.level_timer() { doom.timelimit() * 60 * doom.TICRATE } else { 0 })
+    if doom.deathmatch() != 0 { for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { place_in_deathmatch(i) } } }
+    start_specials()
+    let light: i32 = map_info(doom.gamemap()).fade()
+    doom.read_lump(light.to_u32(), std.ffi.MutPtr.from_raw<u8>(doom.colormaps()))
+    // In a fog, nothing glows.
+    doom.set_full_bright(light == doom.must_find_named("COLORMAP"))
+    if doom.precaching() { doom.precache_level() }
+    start_lightning()
+}
+
+@overflow(wrap)
+priv fn load_things(lump: i32) needs { doom.Play } {
+    let at: u64 = doom.cache_lump(lump, doom.PU_STATIC).raw()
+    for i in 0i32..doom.lump_size(lump) / doom.LEVELSPOT_SIZE { put_thing(doom.LevelSpot { at: at + (i * doom.LEVELSPOT_SIZE).to_u64() }) }
+    doom.release_lump(lump)
+}
+
+pub fn doom.LevelSpot.copy_from(to: doom.LevelSpot, from: doom.LevelSpot) needs { std.Unsafe } {
+    for i in 0i32..doom.LEVELSPOT_SIZE / 4 { doom.store_at<i32>(to.at, i, doom.load_at<i32>(from.at, i)) }
+}
+
+/// The start of player `n` for one of the ways into the level.
+pub fn start_of(group: i32, n: i32) -> doom.LevelSpot needs { doom.Vars, std.Unsafe } { doom.start_spot(group * START_PLAYERS + n) }
+
+/// Notes where a player starts. Those of the first group start there, unless it's a deathmatch.
+priv fn put_start(t: doom.LevelSpot, n: i32) needs { doom.Play } {
+    if t.arg(0) >= START_GROUPS { doom.stop_with("P_SpawnMapThing: there is no group ${t.arg(0)} of starts") }
+    let start: doom.LevelSpot = start_of(t.arg(0), n)
+    start.copy_from(t)
+    start.set_kind(n + 1)
+    if doom.deathmatch() == 0 && t.arg(0) == 0 { spawn_player(start) }
+}
+
+/// Whether one of the level's things is there when it's this hard, and for these players.
+priv fn is_for_this_game(t: doom.LevelSpot) -> bool needs { doom.Vars, std.Unsafe } {
+    let options: i32 = t.options()
+    let players: i32 = if !doom.netgame() { IS_ALONE } else if doom.deathmatch() != 0 { IS_DEATHMATCH } else { IS_TOGETHER }
+    let skill: i32 = match doom.gameskill() { doom.SK_BABY | doom.SK_EASY => IS_EASY, doom.SK_MEDIUM => IS_NORMAL, _ => IS_HARD }
+    if (options & players) == 0 || (options & skill) == 0 { return false }
+    if !doom.netgame() { return (options & (FOR_FIGHTER << doom.class_of(0))) != 0 }
+    if doom.deathmatch() != 0 { return true }
+    for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) && (options & (FOR_FIGHTER << doom.class_of(i))) != 0 { return true } }
+    false
+}
+
+/// Puts one of the level's things in it, if it belongs in this game.
+@overflow(wrap)
+priv fn put_thing(t: doom.LevelSpot) needs { doom.Play } {
+    let number: i32 = t.kind()
+    if number == DEATHMATCH_START {
+        let n: i32 = doom.deathmatch_spots()
+        if n < MOST_DEATHMATCH_SPOTS {
+            doom.deathmatch_spot(n).copy_from(t)
+            doom.set_deathmatch_spots(n + 1)
+        }
+        return
+    }
+    if number == POLY_ANCHOR { return }
+    if number == POLY_START || number == POLY_CRUSHER { doom.set_polys(doom.polys() + 1); return }
+    if number <= 0 { return }
+    if number <= 4 { put_start(t, number - 1); return }
+    if number >= FIFTH_START && number <= EIGHTH_START { put_start(t, number - FIFTH_START + 4); return }
+    let (x, y) = (t.x() << 16, t.y() << 16)
+    if number >= FIRST_SOUNDS && number <= LAST_SOUNDS { doom.subsector_of(x, y).sector().set_sequence(number - FIRST_SOUNDS); return }
+    if !is_for_this_game(t) { return }
+    let kind: i32 = doom.kind_numbered(number)
+    if kind == MOBJ_KINDS { doom.stop_with("P_SpawnMapThing: Unknown type $number at (${t.x()}, ${t.y()})") }
+    let info: doom.MobjInfo = doom.info_at(kind)
+    if doom.deathmatch() != 0 && (info.flags() & MF_NOTDMATCH) != 0 { return }
+    if doom.nomonsters() && (info.flags() & MF_COUNTKILL) != 0 { return }
+    let up: i32 = t.height() << 16
+    let z: i32 = if (info.flags() & MF_SPAWNCEILING) != 0 { doom.ON_CEILING } else if (info.flags2() & MF2_SPAWNFLOAT) != 0 { ON_FLOAT }
+        else if (info.flags2() & MF2_FLOATBOB) != 0 { up } else { doom.ON_FLOOR }
+    if kind == MT_ZLYNCHED_NOHEART { let _ = doom.spawn_mobj(x, y, doom.ON_FLOOR, MT_BLOODPOOL) }
+    let m: doom.Mobj = doom.spawn_mobj(x, y, z, kind)
+    if z == doom.ON_FLOOR { m.set_z(m.z() + up) } else if z == doom.ON_CEILING { m.set_z(m.z() - up) }
+    m.set_number(t.number())
+    m.set_special(t.special())
+    for i in 0i32..5 { m.set_arg(i, t.arg(i)) }
+    // Those that bob don't do so in step.
+    if (m.flags2() & MF2_FLOATBOB) != 0 {
+        m.set_health(doom.random())
+        m.set_special1(up.to_u32().to_u64())
+    }
+    if m.tics() > 0 { m.set_tics(1 + doom.random() % m.tics()) }
+    m.set_angle(if m.has(MF_COUNTKILL) { doom.ANG45 * (t.angle() / 45).to_u32() } else { (((t.angle() << 8) / 360) << 24).to_u32() })
+    if (t.options() & IS_AMBUSH) != 0 { m.turn_on(MF_AMBUSH) }
+    if (t.options() & IS_DORMANT) != 0 {
+        m.set_flags2(m.flags2() | MF2_DORMANT)
+        if kind == MT_ICEGUY { let _ = doom.start_state(m, S_ICEGUY_DORMANT) }
+        m.set_tics(-1)
+    }
+}
+
+/// What a thing stands in: the floor below it, or the kind of floor it stays on.
+pub fn terrain_below(m: doom.Mobj) -> i32 needs { doom.Vars, std.Unsafe } { doom.terrain(if m.floorpic() != 0 { m.floorpic() } else { m.sector().floorpic() }) }
+
+/// Finishes a thing that `doom.spawn_mobj` has made, where `z` is the height it was given.
+@overflow(wrap)
+pub fn finish_mobj(m: doom.Mobj, z: i32) needs { doom.Vars, std.Unsafe } {
+    let info: doom.MobjInfo = m.info()
+    m.set_flags2(info.flags2())
+    m.set_damage(info.damage())
+    if z == ON_FLOAT {
+        let space: i32 = m.ceilingz() - info.height() - m.floorz()
+        m.set_z(if space > 48 * FRACUNIT { (((space - 40 * FRACUNIT) * doom.random()) >> 8) + m.floorz() + 40 * FRACUNIT } else { m.floorz() })
+    } else if (m.flags2() & MF2_FLOATBOB) != 0 && z != doom.ON_FLOOR && z != doom.ON_CEILING { m.set_z(m.floorz() + z) }
+    let sinks: bool = (m.flags2() & MF2_FLOORCLIP) != 0 && terrain_below(m) >= FLOOR_LIQUID && m.z() == m.sector().floorheight()
+    m.set_floorclip(if sinks { 10 * FRACUNIT } else { 0 })
+}
+
+/// Lists the things that scripts know by numbers, in the order of the thinkers.
+priv fn number_things() needs { doom.Play } {
+    let n: i32 = 0
+    let t: doom.Thinker = doom.thinkercap().next()
+    while t != doom.thinkercap() {
+        let m: doom.Mobj = doom.Mobj { at: t.at }
+        if t.run() == doom.RUN_THING && m.number() != 0 {
+            if n == MOST_NUMBERED_THINGS { doom.stop_with("P_CreateTIDList: MAX_TID_COUNT ($MOST_NUMBERED_THINGS) exceeded.") }
+            doom.set_thing_number(n, m.number())
+            doom.set_numbered_thing(n, m)
+            n += 1
+        }
+        t = t.next()
+    }
+    doom.set_thing_number(n, 0)
+}
+
+/// Sets a player up afresh after dying. Only what the scores count stays.
+pub fn reborn(p: doom.Player) needs { doom.Vars, std.Unsafe } {
+    let timer: i32 = p.worldtimer()
+    doom.forget_player(p)
+    p.set_worldtimer(timer)
+    p.set_class(doom.class_of(p.index()))
+    p.set_health(100)
+    p.set_readyweapon(WP_FIRST)
+    p.set_pendingweapon(WP_FIRST)
+    p.set_owns(WP_FIRST, true)
+    if p.index() == doom.consoleplayer() {
+        doom.set_inventory_at(0)
+        doom.set_inventory_place(0)
+    }
+}
+
+/// Puts a player in the level.
+@overflow(wrap)
+pub fn spawn_player(t: doom.LevelSpot) needs { doom.Play } {
+    let n: i32 = t.kind() - 1
+    if n < 0 || n >= doom.MAX_PLAYERS || !doom.playing(n) { return }
+    let p: doom.Player = doom.player_at(n)
+    if p.playerstate() == doom.PST_REBORN { reborn(p) }
+    if doom.changes_class() && doom.deathmatch() != 0 {
+        let class: i32 = doom.random() % 3
+        doom.set_class_of(n, if class == doom.class_of(n) { (class + 1) % 3 } else { class })
+    }
+    p.set_class(doom.class_of(n))
+    let kind: i32 = match p.class() { PCLASS_CLERIC => MT_PLAYER_CLERIC, PCLASS_MAGE => MT_PLAYER_MAGE, _ => MT_PLAYER_FIGHTER }
+    let m: doom.Mobj = doom.spawn_mobj(t.x() << 16, t.y() << 16, doom.ON_FLOOR, kind)
+    // The fighter's own colour is gold, which the third player has, and the first has blue.
+    let colour: i32 = if p.class() == PCLASS_FIGHTER && n == 0 { 2 } else if p.class() == PCLASS_FIGHTER && n == 2 { 0 } else { n }
+    m.turn_on(colour << doom.COLOUR_SHIFT)
+    m.set_angle(doom.ANG45 * (t.angle() / 45).to_u32())
+    m.set_player(p)
+    m.set_health(p.health())
+    p.set_mo(m)
+    p.set_playerstate(doom.PST_LIVE)
+    p.set_refire(0)
+    p.set_messagetics(0)
+    p.set_damagecount(0)
+    p.set_bonuscount(0)
+    p.set_poisoncount(0)
+    p.set_morphtics(0)
+    p.set_extralight(0)
+    p.set_fixedcolormap(0)
+    p.set_viewheight(VIEW_HEIGHT)
+    doom.raise_first_weapon(p)
+    if doom.deathmatch() != 0 { p.set_keys(EVERY_KEY) }
+}
+
+/// Whether a player can start at `t`. If so, a fog shows where they will be.
+@overflow(wrap)
+priv fn claim(p: doom.Player, t: doom.LevelSpot) -> bool needs { doom.Play } {
+    let body: doom.Mobj = p.mo()
+    let (x, y) = (t.x() << 16, t.y() << 16)
+    // Nobody starts above or below another.
+    body.set_flags2(body.flags2() & (MF2_PASSMOBJ ^ -1))
+    let fits: bool = doom.check_position(body, x, y)
+    body.set_flags2(body.flags2() | MF2_PASSMOBJ)
+    if !fits { return false }
+    let way: i32 = doom.fine(doom.ANG45 * (t.angle() / 45).to_u32())
+    let floor: i32 = doom.subsector_of(x, y).sector().floorheight()
+    let fog: doom.Mobj = doom.spawn_mobj(x + 20 * doom.cos_at(way), y + 20 * doom.sin_at(way), floor + 32 * FRACUNIT, MT_TFOG)
+    // Not in the first frame.
+    if doom.player_at(doom.consoleplayer()).viewz() != 1 { fog.sound(SFX_TELEPORT) }
+    true
+}
+
+/// Puts player `n` in a level that starts, in a deathmatch. A body that is only there for this tries the places.
+@overflow(wrap)
+priv fn place_in_deathmatch(n: i32) needs { doom.Play } {
+    let usual: doom.LevelSpot = start_of(0, n)
+    let p: doom.Player = doom.player_at(n)
+    let body: doom.Mobj = doom.spawn_mobj(usual.x() << 16, usual.y() << 16, 0, MT_PLAYER_FIGHTER)
+    p.set_mo(body)
+    let start: doom.LevelSpot = usual
+    for _ in 0i32..TRIES {
+        let t: doom.LevelSpot = doom.deathmatch_spot(doom.random() % doom.deathmatch_spots())
+        if claim(p, t) {
+            t.set_kind(n + 1)
+            start = t
+            break
+        }
+    }
+    spawn_player(start)
+    doom.remove_mobj(body)
+}
+
+/// Starts what a new level does by itself.
+@overflow(wrap)
+priv fn start_specials() needs { doom.Play } {
+    for i in 0i32..doom.numsectors() {
+        let s: doom.SectorRef = doom.sector_at(i)
+        match s.special() {
+            1 => start_phase(s, 80, s.lightlevel()),
+            2 => start_phases(s),
+            _ => (),
+        }
+    }
+    doom.set_numlinespecials(0)
+    doom.set_numbered_lines(0)
+    for i in 0i32..doom.numlines() {
+        let line: doom.LineRef = doom.line_at(i)
+        let special: i32 = line.special()
+        if special >= LINE_MOVES_LEFT && special <= LINE_MOVES_DOWN {
+            doom.set_linespecial(doom.numlinespecials(), line)
+            doom.set_numlinespecials(doom.numlinespecials() + 1)
+        }
+        if special != LINE_HAS_NUMBER { continue }
+        if line.arg(0) != 0 {
+            let n: i32 = doom.numbered_lines()
+            if n == MOST_NUMBERED_LINES { doom.stop_with("P_SpawnSpecials: MAX_TAGGED_LINES ($MOST_NUMBERED_LINES) exceeded.") }
+            doom.numbered_line(n).set_line(line)
+            doom.numbered_line(n).set_number(line.arg(0))
+            doom.set_numbered_lines(n + 1)
+        }
+        line.set_special(0)
+    }
+    read_cycles()
+}
+
+/// Works out when the first lightning comes, if the level has any.
+@overflow(wrap)
+priv fn start_lightning() needs { doom.Play } {
+    doom.set_lightning_now(0)
+    let lit: i32 = 0
+    if map_info(doom.gamemap()).lightning() {
+        for i in 0i32..doom.numsectors() {
+            let s: doom.SectorRef = doom.sector_at(i)
+            if s.ceilingpic() == doom.skyflatnum() || s.special() == SECTOR_LIGHTNING || s.special() == SECTOR_LIGHTNING_2 { lit += 1 }
+        }
+    }
+    doom.set_has_lightning(lit > 0)
+    if lit == 0 { return }
+    doom.set_light_before_array(doom.alloc(lit * 4, doom.PU_LEVEL, 0))
+    doom.set_next_lightning(((doom.random() & 15) + 5) * doom.TICRATE)
+}
+
+/// Whether what has been found in the way of the moving thing lets it pass. It's only asked yet for a body that tries where a player can
+/// start, which has no player to take what lies there.
+pub fn check_thing(m: doom.Mobj) -> bool needs { std.Unsafe } { !m.has(MF_SOLID) }
+
+/// The same for a line.
+pub fn check_line(line: doom.LineRef) -> bool needs { std.Unsafe } { line.backsector().some() && (line.flags() & (doom.ML_BLOCKING | doom.ML_BLOCKMONSTERS)) == 0 }

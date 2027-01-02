@@ -113,11 +113,12 @@ pub const MANY_TOUCHED: i32 = 256
 
 /// Whether the moving thing can cross `line`, if it touches it. Narrows the gap it's in.
 @overflow(wrap)
-priv fn check_line(line: LineRef) -> bool needs { Play } {
+pub fn check_line(line: LineRef) -> bool needs { Play } {
     if tmbbox(BOX_RIGHT) <= line.bbox(BOX_LEFT) || tmbbox(BOX_LEFT) >= line.bbox(BOX_RIGHT)
         || tmbbox(BOX_TOP) <= line.bbox(BOX_BOTTOM) || tmbbox(BOX_BOTTOM) >= line.bbox(BOX_TOP) { return true }
     if box_side(line) != -1 { return true }
     if is_heretic() { return heretic.check_line(line) }
+    if is_hexen() { return hexen.check_line(line) }
     if !line.backsector().some() { return false }
     let m: Mobj = tmthing()
     if !m.has(MF_MISSILE) {
@@ -147,6 +148,7 @@ priv fn check_line(line: LineRef) -> bool needs { Play } {
 priv fn check_thing(m: Mobj) -> bool needs { Play } {
     if !m.has(MF_SOLID | MF_SPECIAL | MF_SHOOTABLE) || !overlaps(m) { return true }
     if is_heretic() { return heretic.check_thing(m) }
+    if is_hexen() { return hexen.check_thing(m) }
     let mover: Mobj = tmthing()
     if mover.has(MF_SKULLFLY) {
         let damage: i32 = (random() % 8 + 1) * mover.info().damage()
@@ -202,6 +204,7 @@ pub fn check_position(m: Mobj, x: i32, y: i32) -> bool needs { Play } {
     let b: Blocks = blocks_around(0)
     for bx in b.x1..b.x2 + 1 {
         for by in b.y1..b.y2 + 1 {
+            if is_hexen() && !hexen.check_polys(bx, by) { return false }
             let list: u64 = lines_in_block(bx, by)
             let line: LineRef = next_line(mut list)
             while line.some() {

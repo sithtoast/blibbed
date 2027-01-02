@@ -67,7 +67,11 @@ priv fn run_sprite_states(p: Player, place: i32, first: i32) needs { Play } {
         let state: State = state_at(n)
         w.set_state(state)
         w.set_tics(state.tics())
-        if state.misc1() != 0 {
+        // Hexen can change one without the other.
+        if is_hexen() {
+            if state.misc1() != 0 { w.set_sx(state.misc1() << 16) }
+            if state.misc2() != 0 { w.set_sy(state.misc2() << 16) }
+        } else if state.misc1() != 0 {
             w.set_sx(state.misc1() << 16)
             w.set_sy(state.misc2() << 16)
         }
@@ -86,6 +90,7 @@ priv fn info_of(p: Player) -> Weapon needs { Vars, std.Unsafe } { weapon_at(p.re
 /// Starts raising the weapon the player is changing to.
 priv fn bring_up(p: Player) needs { Play } {
     if is_heretic() { heretic.bring_up(p); return }
+    if is_hexen() { hexen.bring_up(p); return }
     if p.pendingweapon() == NO_CHANGE { p.set_pendingweapon(p.readyweapon()) }
     if p.pendingweapon() == WP_CHAINSAW { p.mo().sound(SFX_SAWUP) }
     let up: i32 = weapon_at(p.pendingweapon()).up()

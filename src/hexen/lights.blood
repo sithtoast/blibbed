@@ -1,0 +1,61 @@
+/// Lights that glow through a list of levels, one after another where they are in a row. Once parts of Hexen's `p_lights.c`.
+namespace hexen
+
+/// How much light each step adds.
+priv const PHASES: [i32; 64] = [
+    128, 112, 96, 80, 64, 48, 32, 32, 16, 16, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16, 16, 32, 32, 48, 64, 80, 96, 112, 128,
+]
+
+/// `SectorRef.special`: the first of a row of lights, and those after it, which take turns to have the other two.
+priv const ROW_START: i32 = 2
+priv const ROW: i32 = 3
+priv const ROW_OTHER: i32 = 4
+
+/// Starts a light that glows, at step `index`.
+@overflow(wrap)
+pub fn start_phase(s: doom.SectorRef, base: i32, index: i32) needs { doom.Play } {
+    let p: doom.Phase = doom.Phase { at: doom.new_thinker(doom.PHASE_SIZE, doom.RUN_PHASE).at }
+    p.set_sector(s)
+    p.set_index(index & 63)
+    p.set_base(base & 255)
+    s.set_lightlevel(p.base() + PHASES[p.index().to_u64()])
+    s.set_special(0)
+}
+
+/// The last sector beside `s` that is `special`. With `in_turn`, what it looks for changes with each that it finds, and it counts them.
+@overflow(wrap)
+priv fn next_in_row(s: doom.SectorRef, mut special: i32, mut count: i32, in_turn: bool) -> doom.SectorRef needs { std.Unsafe } {
+    let next: doom.SectorRef = doom.NO_SECTORREF
+    for i in 0i32..s.linecount() {
+        let line: doom.LineRef = s.line(i)
+        if !line.two_sided() { continue }
+        let other: doom.SectorRef = if line.frontsector() == s { line.backsector() } else { line.frontsector() }
+        if !other.some() || other.special() != special { continue }
+        if in_turn { special = if special == ROW { ROW_OTHER } else { ROW }; count += 1 }
+        next = other
+    }
+    next
+}
+
+/// Starts a row of lights, each a little further than the one before, so that one glow goes along them all.
+@overflow(wrap)
+pub fn start_phases(first: doom.SectorRef) needs { doom.Play } {
+    let (special, count) = (ROW, 1i32)
+    let s: doom.SectorRef = first
+    while s.some() {
+        // So that the search doesn't come back here.
+        s.set_special(ROW_START)
+        s = next_in_row(s, mut special, mut count, true)
+    }
+    let step: i32 = doom.div(64 << 16, count << 16)
+    let base: i32 = first.lightlevel()
+    let (at, start) = (0i32, ROW_START)
+    s = first
+    while s.some() {
+        if s.lightlevel() != 0 { base = s.lightlevel() }
+        start_phase(s, base, at >> 16)
+        at += step
+        s = next_in_row(s, mut start, mut count, false)
+    }
+}
