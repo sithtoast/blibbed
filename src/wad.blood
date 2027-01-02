@@ -279,6 +279,16 @@ priv fn drop_hash() needs { Engine, Vars, std.Unsafe } {
     }
 }
 
+/// Whether any lump comes from another file than the game's own WAD.
+pub fn has_added_lumps() -> bool needs { Engine, Vars, std.Unsafe } {
+    let count: u64 = lump_count().to_u64()
+    if count == 0 { return false }
+    let game: u64 = lump_at(0).read().file
+    // An add-on's sprites and floors are among the game's, so the last lump alone doesn't say it.
+    for i in 1u64..count { if lump_at(i).read().file != game { return true } }
+    false
+}
+
 /// Makes the table that finds lumps by name quickly.
 pub fn make_hash() needs { Engine, Vars, std.Unsafe } {
     drop_hash()
@@ -420,6 +430,11 @@ test "merging an add-on" {
         for i in 0u64..lump_count().to_u64() { order.push(lump_at(i).read().position) }
         assert order == [0, 1, 20, 14, 15, 4, 5, 6, 7, 18, 9, 10, 11, 12]
         assert find_lump(key_of("TITLEPIC")) == 13 && find_lump(key_of("NEWSA0")) == 4
+        assert !has_added_lumps()
+        let sprite: Lump = lump_at(3).read()
+        sprite.file = 1
+        lump_at(3).write(sprite)
+        assert has_added_lumps()
         Libc.free(lump_list())
         set_lump_list(0)
         set_lump_count(0)

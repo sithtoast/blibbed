@@ -2,6 +2,11 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
+## Unreleased
+
+- An add-on that changes walls but has no level of its own no longer crashes the game or shows stripes, in Doom and Heretic. That could happen in the game's own levels where it gave them a see-through wall that several pictures make up, or one taller than 128. 0.30.0 had put that right only in levels from add-ons.
+- `tools/compare-levels` plays every level with such an add-on.
+
 ## 0.30.0 - 2027-01-02
 
 - Heretic can have add-ons: levels, pictures, sprites, floors, sounds and music. The picker shows which ones are for Heretic, and `--add` and network games take them too. What they say in `UMAPINFO` works as in Doom: names, skies, music and order of levels, episodes in the menu, stories, pictures between levels, endings, and what happens when bosses die.

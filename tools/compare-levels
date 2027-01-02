@@ -11,6 +11,8 @@ Writes levels of the games in DOOM_WADS (default: Steam's) again as add-ons, and
   many    after so many unused corners, sides and parts of sides that the numbers of the real ones are above 32767. The
           state has how many sides there are in it, so only the picture and the sounds are compared
   lines   the same for lines
+It plays every level of those, and of HERETIC_WAD (default: Steam's), with an add-on that only has the walls, each made of its patches
+twice, so that several make up every column: it must look and play the same as when the add-on has the level too.
 It also plays the levels of Sigil and other add-ons that came with newer versions of the games, if they're there, with Crispy mode, in
 windows of three shapes, and without: the state must be the same. With the Windows program, it must be the same as with ./blibbed too.
 Long nodes don't say at which angle a wall is, so the picture may differ a little there, and isn't compared."""
@@ -24,6 +26,8 @@ program = os.path.realpath(args[0] if args else "blibbed")
 windows = program.endswith(".exe")
 base = os.environ.get("DOOM_WADS", "/mnt/c/Program Files (x86)/Steam/steamapps/common/Ultimate Doom/base")
 wads = {n: f"{base}/{p}" for n, p in dict(doom2="doom2/DOOM2.WAD", doom="DOOM.WAD", tnt="tnt/TNT.WAD", plutonia="plutonia/PLUTONIA.WAD").items()}
+steam = "~/Library/Application Support/Steam" if sys.platform == "darwin" else "/mnt/c/Program Files (x86)/Steam"
+wads["heretic"] = os.environ.get("HERETIC_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/heretic/HERETIC.WAD"))
 wads = {n: p for n, p in wads.items() if os.path.exists(p)}
 scratch = tempfile.mkdtemp(prefix="levels.", dir=os.path.dirname(program) if windows else None)
 UP, DOWN, LEFT, RIGHT, CTRL, SHIFT = 0x40000052, 0x40000051, 0x40000050, 0x4000004f, 0x400000e0, 0x400000e1
@@ -42,6 +46,25 @@ def read_levels(wad):
     names = [e[2].split(b"\0")[0].decode("latin1") for e in entries]
     return {names[i]: {n: data[entries[i + 1 + k][0]:][:entries[i + 1 + k][1]] for k, n in enumerate(LUMPS)}
             for i in range(count - 10) if names[i + 1:i + 11] == LUMPS}
+
+
+def walls_twice(wad):
+    """The game's lists of walls, with each patch twice, one over the other. They look as before, but for what the original can't draw."""
+    data = open(wad, "rb").read()
+    count, at = struct.unpack("<ii", data[4:12])
+    out = {}
+    for start, size, name in struct.iter_unpack("<ii8s", data[at:at + 16 * count]):
+        name = name.split(b"\0")[0].decode("latin1")
+        if name not in ("TEXTURE1", "TEXTURE2"): continue
+        lump = data[start:start + size]
+        many, = struct.unpack("<i", lump[:4])
+        starts, body = [], b""
+        for a in struct.unpack(f"<{many}i", lump[4:4 + 4 * many]):
+            patches, = struct.unpack("<h", lump[a + 20:a + 22])
+            starts.append(4 + 4 * many + len(body))
+            body += lump[a:a + 20] + struct.pack("<h", 2 * patches) + b"".join(lump[a + 22 + 10 * k:a + 32 + 10 * k] * 2 for k in range(patches))
+        out[name] = struct.pack(f"<{many + 1}i", many, *starts) + body
+    return out
 
 
 def rows(data, form): return [list(r) for r in struct.iter_unpack("<" + form, data[:len(data) // struct.calcsize("<" + form) * struct.calcsize("<" + form)])]
@@ -106,11 +129,11 @@ def make_blocks(lines, vertexes):
     return struct.pack("<4h", left, bottom, wide, high) + struct.pack(f"<{len(starts)}H", *starts) + b"".join(struct.pack(f"<{len(l) + 1}H", *l, 0xffff) for l in lists)
 
 
-def write_wad(file, name, level):
-    body, table = b"", [(12, 0, name)]
-    for n in LUMPS:
-        table.append((12 + len(body), len(level[n]), n))
-        body += level[n]
+def write_wad(file, name, level, walls={}):
+    body, table = b"", []
+    for n, lump in [*walls.items(), *([(name, b""), *((n, level[n]) for n in LUMPS)] if level else [])]:
+        table.append((12 + len(body), len(lump), n))
+        body += lump
     with open(file, "wb") as f:
         f.write(struct.pack("<4sii", b"PWAD", len(table), 12 + len(body)) + body)
         for at, size, n in table: f.write(struct.pack("<ii8s", at, size, n.encode()))
@@ -141,7 +164,8 @@ def play(name, options, orders, program=program, crispy=False):
                WSLENV="APPDATA/p:BLIBBED_REPLAY:BLIBBED_UNMAPPED:BLIBBED_HASHES/p:BLIBBED_SOUNDS/p")
     r = subprocess.run([program, *options], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=110)
     trouble = "" if r.returncode == 0 else f"exit {r.returncode}: " + r.stdout.decode(errors="replace").strip().split("\n")[-1]
-    frames = [l.split() for l in open(f"{home}/hashes")]
+    # A crash can cut the last line short.
+    frames = [l.split() for l in open(f"{home}/hashes") if len(l.split()) > 2]
     sounds = open(f"{home}/sounds").read()
     shutil.rmtree(home)
     return trouble, [f[1] for f in frames], [f[2] for f in frames], sounds
@@ -179,6 +203,23 @@ def compare(job):
     return out
 
 
+def only_walls(job):
+    game, wad, name, level, walls, seed = job
+    label = f"{game} {name} walls"
+    where = ["--wad", wad, "--warp", " ".join(name[1::2]) if name[0] == "E" else str(int(name[3:])), "--skill", "4"]
+    file, came = f"{scratch}/{game}-{name}-walls", []
+    for form, lumps in (("without", None), ("with", level)):
+        write_wad(f"{file}-{form}.wad", name, lumps, walls)
+        try: came.append(play(f"{game}-{name}-walls-{form}", where + ["--add", path(f"{file}-{form}.wad")], script(seed, True)))
+        except (RuntimeError, subprocess.TimeoutExpired) as e: return [f"FAILED {label}: {e!r}"]
+        os.remove(f"{file}-{form}.wad")
+    wrong = [what for what, a, b in zip(("trouble", "picture", "state", "sounds"), *came) if a != b]
+    # The original stops with a message at some of what a tour does.
+    wrong += [f"{t[0][-160:]} {form} the level" for t, form in zip(came, ("without", "with")) if t[0] and not t[0].startswith("exit 255: ")]
+    if min(len(t[1]) for t in came) < 100: wrong.append("nothing played")
+    return [f"DIFFERENT {label}: " + ", ".join(wrong) if wrong else f"same {label} ({len(came[0][1])})"]
+
+
 def both_ways(job):
     addon, wad, file, name, seed = job
     options = ["--wad", wad, "--add", file, "--warp", " ".join(name[1::2]) if name[0] == "E" else str(int(name[3:])), "--skill", "4"]
@@ -197,18 +238,19 @@ def both_ways(job):
     return [f"DIFFERENT {label}: " + ", ".join(wrong) if wrong else f"same {label} ({len(here[1])})"]
 
 
-jobs = []
+jobs, walled = [], []
 for game, wad in wads.items():
-    levels = read_levels(wad)
+    levels, walls = read_levels(wad), walls_twice(wad)
     for i, name in enumerate(sorted(levels)):
-        if i % every == 0: jobs.append((game, path(wad), name, levels[name], i))
+        walled.append((game, path(wad), name, levels[name], walls, i))
+        if i % every == 0 and game != "heretic": jobs.append((game, path(wad), name, levels[name], i))
 with concurrent.futures.ThreadPoolExecutor(max(2, min(12, (os.cpu_count() or 4) * 3 // 4))) as pool:
     added = []
     for addon, game in dict(sigil="doom", sigil2="doom", nerve="doom2", masterlevels="doom2").items():
         file = f"{base}/../rerelease/{addon}.wad"
         if os.path.exists(file) and game in wads: added += [(addon, wads[game], file, name, i) for i, name in enumerate(sorted(read_levels(file)))]
-    first, second = pool.map(compare, jobs), pool.map(both_ways, added)
-    results = [r for out in itertools.chain(first, second) for r in out]
+    first, second, third = pool.map(compare, jobs), pool.map(both_ways, added), pool.map(only_walls, walled)
+    results = [r for out in itertools.chain(first, second, third) for r in out]
 bad = [r for r in results if not r.startswith("same")]
 for r in bad: print(r)
 print(f"{len(results) - len(bad)} of {len(results)} the same, {sum(int(r.split('(')[1][:-1]) for r in results if r.startswith('same'))} frames")

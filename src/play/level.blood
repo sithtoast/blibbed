@@ -384,7 +384,9 @@ pub fn load_level(episode: i32, map: i32) needs { Play } {
     if lump < 0 { stop_with("W_GetNumForName: $name not found!") }
     set_leveltime(0)
     // `-cramped` is for tests, which compare an add-on's levels with the original too.
-    set_added_level(lump_at(lump.to_u64()).read().file != lump_at(0).read().file && option("-cramped", 0) == 0)
+    let cramped: bool = option("-cramped", 0) != 0
+    set_added_level(lump_at(lump.to_u64()).read().file != lump_at(0).read().file && !cramped)
+    set_has_add_on(has_added_lumps() && !cramped)
     let form: NodeForm = node_form(lump + ML_NODES)
     load_vertexes(lump + ML_VERTEXES, added_corners(lump + ML_NODES, form))
     load_sectors(lump + ML_SECTORS)
