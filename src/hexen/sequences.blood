@@ -1,0 +1,103 @@
+/// What is heard of things that move: a list of sounds, which starts with the move and ends with it. The lists are in the lump SNDSEQ, see
+/// `words.blood`. Once Hexen's `sn_sonix.c`.
+namespace hexen
+
+priv const LOUDEST: i32 = 127
+
+/// Plays a sound at `origin`, which is a thing or the middle of something, or everywhere for 0.
+pub fn play_sound(origin: u64, sound: i32, volume: i32) needs { doom.Play } { doom.start_sound(origin, sound) }
+
+/// Starts the sounds of `kind` at `origin`, and ends those it had.
+pub fn start_sequence(origin: u64, kind: i32) needs { doom.Play } {
+    stop_sequence(origin)
+    // A line can give a sector a kind that there isn't. The original then reads past the end of its table.
+    if kind >= MOVE_KINDS { return }
+    let s: doom.Sequence = doom.Sequence { at: doom.alloc(doom.SEQUENCE_SIZE, doom.PU_STATIC, 0) }
+    doom.clear(s.at, doom.SEQUENCE_SIZE)
+    s.set_kind(kind)
+    s.set_step(doom.sequence_start(doom.sequence_list(kind)))
+    s.set_origin(origin)
+    s.set_end_sound(doom.sequence_end(kind))
+    s.set_volume(LOUDEST)
+    let first: doom.Sequence = doom.sequences()
+    s.set_next(first)
+    if first.some() { first.set_prev(s) }
+    doom.set_sequences(s)
+}
+
+/// Takes one off the list. Its last sound comes at the end, if it has one.
+priv fn end_sequence(s: doom.Sequence) needs { doom.Play } {
+    doom.stop_sound(s.origin())
+    if s.end_sound() != 0 { play_sound(s.origin(), s.end_sound(), s.volume()) }
+    if s.prev().some() { s.prev().set_next(s.next()) } else { doom.set_sequences(s.next()) }
+    if s.next().some() { s.next().set_prev(s.prev()) }
+    doom.free_block(s.at)
+}
+
+pub fn stop_sequence(origin: u64) needs { doom.Play } {
+    let s: doom.Sequence = doom.sequences()
+    while s.some() {
+        let next: doom.Sequence = s.next()
+        if s.origin() == origin { end_sequence(s) }
+        s = next
+    }
+}
+
+/// Stops them all at once, as the level ends.
+pub fn stop_sequences() needs { doom.Play } {
+    while doom.sequences().some() {
+        doom.sequences().set_end_sound(0)
+        end_sequence(doom.sequences())
+    }
+}
+
+/// Goes on with each, as its sounds end.
+@overflow(wrap)
+pub fn advance_sequences() needs { doom.Play } {
+    if doom.paused() != 0 { return }
+    let s: doom.Sequence = doom.sequences()
+    while s.some() {
+        let next: doom.Sequence = s.next()
+        if s.delay() != 0 { s.set_delay(s.delay() - 1) } else { advance(s) }
+        s = next
+    }
+}
+
+@overflow(wrap)
+priv fn advance(s: doom.Sequence) needs { doom.Play } {
+    let n: i32 = s.step()
+    let (step, first) = (doom.sequence_step(n), doom.sequence_step(n + 1))
+    let plays: bool = s.sound() != 0 && is_heard(doom.Mobj { at: s.origin() }, s.sound())
+    match step {
+        SEQ_PLAY | SEQ_REPEAT => {
+            if !plays {
+                s.set_sound(first)
+                play_sound(s.origin(), first, s.volume())
+            }
+            if step == SEQ_PLAY { s.set_step(n + 2) }
+        },
+        SEQ_WAIT => if !plays {
+            s.set_step(n + 1)
+            s.set_sound(0)
+        },
+        SEQ_DELAY => {
+            s.set_delay(first)
+            s.set_step(n + 2)
+            s.set_sound(0)
+        },
+        SEQ_ANY_DELAY => {
+            let more: i32 = doom.sequence_step(n + 2) - first
+            s.set_delay(first + (if more != 0 { doom.other_random() % more } else { 0 }))
+            // The original goes on with the last number of this step, which means nothing to it, and stays there.
+            s.set_step(n + 2)
+            s.set_sound(0)
+        },
+        SEQ_VOLUME => {
+            s.set_volume(LOUDEST * first / 100)
+            s.set_step(n + 2)
+        },
+        SEQ_END => end_sequence(s),
+        // It waits until the move ends.
+        _ => (),
+    }
+}

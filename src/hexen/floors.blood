@@ -1,0 +1,369 @@
+/// Floors that move in Hexen: up and down, as stairs, as pillars that close, and like the sea. Once its `p_floor.c`.
+namespace hexen
+
+/// `Floor.kind`: what a floor does. The numbers go into saved games. Down to the highest or the lowest floor around, or by some units;
+/// up to the lowest ceiling, to the next floor or by some units, or until it crushes; as a step of stairs; and by or to eight times as
+/// many units.
+pub const FLOOR_TO_HIGHEST: i32 = 0
+pub const FLOOR_TO_LOWEST: i32 = 1
+pub const FLOOR_DOWN: i32 = 2
+pub const FLOOR_TO_CEILING: i32 = 3
+pub const FLOOR_TO_NEXT: i32 = 4
+pub const FLOOR_UP: i32 = 5
+pub const FLOOR_CRUSHES: i32 = 6
+pub const FLOOR_STEP: i32 = 7
+pub const FLOOR_UP_8: i32 = 8
+pub const FLOOR_DOWN_8: i32 = 9
+pub const FLOOR_DOWN_AT_ONCE: i32 = 10
+pub const FLOOR_UP_AT_ONCE: i32 = 11
+pub const FLOOR_TO_HEIGHT: i32 = 12
+
+/// The speeds that lines and scripts give are in eighths of a unit for each tic.
+pub const SPEED_UNIT: i32 = FRACUNIT / 8
+
+/// Moves a floor towards `dest`, or back if something is in the way. `direction` is 1 for up and -1 for down, and `damage` how much it
+/// hurts.
+@overflow(wrap)
+pub fn move_floor(s: doom.SectorRef, speed: i32, dest: i32, damage: i32, direction: i32) -> doom.Moved needs { doom.Play } {
+    if direction == 0 { return .Fine }
+    let was: i32 = s.floorheight()
+    let next: i32 = was + speed * direction
+    let arrives: bool = if direction == -1 { next < dest } else { next > dest }
+    s.set_floorheight(if arrives { dest } else { next })
+    let stuck: bool = doom.crush_sector(s, damage) == 1
+    if stuck { s.set_floorheight(was); let _ = doom.crush_sector(s, damage) }
+    if arrives { .Arrived } else if stuck { .Stopped } else { .Fine }
+}
+
+/// The same for a ceiling. Nothing stops one on its way up.
+@overflow(wrap)
+pub fn move_ceiling(s: doom.SectorRef, speed: i32, dest: i32, damage: i32, direction: i32) -> doom.Moved needs { doom.Play } {
+    let was: i32 = s.ceilingheight()
+    let next: i32 = was + speed * direction
+    let arrives: bool = if direction == -1 { next < dest } else { next > dest }
+    s.set_ceilingheight(if arrives { dest } else { next })
+    let stuck: bool = doom.crush_sector(s, damage) == 1
+    if stuck && (arrives || direction == -1) { s.set_ceilingheight(was); let _ = doom.crush_sector(s, damage) }
+    if arrives { .Arrived } else if stuck && direction == -1 { .Stopped } else { .Fine }
+}
+
+/// Starts what is heard of a floor, a ceiling or a lift that moves.
+pub fn sound_of_floor(s: doom.SectorRef) needs { doom.Play } { start_sequence(s.soundorg().at, PLATFORM_SOUNDS + s.sequence()) }
+
+/// Ends a move: another can start there, and scripts that wait for it go on.
+pub fn finish_move(s: doom.SectorRef, mover: u64) needs { doom.Play } {
+    s.set_specialdata(0)
+    tag_finished(s.tag())
+    doom.remove_thinker(doom.Thinker { at: mover })
+}
+
+/// Makes something that moves a sector, with nothing set.
+pub fn new_mover(s: doom.SectorRef, size: i32, run: u64) -> u64 needs { doom.Engine, doom.Vars, std.Unsafe } {
+    let at: u64 = doom.new_thinker(size, run).at
+    doom.clear(at + doom.THINKER_SIZE.to_u64(), size - doom.THINKER_SIZE)
+    s.set_specialdata(at)
+    at
+}
+
+@overflow(wrap)
+pub fn floor_think(f: doom.Floor) needs { doom.Play } {
+    let s: doom.SectorRef = f.sector()
+    if f.back_count() != 0 {
+        f.set_back_count(f.back_count() - 1)
+        if f.back_count() == 0 {
+            f.set_floordestheight(f.start_at())
+            f.set_direction(-f.direction())
+            f.set_back_wait(0)
+            f.set_paused(0)
+            f.set_pause(0)
+        }
+    }
+    if f.paused() != 0 { f.set_paused(f.paused() - 1); return }
+    let arrived: bool = match move_floor(s, f.speed(), f.floordestheight(), f.damage(), f.direction()) { .Arrived => true, _ => false }
+    if f.kind() == FLOOR_STEP {
+        let high: i32 = s.floorheight()
+        if (f.direction() == 1 && high >= f.pause_at()) || (f.direction() == -1 && high <= f.pause_at()) {
+            f.set_paused(f.pause())
+            f.set_pause_at(f.pause_at() + f.pause_step())
+        }
+    }
+    if !arrived { return }
+    stop_sequence(s.soundorg().at)
+    f.set_pause(0)
+    // One that goes back later stays.
+    if f.back_wait() == 0 { finish_move(s, f.at) }
+}
+
+/// The lowest floor around a sector that is above its own. Where there is none, the original says 0.
+priv fn next_floor(s: doom.SectorRef) -> i32 needs { std.Unsafe } {
+    let (best, found) = (0i32, false)
+    for i in 0i32..s.linecount() {
+        let other: doom.SectorRef = s.line(i).beyond(s)
+        if !other.some() || other.floorheight() <= s.floorheight() { continue }
+        if !found || other.floorheight() < best { best = other.floorheight(); found = true }
+    }
+    best
+}
+
+/// Moves the floors with the tag that is the first of `args`. The next are the speed, and how far or how hard. True if the last moves.
+@overflow(wrap)
+pub fn move_floors(args: [i32; 5], kind: i32) -> bool needs { doom.Play } {
+    let moved: bool = false
+    let last: doom.SectorRef = doom.NO_SECTORREF
+    let n: i32 = doom.next_tagged(args[0], -1)
+    while n >= 0 {
+        let s: doom.SectorRef = doom.sector_at(n)
+        n = doom.next_tagged(args[0], n)
+        if s.specialdata() != 0 { continue }
+        moved = true
+        last = s
+        let f: doom.Floor = doom.Floor { at: new_mover(s, doom.FLOOR_SIZE, doom.RUN_FLOOR) }
+        f.set_sector(s)
+        f.set_kind(kind)
+        f.set_speed(if kind == FLOOR_DOWN_AT_ONCE || kind == FLOOR_UP_AT_ONCE { 2000 * FRACUNIT } else { args[1] * SPEED_UNIT })
+        let own: i32 = s.floorheight()
+        let far: i32 = args[2] * FRACUNIT
+        let (direction, dest) = match kind {
+            FLOOR_TO_HIGHEST => (-1i32, doom.highest_floor(s)),
+            FLOOR_TO_LOWEST => (-1i32, doom.lowest_floor(s)),
+            FLOOR_DOWN => (-1i32, own - far),
+            FLOOR_DOWN_8 | FLOOR_DOWN_AT_ONCE => (-1i32, own - far * 8),
+            FLOOR_CRUSHES => (1i32, s.ceilingheight() - 8 * FRACUNIT),
+            FLOOR_TO_CEILING => (1i32, std.num.min(doom.lowest_ceiling(s), s.ceilingheight())),
+            FLOOR_TO_NEXT => (1i32, next_floor(s)),
+            FLOOR_UP => (1i32, own + far),
+            FLOOR_UP_8 | FLOOR_UP_AT_ONCE => (1i32, own + far * 8),
+            _ => {
+                let to: i32 = if args[3] != 0 { -far * 8 } else { far * 8 }
+                // One that is there already never ends, and no other can move it, as in the original.
+                (if to > own { 1i32 } else if to < own { -1i32 } else { 0i32 }, to)
+            },
+        }
+        if kind == FLOOR_CRUSHES { f.set_damage(args[2]) }
+        f.set_direction(direction)
+        f.set_floordestheight(dest)
+        if direction == 0 { moved = false }
+    }
+    if moved { sound_of_floor(last) }
+    moved
+}
+
+/// Moves floors and ceilings with a tag up or down together.
+pub fn move_both(args: [i32; 5], up: bool) -> bool needs { doom.Play } {
+    let floor: bool = move_floors(args, if up { FLOOR_UP } else { FLOOR_DOWN })
+    let n: i32 = doom.next_tagged(args[0], -1)
+    while n >= 0 { doom.sector_at(n).set_specialdata(0); n = doom.next_tagged(args[0], n) }
+    let ceiling: bool = move_ceilings(args, if up { CEILING_UP } else { CEILING_DOWN })
+    floor || ceiling
+}
+
+/// `SectorRef.special`: a step of stairs and the next, which take turns.
+priv const STAIR: i32 = 26
+priv const MOST_BRANCHES: u64 = 31
+
+/// A step to build: whether it's one of the second kind, and how high the one before it is.
+priv struct Step { sector: u64, second: i32, height: i32 }
+
+/// Builds stairs from the sectors with the tag that is the first of `args`, step by step to where there are no more. The next are the speed,
+/// the height of each step, how long one rests after each, and how long until all go back. In `sync`, where they all get there at the same
+/// time, there's no rest, and the fourth is how long until they go back.
+@overflow(wrap)
+pub fn build_stairs(args: [i32; 5], direction: i32, sync: bool) -> bool needs { doom.Play } {
+    let step: i32 = direction * (args[2] * FRACUNIT)
+    let (texture, start) = (0i32, 0i32)
+    let steps: Vec<Step> = []
+    doom.set_validcount(doom.validcount() + 1)
+    let n: i32 = doom.next_tagged(args[0], -1)
+    while n >= 0 {
+        let s: doom.SectorRef = doom.sector_at(n)
+        n = doom.next_tagged(args[0], n)
+        texture = s.floorpic()
+        start = s.floorheight()
+        if s.specialdata() != 0 { continue }
+        add_step_after(mut steps, 0, s, 0, s.floorheight())
+        s.set_special(0)
+    }
+    let done: u64 = 0
+    while done < steps.len() {
+        let (s, second, height) = (doom.SectorRef { at: steps[done].sector }, steps[done].second, steps[done].height + step)
+        done += 1
+        let f: doom.Floor = doom.Floor { at: new_mover(s, doom.FLOOR_SIZE, doom.RUN_FLOOR) }
+        f.set_kind(FLOOR_STEP)
+        f.set_direction(direction)
+        f.set_sector(s)
+        f.set_floordestheight(height)
+        f.set_speed(args[1] * SPEED_UNIT)
+        if sync {
+            f.set_speed(doom.mul(f.speed(), doom.div(height - start, step)))
+        } else if args[3] != 0 {
+            f.set_pause(args[3])
+            f.set_pause_at(s.floorheight() + step)
+            f.set_pause_step(step)
+        }
+        let back: i32 = if sync { args[3] } else { args[4] }
+        f.set_back_wait(back)
+        f.set_back_count(back)
+        f.set_start_at(s.floorheight())
+        sound_of_floor(s)
+        for i in 0i32..s.linecount() {
+            let line: doom.LineRef = s.line(i)
+            if !line.two_sided() { continue }
+            for next in [line.frontsector(), line.backsector()] {
+                if next.special() != second + STAIR || next.specialdata() != 0 || next.floorpic() != texture || next.validcount() == doom.validcount() { continue }
+                add_step_after(mut steps, done, next, second ^ 1, height)
+                next.set_validcount(doom.validcount())
+            }
+        }
+    }
+    true
+}
+
+priv fn add_step_after(mut steps: Vec<Step>, done: u64, s: doom.SectorRef, second: i32, height: i32) needs { doom.Engine } {
+    if steps.len() - done == MOST_BRANCHES { doom.stop_with("BuildStairs:  Too many branches located.\n") }
+    steps.push(Step { sector: s.at, second, height })
+}
+
+/// A pillar closes or opens: the floor moves, and then the ceiling.
+pub fn pillar_think(p: doom.Pillar) needs { doom.Play } {
+    let s: doom.SectorRef = p.sector()
+    let floor: bool = match move_floor(s, p.floor_speed(), p.floor_to(), p.damage(), p.direction()) { .Arrived => true, _ => false }
+    let ceiling: bool = match move_ceiling(s, p.ceiling_speed(), p.ceiling_to(), p.damage(), -p.direction()) { .Arrived => true, _ => false }
+    if !floor || !ceiling { return }
+    stop_sequence(s.soundorg().at)
+    finish_move(s, p.at)
+}
+
+/// Closes pillars: the floor and the ceiling meet in the middle, or at the third of `args` above the floor. The fourth is how much it
+/// hurts, if it does.
+@overflow(wrap)
+pub fn close_pillars(args: [i32; 5], crushes: bool) -> bool needs { doom.Play } {
+    let moved: bool = false
+    let n: i32 = doom.next_tagged(args[0], -1)
+    while n >= 0 {
+        let s: doom.SectorRef = doom.sector_at(n)
+        n = doom.next_tagged(args[0], n)
+        let (floor, ceiling) = (s.floorheight(), s.ceilingheight())
+        if s.specialdata() != 0 || floor == ceiling { continue }
+        moved = true
+        let to: i32 = if args[2] == 0 { floor + (ceiling - floor) / 2 } else { floor + args[2] * FRACUNIT }
+        let p: doom.Pillar = doom.Pillar { at: new_mover(s, doom.PILLAR_SIZE, doom.RUN_PILLAR) }
+        let speed: i32 = args[1] * SPEED_UNIT
+        p.set_sector(s)
+        p.set_floor_speed(speed)
+        p.set_ceiling_speed(speed)
+        // The one that has less far to go is slower.
+        if args[2] != 0 {
+            if to - floor > ceiling - to { p.set_ceiling_speed(doom.mul(ceiling - to, doom.div(speed, to - floor))) }
+            else { p.set_floor_speed(doom.mul(to - floor, doom.div(speed, ceiling - to))) }
+        }
+        p.set_floor_to(to)
+        p.set_ceiling_to(to)
+        p.set_direction(1)
+        p.set_damage(if crushes { args[3] } else { 0 })
+        sound_of_floor(s)
+    }
+    moved
+}
+
+/// Opens pillars: as far as the third and the fourth of `args` say, or to the lowest floor and the highest ceiling around.
+@overflow(wrap)
+pub fn open_pillars(args: [i32; 5]) -> bool needs { doom.Play } {
+    let moved: bool = false
+    let n: i32 = doom.next_tagged(args[0], -1)
+    while n >= 0 {
+        let s: doom.SectorRef = doom.sector_at(n)
+        n = doom.next_tagged(args[0], n)
+        let (floor, ceiling) = (s.floorheight(), s.ceilingheight())
+        if s.specialdata() != 0 || floor != ceiling { continue }
+        moved = true
+        let p: doom.Pillar = doom.Pillar { at: new_mover(s, doom.PILLAR_SIZE, doom.RUN_PILLAR) }
+        let speed: i32 = args[1] * SPEED_UNIT
+        p.set_sector(s)
+        p.set_floor_to(if args[2] == 0 { doom.lowest_floor(s) } else { floor - args[2] * FRACUNIT })
+        p.set_ceiling_to(if args[3] == 0 { doom.highest_ceiling(s) } else { ceiling + args[3] * FRACUNIT })
+        p.set_floor_speed(speed)
+        p.set_ceiling_speed(speed)
+        if floor - p.floor_to() >= p.ceiling_to() - ceiling {
+            p.set_ceiling_speed(doom.mul(ceiling - p.ceiling_to(), doom.div(speed, p.floor_to() - floor)))
+        } else {
+            p.set_floor_speed(doom.mul(p.floor_to() - floor, doom.div(speed, ceiling - p.ceiling_to())))
+        }
+        p.set_direction(-1)
+        sound_of_floor(s)
+    }
+    moved
+}
+
+/// Stops every floor that crushes, for good.
+pub fn stop_crushing_floors() -> bool needs { doom.Play } {
+    let stopped: bool = false
+    let t: doom.Thinker = doom.thinkercap().next()
+    while t != doom.thinkercap() {
+        let f: doom.Floor = doom.Floor { at: t.at }
+        if t.run() == doom.RUN_FLOOR && f.kind() == FLOOR_CRUSHES {
+            let s: doom.SectorRef = f.sector()
+            stop_sequence(s.soundorg().at)
+            finish_move(s, t.at)
+            stopped = true
+        }
+        t = t.next()
+    }
+    stopped
+}
+
+/// `Waggle.state`: it grows, stays as it is, and shrinks.
+priv const GROWS: i32 = 1
+priv const STEADY: i32 = 2
+priv const SHRINKS: i32 = 3
+
+@overflow(wrap)
+pub fn waggle_think(w: doom.Waggle) needs { doom.Play } {
+    let s: doom.SectorRef = w.sector()
+    match w.state() {
+        GROWS => {
+            w.set_scale(w.scale() + w.growth())
+            if w.scale() >= w.most() { w.set_scale(w.most()); w.set_state(STEADY) }
+        },
+        SHRINKS => {
+            w.set_scale(w.scale() - w.growth())
+            if w.scale() <= 0 {
+                s.set_floorheight(w.height())
+                let _ = doom.crush_sector(s, 1)
+                finish_move(s, w.at)
+                return
+            }
+        },
+        STEADY => if w.lasts() != -1 {
+            w.set_lasts(w.lasts() - 1)
+            if w.lasts() == 0 { w.set_state(SHRINKS) }
+        },
+        _ => (),
+    }
+    w.set_phase(w.phase() + w.phase_step())
+    s.set_floorheight(w.height() + doom.mul(BOBS[((w.phase() >> 16) & 63).to_u64()], w.scale()))
+    let _ = doom.crush_sector(s, 1)
+}
+
+/// Starts floors that go up and down like the sea. After the tag, `args` has how high they go, how fast, where in a wave they start, and for
+/// how many seconds, or 0 for always.
+@overflow(wrap)
+pub fn start_waggles(args: [i32; 5]) -> bool needs { doom.Play } {
+    let moved: bool = false
+    let n: i32 = doom.next_tagged(args[0], -1)
+    while n >= 0 {
+        let s: doom.SectorRef = doom.sector_at(n)
+        n = doom.next_tagged(args[0], n)
+        if s.specialdata() != 0 { continue }
+        moved = true
+        let w: doom.Waggle = doom.Waggle { at: new_mover(s, doom.WAGGLE_SIZE, doom.RUN_WAGGLE) }
+        w.set_sector(s)
+        w.set_height(s.floorheight())
+        w.set_phase(args[3] * FRACUNIT)
+        w.set_phase_step(args[2] << 10)
+        w.set_most(args[1] << 10)
+        w.set_growth(w.most() / (35 + (3 * 35 * args[1]) / 255))
+        w.set_lasts(if args[4] != 0 { args[4] * 35 } else { -1 })
+        w.set_state(GROWS)
+    }
+    moved
+}

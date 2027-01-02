@@ -107,10 +107,13 @@ STRUCTS = [
      "crush:bool tag:i32 kind:i32"),
     ("Ceiling", "A moving ceiling.",
      "thinker:@Thinker kind:i32 sector:SectorRef bottomheight:i32 topheight:i32 speed:i32 crush:bool direction:i32 "
-     "tag:i32 olddirection:i32"),
+     "tag:i32 olddirection:i32 | | damage:i32"),
     ("Floor", "A moving floor.",
      "thinker:@Thinker kind:i32 crush:bool sector:SectorRef direction:i32 newspecial:i32 texture:i16 "
-     "floordestheight:i32 speed:i32"),
+     "floordestheight:i32 speed:i32 "
+     # How much it hurts, how long a step of Hexen's stairs rests and still does, where it does next and how much farther each time, where
+     # it was, and how long until it goes back there.
+     "| | damage:i32 pause:i32 paused:i32 pause_at:i32 pause_step:i32 start_at:i32 back_wait:i32 back_count:i32"),
     ("Flicker", "Firelight.",
      "thinker:@Thinker sector:SectorRef count:i32 maxlight:i32 minlight:i32"),
     ("Flash", "A light that flashes now and then.",
@@ -144,6 +147,18 @@ STRUCTS = [
      "poly:PolyRef next:PolyBlock prev:PolyBlock"),
     ("Phase", "A light that glows through a list of levels.",
      "thinker:@Thinker sector:SectorRef index:i32 base:i32"),
+    ("LightChange", "A light that Hexen's scripts or lines change. What its numbers are depends on the kind.",
+     "thinker:@Thinker sector:SectorRef kind:i32 to:i32 other:i32 tics:i32 tics2:i32 count:i32"),
+    ("Pillar", "A floor and a ceiling that meet or part.",
+     "thinker:@Thinker sector:SectorRef ceiling_speed:i32 floor_speed:i32 floor_to:i32 ceiling_to:i32 direction:i32 damage:i32"),
+    ("Waggle", "A floor that goes up and down like the sea.",
+     "thinker:@Thinker sector:SectorRef height:i32 phase:i32 phase_step:i32 most:i32 scale:i32 growth:i32 lasts:i32 state:i32"),
+    ("PolyMove", "A polyobject that turns or moves, and how far it still has to.",
+     "thinker:@Thinker number:i32 speed:i32 left:u32 way:i32 speed_x:i32 speed_y:i32"),
+    ("PolyDoor", "One that is a door.",
+     "thinker:@Thinker number:i32 speed:i32 left:i32 distance:i32 way:i32 speed_x:i32 speed_y:i32 tics:i32 waits:i32 swings:bool closes:bool"),
+    ("Sequence", "What is heard of something that moves: where it is, where it's in its list, the sound it made last, and the one at its end.",
+     "kind:i32 step:i32 origin:u64 sound:i32 delay:i32 end_sound:i32 volume:i32 next:Sequence prev:Sequence"),
     ("Script", "A script of a level of Hexen's that runs: who and what started it, and where it is.",
      "thinker:@Thinker activator:Mobj line:LineRef side:i32 number:i32 place:i32 delay:i32 stack:i32*32 depth:i32 "
      "variable:i32*10 at_word:i32"),
@@ -300,6 +315,10 @@ poly_at:PolyRef^ polys:i32 poly_block:PolyBlock^@
 # The level's scripts, their code, its words and the numbers it keeps, those that last from one level to the next, and what is to start later.
 script_info:ScriptInfo^ scripts:i32 script_code:u64 script_size:i32 script_text:i32^ script_texts:i32
 level_number:i32[32] world_number:i32[64] later_script:LaterScript[21]
+# The last script that had its turn, the arguments that one gave last, what it's about to say, and the last message of each player.
+script_now:Script script_arg:i32[5] script_print:u8[256] message_room:u8[320]
+# What is heard of things that move, the last to start first.
+sequences:Sequence
 # The flat under the thing that `check_position` tries to move, and the thing it met last. Then what the last shot left.
 tmfloorpic:i32 in_the_way:Mobj last_puff:Mobj
 # What scripts know by numbers: things, to a 0, and lines. Then the bodies that can go, and how many there have been.

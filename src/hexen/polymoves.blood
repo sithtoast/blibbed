@@ -1,0 +1,365 @@
+/// How polyobjects turn and move, push what is in their way, and open and close as doors. Once parts of Hexen's `po_man.c`.
+namespace hexen
+
+/// What lines and scripts give for an angle is in 256ths of a circle.
+pub const ANGLE_UNIT: i32 = 0x1000000
+/// `PolyMove.left`: it never stops.
+priv const FOR_GOOD: u32 = 0xffffffff
+/// `PolyRef.specialdata` of one whose partner's move, which it had too, is over. It counts as moving from then on, as in the original.
+priv const PARTNER_DONE: u64 = 1
+
+/// The polyobject with a number, or none.
+priv fn poly_numbered(number: i32) -> doom.PolyRef needs { doom.Vars, std.Unsafe } {
+    for i in 0i32..doom.polys() { if doom.poly_at(i).number() == number { return doom.poly_at(i) } }
+    doom.NO_POLYREF
+}
+
+priv fn must_find_poly(number: i32, who: str) -> doom.PolyRef needs { doom.Engine, doom.Vars, std.Unsafe } {
+    let p: doom.PolyRef = poly_numbered(number)
+    if !p.some() { doom.stop_with("$who:  Invalid polyobj num: $number\n") }
+    p
+}
+
+/// The polyobject that does as this one does, the other way around. None if there is none.
+priv fn mirror_of(p: doom.PolyRef) -> doom.PolyRef needs { doom.Vars, std.Unsafe } {
+    let number: i32 = p.part(0).linedef().arg(1)
+    if number == 0 { doom.NO_POLYREF } else { poly_numbered(number) }
+}
+
+/// The same, unless it's the one that began. The original then went on forever.
+priv fn next_mirror(p: doom.PolyRef, first: i32) -> doom.PolyRef needs { doom.Vars, std.Unsafe } {
+    let next: doom.PolyRef = mirror_of(p)
+    if next.some() && next.number() == first { doom.NO_POLYREF } else { next }
+}
+
+priv fn sound_of_poly(p: doom.PolyRef) needs { doom.Play } { start_sequence(p.middle().at, DOOR_SOUNDS + p.sequence()) }
+
+/// Ends a polyobject's move.
+priv fn finish_poly(p: doom.PolyRef, mover: u64) needs { doom.Play } {
+    if p.specialdata() == mover { p.set_specialdata(0) }
+    for i in 0i32..doom.polys() { if doom.poly_at(i).specialdata() == mover { doom.poly_at(i).set_specialdata(PARTNER_DONE) } }
+    poly_finished(p)
+    doom.remove_thinker(doom.Thinker { at: mover })
+}
+
+/// How hard a polyobject pushes.
+@overflow(wrap)
+priv fn force_of(p: doom.PolyRef) -> i32 needs { std.Unsafe } {
+    if p.specialdata() == 0 || p.specialdata() == PARTNER_DONE { return FRACUNIT }
+    let m: doom.PolyMove = doom.PolyMove { at: p.specialdata() }
+    // A door has its speed at the same place.
+    let turns: bool = doom.Thinker { at: m.at }.run() == doom.RUN_POLY_TURN
+    std.num.clamp(m.speed() >> (if turns { 8 } else { 3 }), FRACUNIT, 4 * FRACUNIT)
+}
+
+/// Pushes something away from a wall, and hurts it if it can't get away and this one crushes.
+@overflow(wrap)
+priv fn push_off(m: doom.Mobj, wall: doom.SegRef, p: doom.PolyRef) needs { doom.Play } {
+    if !m.has(MF_SHOOTABLE) && !m.player().some() { return }
+    let (a, force) = (doom.fine(wall.angle() - ANG90), force_of(p))
+    let (x, y) = (doom.mul(force, doom.cos_at(a)), doom.mul(force, doom.sin_at(a)))
+    m.set_momx(m.momx() + x)
+    m.set_momy(m.momy() + y)
+    if p.crush() && !doom.check_position(m, m.x() + x, m.y() + y) { doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, 3) }
+}
+
+/// Whether something stands in the way of a wall, which then pushes it.
+@overflow(wrap)
+priv fn is_blocked(wall: doom.SegRef, p: doom.PolyRef) -> bool needs { doom.Play } {
+    let line: doom.LineRef = wall.linedef()
+    let (right, top) = (doom.bmapwidth() - 1, doom.bmapheight() - 1)
+    let x1: i32 = std.num.clamp((line.bbox(doom.BOX_LEFT) - doom.bmaporgx() - doom.MAX_RADIUS) >> doom.BLOCK_SHIFT, 0, right)
+    let x2: i32 = std.num.clamp((line.bbox(doom.BOX_RIGHT) - doom.bmaporgx() + doom.MAX_RADIUS) >> doom.BLOCK_SHIFT, 0, right)
+    let y1: i32 = std.num.clamp((line.bbox(doom.BOX_BOTTOM) - doom.bmaporgy() - doom.MAX_RADIUS) >> doom.BLOCK_SHIFT, 0, top)
+    let y2: i32 = std.num.clamp((line.bbox(doom.BOX_TOP) - doom.bmaporgy() + doom.MAX_RADIUS) >> doom.BLOCK_SHIFT, 0, top)
+    let blocked: bool = false
+    for y in y1..y2 + 1 {
+        for x in x1..x2 + 1 {
+            let m: doom.Mobj = doom.first_in_block(x, y)
+            while m.some() {
+                if (m.has(MF_SOLID) || m.player().some()) && touches(m, line) {
+                    push_off(m, wall, p)
+                    blocked = true
+                }
+                m = m.bnext()
+            }
+        }
+    }
+    blocked
+}
+
+/// Whether a line goes through a thing's box.
+@overflow(wrap)
+priv fn touches(m: doom.Mobj, line: doom.LineRef) -> bool needs { doom.Vars, std.Unsafe } {
+    let (left, right, bottom, top) = (m.x() - m.radius(), m.x() + m.radius(), m.y() - m.radius(), m.y() + m.radius())
+    if right <= line.bbox(doom.BOX_LEFT) || left >= line.bbox(doom.BOX_RIGHT) || top <= line.bbox(doom.BOX_BOTTOM) || bottom >= line.bbox(doom.BOX_TOP) { return false }
+    doom.set_tmbbox(doom.BOX_LEFT, left)
+    doom.set_tmbbox(doom.BOX_RIGHT, right)
+    doom.set_tmbbox(doom.BOX_BOTTOM, bottom)
+    doom.set_tmbbox(doom.BOX_TOP, top)
+    doom.box_side(line) == -1
+}
+
+/// Takes a polyobject out of the blocks it's in.
+priv fn unlink(p: doom.PolyRef) needs { doom.Vars, std.Unsafe } {
+    for y in p.bbox(doom.BOX_BOTTOM)..p.bbox(doom.BOX_TOP) + 1 {
+        for x in p.bbox(doom.BOX_LEFT)..p.bbox(doom.BOX_RIGHT) + 1 {
+            let b: doom.PolyBlock = polys_in_block(x, y)
+            while b.some() && b.poly() != p { b = b.next() }
+            if b.some() { b.set_poly(doom.NO_POLYREF) }
+        }
+    }
+}
+
+/// Moves a polyobject's walls, wherever that is.
+@overflow(wrap)
+priv fn shift(p: doom.PolyRef, dx: i32, dy: i32) needs { doom.Vars, std.Unsafe } {
+    doom.set_validcount(doom.validcount() + 1)
+    for i in 0i32..p.numparts() {
+        let (v, line) = (p.part(i).v1(), p.part(i).linedef())
+        if line.validcount() != doom.validcount() {
+            line.set_validcount(doom.validcount())
+            for side in [doom.BOX_TOP, doom.BOX_BOTTOM] { line.set_bbox(side, line.bbox(side) + dy) }
+            for side in [doom.BOX_LEFT, doom.BOX_RIGHT] { line.set_bbox(side, line.bbox(side) + dx) }
+        }
+        // Two walls can share a corner.
+        let moved: bool = false
+        for k in 0i32..i { if p.part(k).v1() == v { moved = true; break } }
+        if !moved {
+            v.set_x(v.x() + dx)
+            v.set_y(v.y() + dy)
+        }
+    }
+}
+
+/// Moves a polyobject. False when something is in the way.
+@overflow(wrap)
+priv fn move_poly(p: doom.PolyRef, dx: i32, dy: i32) -> bool needs { doom.Play } {
+    unlink(p)
+    shift(p, dx, dy)
+    let blocked: bool = false
+    for i in 0i32..p.numparts() { if is_blocked(p.part(i), p) { blocked = true } }
+    if blocked {
+        shift(p, -dx, -dy)
+    } else {
+        p.middle().set_x(p.middle().x() + dx)
+        p.middle().set_y(p.middle().y() + dy)
+    }
+    link(p)
+    !blocked
+}
+
+/// Works out again what a line that has turned is like.
+@overflow(wrap)
+priv fn measure(wall: doom.SegRef) needs { std.Unsafe } {
+    let (line, a, b) = (wall.linedef(), wall.v1(), wall.v2())
+    line.set_bbox(doom.BOX_LEFT, std.num.min(a.x(), b.x()))
+    line.set_bbox(doom.BOX_RIGHT, std.num.max(a.x(), b.x()))
+    line.set_bbox(doom.BOX_BOTTOM, std.num.min(a.y(), b.y()))
+    line.set_bbox(doom.BOX_TOP, std.num.max(a.y(), b.y()))
+    line.set_dx(line.v2().x() - line.v1().x())
+    line.set_dy(line.v2().y() - line.v1().y())
+    line.set_slopetype(
+        if line.dx() == 0 { doom.ST_VERTICAL } else if line.dy() == 0 { doom.ST_HORIZONTAL }
+        else if doom.div(line.dy(), line.dx()) > 0 { doom.ST_POSITIVE } else { doom.ST_NEGATIVE }
+    )
+}
+
+/// Turns a polyobject around its middle. False when something is in the way.
+@overflow(wrap)
+priv fn turn_poly(p: doom.PolyRef, by: u32) -> bool needs { doom.Play } {
+    let a: i32 = doom.fine(p.angle() + by)
+    let (cos, sin) = (doom.cos_at(a), doom.sin_at(a))
+    unlink(p)
+    for i in 0i32..p.numparts() {
+        let (v, was, from) = (p.part(i).v1(), p.corner_before(i), p.corner(i))
+        was.set_x(v.x())
+        was.set_y(v.y())
+        v.set_x(doom.mul(from.x(), cos) - doom.mul(from.y(), sin) + p.middle().x())
+        v.set_y(doom.mul(from.y(), cos) + doom.mul(from.x(), sin) + p.middle().y())
+    }
+    let blocked: bool = false
+    doom.set_validcount(doom.validcount() + 1)
+    for i in 0i32..p.numparts() {
+        let wall: doom.SegRef = p.part(i)
+        if is_blocked(wall, p) { blocked = true }
+        if wall.linedef().validcount() != doom.validcount() { measure(wall); wall.linedef().set_validcount(doom.validcount()) }
+        wall.set_angle(wall.angle() + by)
+    }
+    if blocked {
+        for i in 0i32..p.numparts() {
+            p.part(i).v1().set_x(p.corner_before(i).x())
+            p.part(i).v1().set_y(p.corner_before(i).y())
+        }
+        doom.set_validcount(doom.validcount() + 1)
+        for i in 0i32..p.numparts() {
+            let wall: doom.SegRef = p.part(i)
+            if wall.linedef().validcount() != doom.validcount() { measure(wall); wall.linedef().set_validcount(doom.validcount()) }
+            wall.set_angle(wall.angle() - by)
+        }
+    } else {
+        p.set_angle(p.angle() + by)
+    }
+    link(p)
+    !blocked
+}
+
+/// Where its part `i` started before the last turn.
+priv fn doom.PolyRef.corner_before(p: doom.PolyRef, i: i32) -> doom.VertexRef needs { std.Unsafe } { doom.VertexRef { at: p.before() + i.to_u64() * doom.VERTEXREF_SIZE.to_u64() } }
+
+/// A turn goes on.
+@overflow(wrap)
+pub fn turn_think(m: doom.PolyMove) needs { doom.Play } {
+    let p: doom.PolyRef = must_find_poly(m.number(), "PO_RotatePolyobj")
+    if !turn_poly(p, m.speed().to_u32()) || m.left() == FOR_GOOD { return }
+    let by: u32 = doom.abs(m.speed()).to_u32()
+    m.set_left(m.left() - by)
+    if m.left() == 0 {
+        stop_sequence(p.middle().at)
+        finish_poly(p, m.at)
+    }
+    if m.left() < by { m.set_speed(if m.speed() < 0 { -m.left().to_i32() } else { m.left().to_i32() }) }
+}
+
+/// A move goes on.
+@overflow(wrap)
+pub fn poly_think(m: doom.PolyMove) needs { doom.Play } {
+    let p: doom.PolyRef = must_find_poly(m.number(), "PO_MovePolyobj")
+    if !move_poly(p, m.speed_x(), m.speed_y()) { return }
+    let by: u32 = doom.abs(m.speed()).to_u32()
+    m.set_left(m.left() - by)
+    if m.left() == 0 {
+        stop_sequence(p.middle().at)
+        finish_poly(p, m.at)
+    }
+    if m.left() < by {
+        m.set_speed(if m.speed() < 0 { -m.left().to_i32() } else { m.left().to_i32() })
+        m.set_speed_x(doom.mul(m.speed(), doom.cos_at(m.way())))
+        m.set_speed_y(doom.mul(m.speed(), doom.sin_at(m.way())))
+    }
+}
+
+priv fn new_poly_move(p: doom.PolyRef, size: i32, run: u64) -> u64 needs { doom.Play } {
+    let at: u64 = doom.new_thinker(size, run).at
+    doom.clear(at + doom.THINKER_SIZE.to_u64(), size - doom.THINKER_SIZE)
+    p.set_specialdata(at)
+    at
+}
+
+/// Turns the polyobject whose number is the first of `args`, and those that do as it does, the other way around. The next are the speed and
+/// how far: 0 for a whole circle, 255 for good. With `over`, one that moves already turns too.
+@overflow(wrap)
+pub fn start_turn(args: [i32; 5], direction: i32, over: bool) -> bool needs { doom.Play } {
+    let way: i32 = direction
+    let p: doom.PolyRef = must_find_poly(args[0], "EV_RotatePoly")
+    if p.specialdata() != 0 && !over { return false }
+    let before: doom.PolyRef = doom.NO_POLYREF
+    while p.some() {
+        if before.some() && p.specialdata() != 0 && !over { break }
+        let m: doom.PolyMove = doom.PolyMove { at: new_poly_move(p, doom.POLYMOVE_SIZE, doom.RUN_POLY_TURN) }
+        m.set_number(p.number())
+        m.set_left(match args[2] { 0 => 0xfffffffe, 255 => FOR_GOOD, _ => (args[2] * ANGLE_UNIT).to_u32() })
+        m.set_speed((args[1] * way * ANGLE_UNIT) >> 3)
+        // The one before gets this move as its own, and its sounds start again.
+        if before.some() { before.set_specialdata(m.at); sound_of_poly(before) } else { sound_of_poly(p) }
+        way = -way
+        before = p
+        p = next_mirror(p, args[0])
+    }
+    true
+}
+
+/// Moves a polyobject, and those that do as it does, the other way. After the number, `args` has the speed, the direction and how far:
+/// in units, or in eight of them with `by_8`.
+@overflow(wrap)
+pub fn start_poly(args: [i32; 5], by_8: bool, over: bool) -> bool needs { doom.Play } {
+    let p: doom.PolyRef = must_find_poly(args[0], "EV_MovePoly")
+    if p.specialdata() != 0 && !over { return false }
+    let (angle, first) = ((args[2] * ANGLE_UNIT).to_u32(), true)
+    while p.some() {
+        if !first && p.specialdata() != 0 && !over { break }
+        first = false
+        let m: doom.PolyMove = doom.PolyMove { at: new_poly_move(p, doom.POLYMOVE_SIZE, doom.RUN_POLY_MOVE) }
+        m.set_number(p.number())
+        m.set_left((args[3] * (if by_8 { 8 } else { 1 }) * FRACUNIT).to_u32())
+        m.set_speed(args[1] * SPEED_UNIT)
+        m.set_way(doom.fine(angle))
+        m.set_speed_x(doom.mul(m.speed(), doom.cos_at(m.way())))
+        m.set_speed_y(doom.mul(m.speed(), doom.sin_at(m.way())))
+        sound_of_poly(p)
+        angle += ANG180
+        p = next_mirror(p, args[0])
+    }
+    true
+}
+
+/// Opens a door that swings, or slides. After the number, `args` has the speed, which way a sliding one goes, how far, and how long it stays
+/// open.
+@overflow(wrap)
+pub fn open_poly_door(args: [i32; 5], swings: bool) -> bool needs { doom.Play } {
+    let p: doom.PolyRef = must_find_poly(args[0], "EV_OpenPolyDoor")
+    if p.specialdata() != 0 { return false }
+    let (angle, first) = ((args[2] * ANGLE_UNIT).to_u32(), true)
+    while p.some() {
+        if !first && p.specialdata() != 0 { break }
+        let d: doom.PolyDoor = doom.PolyDoor { at: new_poly_move(p, doom.POLYDOOR_SIZE, doom.RUN_POLY_DOOR) }
+        d.set_number(p.number())
+        d.set_swings(swings)
+        if swings {
+            d.set_waits(args[3])
+            d.set_way(if first { 1 } else { -1 })
+            d.set_speed((args[1] * d.way() * ANGLE_UNIT) >> 3)
+            d.set_distance(args[2] * ANGLE_UNIT)
+        } else {
+            d.set_waits(args[4])
+            d.set_way(doom.fine(angle))
+            d.set_speed(args[1] * SPEED_UNIT)
+            d.set_distance(args[3] * FRACUNIT)
+            d.set_speed_x(doom.mul(d.speed(), doom.cos_at(d.way())))
+            d.set_speed_y(doom.mul(d.speed(), doom.sin_at(d.way())))
+        }
+        d.set_left(d.distance())
+        sound_of_poly(p)
+        angle += ANG180
+        first = false
+        p = mirror_of(p)
+    }
+    true
+}
+
+/// Has a door go the other way.
+@overflow(wrap)
+priv fn turn_door(d: doom.PolyDoor) needs { std.Unsafe } {
+    d.set_closes(!d.closes())
+    if d.swings() { d.set_speed(-d.speed()); return }
+    d.set_way(8191 - d.way())
+    d.set_speed_x(-d.speed_x())
+    d.set_speed_y(-d.speed_y())
+}
+
+@overflow(wrap)
+pub fn poly_door_think(d: doom.PolyDoor) needs { doom.Play } {
+    let p: doom.PolyRef = must_find_poly(d.number(), "PO_MovePolyobj")
+    if d.tics() != 0 {
+        d.set_tics(d.tics() - 1)
+        if d.tics() == 0 { sound_of_poly(p) }
+        return
+    }
+    let moved: bool = if d.swings() { turn_poly(p, d.speed().to_u32()) } else { move_poly(p, d.speed_x(), d.speed_y()) }
+    if !moved {
+        // One that closes opens again, unless it crushes.
+        if p.crush() || !d.closes() { return }
+        d.set_left(d.distance() - d.left())
+        turn_door(d)
+        sound_of_poly(p)
+        return
+    }
+    if d.swings() && d.left() == -1 { return }
+    d.set_left(d.left() - doom.abs(d.speed()))
+    if d.left() > 0 { return }
+    stop_sequence(p.middle().at)
+    if d.closes() { finish_poly(p, d.at); return }
+    d.set_left(d.distance())
+    d.set_tics(d.waits())
+    turn_door(d)
+}

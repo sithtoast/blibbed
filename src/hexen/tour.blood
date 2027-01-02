@@ -1,10 +1,14 @@
 /// A tour of Hexen's rules, for tests: like Doom's in `tour.blood`, but with what Hexen has. A replay's order "60 tour 15" starts one in
 /// frame 60. The number adds up what to do:
+///   1    sets off one of the level's special lines every 6 tics, and in between any special with any numbers
+///   4096 starts one of the level's scripts every 10 tics
 ///   2048 puts the player somewhere else every 20 tics, and turns them
 /// The C that this is compared with has the same tour, so the order of the calls to `pick` matters.
 namespace hexen
 
+priv const DO_LINES: i32 = 1
 priv const DO_VISITS: i32 = 2048
+priv const DO_SCRIPTS: i32 = 4096
 
 /// Puts the player in the middle of a part of the level, but never right on a corner: the C stops when it draws a wall from there.
 @overflow(wrap)
@@ -25,6 +29,119 @@ priv fn visit(p: doom.Player, n: i32) needs { doom.Play } {
     m.set_momz(0)
     m.set_angle(n.to_u32() * 0x9e3779b1)
     m.set_floorclip(if terrain_below(m) >= FLOOR_LIQUID { 10 * FRACUNIT } else { 0 })
+}
+
+/// The specials to try, but for those that end a level.
+priv const TRIED: [i32; 76] = [
+    2, 3, 4, 6, 7, 8, 10, 11, 12, 13, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 35, 36, 40, 41, 42, 43, 44, 45, 46, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69,
+    70, 71, 72, 73, 80, 81, 82, 83, 90, 91, 92, 93, 94, 95, 96, 109, 110, 111, 112, 113, 114, 115, 116, 120, 130, 131, 132, 133, 134, 135, 136, 137, 138, 140,
+]
+
+/// The number of one of the things that have one, or 0.
+priv fn some_number() -> i32 needs { doom.Vars, std.Unsafe } {
+    let n: i32 = 0
+    while doom.thing_number(n) != 0 { n += 1 }
+    if n == 0 { return 0 }
+    n = doom.thing_number(doom.pick(n))
+    if n > 0 && n < 256 { n } else { 0 }
+}
+
+/// Makes the sectors from one on a staircase.
+priv fn make_stairs(first: doom.SectorRef) needs { doom.Vars, std.Unsafe } {
+    let s: doom.SectorRef = first
+    for i in 0i32..5 {
+        let next: doom.SectorRef = s.line(doom.pick(s.linecount())).beyond(s)
+        if !next.some() { continue }
+        next.set_special(26 + (i & 1))
+        next.set_floorpic(s.floorpic())
+        s = next
+    }
+}
+
+@overflow(wrap)
+priv fn try_special(m: doom.Mobj) needs { doom.Play } {
+    let special: i32 = TRIED[doom.pick(TRIED.len().to_i32()).to_u64()]
+    let a: [i32; 5] = [0, 0, 0, 0, 0]
+    a[1] = 1 + doom.pick(80)
+    a[2] = doom.pick(32)
+    a[3] = doom.pick(32)
+    a[4] = doom.pick(20)
+    let line: doom.LineRef = doom.line_at(doom.pick(doom.numlines()))
+    let side: i32 = doom.pick(2)
+    if special <= 8 || (special >= 90 && special <= 93) {
+        if doom.polys() == 0 { return }
+        a[0] = doom.poly_at(doom.pick(doom.polys())).number()
+        a[1] = 1 + doom.pick(60)
+        a[2] = if special == 7 { 1 + doom.pick(100) } else { doom.pick(256) }
+        // Not too far away.
+        if special == 4 || special == 92 { a[3] = 1 + doom.pick(24) }
+        if special == 6 || special == 93 { a[3] = 1 + doom.pick(3) }
+    } else if special == 72 || special == 73 {
+        a[0] = doom.pick(256)
+        a[1] = doom.pick(30)
+    } else if special == 70 || special == 71 || special == 120 || (special >= 130 && special <= 137) {
+        let n: i32 = some_number()
+        if n == 0 || (special == 132 && doom.pick(4) != 0) { return }
+        a[0] = n
+        if special == 120 { a[4] = n; a[0] = 1 + doom.pick(9) }
+        if special >= 134 { a[1] = doom.pick(107); a[2] = doom.pick(256); a[3] = doom.pick(100); a[4] = doom.pick(40) }
+        // Only missiles can be thrown. Others would stay in the list of things where they were.
+        if (special == 134 || special == 136) && (doom.info_at(summoned(a[1])).flags() & MF_NOBLOCKMAP) == 0 { return }
+    } else if special >= 80 && special <= 83 {
+        // The C looks at the last script that had its turn when one is stopped, and there may be none.
+        if doom.scripts() == 0 || (special == 82 && !doom.script_now().some()) { return }
+        a[0] = doom.script_info(doom.pick(doom.scripts())).number()
+        a[1] = 0
+        if special == 83 { a[4] = doom.pick(12) }
+    } else {
+        let s: doom.SectorRef = doom.sector_at(doom.pick(doom.numsectors()))
+        if s.tag() <= 0 || s.tag() > 255 { s.set_tag(200 + doom.pick(40)) }
+        a[0] = s.tag()
+        if special >= 110 && special <= 116 { a[1] = doom.pick(256); a[2] = 1 + doom.pick(255); a[3] = 1 + doom.pick(60); a[4] = doom.pick(40) }
+        if special == 26 || special == 27 || special == 31 || special == 32 { make_stairs(s) }
+        if special == 140 { a[1] = doom.pick(10) }
+        if special == 13 { a[3] = doom.pick(12) }
+        if special >= 11 && special <= 13 && doom.pick(3) == 0 {
+            if !line.backsector().some() { return }
+            a[0] = 0
+            line.set_arg(1, a[1])
+            line.set_arg(2, a[2])
+        }
+        // The C stops when there's no lift to stop.
+        if special == 61 && !doom.active_plat(0).some() { return }
+    }
+    let _ = do_special(special, a, line, side, m)
+}
+
+/// Sets off the next special line from any on.
+@overflow(wrap)
+priv fn try_line(m: doom.Mobj) needs { doom.Play } {
+    let first: i32 = doom.pick(doom.numlines())
+    let side: i32 = doom.pick(2)
+    for i in 0i32..doom.numlines() {
+        let line: doom.LineRef = doom.line_at((first + i) % doom.numlines())
+        match line.special() { 0 | 74 | 75 | 100 | 101 | 102 | 103 | 121 => continue, _ => () }
+        let _ = set_off(line, m, side, (line.flags() & 0x1c00) >> LINE_HOW_SHIFT)
+        return
+    }
+}
+
+/// Whether the level can take more. There's room for 30 lifts.
+priv fn takes_more() -> bool needs { doom.Vars, std.Unsafe } {
+    let n: i32 = 0
+    for i in 0i32..30 { if doom.active_plat(i).some() { n += 1 } }
+    // One script there looks for one of seven deeds that hasn't been done yet, and would look forever.
+    if doom.gamemap() == 35 { doom.set_level_number(6, 0) }
+    n < 12
+}
+
+priv fn try_script(m: doom.Mobj) needs { doom.Play } {
+    if doom.scripts() == 0 { return }
+    let number: i32 = doom.script_info(doom.pick(doom.scripts())).number()
+    let a: [i32; 3] = [0, 0, 0]
+    for i in 0u64..3 { a[i] = doom.pick(60) }
+    let line: doom.LineRef = doom.line_at(doom.pick(doom.numlines()))
+    let _ = start_script(number, 0, a, m, line, doom.pick(2))
 }
 
 /// More for a replay to do at a given frame.
@@ -60,4 +177,7 @@ pub fn tour_step() needs { doom.Play } {
     let p: doom.Player = doom.player_at(doom.consoleplayer())
     let t: i32 = doom.gametic() - doom.tour_started()
     if (modes & DO_VISITS) != 0 && t % 20 == 0 { visit(p, doom.pick(doom.numsubsectors())) }
+    if !p.mo().some() || p.playerstate() != doom.PST_LIVE || !takes_more() { return }
+    if (modes & DO_LINES) != 0 && t % 3 == 0 { if t % 6 != 0 { try_special(p.mo()) } else { try_line(p.mo()) } }
+    if (modes & DO_SCRIPTS) != 0 && t % 10 == 5 { try_script(p.mo()) }
 }

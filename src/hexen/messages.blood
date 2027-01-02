@@ -1,0 +1,48 @@
+/// What a player is told at the top of the screen. Once part of Hexen's `p_inter.c`.
+namespace hexen
+
+priv const SHOWS_FOR: i32 = 4 * doom.TICRATE
+/// How long a message can be, with the zero at its end.
+priv const MESSAGE_ROOM: i32 = 80
+
+priv fn capital(c: i32) -> i32 { if c >= 97 && c <= 122 { c - 32 } else { c } }
+
+/// Shows the text at `from`, in yellow or else in capitals.
+@overflow(wrap)
+priv fn show(p: doom.Player, from: u64, yellow: bool) needs { doom.Vars, std.Unsafe } {
+    let (to, n) = (doom.message_room_address() + (p.index() * MESSAGE_ROOM).to_u64(), 0i32)
+    while n < MESSAGE_ROOM - 1 && doom.load_at<u8>(from, n) != 0 {
+        let c: i32 = doom.load_at<u8>(from, n).to_i32()
+        doom.store_at<u8>(to, n, (if yellow { c } else { capital(c) }).to_u8())
+        n += 1
+    }
+    doom.store_at<u8>(to, n, 0)
+    p.set_message(to)
+    p.set_messagetics(if yellow { SHOWS_FOR * 5 } else { SHOWS_FOR })
+    p.set_yellow_message(yellow)
+    if is_me(p) { doom.set_border_top_stale(true) }
+}
+
+/// Shows a message for a while, unless you want none, or one shows that must stay.
+pub fn show_message(p: doom.Player, text: std.ffi.CStr) needs { doom.Vars, std.Unsafe } {
+    if !p.ultimate_message() && doom.show_messages() != 0 { show(p, text.as_ptr(), false) }
+}
+
+/// Shows one whatever you want, and only another such comes over it.
+pub fn insist_on(p: doom.Player, text: u64) needs { doom.Vars, std.Unsafe } {
+    show(p, text, false)
+    p.set_ultimate_message(true)
+}
+
+/// The same for one that the game puts together.
+pub fn insist(p: doom.Player, text: str) needs { doom.Play } {
+    let at: u64 = doom.c_text(text).raw()
+    insist_on(p, at)
+    doom.free_block(at)
+}
+
+/// The same in yellow, and for longer.
+pub fn shout(p: doom.Player, text: u64) needs { doom.Vars, std.Unsafe } {
+    show(p, text, true)
+    p.set_ultimate_message(true)
+}

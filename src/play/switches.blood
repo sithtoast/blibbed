@@ -80,9 +80,9 @@ priv const BUTTON_TIME: i32 = 35
 priv const MAX_SCROLLERS: i32 = 8192
 
 /// `Button.part`.
-priv const TOP: i32 = 0
-priv const MIDDLE: i32 = 1
-priv const BOTTOM: i32 = 2
+pub const WALL_TOP: i32 = 0
+pub const WALL_MIDDLE: i32 = 1
+pub const WALL_BOTTOM: i32 = 2
 
 /// How big an entry is in the lists of them that add-ons can bring, and how many fit here.
 priv const ANIMATED_SIZE: u64 = 23
@@ -198,9 +198,9 @@ pub fn add_animation(n: i32, on_walls: bool, usual_first: str, usual_last: str, 
 pub fn end_animations(n: i32) needs { Vars, std.Unsafe } { set_lastanim(anim_at(n).at) }
 
 /// Pops a switch back in a while, unless it's going to already.
-priv fn start_button(line: LineRef, part: i32, texture: i32) needs { Play } {
+pub fn start_button(line: LineRef, part: i32, texture: i32) needs { Play } {
     for i in 0i32..MAX_BUTTONS {
-        if !is_heretic() && button_at(i).timer() != 0 && button_at(i).line() == line { return }
+        if !is_heretic() && !is_hexen() && button_at(i).timer() != 0 && button_at(i).line() == line { return }
     }
     for i in 0i32..MAX_BUTTONS {
         let b: Button = button_at(i)
@@ -216,10 +216,10 @@ priv fn start_button(line: LineRef, part: i32, texture: i32) needs { Play } {
     stop_with("P_StartButton: no button slots left!")
 }
 
-priv fn set_part(side: SideRef, part: i32, texture: i32) needs { std.Unsafe } {
+pub fn set_wall_part(side: SideRef, part: i32, texture: i32) needs { std.Unsafe } {
     match part {
-        TOP => side.set_toptexture(texture),
-        MIDDLE => side.set_midtexture(texture),
+        WALL_TOP => side.set_toptexture(texture),
+        WALL_MIDDLE => side.set_midtexture(texture),
         _ => side.set_bottomtexture(texture),
     }
 }
@@ -231,10 +231,10 @@ pub fn flip_switch(line: LineRef, again: bool) needs { Play } {
     let side: SideRef = line.side(0)
     for i in 0i32..numswitches() * 2 {
         let n: i32 = switchlist(i)
-        let part: i32 = if n == side.toptexture() { TOP } else if n == side.midtexture() { MIDDLE } else if n == side.bottomtexture() { BOTTOM } else { continue }
+        let part: i32 = if n == side.toptexture() { WALL_TOP } else if n == side.midtexture() { WALL_MIDDLE } else if n == side.bottomtexture() { WALL_BOTTOM } else { continue }
         // The original plays it where the first button is, not this one.
         start_sound(button_at(0).soundorg(), if is_heretic() { heretic.SFX_SWITCH } else { SFX_SWTCHN })
-        set_part(side, part, switchlist(i ^ 1))
+        set_wall_part(side, part, switchlist(i ^ 1))
         if again { start_button(line, part, n) }
         return
     }
@@ -282,7 +282,7 @@ pub fn pop_buttons() needs { Play } {
         if b.timer() == 0 { continue }
         b.set_timer(b.timer() - 1)
         if b.timer() != 0 { continue }
-        set_part(b.line().side(0), b.part(), b.texture())
+        set_wall_part(b.line().side(0), b.part(), b.texture())
         // Hexen makes no sound here. Doom gives the address of the button's own memory as the place.
         if is_heretic() { start_sound(b.soundorg(), heretic.SFX_SWITCH) } else if !is_hexen() { start_sound(b.at + BUTTON_AT_SOUNDORG, SFX_SWTCHN) }
         clear_button(b)

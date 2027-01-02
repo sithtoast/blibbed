@@ -51,6 +51,12 @@ pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
     for i in 0i32..doom.numlinespecials() { doom.mix(doom.linespecial(i).index().to_i64()) }
     for i in 0i32..doom.cycles() { mix_cycle(doom.cycle(i)) }
     doom.mix(doom.old_bodies().to_i64())
+    let s: doom.Sequence = doom.sequences()
+    while s.some() {
+        let at: doom.Mobj = doom.Mobj { at: s.origin() }
+        doom.mix_all([s.kind(), s.end_sound(), s.volume(), if at.some() { at.x() ^ at.y() } else { 1 }])
+        s = s.next()
+    }
     let t: doom.Thinker = doom.thinkercap().next()
     while t != doom.thinkercap() { mix_thinker(t); t = t.next() }
     doom.state_hash()
@@ -135,6 +141,58 @@ priv fn mix_thinker(t: doom.Thinker) needs { doom.Vars, std.Unsafe } {
             ])
             for i in 0i32..s.depth() { doom.mix(s.stack(i).to_i64()) }
             for i in 0i32..10 { doom.mix(s.variable(i).to_i64()) }
+        },
+        doom.RUN_FLOOR => {
+            let f: doom.Floor = doom.Floor { at: t.at }
+            doom.mix_all([
+                4, number_of(f.sector()), f.kind(), f.damage(), f.direction(), f.floordestheight(), f.speed(), f.pause(), f.paused(), f.pause_at(), f.pause_step(),
+                f.start_at(), f.back_wait(), f.back_count(),
+            ])
+        },
+        doom.RUN_CEILING => {
+            // What the C doesn't set for a kind isn't here, as for those below.
+            let c: doom.Ceiling = doom.Ceiling { at: t.at }
+            let both: bool = c.kind() == CEILING_KEEPS_CRUSHING || c.kind() == CEILING_CRUSHES_ONCE
+            doom.mix_all([
+                5, number_of(c.sector()), c.kind(), c.direction(), c.speed(), c.tag(), c.damage(),
+                if both || c.direction() == 1 { c.topheight() } else { 0 }, if both || c.direction() == -1 { c.bottomheight() } else { 0 },
+            ])
+        },
+        doom.RUN_DOOR => {
+            let d: doom.Door = doom.Door { at: t.at }
+            doom.mix_all([
+                6, number_of(d.sector()), d.kind(), d.topheight(), d.speed(), d.direction(), d.topwait(), if d.direction() == 0 { d.topcountdown() } else { 0 },
+            ])
+        },
+        doom.RUN_LIFT => {
+            let p: doom.Plat = doom.Plat { at: t.at }
+            doom.mix_all([7, number_of(p.sector()), p.speed(), p.low(), p.high(), p.wait(), p.status(), p.tag(), p.kind(), if p.status() == LIFT_WAITS { p.count() } else { 0 }])
+        },
+        doom.RUN_LIGHT => {
+            let l: doom.LightChange = doom.LightChange { at: t.at }
+            doom.mix_all([8, number_of(l.sector()), l.kind(), l.count(), l.to(), l.other(), l.tics(), l.tics2()])
+        },
+        doom.RUN_PILLAR => {
+            let p: doom.Pillar = doom.Pillar { at: t.at }
+            doom.mix_all([9, number_of(p.sector()), p.ceiling_speed(), p.floor_speed(), p.floor_to(), p.ceiling_to(), p.direction(), p.damage()])
+        },
+        doom.RUN_WAGGLE => {
+            let w: doom.Waggle = doom.Waggle { at: t.at }
+            doom.mix_all([11, number_of(w.sector()), w.height(), w.phase(), w.phase_step(), w.most(), w.scale(), w.growth(), w.lasts(), w.state()])
+        },
+        doom.RUN_POLY_TURN => {
+            let m: doom.PolyMove = doom.PolyMove { at: t.at }
+            doom.mix_all([12, m.number(), m.speed(), m.left().to_i32()])
+        },
+        doom.RUN_POLY_MOVE => {
+            let m: doom.PolyMove = doom.PolyMove { at: t.at }
+            doom.mix_all([13, m.number(), m.speed(), m.left().to_i32(), m.way(), m.speed_x(), m.speed_y()])
+        },
+        doom.RUN_POLY_DOOR => {
+            let d: doom.PolyDoor = doom.PolyDoor { at: t.at }
+            doom.mix_all([
+                14, d.number(), d.speed(), d.left(), d.distance(), d.way(), d.speed_x(), d.speed_y(), d.tics(), d.waits(), doom.bit(d.swings()), doom.bit(d.closes()),
+            ])
         },
         doom.GONE => doom.mix(-1),
         _ => doom.mix(0),

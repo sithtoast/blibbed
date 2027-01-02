@@ -1,0 +1,81 @@
+/// Doors that open upwards in Hexen. Once its `p_doors.c`.
+namespace hexen
+
+/// `Door.kind`: what a door does. The numbers go into saved games. It opens and closes again, closes, or opens. Nothing starts the other two
+/// of the original, 1 and 4.
+pub const DOOR_NORMAL: i32 = 0
+pub const DOOR_CLOSES: i32 = 2
+pub const DOOR_OPENS: i32 = 3
+
+priv fn sound_of_door(s: doom.SectorRef) needs { doom.Play } { start_sequence(s.soundorg().at, DOOR_SOUNDS + s.sequence()) }
+
+@overflow(wrap)
+pub fn door_think(d: doom.Door) needs { doom.Play } {
+    let s: doom.SectorRef = d.sector()
+    match d.direction() {
+        // It waits at the top.
+        0 => {
+            d.set_topcountdown(d.topcountdown() - 1)
+            if d.topcountdown() == 0 && d.kind() == DOOR_NORMAL {
+                d.set_direction(-1)
+                sound_of_door(s)
+            }
+        },
+        -1 => match move_ceiling(s, d.speed(), s.floorheight(), 0, -1) {
+            .Arrived => {
+                stop_sequence(s.soundorg().at)
+                finish_move(s, d.at)
+            },
+            .Stopped => if d.kind() != DOOR_CLOSES { d.set_direction(1) },
+            .Fine => (),
+        },
+        1 => match move_ceiling(s, d.speed(), d.topheight(), 0, 1) {
+            .Arrived => {
+                stop_sequence(s.soundorg().at)
+                if d.kind() == DOOR_NORMAL {
+                    d.set_direction(0)
+                    d.set_topcountdown(d.topwait())
+                } else { finish_move(s, d.at) }
+            },
+            _ => (),
+        },
+        _ => (),
+    }
+}
+
+@overflow(wrap)
+priv fn start_door(s: doom.SectorRef, kind: i32, speed: i32, wait: i32) needs { doom.Play } {
+    let d: doom.Door = doom.Door { at: new_mover(s, doom.DOOR_SIZE, doom.RUN_DOOR) }
+    d.set_sector(s)
+    d.set_kind(kind)
+    d.set_direction(if kind == DOOR_CLOSES { -1 } else { 1 })
+    d.set_topheight(doom.lowest_ceiling(s) - 4 * FRACUNIT)
+    d.set_speed(speed * SPEED_UNIT)
+    d.set_topwait(wait)
+    sound_of_door(s)
+}
+
+/// Moves the doors with the tag that is the first of `args`. The next are the speed, and how long they stay open.
+pub fn move_doors(args: [i32; 5], kind: i32) -> bool needs { doom.Play } {
+    let moved: bool = false
+    let n: i32 = doom.next_tagged(args[0], -1)
+    while n >= 0 {
+        let s: doom.SectorRef = doom.sector_at(n)
+        n = doom.next_tagged(args[0], n)
+        if s.specialdata() != 0 { continue }
+        moved = true
+        start_door(s, kind, args[1], args[2])
+    }
+    moved
+}
+
+/// Opens the door behind a line.
+pub fn open_door(line: doom.LineRef) -> bool needs { doom.Play } {
+    if !line.some() || line.sidenum(1) < 0 { return false }
+    let s: doom.SectorRef = line.side(1).sector()
+    if s.specialdata() != 0 { return false }
+    let stays: bool = line.special() == SPECIAL_DOOR_OPEN
+    if stays { line.set_special(0) }
+    start_door(s, if stays { DOOR_OPENS } else { DOOR_NORMAL }, line.arg(1), line.arg(2))
+    true
+}

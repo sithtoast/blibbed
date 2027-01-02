@@ -17,7 +17,7 @@ priv const STOPPED: i32 = 3
 priv const LIFT_SPEED: i32 = FRACUNIT
 /// The tics a lift waits at the bottom.
 priv const LIFT_WAIT: i32 = 3 * TICRATE
-priv const MAX_LIFTS: i32 = 1024
+pub const MAX_LIFTS: i32 = 1024
 
 /// The sounds of a lift as it moves, starts and stops.
 priv fn lift_sounds() -> (i32, i32, i32) needs { Vars, std.Unsafe } {
@@ -26,6 +26,7 @@ priv fn lift_sounds() -> (i32, i32, i32) needs { Vars, std.Unsafe } {
 
 @overflow(wrap)
 pub fn lift_think(lift: Plat) needs { Play } {
+    if is_hexen() { hexen.lift_think(lift); return }
     let s: SectorRef = lift.sector()
     let (moving, starting, stopping) = lift_sounds()
     let raises: bool = lift.kind() == LIFT_RAISE || lift.kind() == LIFT_RAISE_TO_NEAREST

@@ -1,4 +1,5 @@
-/// Lights that glow through a list of levels, one after another where they are in a row. Once parts of Hexen's `p_lights.c`.
+/// Lights that glow through a list of levels, one after another where they are in a row, and those that lines and scripts change. Once
+/// Hexen's `p_lights.c`.
 namespace hexen
 
 /// How much light each step adds.
@@ -57,5 +58,95 @@ pub fn start_phases(first: doom.SectorRef) needs { doom.Play } {
         start_phase(s, base, at >> 16)
         at += step
         s = next_in_row(s, mut start, mut count, false)
+    }
+}
+
+/// `LightChange.kind`: what happens to a light. The numbers go into saved games. The first three happen at once. Then it gets to another
+/// level in some tics, goes between two and back, flickers between them, or takes turns.
+pub const LIGHT_UP: i32 = 0
+pub const LIGHT_DOWN: i32 = 1
+pub const LIGHT_SET: i32 = 2
+pub const LIGHT_FADES: i32 = 3
+pub const LIGHT_GLOWS: i32 = 4
+pub const LIGHT_FLICKERS: i32 = 5
+pub const LIGHT_BLINKS: i32 = 6
+
+/// Changes the lights with the tag that is the first of `args`. The others depend on the kind.
+@overflow(wrap)
+pub fn change_lights(args: [i32; 5], kind: i32) -> bool needs { doom.Play } {
+    let (to, other) = (args[1], args[2])
+    let changed: bool = false
+    let n: i32 = doom.next_tagged(args[0], -1)
+    while n >= 0 {
+        let s: doom.SectorRef = doom.sector_at(n)
+        n = doom.next_tagged(args[0], n)
+        changed = true
+        let was: i32 = s.lightlevel()
+        match kind {
+            LIGHT_UP => { s.set_lightlevel(std.num.min(was + to, 255)); continue },
+            LIGHT_DOWN => { s.set_lightlevel(std.num.max(was - to, 0)); continue },
+            LIGHT_SET => { s.set_lightlevel(to); continue },
+            _ => (),
+        }
+        let l: doom.LightChange = doom.LightChange { at: doom.new_thinker(doom.LIGHTCHANGE_SIZE, doom.RUN_LIGHT).at }
+        doom.clear(l.at + doom.THINKER_SIZE.to_u64(), doom.LIGHTCHANGE_SIZE - doom.THINKER_SIZE)
+        l.set_kind(kind)
+        l.set_sector(s)
+        l.set_to(to)
+        l.set_other(other)
+        match kind {
+            LIGHT_FADES => {
+                l.set_other(doom.div((to - was) << 16, other << 16))
+                l.set_tics2(if was <= to { 1 } else { -1 })
+            },
+            LIGHT_GLOWS => {
+                l.set_tics(doom.div((to - was) << 16, args[3] << 16))
+                l.set_tics2(if was <= to { 1 } else { -1 })
+            },
+            LIGHT_FLICKERS => {
+                s.set_lightlevel(to)
+                l.set_count((doom.random() & 64) + 1)
+            },
+            _ => {
+                l.set_tics(args[3])
+                l.set_tics2(args[4])
+                l.set_count(args[3])
+                s.set_lightlevel(to)
+            },
+        }
+    }
+    changed
+}
+
+@overflow(wrap)
+pub fn light_think(l: doom.LightChange) needs { doom.Play } {
+    if l.count() != 0 { l.set_count(l.count() - 1); return }
+    let s: doom.SectorRef = l.sector()
+    let bright: bool = s.lightlevel() == l.to()
+    match l.kind() {
+        LIGHT_FADES => {
+            let now: i32 = ((s.lightlevel() << 16) + l.other()) >> 16
+            let done: bool = if l.tics2() == 1 { now >= l.to() } else { now <= l.to() }
+            s.set_lightlevel(if done { l.to() } else { now })
+            if done { doom.remove_thinker(doom.Thinker { at: l.at }) }
+        },
+        LIGHT_GLOWS => {
+            let now: i32 = ((s.lightlevel() << 16) + l.tics()) >> 16
+            let end: i32 = if l.tics2() == 1 { l.to() } else { l.other() }
+            let done: bool = if l.tics2() == 1 { now >= end } else { now <= end }
+            s.set_lightlevel(if done { end } else { now })
+            if done {
+                l.set_tics(-l.tics())
+                l.set_tics2(-l.tics2())
+            }
+        },
+        LIGHT_FLICKERS => {
+            s.set_lightlevel(if bright { l.other() } else { l.to() })
+            l.set_count((doom.random() & (if bright { 7 } else { 31 })) + 1)
+        },
+        _ => {
+            s.set_lightlevel(if bright { l.other() } else { l.to() })
+            l.set_count(if bright { l.tics2() } else { l.tics() })
+        },
     }
 }

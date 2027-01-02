@@ -1,0 +1,104 @@
+/// Lifts in Hexen. Once its `p_plats.c`.
+namespace hexen
+
+/// `Plat.kind`: what a lift does. The numbers go into saved games. It goes up and down for good; down, waits and comes up again, to the floor
+/// around or by some units; or up, waits and comes down.
+pub const LIFT_FOREVER: i32 = 0
+pub const LIFT_DOWN_AND_UP: i32 = 1
+pub const LIFT_DOWN_BY: i32 = 2
+pub const LIFT_UP_AND_DOWN: i32 = 3
+pub const LIFT_UP_BY: i32 = 4
+
+/// `Plat.status`.
+priv const LIFT_RISES: i32 = 0
+priv const LIFT_SINKS: i32 = 1
+priv const LIFT_WAITS: i32 = 2
+
+@overflow(wrap)
+pub fn lift_think(lift: doom.Plat) needs { doom.Play } {
+    let s: doom.SectorRef = lift.sector()
+    let kind: i32 = lift.kind()
+    match lift.status() {
+        LIFT_RISES => match move_floor(s, lift.speed(), lift.high(), 0, 1) {
+            .Stopped => {
+                lift.set_count(lift.wait())
+                lift.set_status(LIFT_SINKS)
+                sound_of_floor(s)
+            },
+            .Arrived => {
+                lift.set_count(lift.wait())
+                lift.set_status(LIFT_WAITS)
+                stop_sequence(s.soundorg().at)
+                if kind == LIFT_DOWN_AND_UP || kind == LIFT_DOWN_BY { remove_lift(lift) }
+            },
+            .Fine => (),
+        },
+        LIFT_SINKS => match move_floor(s, lift.speed(), lift.low(), 0, -1) {
+            .Arrived => {
+                lift.set_count(lift.wait())
+                lift.set_status(LIFT_WAITS)
+                if kind == LIFT_UP_AND_DOWN || kind == LIFT_UP_BY { remove_lift(lift) }
+                stop_sequence(s.soundorg().at)
+            },
+            _ => (),
+        },
+        LIFT_WAITS => {
+            lift.set_count(lift.count() - 1)
+            if lift.count() != 0 { return }
+            lift.set_status(if s.floorheight() == lift.low() { LIFT_RISES } else { LIFT_SINKS })
+            sound_of_floor(s)
+        },
+        _ => (),
+    }
+}
+
+/// Starts the lifts with the tag that is the first of `args`. The next are the speed, how long they wait, and how far they go.
+@overflow(wrap)
+pub fn move_lifts(args: [i32; 5], kind: i32) -> bool needs { doom.Play } {
+    let moved: bool = false
+    let n: i32 = doom.next_tagged(args[0], -1)
+    while n >= 0 {
+        let s: doom.SectorRef = doom.sector_at(n)
+        n = doom.next_tagged(args[0], n)
+        if s.specialdata() != 0 { continue }
+        moved = true
+        let lift: doom.Plat = doom.Plat { at: new_mover(s, doom.PLAT_SIZE, doom.RUN_LIFT) }
+        lift.set_kind(kind)
+        lift.set_sector(s)
+        lift.set_tag(args[0])
+        lift.set_speed(args[1] * SPEED_UNIT)
+        lift.set_wait(args[2])
+        let own: i32 = s.floorheight()
+        let far: i32 = args[3] * 8 * FRACUNIT
+        let low: i32 = match kind { LIFT_FOREVER | LIFT_DOWN_AND_UP => doom.lowest_floor(s) + 8 * FRACUNIT, LIFT_DOWN_BY => own - far, _ => own }
+        let high: i32 = match kind { LIFT_FOREVER | LIFT_UP_AND_DOWN => doom.highest_floor(s), LIFT_UP_BY => own + far, _ => own }
+        lift.set_low(std.num.min(low, own))
+        lift.set_high(std.num.max(high, own))
+        lift.set_status(match kind { LIFT_FOREVER => doom.random() & 1, LIFT_DOWN_AND_UP | LIFT_DOWN_BY => LIFT_SINKS, _ => LIFT_RISES })
+        doom.add_lift(lift)
+        sound_of_floor(s)
+    }
+    moved
+}
+
+/// Takes the lift at place `i` of the list off it, and ends its move.
+priv fn end_lift(i: i32) needs { doom.Play } {
+    finish_move(doom.active_plat(i).sector(), doom.active_plat(i).at)
+    doom.set_active_plat(i, doom.NO_PLAT)
+}
+
+priv fn remove_lift(lift: doom.Plat) needs { doom.Play } {
+    for i in 0i32..doom.MAX_LIFTS { if doom.active_plat(i) == lift { end_lift(i); return } }
+    doom.stop_with("P_RemoveActivePlat: can't find plat!")
+}
+
+/// Stops the first lift of the list, which gets the tag. In the original too, it doesn't matter which has it, and it stops the game if there
+/// is none. Here nothing happens then.
+pub fn stop_lift(tag: i32) needs { doom.Play } {
+    for i in 0i32..doom.MAX_LIFTS {
+        let lift: doom.Plat = doom.active_plat(i)
+        if !lift.some() { return }
+        lift.set_tag(tag)
+        if tag != 0 { end_lift(i); return }
+    }
+}

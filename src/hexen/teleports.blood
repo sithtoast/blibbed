@@ -1,0 +1,57 @@
+/// Teleports. Once Hexen's `p_telept.c`.
+namespace hexen
+
+/// How far above the floor a teleport's fog is, and how far before whatever comes out.
+priv const FOG_HEIGHT: i32 = 32 * FRACUNIT
+priv const FOG_BEFORE: i32 = 20
+
+/// Leaves fog where something teleports.
+pub fn leave_fog(x: i32, y: i32, z: i32) needs { doom.Play } { doom.spawn_mobj(x, y, z, MT_TFOG).sound(SFX_TELEPORT) }
+
+/// Puts a thing at another place, where it looks the way `angle` says. Without fog, it goes on as it was. False if it can't be there.
+@overflow(wrap)
+pub fn teleport(m: doom.Mobj, x: i32, y: i32, angle: u32, fog: bool) -> bool needs { doom.Play } {
+    let (old_x, old_y, old_z, above) = (m.x(), m.y(), m.z(), m.z() - m.floorz())
+    if !doom.teleport_move(m, x, y) { return false }
+    let p: doom.Player = m.player()
+    let flies: bool = if p.some() { p.h_power(PW_FLIGHT) != 0 && above != 0 } else { m.has(MF_MISSILE) }
+    m.set_z(m.floorz())
+    if flies {
+        m.set_z(m.floorz() + above)
+        if m.z() + m.height() > m.ceilingz() { m.set_z(m.ceilingz() - m.height()) }
+    }
+    if p.some() {
+        p.set_viewz(m.z() + p.viewheight())
+        if !flies && fog { p.set_lookdir(0) }
+    }
+    let a: i32 = doom.fine(angle)
+    if fog {
+        let high: i32 = if m.has(MF_MISSILE) { 0 } else { FOG_HEIGHT }
+        leave_fog(old_x, old_y, old_z + high)
+        leave_fog(x + FOG_BEFORE * doom.cos_at(a), y + FOG_BEFORE * doom.sin_at(a), m.z() + high)
+        if p.some() && p.h_power(PW_SPEED) == 0 { m.set_reactiontime(18) }
+        m.set_angle(angle)
+    }
+    if has_2(m, MF2_FLOORCLIP) {
+        m.set_floorclip(if m.z() == m.sector().floorheight() && terrain_below(m) > FLOOR_SOLID { 10 * FRACUNIT } else { 0 })
+    }
+    if m.has(MF_MISSILE) {
+        m.set_momx(doom.mul(m.info().speed(), doom.cos_at(a)))
+        m.set_momy(doom.mul(m.info().speed(), doom.sin_at(a)))
+    } else if fog { m.stop() }
+    true
+}
+
+/// Teleports a thing to one of those with a number, whichever comes.
+@overflow(wrap)
+pub fn teleport_to(number: i32, m: doom.Mobj, fog: bool) -> bool needs { doom.Play } {
+    if !m.some() || has_2(m, MF2_NOTELEPORT) { return false }
+    let (count, at) = (0i32, -1i32)
+    while next_numbered(number, mut at).some() { count += 1 }
+    if count == 0 { return false }
+    let n: i32 = doom.random() % count
+    at = -1
+    let to: doom.Mobj = next_numbered(number, mut at)
+    for _ in 0i32..n { to = next_numbered(number, mut at) }
+    teleport(m, to.x(), to.y(), to.angle(), fog)
+}

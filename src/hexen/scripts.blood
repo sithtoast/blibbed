@@ -1,4 +1,4 @@
-/// A level's scripts, which are in its lump BEHAVIOR. Once part of Hexen's `p_acs.c`.
+/// A level's scripts, which are in its lump BEHAVIOR, and what runs them. Once Hexen's `p_acs.c`.
 namespace hexen
 
 /// Scripts with numbers from here on start with the level. Their own numbers are less by this.
@@ -42,7 +42,7 @@ pub fn load_scripts(lump: i32) needs { doom.Play } {
         s.set_args(std.num.min(next_number(mut at), MOST_ARGS))
         s.set_state(if itself { SCRIPT_RUNNING } else { SCRIPT_RESTING })
         s.set_awaits(0)
-        if itself { start_by_itself(i) }
+        if itself { new_script(i).set_delay(WAITS) }
     }
     let texts: i32 = next_number(mut at)
     if texts < 0 { doom.stop_with("ACS: negative string count $texts") }
@@ -52,12 +52,468 @@ pub fn load_scripts(lump: i32) needs { doom.Play } {
     for i in 0i32..32 { doom.set_level_number(i, 0) }
 }
 
-/// Starts script `i` of the level, which nobody and nothing has set off.
-priv fn start_by_itself(i: i32) needs { doom.Play } {
+/// Makes script `i` of the level ready to start, which nobody and nothing has set off.
+priv fn new_script(i: i32) -> doom.Script needs { doom.Play } {
     let s: doom.Script = doom.Script { at: doom.new_thinker(doom.SCRIPT_SIZE, doom.RUN_SCRIPT).at }
     doom.clear(s.at + doom.THINKER_SIZE.to_u64(), doom.SCRIPT_SIZE - doom.THINKER_SIZE)
     s.set_number(doom.script_info(i).number())
-    s.set_delay(WAITS)
     s.set_place(i)
     s.set_at_word(doom.script_info(i).start())
+    s
+}
+
+/// The place of the script with a number in the level's list, or -1.
+priv fn find_script(number: i32) -> i32 needs { doom.Vars, std.Unsafe } {
+    for i in 0i32..doom.scripts() { if doom.script_info(i).number() == number { return i } }
+    -1
+}
+
+/// Starts a script, or lets one go on that was suspended. `map` is the level it's for, or 0 for this one. False if it runs already.
+pub fn start_script(number: i32, map: i32, args: [i32; 3], m: doom.Mobj, line: doom.LineRef, side: i32) -> bool needs { doom.Play } {
+    if map != 0 && map != doom.gamemap() { return start_later(number, map, args) }
+    let i: i32 = find_script(number)
+    if i < 0 {
+        insist(doom.player_at(doom.consoleplayer()), "P_STARTACS ERROR: UNKNOWN SCRIPT $number")
+        return false
+    }
+    let info: doom.ScriptInfo = doom.script_info(i)
+    if info.state() == SCRIPT_SUSPENDED { info.set_state(SCRIPT_RUNNING); return true }
+    if info.state() != SCRIPT_RESTING { return false }
+    let s: doom.Script = new_script(i)
+    s.set_activator(m)
+    s.set_line(line)
+    s.set_side(side)
+    for n in 0i32..info.args() { s.set_variable(n, args[n.to_u64()]) }
+    info.set_state(SCRIPT_RUNNING)
+    true
+}
+
+/// How many scripts can wait for other levels.
+priv const MOST_LATER: i32 = 20
+/// `LaterScript.map` of one that has started. Its room can be used again.
+priv const STARTED: i32 = -1
+
+/// Notes a script that is to start once another level does. False if it's noted already.
+@overflow(wrap)
+priv fn start_later(number: i32, map: i32, args: [i32; 3]) -> bool needs { doom.Play } {
+    let (free, n) = (-1i32, 0i32)
+    while doom.later_script(n).map() != 0 {
+        let s: doom.LaterScript = doom.later_script(n)
+        if s.number() == number && s.map() == map { return false }
+        if free < 0 && s.map() == STARTED { free = n }
+        n += 1
+    }
+    if free < 0 {
+        if n == MOST_LATER { doom.stop_with("AddToACSStore: MAX_ACS_STORE ($MOST_LATER) exceeded.") }
+        free = n
+        doom.later_script(n + 1).set_map(0)
+    }
+    let s: doom.LaterScript = doom.later_script(free)
+    s.set_map(map)
+    s.set_number(number)
+    for i in 0i32..3 { s.set_arg(i, args[i.to_u64()]) }
+    true
+}
+
+/// Starts those that were to start with this level.
+@overflow(wrap)
+pub fn start_noted() needs { doom.Play } {
+    let n: i32 = 0
+    while doom.later_script(n).map() != 0 {
+        let s: doom.LaterScript = doom.later_script(n)
+        n += 1
+        if s.map() != doom.gamemap() { continue }
+        let last: doom.Thinker = doom.thinkercap().prev()
+        let _ = start_script(s.number(), 0, [s.arg(0), s.arg(1), s.arg(2)], doom.NO_MOBJ, doom.NO_LINEREF, 0)
+        let new: doom.Thinker = doom.thinkercap().prev()
+        if new != last { doom.Script { at: new.at }.set_delay(WAITS) }
+        s.set_map(STARTED)
+    }
+}
+
+/// Ends a script at its next turn. False when it doesn't run.
+pub fn end_script(number: i32) -> bool needs { doom.Play } {
+    let i: i32 = find_script(number)
+    if i < 0 { return false }
+    let info: doom.ScriptInfo = doom.script_info(i)
+    if info.state() == SCRIPT_RESTING || info.state() == SCRIPT_ENDING { return false }
+    info.set_state(SCRIPT_ENDING)
+    true
+}
+
+/// Stops a script until it's started again.
+pub fn suspend_script(number: i32) -> bool needs { doom.Play } {
+    let i: i32 = find_script(number)
+    if i < 0 { return false }
+    let info: doom.ScriptInfo = doom.script_info(i)
+    if info.state() == SCRIPT_RESTING || info.state() == SCRIPT_ENDING || info.state() == SCRIPT_SUSPENDED { return false }
+    info.set_state(SCRIPT_SUSPENDED)
+    true
+}
+
+/// Lets those go on that wait like this for `what`.
+priv fn wake_scripts(how: i32, what: i32) needs { doom.Vars, std.Unsafe } {
+    for i in 0i32..doom.scripts() {
+        let info: doom.ScriptInfo = doom.script_info(i)
+        if info.state() == how && info.awaits() == what { info.set_state(SCRIPT_RUNNING) }
+    }
+}
+
+/// A sector with a tag has stopped. Once all have, scripts that wait for them go on.
+pub fn tag_finished(tag: i32) needs { doom.Vars, std.Unsafe } {
+    let n: i32 = doom.next_tagged(tag, -1)
+    while n >= 0 {
+        if doom.sector_at(n).specialdata() != 0 { return }
+        n = doom.next_tagged(tag, n)
+    }
+    wake_scripts(SCRIPT_AWAITS_TAG, tag)
+}
+
+/// The same for a polyobject.
+pub fn poly_finished(p: doom.PolyRef) needs { doom.Vars, std.Unsafe } { if p.specialdata() == 0 { wake_scripts(SCRIPT_AWAITS_POLY, p.number()) } }
+
+/// A script's turn. It runs until it waits for something, or ends.
+@overflow(wrap)
+pub fn script_think(s: doom.Script) needs { doom.Play } {
+    let info: doom.ScriptInfo = doom.script_info(s.place())
+    if info.state() == SCRIPT_ENDING {
+        info.set_state(SCRIPT_RESTING)
+        // In the original, what goes here is the last script that had its turn, which may be another.
+        let last: doom.Script = if doom.script_now().some() { doom.script_now() } else { s }
+        wake_scripts(SCRIPT_AWAITS_SCRIPT, last.number())
+        doom.remove_thinker(doom.Thinker { at: last.at })
+        return
+    }
+    if info.state() != SCRIPT_RUNNING { return }
+    if s.delay() != 0 { s.set_delay(s.delay() - 1); return }
+    doom.set_script_now(s)
+    let r: Run = Run { script: s.at, at: s.at_word(), stops: false, ends: false }
+    while !r.stops { r.step() }
+    s.set_at_word(r.at)
+    if r.ends {
+        info.set_state(SCRIPT_RESTING)
+        wake_scripts(SCRIPT_AWAITS_SCRIPT, s.number())
+        doom.remove_thinker(doom.Thinker { at: s.at })
+    }
+}
+
+/// A script that has its turn, and where in the lump it is.
+priv struct Run { script: u64, at: i32, stops: bool, ends: bool }
+
+priv const DEPTH: i32 = 32
+/// How many numbers a script, a level and the whole game keep.
+priv const OWN_NUMBERS: i32 = 10
+priv const LEVEL_NUMBERS: i32 = 32
+priv const WORLD_NUMBERS: i32 = 64
+/// How long a message that a script puts together can be, with the zero at its end.
+priv const PRINT_ROOM: i32 = 256
+
+/// The orders whose numbers follow from what they do: the specials with 1 to 5 arguments, from the stack and then from the lump, and what is
+/// done with each of the three kinds of numbers that are kept.
+priv const ORDER_SPECIAL: i32 = 4
+priv const ORDER_SPECIAL_HERE: i32 = 9
+priv const ORDER_KEPT: i32 = 25
+priv const ORDER_GOTO: i32 = 52
+
+@overflow(wrap)
+priv fn Run.push(r: Run, n: i32) needs { doom.Play } {
+    let s: doom.Script = doom.Script { at: r.script }
+    if s.depth() >= DEPTH { doom.stop_with("ACS assertion failure: in script ${s.number()}: maximum stack depth exceeded") }
+    s.set_stack(s.depth(), n)
+    s.set_depth(s.depth() + 1)
+}
+
+@overflow(wrap)
+priv fn Run.pop(r: Run) -> i32 needs { doom.Play } {
+    let s: doom.Script = doom.Script { at: r.script }
+    if s.depth() <= 0 { doom.stop_with("ACS assertion failure: in script ${s.number()}: pop of empty stack") }
+    s.set_depth(s.depth() - 1)
+    s.stack(s.depth())
+}
+
+/// The next number in the lump.
+priv fn Run.next(mut r: Run) -> i32 needs { doom.Engine, doom.Vars, std.Unsafe } {
+    let at: i32 = r.at
+    let n: i32 = next_number(mut at)
+    r.at = at
+    n
+}
+
+/// The next number, where that is a place in the lump.
+priv fn Run.next_place(mut r: Run) -> i32 needs { doom.Engine, doom.Vars, std.Unsafe } {
+    let at: i32 = r.at
+    let n: i32 = next_place(mut at)
+    r.at = at
+    n
+}
+
+/// The next number here, or the one that is on the stack.
+priv fn Run.get(mut r: Run, here: bool) -> i32 needs { doom.Play } { if here { r.next() } else { r.pop() } }
+
+/// The text with number `n`.
+priv fn text_numbered(n: i32) -> str needs { doom.Play } {
+    if n < 0 || n >= doom.script_texts() { doom.stop_with("ACS assertion failure: invalid string index: $n") }
+    heretic.text_at(doom.script_code() + doom.script_text(n).to_u64())
+}
+
+/// Divides as C does, but for 0, with which the original stops.
+@overflow(wrap)
+priv fn part(a: i32, b: i32, rest: bool) -> i32 { if b == 0 { 0 } else if b == -1 { if rest { 0 } else { -a } } else if rest { a % b } else { a / b } }
+
+/// Waits for something: how, and for which.
+priv fn Run.wait(mut r: Run, how: i32, what: i32) needs { doom.Play } {
+    let info: doom.ScriptInfo = doom.script_info(doom.Script { at: r.script }.place())
+    info.set_awaits(what)
+    info.set_state(how)
+    r.stops = true
+}
+
+/// Does what the next order says.
+@overflow(wrap)
+priv fn Run.step(mut r: Run) needs { doom.Play } {
+    let order: i32 = r.next()
+    if order >= ORDER_SPECIAL && order < ORDER_SPECIAL + 5 { r.special(order - ORDER_SPECIAL + 1, false); return }
+    if order >= ORDER_SPECIAL_HERE && order < ORDER_SPECIAL_HERE + 5 { r.special(order - ORDER_SPECIAL_HERE + 1, true); return }
+    if order >= ORDER_KEPT && order < ORDER_GOTO { r.keep((order - ORDER_KEPT) / 3, (order - ORDER_KEPT) % 3); return }
+    if (order >= 14 && order < ORDER_KEPT) || (order >= 72 && order < 78 && order != 75) { r.reckon(order); return }
+    let s: doom.Script = doom.Script { at: r.script }
+    match order {
+        0 => (),
+        1 => { r.stops = true; r.ends = true },
+        2 => { doom.script_info(s.place()).set_state(SCRIPT_SUSPENDED); r.stops = true },
+        3 => r.push(r.next()),
+        ORDER_GOTO => r.at = r.next_place(),
+        // Goes there if a number isn't 0, or is.
+        53 | 79 => {
+            let to: i32 = r.next_place()
+            if (r.pop() != 0) == (order == 53) { r.at = to }
+        },
+        54 => { let _ = r.pop() },
+        55 | 56 => { s.set_delay(r.get(order == 56)); r.stops = true },
+        57 | 58 => r.choose(order == 58),
+        59 | 60 => r.count_things(order == 60),
+        61 | 62 => r.wait(SCRIPT_AWAITS_TAG, r.get(order == 62)),
+        63 | 64 => r.wait(SCRIPT_AWAITS_POLY, r.get(order == 64)),
+        65 | 66 => r.change_flats(order == 66, true),
+        67 | 68 => r.change_flats(order == 68, false),
+        69 => r.at = doom.script_info(s.place()).start(),
+        // The original left the second number on the stack if the first said enough, which filled it in a loop.
+        70 => { let (b, a) = (r.pop(), r.pop()); r.push(doom.bit(a != 0 && b != 0)) },
+        71 => { let (b, a) = (r.pop(), r.pop()); r.push(doom.bit(a != 0 || b != 0)) },
+        75 => r.push(doom.bit(r.pop() == 0)),
+        78 => r.push(-r.pop()),
+        80 => r.push(s.side()),
+        81 | 82 => r.wait(SCRIPT_AWAITS_SCRIPT, r.get(order == 82)),
+        83 => if s.line().some() { s.line().set_special(0) },
+        // Goes there if the number on the stack is this one, which is then taken off.
+        84 => {
+            let (n, to) = (r.next(), r.next_place())
+            let top: i32 = r.pop()
+            if top == n { r.at = to } else { r.push(top) }
+        },
+        85 => doom.set_script_print(0, 0),
+        86 => {
+            let m: doom.Mobj = s.activator()
+            insist_on(if m.some() && m.player().some() { m.player() } else { doom.player_at(doom.consoleplayer()) }, doom.script_print_address())
+        },
+        87 => print(text_numbered(r.pop())),
+        88 => print("${r.pop()}"),
+        89 => print_letter(r.pop()),
+        90 => {
+            let count: i32 = 0
+            for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { count += 1 } }
+            r.push(count)
+        },
+        91 => r.push(if !doom.netgame() { 0 } else if doom.deathmatch() != 0 { 2 } else { 1 }),
+        92 => r.push(doom.gameskill()),
+        93 => r.push(doom.leveltime()),
+        94 | 95 => {
+            let volume: i32 = r.pop()
+            play_sound(if order == 94 { place_of(s) } else { 0 }, sound_called(text_numbered(r.pop())), volume)
+        },
+        96 => {
+            let kind: i32 = move_kind(text_numbered(r.pop()))
+            if kind >= 0 { start_sequence(place_of(s), kind) }
+        },
+        97 => r.change_walls(),
+        98 => {
+            let blocks: bool = r.pop() != 0
+            let (number, at) = (r.pop(), -1i32)
+            let line: doom.LineRef = next_numbered_line(number, mut at)
+            while line.some() {
+                line.set_flags((line.flags() & (doom.ML_BLOCKING ^ -1)) | (if blocks { doom.ML_BLOCKING } else { 0 }))
+                line = next_numbered_line(number, mut at)
+            }
+        },
+        99 => r.change_specials(),
+        100 => {
+            let volume: i32 = r.pop()
+            let sound: i32 = sound_called(text_numbered(r.pop()))
+            let (number, at) = (r.pop(), -1i32)
+            let m: doom.Mobj = next_numbered(number, mut at)
+            while m.some() { play_sound(m.at, sound, volume); m = next_numbered(number, mut at) }
+        },
+        101 => for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) { shout(doom.player_at(i), doom.script_print_address()) } },
+        _ => doom.stop_with("ACS assertion failure: in script ${s.number()}: invalid ACS instruction $order"),
+    }
+}
+
+/// Where the front of a script's line is, for sounds, or 0.
+priv fn place_of(s: doom.Script) -> u64 needs { std.Unsafe } { if s.line().some() { s.line().frontsector().soundorg().at } else { 0 } }
+
+/// Does what the special of a line would. What isn't given is as it was the last time a script gave as many, and only the low byte counts.
+@overflow(wrap)
+priv fn Run.special(mut r: Run, count: i32, here: bool) needs { doom.Play } {
+    let special: i32 = r.next()
+    for i in 0i32..count {
+        let n: i32 = if here { i } else { count - 1 - i }
+        doom.set_script_arg(n, r.get(here) & 255)
+    }
+    let s: doom.Script = doom.Script { at: r.script }
+    let args: [i32; 5] = [doom.script_arg(0), doom.script_arg(1), doom.script_arg(2), doom.script_arg(3), doom.script_arg(4)]
+    let _ = do_special(special, args, s.line(), s.side(), s.activator())
+}
+
+/// Changes, or takes, a number that is kept by the script, the level or the game.
+@overflow(wrap)
+priv fn Run.keep(mut r: Run, what: i32, whose: i32) needs { doom.Play } {
+    let s: doom.Script = doom.Script { at: r.script }
+    let n: i32 = r.next()
+    let most: i32 = match whose { 0 => OWN_NUMBERS, 1 => LEVEL_NUMBERS, _ => WORLD_NUMBERS }
+    if n < 0 || n >= most { doom.stop_with("ACS assertion failure: in script ${s.number()}: invalid variable: $n") }
+    let was: i32 = match whose { 0 => s.variable(n), 1 => doom.level_number(n), _ => doom.world_number(n) }
+    let now: i32 = match what {
+        0 => r.pop(),
+        1 => { r.push(was); return },
+        2 => was + r.pop(),
+        3 => was - r.pop(),
+        4 => was * r.pop(),
+        5 => part(was, r.pop(), false),
+        6 => part(was, r.pop(), true),
+        7 => was + 1,
+        _ => was - 1,
+    }
+    match whose { 0 => s.set_variable(n, now), 1 => doom.set_level_number(n, now), _ => doom.set_world_number(n, now) }
+}
+
+/// Makes one number of the two on the stack.
+@overflow(wrap)
+priv fn Run.reckon(r: Run, order: i32) needs { doom.Play } {
+    let b: i32 = r.pop()
+    let a: i32 = r.pop()
+    r.push(match order {
+        14 => a + b,
+        15 => a - b,
+        16 => a * b,
+        17 => part(a, b, false),
+        18 => part(a, b, true),
+        19 => doom.bit(a == b),
+        20 => doom.bit(a != b),
+        21 => doom.bit(a < b),
+        22 => doom.bit(a > b),
+        23 => doom.bit(a <= b),
+        24 => doom.bit(a >= b),
+        72 => a & b,
+        73 => a | b,
+        74 => a ^ b,
+        76 => a << (b & 31),
+        _ => a >> (b & 31),
+    })
+}
+
+/// A number between two, whichever comes.
+@overflow(wrap)
+priv fn Run.choose(mut r: Run, here: bool) needs { doom.Play } {
+    let (first, second) = (r.get(here), r.get(here))
+    let (low, high) = if here { (first, second) } else { (second, first) }
+    r.push(low + part(doom.random(), high - low + 1, true))
+}
+
+/// Counts the things of a kind, with a number, or both. Dead monsters don't count, unless only the number matters. With neither, there's
+/// no answer on the stack, as in the original.
+@overflow(wrap)
+priv fn Run.count_things(mut r: Run, here: bool) needs { doom.Play } {
+    let (first, second) = (r.get(here), r.get(here))
+    let (kind, number) = if here { (first, second) } else { (second, first) }
+    if kind + number == 0 { return }
+    let (count, at, wanted) = (0i32, -1i32, summoned(kind))
+    if number != 0 {
+        let m: doom.Mobj = next_numbered(number, mut at)
+        while m.some() {
+            if kind == 0 || (m.kind() == wanted && !(m.has(MF_COUNTKILL) && m.health() <= 0)) { count += 1 }
+            m = next_numbered(number, mut at)
+        }
+    } else {
+        let t: doom.Thinker = doom.thinkercap().next()
+        while t != doom.thinkercap() {
+            let m: doom.Mobj = doom.Mobj { at: t.at }
+            if t.run() == doom.RUN_THING && m.kind() == wanted && !(m.has(MF_COUNTKILL) && m.health() <= 0) { count += 1 }
+            t = t.next()
+        }
+    }
+    r.push(count)
+}
+
+/// Changes the floors or the ceilings with a tag.
+priv fn Run.change_flats(mut r: Run, here: bool, floors: bool) needs { doom.Play } {
+    let (first, second) = (r.get(here), r.get(here))
+    let (tag, name) = if here { (first, second) } else { (second, first) }
+    let flat: i32 = doom.flat_named(text_numbered(name))
+    let n: i32 = doom.next_tagged(tag, -1)
+    while n >= 0 {
+        if floors { doom.sector_at(n).set_floorpic(flat) } else { doom.sector_at(n).set_ceilingpic(flat) }
+        n = doom.next_tagged(tag, n)
+    }
+}
+
+/// The next line that scripts know by a number, after the one at place `at` of their list; -1 is before the first. None if there are no
+/// more, and then `at` is before the first again.
+@overflow(wrap)
+priv fn next_numbered_line(number: i32, mut at: i32) -> doom.LineRef needs { doom.Vars, std.Unsafe } {
+    for i in at + 1..doom.numbered_lines() {
+        if doom.numbered_line(i).number() == number { at = i; return doom.numbered_line(i).line() }
+    }
+    at = -1
+    doom.NO_LINEREF
+}
+
+/// Gives lines another picture.
+priv fn Run.change_walls(r: Run) needs { doom.Play } {
+    let picture: i32 = doom.texture_named(text_numbered(r.pop()))
+    let part: i32 = r.pop()
+    let side: i32 = r.pop()
+    let (number, at) = (r.pop(), -1i32)
+    let line: doom.LineRef = next_numbered_line(number, mut at)
+    while line.some() {
+        doom.set_wall_part(line.side(side), match part { 1 => doom.WALL_MIDDLE, 2 => doom.WALL_BOTTOM, _ => doom.WALL_TOP }, picture)
+        line = next_numbered_line(number, mut at)
+    }
+}
+
+/// Gives lines another special.
+@overflow(wrap)
+priv fn Run.change_specials(r: Run) needs { doom.Play } {
+    let args: [i32; 5] = [0, 0, 0, 0, 0]
+    for i in 0u64..5 { args[4 - i] = r.pop() & 255 }
+    let special: i32 = r.pop() & 255
+    let (number, at) = (r.pop(), -1i32)
+    let line: doom.LineRef = next_numbered_line(number, mut at)
+    while line.some() {
+        line.set_special(special)
+        for i in 0i32..5 { line.set_arg(i, args[i.to_u64()]) }
+        line = next_numbered_line(number, mut at)
+    }
+}
+
+/// Adds to the message that scripts put together.
+@overflow(wrap)
+priv fn print(text: str) needs { doom.Vars, std.Unsafe } { for i in 0u64..text.len() { print_letter(text.byte(i).to_i32()) } }
+
+@overflow(wrap)
+priv fn print_letter(c: i32) needs { doom.Vars, std.Unsafe } {
+    let n: i32 = 0
+    while doom.script_print(n) != 0 { n += 1 }
+    if n >= PRINT_ROOM - 1 { return }
+    doom.set_script_print(n, c & 255)
+    doom.set_script_print(n + 1, 0)
 }

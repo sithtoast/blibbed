@@ -1,0 +1,230 @@
+/// What scripts and lines do to things by their numbers: start and stop them, take them away, kill them, or bring new ones. Once Hexen's
+/// `p_things.c`.
+namespace hexen
+
+/// What scripts call each kind of thing that they can bring and count. The first is for a place that marks where.
+priv const SUMMONED: [i32; 109] = [
+    MT_MAPSPOT, MT_CENTAUR, MT_CENTAURLEADER, MT_DEMON, MT_ETTIN, MT_FIREDEMON, MT_SERPENT, MT_SERPENTLEADER, MT_WRAITH, MT_WRAITHB,
+    MT_FIREBALL1, MT_MANA1, MT_MANA2, MT_SPEEDBOOTS, MT_ARTIEGG, MT_ARTIFLY, MT_SUMMONMAULATOR, MT_TELEPORTOTHER, MT_ARTITELEPORT,
+    MT_BISHOP, MT_ICEGUY, MT_BRIDGE, MT_BOOSTARMOR, MT_HEALINGBOTTLE, MT_HEALTHFLASK, MT_ARTISUPERHEAL, MT_BOOSTMANA, MT_FW_AXE,
+    MT_FW_HAMMER, MT_FW_SWORD1, MT_FW_SWORD2, MT_FW_SWORD3, MT_CW_SERPSTAFF, MT_CW_HOLY1, MT_CW_HOLY2, MT_CW_HOLY3, MT_MW_CONE,
+    MT_MW_STAFF1, MT_MW_STAFF2, MT_MW_STAFF3, MT_EGGFX, MT_ROCK1, MT_ROCK2, MT_ROCK3, MT_DIRT1, MT_DIRT2, MT_DIRT3, MT_DIRT4, MT_DIRT5,
+    MT_DIRT6, MT_ARROW, MT_DART, MT_POISONDART, MT_RIPPERBALL, MT_SGSHARD1, MT_SGSHARD2, MT_SGSHARD3, MT_SGSHARD4, MT_SGSHARD5, MT_SGSHARD6,
+    MT_SGSHARD7, MT_SGSHARD8, MT_SGSHARD9, MT_SGSHARD0, MT_PROJECTILE_BLADE, MT_ICESHARD, MT_FLAME_SMALL, MT_FLAME_LARGE, MT_ARMOR_1,
+    MT_ARMOR_2, MT_ARMOR_3, MT_ARMOR_4, MT_ARTIPOISONBAG, MT_ARTITORCH, MT_BLASTRADIUS, MT_MANA3, MT_ARTIPUZZSKULL, MT_ARTIPUZZGEMBIG,
+    MT_ARTIPUZZGEMRED, MT_ARTIPUZZGEMGREEN1, MT_ARTIPUZZGEMGREEN2, MT_ARTIPUZZGEMBLUE1, MT_ARTIPUZZGEMBLUE2, MT_ARTIPUZZBOOK1,
+    MT_ARTIPUZZBOOK2, MT_KEY1, MT_KEY2, MT_KEY3, MT_KEY4, MT_KEY5, MT_KEY6, MT_KEY7, MT_KEY8, MT_KEY9, MT_KEYA, MT_WATER_DRIP,
+    MT_FLAME_SMALL_TEMP, MT_FLAME_SMALL, MT_FLAME_LARGE_TEMP, MT_FLAME_LARGE, MT_DEMON_MASH, MT_DEMON2_MASH, MT_ETTIN_MASH, MT_CENTAUR_MASH,
+    MT_THRUSTFLOOR_UP, MT_THRUSTFLOOR_DOWN, MT_WRAITHFX4, MT_WRAITHFX5, MT_WRAITHFX2,
+]
+
+/// The kind of thing that has number `n` in scripts, or -1.
+pub fn summoned(n: i32) -> i32 { if n < 0 || n >= SUMMONED.len().to_i32() { -1 } else { SUMMONED[n.to_u64()] } }
+
+/// The next thing with a number, after the one at place `at` of their list; -1 is before the first. None if there are no more, and then
+/// `at` is before the first again.
+@overflow(wrap)
+pub fn next_numbered(number: i32, mut at: i32) -> doom.Mobj needs { doom.Vars, std.Unsafe } {
+    at += 1
+    while doom.thing_number(at) != 0 {
+        if doom.thing_number(at) == number { return doom.numbered_thing(at) }
+        at += 1
+    }
+    at = -1
+    doom.NO_MOBJ
+}
+
+/// Whether a thing fits where it is.
+@overflow(wrap)
+pub fn fits_here(m: doom.Mobj) -> bool needs { doom.Play } {
+    let flags: i32 = m.flags()
+    m.turn_off(MF_PICKUP)
+    let fits: bool = doom.check_position(m, m.x(), m.y())
+    m.set_flags(flags)
+    fits && m.z() >= m.floorz() && m.z() + m.height() <= m.ceilingz()
+}
+
+/// Moves a new missile on a little, so that it's clear where it goes even if it hits something at once. False when it does.
+@overflow(wrap)
+pub fn check_missile(m: doom.Mobj) -> bool needs { doom.Play } {
+    m.set_x(m.x() + (m.momx() >> 1))
+    m.set_y(m.y() + (m.momy() >> 1))
+    m.set_z(m.z() + (m.momz() >> 1))
+    if doom.try_move(m, m.x(), m.y()) { return true }
+    explode_missile(m)
+    false
+}
+
+/// The kind of thing that `args` asks for, or -1 if there is none, or if it's a monster in a game without them.
+priv fn wanted(args: [i32; 5]) -> i32 needs { doom.Vars, std.Unsafe } {
+    let kind: i32 = summoned(args[1])
+    if kind >= 0 && doom.nomonsters() && (doom.info_at(kind).flags() & MF_COUNTKILL) != 0 { -1 } else { kind }
+}
+
+/// Fires something from every thing with the number that is the first of `args`. The next are what, which way, and how fast, also upwards.
+/// With `falls`, it does.
+@overflow(wrap)
+pub fn fire_from_things(args: [i32; 5], falls: bool) -> bool needs { doom.Play } {
+    let (kind, done, at) = (wanted(args), false, -1i32)
+    if kind < 0 { return false }
+    let angle: u32 = (args[2] << 24).to_u32()
+    let from: doom.Mobj = next_numbered(args[0], mut at)
+    while from.some() {
+        let m: doom.Mobj = doom.spawn_mobj(from.x(), from.y(), from.z(), kind)
+        sound_seen(m)
+        m.set_target(from)
+        m.set_angle(angle)
+        heretic.launch(m, angle, args[3] << 13)
+        m.set_momz(args[4] << 13)
+        turn_on_2(m, MF2_DROPPED)
+        if falls {
+            m.turn_off(MF_NOGRAVITY)
+            turn_on_2(m, MF2_LOGRAV)
+        }
+        if check_missile(m) { done = true }
+        from = next_numbered(args[0], mut at)
+    }
+    done
+}
+
+/// Brings something to every thing with the number that is the first of `args`. The next are what, and which way it looks.
+@overflow(wrap)
+pub fn bring_to_things(args: [i32; 5], fog: bool) -> bool needs { doom.Play } {
+    let (kind, done, at) = (wanted(args), false, -1i32)
+    if kind < 0 { return false }
+    let bobs: bool = (doom.info_at(kind).flags2() & MF2_FLOATBOB) != 0
+    let spot: doom.Mobj = next_numbered(args[0], mut at)
+    while spot.some() {
+        let m: doom.Mobj = doom.spawn_mobj(spot.x(), spot.y(), if bobs { spot.z() - spot.floorz() } else { spot.z() }, kind)
+        if fits_here(m) {
+            m.set_angle((args[2] << 24).to_u32())
+            if fog { leave_fog(spot.x(), spot.y(), spot.z() + 32 * FRACUNIT) }
+            turn_on_2(m, MF2_DROPPED)
+            if has_2(m, MF2_FLOATBOB) { set_number_1(m, m.z() - m.floorz()) }
+            done = true
+        } else { doom.remove_mobj(m) }
+        spot = next_numbered(args[0], mut at)
+    }
+    done
+}
+
+/// What to do with things by their number.
+pub enum ThingOrder { Start, Stop, Remove, Kill }
+
+/// Does that with every thing that has the number. True if there was one that it could be done with.
+pub fn order_things(number: i32, order: ThingOrder) -> bool needs { doom.Play } {
+    let (done, at) = (false, -1i32)
+    let m: doom.Mobj = next_numbered(number, mut at)
+    while m.some() {
+        match order {
+            .Start => if start_thing(m) { done = true },
+            .Stop => if stop_thing(m) { done = true },
+            .Remove => {
+                // A bridge goes by itself, and only the first.
+                if m.kind() == MT_BRIDGE { remove_bridge(m); return true }
+                doom.remove_mobj(m)
+                done = true
+            },
+            .Kill => if m.has(MF_SHOOTABLE) {
+                doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, 10000)
+                done = true
+            },
+        }
+        m = next_numbered(number, mut at)
+    }
+    done
+}
+
+priv fn remove_bridge(m: doom.Mobj) needs { doom.Play } {
+    set_number_1(m, 1)
+    m.turn_off(MF_SOLID)
+    let _ = doom.start_state(m, S_FREE_BRIDGE1)
+}
+
+/// Starts the state `n`, and the sound of fire.
+priv fn light_up(m: doom.Mobj, n: i32) -> bool needs { doom.Play } {
+    let _ = doom.start_state(m, n)
+    m.sound(SFX_IGNITE)
+    true
+}
+
+priv fn change_to(m: doom.Mobj, n: i32) -> bool needs { doom.Play } { let _ = doom.start_state(m, n); true }
+
+/// Wakes a monster, lights a fire, and the like.
+priv fn start_thing(m: doom.Mobj) -> bool needs { doom.Play } {
+    if m.has(MF_COUNTKILL) {
+        if !has_2(m, MF2_DORMANT) { return false }
+        turn_off_2(m, MF2_DORMANT)
+        m.set_tics(1)
+        return true
+    }
+    match m.kind() {
+        MT_ZTWINEDTORCH | MT_ZTWINEDTORCH_UNLIT => light_up(m, S_ZTWINEDTORCH_1),
+        MT_ZWALLTORCH | MT_ZWALLTORCH_UNLIT => light_up(m, S_ZWALLTORCH1),
+        MT_ZFIREBULL | MT_ZFIREBULL_UNLIT => light_up(m, S_ZFIREBULL_BIRTH),
+        MT_ZCAULDRON | MT_ZCAULDRON_UNLIT => light_up(m, S_ZCAULDRON1),
+        MT_FLAME_SMALL => { m.sound(SFX_IGNITE); change_to(m, S_FLAME_SMALL1) },
+        MT_FLAME_LARGE => { m.sound(SFX_IGNITE); change_to(m, S_FLAME_LARGE1) },
+        MT_ZGEMPEDESTAL => change_to(m, S_ZGEMPEDESTAL2),
+        MT_ZWINGEDSTATUENOSKULL => change_to(m, S_ZWINGEDSTATUENOSKULL2),
+        MT_BAT_SPAWNER => change_to(m, S_SPAWNBATS1),
+        MT_THRUSTFLOOR_UP | MT_THRUSTFLOOR_DOWN => {
+            if m.arg(0) == 0 {
+                m.sound(SFX_THRUSTSPIKE_LOWER)
+                turn_off_2(m, MF2_DONTDRAW)
+                let _ = doom.start_state(m, if m.arg(1) != 0 { S_BTHRUSTRAISE1 } else { S_THRUSTRAISE1 })
+            }
+            true
+        },
+        MT_ZBELL => {
+            // It rings.
+            if m.health() > 0 { doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, 10) }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// The other way around.
+priv fn stop_thing(m: doom.Mobj) -> bool needs { doom.Play } {
+    if m.has(MF_COUNTKILL) {
+        if has_2(m, MF2_DORMANT) { return false }
+        turn_on_2(m, MF2_DORMANT)
+        m.set_tics(-1)
+        return true
+    }
+    match m.kind() {
+        MT_ZTWINEDTORCH | MT_ZTWINEDTORCH_UNLIT => change_to(m, S_ZTWINEDTORCH_UNLIT),
+        MT_ZWALLTORCH | MT_ZWALLTORCH_UNLIT => change_to(m, S_ZWALLTORCH_U),
+        MT_ZFIREBULL | MT_ZFIREBULL_UNLIT => change_to(m, S_ZFIREBULL_DEATH),
+        MT_ZCAULDRON | MT_ZCAULDRON_UNLIT => change_to(m, S_ZCAULDRON_U),
+        MT_FLAME_SMALL => change_to(m, S_FLAME_SDORM1),
+        MT_FLAME_LARGE => change_to(m, S_FLAME_LDORM1),
+        MT_BAT_SPAWNER => change_to(m, S_SPAWNBATS_OFF),
+        MT_THRUSTFLOOR_UP | MT_THRUSTFLOOR_DOWN => {
+            if m.arg(0) == 1 {
+                m.sound(SFX_THRUSTSPIKE_RAISE)
+                let _ = doom.start_state(m, if m.arg(1) != 0 { S_BTHRUSTLOWER } else { S_THRUSTLOWER })
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// Starts an earthquake at every thing with the number that is the last of `args`, but for the first in their list, as in the original. The
+/// others are how hard it is, how long, and how near it does harm and shakes the view.
+@overflow(wrap)
+pub fn start_quakes(args: [i32; 5]) -> bool needs { doom.Play } {
+    let (done, at) = (false, 0i32)
+    let spot: doom.Mobj = next_numbered(args[4], mut at)
+    while spot.some() {
+        let m: doom.Mobj = doom.spawn_mobj(spot.x(), spot.y(), spot.z(), MT_QUAKE_FOCUS)
+        for i in 0i32..5 { m.set_arg(i, args[i.to_u64()]) }
+        // It counts every second tic.
+        m.set_arg(1, args[1] >> 1)
+        done = true
+        spot = next_numbered(args[4], mut at)
+    }
+    done
+}

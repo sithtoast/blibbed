@@ -1,0 +1,101 @@
+/// Ceilings that move in Hexen, and crushers. Once its `p_ceilng.c`.
+namespace hexen
+
+/// `Ceiling.kind`: what a ceiling does. The numbers go into saved games. Down to the floor, up to the highest around, down to crush, down and
+/// up again and again, down or up by some units, down to crush and up again once, and to eight times as many units.
+pub const CEILING_TO_FLOOR: i32 = 0
+pub const CEILING_TO_HIGHEST: i32 = 1
+pub const CEILING_CRUSHES: i32 = 2
+pub const CEILING_KEEPS_CRUSHING: i32 = 3
+pub const CEILING_DOWN: i32 = 4
+pub const CEILING_UP: i32 = 5
+pub const CEILING_CRUSHES_ONCE: i32 = 6
+pub const CEILING_TO_HEIGHT: i32 = 7
+
+/// How many can be listed.
+priv const MOST_CEILINGS: i32 = 30
+
+@overflow(wrap)
+pub fn ceiling_think(c: doom.Ceiling) needs { doom.Play } {
+    let s: doom.SectorRef = c.sector()
+    let kind: i32 = c.kind()
+    if c.direction() == 1 {
+        match move_ceiling(s, c.speed(), c.topheight(), 0, 1) { .Arrived => (), _ => return }
+        stop_sequence(s.soundorg().at)
+        if kind == CEILING_KEEPS_CRUSHING {
+            c.set_direction(-1)
+            c.set_speed(c.speed() * 2)
+        } else { remove_ceiling(c) }
+    } else if c.direction() == -1 {
+        match move_ceiling(s, c.speed(), c.bottomheight(), c.damage(), -1) { .Arrived => (), _ => return }
+        stop_sequence(s.soundorg().at)
+        if kind == CEILING_KEEPS_CRUSHING || kind == CEILING_CRUSHES_ONCE {
+            c.set_direction(1)
+            c.set_speed(c.speed() / 2)
+        } else { remove_ceiling(c) }
+    }
+}
+
+/// Moves the ceilings with the tag that is the first of `args`. The next are the speed, and how far or how hard. True if the last moves.
+@overflow(wrap)
+pub fn move_ceilings(args: [i32; 5], kind: i32) -> bool needs { doom.Play } {
+    let moved: bool = false
+    let n: i32 = doom.next_tagged(args[0], -1)
+    while n >= 0 {
+        let s: doom.SectorRef = doom.sector_at(n)
+        n = doom.next_tagged(args[0], n)
+        if s.specialdata() != 0 { continue }
+        moved = true
+        let c: doom.Ceiling = doom.Ceiling { at: new_mover(s, doom.CEILING_SIZE, doom.RUN_CEILING) }
+        c.set_sector(s)
+        c.set_speed(args[1] * SPEED_UNIT)
+        let own: i32 = s.ceilingheight()
+        match kind {
+            CEILING_TO_HIGHEST => { c.set_topheight(doom.highest_ceiling(s)); c.set_direction(1) },
+            CEILING_DOWN => { c.set_bottomheight(own - args[2] * FRACUNIT); c.set_direction(-1) },
+            CEILING_UP => { c.set_topheight(own + args[2] * FRACUNIT); c.set_direction(1) },
+            CEILING_TO_HEIGHT => {
+                let to: i32 = args[2] * FRACUNIT * 8
+                if args[3] != 0 { to = -to }
+                if own <= to { c.set_direction(1); c.set_topheight(to) } else { c.set_direction(-1); c.set_bottomheight(to) }
+                if own == to { moved = false }
+            },
+            _ => {
+                if kind != CEILING_TO_FLOOR { c.set_damage(args[2]) }
+                if kind == CEILING_KEEPS_CRUSHING || kind == CEILING_CRUSHES_ONCE { c.set_topheight(own) }
+                c.set_bottomheight(s.floorheight() + (if kind == CEILING_TO_FLOOR { 0 } else { 8 * FRACUNIT }))
+                c.set_direction(-1)
+            },
+        }
+        c.set_tag(s.tag())
+        c.set_kind(kind)
+        doom.add_ceiling(c)
+        if moved { sound_of_floor(s) }
+    }
+    moved
+}
+
+/// Ends the move of a ceiling. One that there was no room to list goes on for good, as in the original.
+priv fn remove_ceiling(c: doom.Ceiling) needs { doom.Play } {
+    for i in 0i32..MOST_CEILINGS {
+        if doom.active_ceiling(i) == c {
+            finish_move(c.sector(), c.at)
+            doom.set_active_ceiling(i, doom.NO_CEILING)
+            return
+        }
+    }
+}
+
+/// Stops the first ceiling that moves and has a tag, for good.
+pub fn stop_ceiling(tag: i32) -> bool needs { doom.Play } {
+    for i in 0i32..MOST_CEILINGS {
+        let c: doom.Ceiling = doom.active_ceiling(i)
+        if c.some() && c.tag() == tag {
+            stop_sequence(c.sector().soundorg().at)
+            finish_move(c.sector(), c.at)
+            doom.set_active_ceiling(i, doom.NO_CEILING)
+            return true
+        }
+    }
+    false
+}

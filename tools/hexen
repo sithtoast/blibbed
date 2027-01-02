@@ -7,7 +7,7 @@
     tools/hexen repeat [NAME..]            compares the reference with the one that fills unset memory otherwise
     tools/hexen list                       names the games
 
-So far Blibbed only draws Hexen's levels and lets a player move in them: STAGE has the reference leave out the rest.
+So far Blibbed only has Hexen's levels, and what moves in them by lines and scripts: STAGE has the reference leave out the rest.
 A level comes with how hard it is, from 0 to 4, and which of the ways in src/hexen/trial.blood it was started in. For each there is
 a hash of the state of the game and one of what the level is made of.
 The reference is C, so it isn't here: HEXEN_REFERENCE is its folder (default: hexen-reference, next to this repository), and its
@@ -20,7 +20,7 @@ reference = os.path.abspath(os.environ.get("HEXEN_REFERENCE", os.path.join(here,
 steam = "~/Library/Application Support/Steam" if sys.platform == "darwin" else "/mnt/c/Program Files (x86)/Steam"
 wad = os.environ.get("HEXEN_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/hexen/HEXEN.WAD"))
 WAD_HASH = "abb033caf81e26f12a2103e1fa25453f"
-STAGE = 2
+STAGE = 3
 
 # The scripts are like Heretic's, and so is what compares them.
 sys.dont_write_bytecode = True
@@ -31,7 +31,7 @@ heretic.reference, heretic.wad, heretic.numbers, heretic.extra = reference, wad,
 from_heretic = "Script UP DOWN LEFT RIGHT CTRL SHIFT ALT PAUSE ENTER ESC TAB BACK USE LOOK_UP LOOK_DOWN LOOK_AHEAD FLY_UP FLY_DOWN FLY_STOP"
 globals().update({n: getattr(heretic, n) for n in from_heretic.split()})
 JUMP = ord("/")
-KINDS = dict(visits=2048)
+KINDS = dict(lines=1, visits=2048, scripts=4096)
 # By the numbers that -warp has.
 LEVELS = range(1, 32)
 
@@ -101,6 +101,11 @@ def games(folder):
         s = Script()
         for k in range(16): s.do(f"visit {k * 104729 + 5}").do(f"light {k * 17}").do(f"power 3 {[900, 130, 1][k % 3]}").hold([LEFT, RIGHT][k % 2], 40).hold(UP, 20)
         add(f"light-{n}", s, n, 2, ["-class", str(i % 3)])
+    # Every level with its lines and its scripts, and with any specials.
+    every = KINDS["visits"] | KINDS["lines"] | KINDS["scripts"]
+    for n in LEVELS:
+        add(f"lines-{n}", walk(every, 2400, n + 300), n, n % 5 + 1, ["-class", str(n % 3)])
+        add(f"scripts-{n}", walk(KINDS["visits"] | KINDS["scripts"], 1500, n + 200), n, (n + 1) % 5 + 1, ["-class", str((n + 1) % 3)])
     for i, options in enumerate((["-nomonsters"], ["-solo-net"], ["-solo-net", "-deathmatch"], ["-solo-net", "-deathmatch", "-randclass"])):
         add(f"options-{i}", walk(KINDS["visits"], 1200, i), i * 5 + 2, 4, options)
     return out

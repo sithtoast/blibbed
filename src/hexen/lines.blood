@@ -16,11 +16,164 @@ pub fn set_off(line: doom.LineRef, m: doom.Mobj, side: i32, how: i32) -> bool ne
     true
 }
 
-/// Does what a line's special says. True when that did something.
-pub fn do_special(special: i32, args: [i32; 5], line: doom.LineRef, side: i32, m: doom.Mobj) -> bool needs { doom.Play } { false }
+/// A line whose door stays open. It works once.
+pub const SPECIAL_DOOR_OPEN: i32 = 11
 
-/// Changes a switch to its other picture, and back in a while if it works again.
-pub fn flip_switch(line: doom.LineRef, again: bool) needs { doom.Play } { }
+/// What the keys are called, from the first bit of `Player.keys` on.
+pub const KEY_NAMES: [str; 11] = [
+    "STEEL KEY", "CAVE KEY", "AXE KEY", "FIRE KEY", "EMERALD KEY", "DUNGEON KEY", "SILVER KEY", "RUSTED KEY", "HORN KEY", "SWAMP KEY", "CASTLE KEY",
+]
+
+/// Whether a player has key number `lock`, counted from 1; 0 is for none. If not, they are told.
+pub fn has_key(m: doom.Mobj, lock: i32) -> bool needs { doom.Play } {
+    if !m.some() || !m.player().some() { return false }
+    // There are only 11, and the original has names for no more.
+    if lock <= 0 || lock > KEY_NAMES.len().to_i32() || (m.player().keys() & (1i32 << (lock - 1))) != 0 { return true }
+    insist(m.player(), "YOU NEED THE ${KEY_NAMES[(lock - 1).to_u64()]}\n")
+    m.sound(SFX_DOOR_LOCKED)
+    false
+}
+
+/// Opens the door behind a line, or those with a tag, if there is one.
+priv fn raise_door(args: [i32; 5], line: doom.LineRef, kind: i32) -> bool needs { doom.Play } { if args[0] == 0 { open_door(line) } else { move_doors(args, kind) } }
+
+/// Leaves the level, unless the player is dead.
+priv fn exit_level(m: doom.Mobj, map: i32, group: i32) -> bool needs { doom.Play } {
+    if m.some() && m.player().some() && m.player().playerstate() == doom.PST_DEAD { return false }
+    leave_level(map, group)
+    true
+}
+
+/// Gives the sectors with a tag other sounds.
+priv fn change_sounds(tag: i32, kind: i32) -> bool needs { doom.Vars, std.Unsafe } {
+    let changed: bool = false
+    let n: i32 = if tag != 0 { doom.next_tagged(tag, -1) } else { -1 }
+    while n >= 0 {
+        doom.sector_at(n).set_sequence(kind)
+        changed = true
+        n = doom.next_tagged(tag, n)
+    }
+    changed
+}
+
+/// Does what the special of a line, a thing or a script says, by its number. `args` are five bytes, `m` is who set it off and `line` where,
+/// if there are any. True when that did something.
+@overflow(wrap)
+pub fn do_special(special: i32, args: [i32; 5], line: doom.LineRef, side: i32, m: doom.Mobj) -> bool needs { doom.Play } {
+    match special {
+        // Polyobjects turn to the left or the right, move, or are doors. Those from 90 on also do when they move already.
+        2 | 90 => start_turn(args, 1, special == 90),
+        3 | 91 => start_turn(args, -1, special == 91),
+        4 | 92 => start_poly(args, false, special == 92),
+        6 | 93 => start_poly(args, true, special == 93),
+        7 => open_poly_door(args, true),
+        8 => open_poly_door(args, false),
+        // Doors close, open, or open for a while.
+        10 => move_doors(args, DOOR_CLOSES),
+        11 => raise_door(args, line, DOOR_OPENS),
+        12 => raise_door(args, line, DOOR_NORMAL),
+        13 => has_key(m, args[3]) && raise_door(args, line, DOOR_NORMAL),
+        // Floors.
+        20 => move_floors(args, FLOOR_DOWN),
+        21 => move_floors(args, FLOOR_TO_LOWEST),
+        22 => move_floors(args, FLOOR_TO_HIGHEST),
+        23 => move_floors(args, FLOOR_UP),
+        24 => move_floors(args, FLOOR_TO_CEILING),
+        25 => move_floors(args, FLOOR_TO_NEXT),
+        28 => move_floors(args, FLOOR_CRUSHES),
+        35 => move_floors(args, FLOOR_UP_8),
+        36 => move_floors(args, FLOOR_DOWN_8),
+        46 => stop_crushing_floors(),
+        66 => move_floors(args, FLOOR_DOWN_AT_ONCE),
+        67 => move_floors(args, FLOOR_UP_AT_ONCE),
+        68 => move_floors(args, FLOOR_TO_HEIGHT),
+        95 => move_both(args, false),
+        96 => move_both(args, true),
+        138 => start_waggles(args),
+        // Stairs down and up, step by step or all at the same time, and pillars.
+        26 => build_stairs(args, -1, false),
+        27 => build_stairs(args, 1, false),
+        31 => build_stairs(args, -1, true),
+        32 => build_stairs(args, 1, true),
+        29 => close_pillars(args, false),
+        30 => open_pillars(args),
+        94 => close_pillars(args, true),
+        // Ceilings.
+        40 => move_ceilings(args, CEILING_DOWN),
+        41 => move_ceilings(args, CEILING_UP),
+        42 => move_ceilings(args, CEILING_KEEPS_CRUSHING),
+        43 => move_ceilings(args, CEILING_CRUSHES),
+        44 => stop_ceiling(args[0]),
+        45 => move_ceilings(args, CEILING_CRUSHES_ONCE),
+        69 => move_ceilings(args, CEILING_TO_HEIGHT),
+        // Lifts. Stopping one never counts as having done something.
+        60 => move_lifts(args, LIFT_FOREVER),
+        61 => { stop_lift(args[0]); false },
+        62 => move_lifts(args, LIFT_DOWN_AND_UP),
+        63 => move_lifts(args, LIFT_DOWN_BY),
+        64 => move_lifts(args, LIFT_UP_AND_DOWN),
+        65 => move_lifts(args, LIFT_UP_BY),
+        // What only the front of a line does: it teleports, without fog too, pushes, and leads to another level or the end of the game.
+        70 => side == 0 && teleport_to(args[0], m, true),
+        71 => side == 0 && teleport_to(args[0], m, false),
+        72 => {
+            if side != 0 { return false }
+            if m.some() { heretic.thrust(m, (args[0] * ANGLE_UNIT).to_u32(), args[1] << 16) }
+            true
+        },
+        74 => side == 0 && exit_level(m, args[0], args[1]),
+        // A deathmatch goes back to the first level.
+        75 => side == 0 && (if doom.deathmatch() != 0 { exit_level(m, 1, 0) } else { exit_level(m, -1, -1) }),
+        // It hurts, or kills.
+        73 => {
+            if m.some() { doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, if args[0] != 0 { args[0] } else { 10000 }) }
+            true
+        },
+        // Scripts start, wait, end, or start with a key.
+        80 => start_script(args[0], args[1], [args[2], args[3], args[4]], m, line, side),
+        81 => suspend_script(args[0]),
+        82 => end_script(args[0]),
+        83 => has_key(m, args[4]) && start_script(args[0], args[1], [args[2], args[3], 0], m, line, side),
+        // Lightning, and other lights.
+        109 => { doom.set_next_lightning(0); true },
+        110 => change_lights(args, LIGHT_UP),
+        111 => change_lights(args, LIGHT_DOWN),
+        112 => change_lights(args, LIGHT_SET),
+        113 => change_lights(args, LIGHT_FADES),
+        114 => change_lights(args, LIGHT_GLOWS),
+        115 => change_lights(args, LIGHT_FLICKERS),
+        116 => change_lights(args, LIGHT_BLINKS),
+        120 => start_quakes(args),
+        129 => use_puzzle_piece(line, m),
+        // Things by their numbers.
+        130 => order_things(args[0], .Start),
+        131 => order_things(args[0], .Stop),
+        132 => order_things(args[0], .Remove),
+        133 => order_things(args[0], .Kill),
+        134 => fire_from_things(args, false),
+        136 => fire_from_things(args, true),
+        135 => bring_to_things(args, true),
+        137 => bring_to_things(args, false),
+        140 => change_sounds(args[0], args[1]),
+        _ => false,
+    }
+}
+
+/// Changes a switch to its other picture, and back in a while if it works again. Of the pictures that the wall has, it's the one that comes
+/// first among the switches.
+pub fn flip_switch(line: doom.LineRef, again: bool) needs { doom.Play } {
+    let side: doom.SideRef = line.side(0)
+    let parts: [(i32, i32); 3] = [(doom.WALL_TOP, side.toptexture()), (doom.WALL_MIDDLE, side.midtexture()), (doom.WALL_BOTTOM, side.bottomtexture())]
+    for i in 0i32..doom.numswitches() * 2 {
+        for (part, picture) in parts {
+            if doom.switchlist(i) != picture { continue }
+            line.frontsector().sound(SWITCHES[(i / 2).to_u64()].2)
+            doom.set_wall_part(side, part, doom.switchlist(i ^ 1))
+            if again { doom.start_button(line, part, picture) }
+            return
+        }
+    }
+}
 
 /// The sound of a player who finds nothing to use.
 priv fn grumble(m: doom.Mobj) needs { doom.Play } {
