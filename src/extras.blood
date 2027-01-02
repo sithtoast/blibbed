@@ -28,7 +28,7 @@ pub const EXTRA_SHINE: i32 = 9
 
 /// Whether to show this one.
 @inline
-pub fn extra(which: i32) -> bool needs { Vars, std.Unsafe } { is_crispy() && extra_on(which) }
+pub fn extra(which: i32) -> bool needs { Vars, std.Unsafe } { crispy() && extra_on(which) }
 
 /// The recolourings: what each turns the reds of numbers, letters and blood into. `RED_INK` leaves them.
 pub const RED_INK: u64 = 0
@@ -44,7 +44,7 @@ pub const SHOWS_THROUGH: i32 = 90
 
 /// Makes the recolourings and mixes from the game's own colours, once, if any extra is on.
 pub fn prepare_extras() needs { Raw } {
-    if has_colours() || !is_crispy() { return }
+    if has_colours() || !crispy() { return }
     let any: bool = false
     for i in 0i32..EXTRAS { any = any || extra_on(i) }
     if !any { return }
@@ -54,12 +54,12 @@ pub fn prepare_extras() needs { Raw } {
     for i in 0i32..256 {
         let c: Rgb = colours[i.to_u64()]
         for (n, to) in [(0i32, as_green(c)), (1, as_gold(c)), (2, as_blue(c)), (3, as_violet(c))] { set_dyes(n * 256 + i, if is_red(c) { nearest(colours, to) } else { i }) }
-        if is_heretic() { for n in 0i32..heretic.NUMBER_INKS { set_dyes((INKS + n) * 256 + i, if heretic.is_shadow(c) { i } else { nearest(colours, heretic.as_number(c, n)) }) } }
+        if is_heretic() || is_hexen() { for n in 0i32..heretic.NUMBER_INKS { set_dyes((INKS + n) * 256 + i, if heretic.is_shadow(c) { i } else { nearest(colours, heretic.as_number(c, n)) }) } }
     }
     set_crosshair(nearest(colours, Rgb { r: 120, g: 255, b: 110 }))
     set_has_colours(true)
-    // Heretic brings its own mixes: see `heretic.open_colours`.
-    if is_heretic() { return }
+    // Heretic and Hexen bring their own mixes: see `heretic.open_colours`.
+    if is_heretic() || is_hexen() { return }
     // Many mixes are almost the same, so each is only looked for once in steps of 4.
     let known: Vec<i32> = std.Vec.filled(64 * 64 * 64, -1i32)
     for over in 0i32..256 {
@@ -113,6 +113,7 @@ pub fn has_guises() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_CLEAR) || e
 /// How the thing `m` looks, whose picture is `frame` of `sprite`.
 pub fn guise_of(m: Mobj, sprite: i32, frame: i32) -> Guise needs { Vars, std.Unsafe } {
     if is_heretic() { return heretic.guise_of(m, sprite, frame & 0x7fff) }
+    if is_hexen() { return hexen.guise_of(m, sprite, frame & 0x7fff) }
     let g: Guise = NO_GUISE
     g.shine = sprite_shine(sprite, frame & 0x7fff)
     if extra(EXTRA_CLEAR) && is_clear(sprite, frame & 0x7fff) { g.mixes = mixes_address() }

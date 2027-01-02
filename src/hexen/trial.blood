@@ -15,16 +15,17 @@ priv fn number_of(s: doom.SectorRef) -> i32 needs { doom.Vars, std.Unsafe } { if
 
 /// The state of the game, as `doom.tour_hash` has it for Doom. In a game with others it leaves out what differs from one player's
 /// computer to the next: what shows there and in which colours, the list of artifacts, messages, the sounds that go on, the number for the
-/// next random sound, and that nobody sees the trail of their own boots of speed.
+/// next random sound, and that nobody sees the trail of their own boots of speed. With `hash_unmapped` it leaves out which walls have been
+/// seen, and that number, which goes by when sounds end and so depends on when frames show. The torch flickers by it.
 pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
     let alone: bool = !doom.net_on()
     doom.set_hashed_tic(doom.gametic())
     doom.set_state_hash(FIRST_HASH)
     doom.mix_all([
-        doom.gamestate(), doom.gamemap(), if alone { doom.rndindex() } else { 0 }, doom.prndindex(), doom.leveltime(), doom.gameepisode(), doom.gameskill(), doom.paused(),
+        doom.gamestate(), doom.gamemap(), if alone && !doom.hash_unmapped() { doom.rndindex() } else { 0 }, doom.prndindex(), doom.leveltime(), doom.gameepisode(), doom.gameskill(), doom.paused(),
         doom.bit(doom.usergame()), doom.bit(doom.viewactive() && alone), doom.bit(doom.netgame()), doom.bit(doom.deathmatch() != 0), doom.bit(doom.demoplayback()),
     ])
-    if alone { doom.mix_all([doom.consoleplayer(), doom.displayplayer(), doom.bit(doom.inventory_open()), doom.inventory_at(), doom.inventory_place(), doom.torch(), doom.torch_change()]) }
+    if alone { doom.mix_all([doom.consoleplayer(), doom.displayplayer(), doom.bit(doom.inventory_open()), doom.inventory_at(), doom.inventory_place(), if doom.hash_unmapped() { 0 } else { doom.torch() }, if doom.hash_unmapped() { 0 } else { doom.torch_change() }]) }
     doom.mix_all([doom.level_time_count(), doom.start_group()])
     if doom.gamestate() != doom.GS_LEVEL || !doom.thinkercap().next().some() { return doom.state_hash() }
     doom.mix_all([
@@ -43,7 +44,7 @@ pub fn hash_state() -> u64 needs { doom.Vars, std.Unsafe } {
     }
     for i in 0i32..doom.numlines() {
         let line: doom.LineRef = doom.line_at(i)
-        doom.mix_all([line.special(), if alone { line.flags() } else { line.flags() & (doom.ML_MAPPED ^ -1) }, line.arg(0), line.arg(1), line.arg(2), line.arg(3), line.arg(4)])
+        doom.mix_all([line.special(), if alone && !doom.hash_unmapped() { line.flags() } else { line.flags() & (doom.ML_MAPPED ^ -1) }, line.arg(0), line.arg(1), line.arg(2), line.arg(3), line.arg(4)])
     }
     for i in 0i32..doom.numsides() {
         let s: doom.SideRef = doom.side_at(i)
@@ -91,7 +92,7 @@ priv fn mix_player(p: doom.Player) needs { doom.Vars, std.Unsafe } {
     doom.mix_all([
         red, if alone { p.bonuscount() } else { 0 }, p.poisoncount(),
         if p.poisoncount() != 0 { doom.trace_of(p.poisoner()) } else { 1 }, if red != 0 { doom.trace_of(p.attacker()) } else { 1 },
-        p.extralight(), if alone { p.fixedcolormap() } else { 0 }, p.colormap(), p.morphtics(), p.jumptics(), p.worldtimer(),
+        p.extralight(), if alone && !doom.hash_unmapped() { p.fixedcolormap() } else { 0 }, p.colormap(), p.morphtics(), p.jumptics(), p.worldtimer(),
     ])
     doom.mix_weapons(p)
 }

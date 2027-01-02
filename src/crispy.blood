@@ -12,27 +12,22 @@ namespace doom
 pub const SHARP_SIZE: u64 = 684800
 priv const COVER_SIZE: i32 = 64000
 
-/// Whether it's on here: Hexen doesn't have it yet.
-@inline
-pub fn is_crispy() -> bool needs { Vars, std.Unsafe } { crispy() && !is_hexen() }
-
-/// Says that Hexen doesn't have it.
-pub fn refuse_crispy() needs { Vars, std.Unsafe } {
-    if gamestate() == GS_LEVEL { hexen.insist_on(player_at(consoleplayer()), c"HEXEN HAS NO CRISPY MODE YET".as_ptr()) }
+/// Says something to the player in a level. Heretic and Hexen only have capitals.
+pub fn tell_player(words: std.ffi.CStr, capitals: std.ffi.CStr) needs { Vars, std.Unsafe } {
+    if gamestate() != GS_LEVEL { return }
+    let p: Player = player_at(consoleplayer())
+    if is_heretic() { heretic.insist(p, capitals) } else if is_hexen() { hexen.insist_on(p, capitals.as_ptr()) } else { p.say(words) }
 }
 
 /// Turns it on or off, as Alt+C does.
 pub fn switch_crispy() needs { Vars, std.Unsafe } {
-    if is_hexen() { refuse_crispy(); return }
     set_crispy(!crispy())
     set_view(screenblocks(), detail_level())
-    if gamestate() != GS_LEVEL { return }
-    if is_heretic() { heretic.insist(player_at(consoleplayer()), if crispy() { c"CRISPY MODE ON" } else { c"CRISPY MODE OFF" }) }
-    else { player_at(consoleplayer()).say(if crispy() { c"Crispy mode ON" } else { c"Crispy mode OFF" }) }
+    if crispy() { tell_player(c"Crispy mode ON", c"CRISPY MODE ON") } else { tell_player(c"Crispy mode OFF", c"CRISPY MODE OFF") }
 }
 
 /// Whether the level should be drawn twice as fine. A new size is what makes it so: see `Render.change_size`.
-pub fn wants_sharp() -> bool needs { Vars, std.Unsafe } { is_crispy() && crispy_sharp() && pixel_scale() == 2 }
+pub fn wants_sharp() -> bool needs { Vars, std.Unsafe } { crispy() && crispy_sharp() && pixel_scale() == 2 }
 
 /// Where the renderer draws, and how many pixels that has.
 pub fn view_at() -> u64 needs { Vars, std.Unsafe } { if !sharp() { screen_at() } else if coarse() { sharp_new_address() } else { sharp_at_address() } }
@@ -152,7 +147,7 @@ priv const PLACE_TRIES: u64 = 16
 priv const LEAP: i32 = 64 * FRACUNIT
 
 /// Whether to draw between the tics.
-pub fn wants_smooth() -> bool needs { Vars, std.Unsafe } { is_crispy() && crispy_smooth() && !singletics() }
+pub fn wants_smooth() -> bool needs { Vars, std.Unsafe } { crispy() && crispy_smooth() && !singletics() }
 
 /// Whether anything can move between the tics now. The menu stops a game for one.
 pub fn is_smooth() -> bool needs { Vars, std.Unsafe } {
@@ -191,7 +186,8 @@ pub fn remember_places() needs { Vars, std.Unsafe } {
     if p.mo().some() { set_was_angle(p.mo().angle()) }
     set_was_hand_x(p.psprite(0).sx())
     set_was_hand_y(p.psprite(0).sy())
-    if is_heretic() { set_was_tilt(heretic.tilt_of(p)) }
+    if is_heretic() || is_hexen() { set_was_tilt(heretic.tilt_of(p)) }
+    if is_hexen() { hexen.remember_polys() }
 }
 
 priv fn find_spot(thing: u64) -> Option<Was> needs { Vars, std.Unsafe } {
@@ -226,7 +222,7 @@ pub fn blend_now() -> i32 needs { Host, Vars, std.Unsafe } {
 pub fn between(was: i32, now: i32, blend: i32) -> i32 { if was == now { now } else { was + mul(now - was, blend) } }
 
 @overflow(wrap)
-priv fn leaps(was: i32, now: i32) -> bool { abs(now - was) > LEAP }
+pub fn leaps(was: i32, now: i32) -> bool { abs(now - was) > LEAP }
 
 /// Where to draw a thing that is at `t`.
 pub fn seen_thing(at: u64, t: Thing, blend: i32) -> Thing needs { Vars, std.Unsafe } {
@@ -253,7 +249,7 @@ pub fn seen_eye(p: Player, eye: Eye, blend: i32) -> Eye needs { Vars, std.Unsafe
     out.z = between(was_viewz(), eye.z, blend)
     let turned: i32 = (p.mo().angle() - was_angle()).to_i32()
     out.angle = eye.angle - turned.to_u32() + mul(turned, blend).to_u32()
-    if is_heretic() { out.tilt = between(was_tilt(), eye.tilt, blend) }
+    if is_heretic() || is_hexen() { out.tilt = between(was_tilt(), eye.tilt, blend) }
     // The flash is where the weapon is.
     for i in 0u64..2u64 {
         out.hands[i].sx = between(was_hand_x(), eye.hands[i].sx, blend)

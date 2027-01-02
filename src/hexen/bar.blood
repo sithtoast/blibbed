@@ -39,6 +39,8 @@ pub struct Bar {
     folded: bool,
     /// The tic in which the flash of an artifact went on.
     flashed_at: i32,
+    /// The colours that the numbers for health, mana and armour have: see `heretic.amount_ink`.
+    health_ink: u64, mana_ink: [u64; 2], armor_ink: u64,
 }
 
 priv fn me() -> doom.Player needs { doom.Vars, std.Unsafe } { doom.player_at(doom.consoleplayer()) }
@@ -56,27 +58,29 @@ priv fn put(x: i32, y: i32, name: str) needs { doom.Raw } { heretic.named(name).
 /// Draws the lump that is `n` after another.
 priv fn put_after(x: i32, y: i32, name: str, n: i32) needs { doom.Raw } { heretic.picture(doom.find_beside(name, n)).draw(x, y) }
 
+priv fn put_dyed(x: i32, y: i32, name: str, n: i32, ink: u64) needs { doom.Raw } { doom.draw_dyed(x, y, heretic.picture(doom.find_beside(name, n)).at, ink) }
+
 /// Draws a number of up to three digits, or less than none with two.
-priv fn draw_number(value: i32, x: i32, y: i32) needs { doom.Raw } {
-    if value >= 0 { draw_digits(value, x, y, "IN0"); return }
+priv fn draw_number(value: i32, x: i32, y: i32, ink: u64) needs { doom.Raw } {
+    if value >= 0 { draw_digits(value, x, y, "IN0", ink); return }
     let v: i32 = std.num.min(-value, 99)
     if v > 9 { put_after(x + 8, y, "IN0", v / 10) }
     put(if v > 9 { x } else { x + 8 }, y, "NEGNUM")
     put_after(x + 16, y, "IN0", v % 10)
 }
-priv fn draw_digits(value: i32, x: i32, y: i32, first: str) needs { doom.Raw } {
-    if value > 99 { put_after(x, y, first, value / 100) }
-    if value > 9 { put_after(x + 8, y, first, value % 100 / 10) }
-    put_after(x + 16, y, first, value % 10)
+priv fn draw_digits(value: i32, x: i32, y: i32, first: str, ink: u64) needs { doom.Raw } {
+    if value > 99 { put_dyed(x, y, first, value / 100, ink) }
+    if value > 9 { put_dyed(x + 8, y, first, value % 100 / 10, ink) }
+    put_dyed(x + 16, y, first, value % 10, ink)
 }
 
 /// Draws how many there are of something, in small digits. Nothing for none.
-priv fn draw_small(value: i32, x: i32, y: i32) needs { doom.Raw } {
+priv fn draw_small(value: i32, x: i32, y: i32, ink: u64) needs { doom.Raw } {
     if value <= 0 { return }
     let v: i32 = if value > 999 { value % 1000 } else { value }
-    if v > 99 { put_after(x, y, "SMALLIN0", v / 100) }
-    if v > 9 { put_after(x + 4, y, "SMALLIN0", v % 100 / 10) }
-    put_after(x + 8, y, "SMALLIN0", v % 10)
+    if v > 99 { put_dyed(x, y, "SMALLIN0", v / 100, ink) }
+    if v > 9 { put_dyed(x + 4, y, "SMALLIN0", v % 100 / 10, ink) }
+    put_dyed(x + 8, y, "SMALLIN0", v % 10, ink)
 }
 
 /// The bar, over the view or below it, and the pictures of the powers that show at the top.
@@ -151,7 +155,7 @@ priv fn Bar.draw_usual(mut b: Bar, p: doom.Player) needs { doom.Raw } {
         put(144, 160, "ARTICLS")
         if p.ready_artifact() > 0 {
             put(143, 163, PICTURES[p.ready_artifact().to_u64()])
-            if count > 1 { draw_small(count, 162, 184) }
+            if count > 1 { draw_small(count, 162, 184, doom.RED_INK) }
         }
         b.artifact = p.ready_artifact()
         b.count = count
@@ -159,16 +163,33 @@ priv fn Bar.draw_usual(mut b: Bar, p: doom.Player) needs { doom.Raw } {
 
     if doom.deathmatch() != 0 {
         let frags: i32 = heretic.frags_of(p, false)
-        if b.frags != frags { put(38, 162, "KILLS"); draw_number(frags, 40, 176); b.frags = frags }
+        if b.frags != frags { put(38, 162, "KILLS"); draw_number(frags, 40, 176, doom.RED_INK); b.frags = frags }
     } else {
         let health: i32 = std.num.clamp(b.life, 0, 100)
-        if b.health != health { put(41, 178, "ARMCLS"); draw_digits(health, 40, 176, if health >= LITTLE { "IN0" } else { "INRED0" }); b.health = health }
+        // Little shows in red by itself.
+        let ink: u64 = if health < LITTLE { doom.RED_INK } else { health_ink(p, health, heretic.GOLD) }
+        if b.health != health || b.health_ink != ink {
+            put(41, 178, "ARMCLS")
+            draw_digits(health, 40, 176, if health >= LITTLE { "IN0" } else { "INRED0" }, ink)
+            b.health = health
+            b.health_ink = ink
+        }
     }
     b.draw_mana(p)
     let armor: i32 = armor_of(p)
-    if b.armor != armor { b.armor = armor; put(255, 178, "ARMCLS"); draw_number(doom.div(armor, 5 * FRACUNIT) >> 16, 250, 176) }
+    let ink: u64 = armor_ink(p)
+    if b.armor != armor || b.armor_ink != ink {
+        b.armor = armor
+        b.armor_ink = ink
+        put(255, 178, "ARMCLS")
+        draw_number(armor_class(p), 250, 176, ink)
+    }
     if b.pieces != p.pieces() { draw_pieces(p.pieces()); b.pieces = p.pieces() }
 }
+
+/// What the bar shows for armour.
+@overflow(wrap)
+priv fn armor_class(p: doom.Player) -> i32 needs { std.Unsafe } { doom.div(armor_of(p), 5 * FRACUNIT) >> 16 }
 
 /// Draws how much mana there is, and a bottle for each kind, which is dim when the weapon doesn't need it.
 @overflow(wrap)
@@ -179,9 +200,15 @@ priv fn Bar.draw_mana(mut b: Bar, p: doom.Player) needs { doom.Raw } {
     let empty: [bool; 2] = [false, false]
     for i in 0i32..2 {
         let (n, mana) = (i.to_u64(), p.mana(i))
-        if b.mana[n] == mana { continue }
+        let ink: u64 = mana_ink(p, i)
+        if b.mana[n] == mana {
+            // In another colour it's the same number.
+            if b.mana_ink[n] != ink { put(77 + i * 32, 178, "MANACLS"); draw_small(mana, 79 + i * 32, 181, ink); b.mana_ink[n] = ink }
+            continue
+        }
         put(77 + i * 32, 178, "MANACLS")
-        draw_small(mana, 79 + i * 32, 181)
+        draw_small(mana, 79 + i * 32, 181, ink)
+        b.mana_ink[n] = ink
         empty[n] = mana == 0
         b.mana[n] = mana
         changed = true
@@ -238,7 +265,7 @@ priv fn draw_carried(p: doom.Player, left: i32, y: i32, back: str) needs { doom.
         if back.is_empty() { heretic.see_through(x + 1, y + 1, heretic.named("ARTIBOX")) }
         if p.artifact_kinds() <= first + i || p.bag_kind(first + i) == 0 { continue }
         put(x, y, PICTURES[p.bag_kind(first + i).to_u64()])
-        if p.bag_count(first + i) > 1 { draw_small(p.bag_count(first + i), x + if back.is_empty() { 17 } else { 18 }, y + if back.is_empty() { 21 } else { 22 }) }
+        if p.bag_count(first + i) > 1 { draw_small(p.bag_count(first + i), x + if back.is_empty() { 17 } else { 18 }, y + if back.is_empty() { 21 } else { 22 }, doom.RED_INK) }
     }
     put(50 + doom.inventory_place() * APART, y, "SELECTBO")
     // There are more on either side.
@@ -249,13 +276,31 @@ priv fn draw_carried(p: doom.Player, left: i32, y: i32, back: str) needs { doom.
 
 /// What shows of the bar when the view fills the screen.
 priv fn draw_over_view(p: doom.Player) needs { doom.Raw } {
-    heretic.draw_large(p.mo().health(), 5, 180, doom.RED_INK)
-    if doom.deathmatch() != 0 { draw_number(heretic.frags_of(p, true), 45, 185) }
+    heretic.draw_large(p.mo().health(), 5, 180, health_ink(p, p.mo().health(), heretic.RED))
+    if doom.deathmatch() != 0 { draw_number(heretic.frags_of(p, true), 45, 185, doom.RED_INK) }
     if doom.inventory_open() { draw_carried(p, 49, 167, ""); return }
+    if doom.extra(doom.EXTRA_BARE) { draw_bare(p) }
     if p.ready_artifact() <= 0 { return }
     heretic.see_through(286, 170, heretic.named("ARTIBOX"))
     put(284, 169, PICTURES[p.ready_artifact().to_u64()])
-    if count_chosen(p) > 1 { draw_small(count_chosen(p), 302, 192) }
+    if count_chosen(p) > 1 { draw_small(count_chosen(p), 302, 192, doom.RED_INK) }
+}
+
+/// What the original leaves out there, for an extra of Crispy mode: armour, keys and mana, with the bar's own pictures.
+priv fn draw_bare(p: doom.Player) needs { doom.Raw } {
+    heretic.write(8, 158, "ARMOR")
+    draw_number(armor_class(p), 8, 167, armor_ink(p))
+    let x: i32 = 76
+    for i in 0i32..KEYS {
+        if (p.keys() & 1 << i) == 0 || x > 196 { continue }
+        put_after(x, 170, "KEYSLOT1", i)
+        x += 20
+    }
+    let weapon: i32 = p.readyweapon()
+    for (i, uses) in [(0i32, weapon == WP_SECOND || weapon == WP_FOURTH), (1, weapon == WP_THIRD || weapon == WP_FOURTH)] {
+        put(224 + i * 30, 172, "MANA${if uses && p.mana(i) != 0 { "BRT" } else { "DIM" }}${i + 1}")
+        draw_small(p.mana(i), 225 + i * 30, 188, mana_ink(p, i))
+    }
 }
 
 /// Draws the turning pictures of flight, speed, the Icon of the Defender and the Maulator, which blink before they end.

@@ -177,14 +177,18 @@ priv fn add_sprite(mut r: Render, w: World, at: u64) needs { Engine, Vars, std.U
             else if (t.frame & BRIGHT) != 0 && w.glows { 0 }
             else if r.fades { guise.shine + r.scale_shade(r.sprite_light.to_u64(), scale << r.low) }
             else { guise.shine + r.scale_light[r.sprite_light.to_u64()][std.num.min(scale >> (r.shade_shift.to_i32() - r.low), 47).to_u64()] },
-        lit_rows: 0, dye: if w.hexen { hexen.dye_of(w, Mobj { at }) } else { guise.dye },
-        mixes: if w.hexen { hexen.mixes_of(w, flags) } else if w.heretic && (flags & IS_SHADOW) != 0 { w.ghosts } else { guise.mixes },
+        lit_rows: 0, dye: if w.hexen { either(hexen.dye_of(w, Mobj { at }), guise.dye) } else { guise.dye },
+        mixes: if w.hexen { either(hexen.mixes_of(w, flags), guise.mixes) } else if w.heretic && (flags & IS_SHADOW) != 0 { w.ghosts } else { guise.mixes },
     }
     if v.shade >= KIND_SIZE && !w.heretic { v.lit_rows = lit_rows(t.sprite, t.frame) }
     if v.x1 > x1 { v.start += v.step * (v.x1 - x1) }
     r.vis[r.vis_count] = v
     r.vis_count += 1
 }
+
+/// What the game itself does with how a thing looks comes before what an extra would.
+@inline
+priv fn either(own: u64, extra: u64) -> u64 { if own != 0 { own } else { extra } }
 
 /// Adds the things in the sector at `sector`, once a frame.
 pub fn add_sprites(mut r: Render, w: World, sector: u64) needs { Engine, Vars, std.Unsafe } {

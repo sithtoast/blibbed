@@ -91,6 +91,15 @@ pub fn drift(special: i32) -> u64 needs { doom.Vars, std.Unsafe } {
     (((across << fast) & 63) + (((down << fast) & 63) << 6)).to_u64()
 }
 
+/// How much of what is behind it shows through what TINTTAB mixes, of 256, for a shadow and for what is less faint. That is what comes nearest
+/// to all of its mixes.
+pub const SHOWS_THROUGH: i32 = 153
+pub const SHOWS_FAINTLY: i32 = 100
+
+/// The same as `drift` for the graphics chip, and more where a floor shows the second sky: too much for that to move any.
+pub const OTHER_SKY: i32 = 8192
+pub fn chip_drift(special: i32) -> i32 needs { doom.Vars, std.Unsafe } { if special == SECTOR_SKY_2 && !doom.two_skies() { OTHER_SKY } else { drift(special).to_i32() } }
+
 /// Draws column `u` of the sky from row `y1` to row `y2`, as `heretic.draw_sky` does. With two, the second shows where the first is black.
 @overflow(wrap)
 pub fn draw_sky(r: doom.Render, mut screen: [u8], w: doom.World, special: i32, u: i32, x: i32, y1: i32, y2: i32) needs { doom.Raw } {
@@ -110,13 +119,18 @@ pub fn draw_sky(r: doom.Render, mut screen: [u8], w: doom.World, special: i32, u
     }
 }
 
-/// Shakes what player `n` sees in an earthquake: how far to the east, and to the north.
+/// Shakes what player `n` sees in an earthquake: how far to the east, and to the north. With smooth motion there are more frames, so then it
+/// only changes once in a tic.
 @overflow(wrap)
 pub fn shake(n: i32) -> (i32, i32) needs { doom.Vars, std.Unsafe } {
     let hard: i32 = doom.quake(n)
     if hard == 0 || doom.paused() != 0 { return (0, 0) }
+    if doom.wants_smooth() && doom.shaken_at() == doom.gametic() { return (doom.shaken_x(), doom.shaken_y()) }
     let x: i32 = doom.other_random() % (hard << 2) - (hard << 1)
     let y: i32 = doom.other_random() % (hard << 2) - (hard << 1)
+    doom.set_shaken_at(doom.gametic())
+    doom.set_shaken_x(x << 16)
+    doom.set_shaken_y(y << 16)
     (x << 16, y << 16)
 }
 
@@ -138,8 +152,9 @@ pub fn flash() needs { doom.Play } {
     doom.use_palette(n)
 }
 
-/// Draws a frame. What isn't drawn again stays from the one before. `first` is for the first.
-pub fn draw_frame(first: bool) needs { doom.Play } {
+/// Draws a frame. What isn't drawn again stays from the one before. `first` is for the first, and `was_chip` says that the last showed a level
+/// that the graphics chip drew.
+pub fn draw_frame(first: bool, was_chip: bool) needs { doom.Play } {
     if first { doom.use_palette(0) }
     // The window can have another shape now.
     if doom.wide_wanted() != doom.screen_wide() { doom.set_view(doom.screenblocks(), 0) }
@@ -149,9 +164,14 @@ pub fn draw_frame(first: bool) needs { doom.Play } {
     let level: bool = doom.gamestate() == doom.GS_LEVEL
     // Before the first tic there's no level to draw.
     let shows_view: bool = level && doom.gametic() != 0 && !doom.automapactive()
-    if doom.sharp() { if shows_view { doom.uncover_view() } else { doom.cover_all(true) } }
-    if doom.margin() > 0 { if level { doom.dress_level() } else { doom.set_side_rows(0) } }
-    if level && doom.gametic() != 0 && doom.automapactive() { doom.h_draw_map() }
+    // On the way to a level without a story, the last picture stays, which can be of a level on the fine picture.
+    let stays: bool = doom.gamestate() == doom.GS_INTERMISSION && !doom.x_between_shows()
+    if doom.sharp() && !stays { if shows_view { doom.uncover_view() } else { doom.cover_all(true) } }
+    if doom.margin() > 0 && !stays { if level { doom.dress_level() } else { doom.set_side_rows(0) } }
+    if level && doom.gametic() != 0 && doom.automapactive() {
+        doom.h_draw_map()
+        if doom.extra(doom.EXTRA_COUNTS) { draw_counts() }
+    }
     if shows_view {
         heretic.refresh_border()
         doom.draw_view(doom.player_at(doom.displayplayer()))
@@ -169,7 +189,7 @@ pub fn draw_frame(first: bool) needs { doom.Play } {
     }
     doom.h_draw_menu()
     doom.catch_up()
-    doom.set_chip_level(shows_view)
+    doom.set_chip_level(shows_view || (stays && was_chip))
     doom.show_screen()
 }
 

@@ -1,0 +1,96 @@
+/// What shines in the dark in Hexen, an extra of Crispy mode: see `src/lights.blood`. The lists are Blibbed's own, made by looking at the
+/// pictures. Torches, most mana and much of what monsters throw are always bright, so they aren't here. In a fog nothing shines.
+namespace hexen
+
+/// The colours that shine. There is room for ten kinds.
+priv const RED_GLOW: i32 = 1
+priv const GREEN_GLOW: i32 = 2
+priv const BLUE_GLOW: i32 = 3
+priv const VIOLET_GLOW: i32 = 4
+/// All but greys and what's nearly black, for glass, lava and pools.
+priv const COLOURS_GLOW: i32 = 5
+priv const FLAMES: i32 = 6
+/// Red eyes.
+priv const EYES: i32 = 7
+/// Small gems of any colour in a brown wall, which doesn't.
+priv const GEMS_GLOW: i32 = 8
+/// Red, with the pale middle of a Reiver's last flash.
+priv const EMBERS: i32 = 9
+
+pub const LIT_WALLS: [(i32, str); 8] = [
+    // The gates between levels, and the fire with Korax's face in it.
+    (RED_GLOW, "TPORT1 TPORT2 TPORT3 TPORT4 TPORT5 TPORT6 TPORT7 TPORT8 TPORT9"),
+    (RED_GLOW, "X_FAC01 X_FAC02 X_FAC03 X_FAC04 X_FAC05 X_FAC06 X_FAC07 X_FAC08 X_FAC09 X_FAC10 X_FAC11 X_FAC12"),
+    // Eyes, a lock and a switch.
+    (RED_GLOW, "SPAWN09 SPAWN10 MONK22 D_FIRE SW_EL4 SW_EL5"),
+    (COLOURS_GLOW, "GLASS01 GLASS02 GLASS03 GLASS04 GLASS05 GLASS06 GLASS07 TOMB03 TOMB18"),
+    (COLOURS_GLOW, "X_FIRE01 X_FIRE02 X_FIRE03 X_FIRE04 BOSSK2"),
+    (GEMS_GLOW, "PLANET1 PLANET2"),
+    (VIOLET_GLOW, "MONK18"),
+    (FLAMES, "SPAWN03 SW51_ON SW52_ON"),
+]
+
+/// Lava, and the blue and red pools that take you elsewhere. There's room for 14.
+pub const LIT_FLATS: [(i32, str); 14] = [
+    (COLOURS_GLOW, "X_001"), (COLOURS_GLOW, "X_002"), (COLOURS_GLOW, "X_003"), (COLOURS_GLOW, "X_004"),
+    (COLOURS_GLOW, "F_084"), (COLOURS_GLOW, "F_085"), (COLOURS_GLOW, "F_086"), (COLOURS_GLOW, "F_087"), (COLOURS_GLOW, "F_088"),
+    (COLOURS_GLOW, "X_012"), (COLOURS_GLOW, "X_013"), (COLOURS_GLOW, "X_014"), (COLOURS_GLOW, "X_015"), (COLOURS_GLOW, "X_016"),
+]
+
+/// Which kind of colours of a sprite shine, or 0.
+pub fn lit_sprite(sprite: i32, frame: i32) -> i32 {
+    match sprite {
+        // The eyes of Chaos Serpents until they bleed, and of Korax until he falls.
+        SPR_DEMN | SPR_DEM2 | SPR_KORX => if frame < 8 { EYES } else { 0 },
+        // A Reiver's fire, when it strikes and when it dies.
+        SPR_WRTH | SPR_WRT2 => if frame >= 4 && frame < 18 { EMBERS } else { 0 },
+        // The magic of a Dark Bishop, until only smoke is left, and the Heresiarch's.
+        SPR_BISH => if frame < 16 { GREEN_GLOW } else { 0 },
+        SPR_SORC => VIOLET_GLOW,
+        SPR_CDLR | SPR_GMPD => FLAMES,
+        SPR_MAN1 => BLUE_GLOW,
+        _ => 0,
+    }
+}
+
+/// Whether this colour stays bright, for a kind of colours.
+pub fn shines(kind: i32, c: doom.Rgb) -> bool {
+    let most: i32 = std.num.max(std.num.max(c.r, c.g), c.b)
+    let least: i32 = std.num.min(std.num.min(c.r, c.g), c.b)
+    let (red, green, blue) = (c.r >= 75 && c.g * 4 <= c.r && c.b * 4 <= c.r, c.g >= 75 && c.g * 3 > c.r * 4 && c.g * 3 > c.b * 4, c.b >= 96 && c.b - c.r >= 40 && c.b - c.g >= 20)
+    match kind {
+        RED_GLOW => red,
+        GREEN_GLOW => green,
+        BLUE_GLOW => blue,
+        VIOLET_GLOW => c.r >= 70 && c.b >= 70 && c.g * 2 <= c.r && c.g * 2 <= c.b,
+        COLOURS_GLOW => most >= 60 && most - least >= 40,
+        FLAMES => c.r >= 150 && c.b * 2 <= c.r,
+        EYES => red && c.r >= 110,
+        GEMS_GLOW => red && c.r >= 110 || green || blue,
+        EMBERS => red || c.r >= 230 && c.r - c.b >= 40,
+        _ => false,
+    }
+}
+
+test "what shines in Hexen" {
+    // A gate's red, the brown of a wall, a gem in it, and the stone around a pool.
+    assert shines(RED_GLOW, doom.Rgb { r: 167, g: 0, b: 0 }) && !shines(GEMS_GLOW, doom.Rgb { r: 131, g: 83, b: 47 }) && shines(GEMS_GLOW, doom.Rgb { r: 32, g: 40, b: 200 })
+    assert !shines(COLOURS_GLOW, doom.Rgb { r: 124, g: 124, b: 124 }) && shines(EMBERS, doom.Rgb { r: 255, g: 160, b: 160 }) && !shines(0, doom.Rgb { r: 255, g: 0, b: 0 })
+    assert lit_sprite(SPR_DEMN, 7) == EYES && lit_sprite(SPR_DEMN, 8) == 0 && lit_sprite(SPR_WRTH, 0) == 0 && lit_sprite(SPR_ETTN, 0) == 0
+    // Every kind has its shades, and every name is there once and is one.
+    let seen: Vec<u64> = []
+    for (kind, names) in LIT_WALLS {
+        assert kind > 0 && kind < doom.SHINE_KINDS
+        for name in names.split(" ") {
+            assert name.len() > 0 && name.len() <= 8
+            for key in seen { assert key != doom.key_of(name) }
+            seen.push(doom.key_of(name))
+        }
+    }
+    for (kind, name) in LIT_FLATS {
+        assert kind > 0 && kind < doom.SHINE_KINDS && name.len() == 5
+        for key in seen { assert key != doom.key_of(name) }
+        seen.push(doom.key_of(name))
+    }
+    assert EMBERS < doom.SHINE_KINDS
+}

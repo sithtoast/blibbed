@@ -582,9 +582,6 @@ priv fn eye_of(p: Player) -> Eye needs { Vars, std.Unsafe } {
     }
     if is_hexen() {
         eye.tilt = heretic.tilt_of(p)
-        let (x, y) = hexen.shake(p.index())
-        eye.x += x
-        eye.y += y
         eye.shadowed = hexen.hand_look(p)
         set_seen_x(eye.x)
         set_seen_y(eye.y)
@@ -601,29 +598,40 @@ priv fn eye_of(p: Player) -> Eye needs { Vars, std.Unsafe } {
 pub fn Render.draw(mut r: Render, p: Player, mut screen: [u8]) needs { Play } {
     let blend: i32 = blend_now()
     let eye: Eye = seen_eye(p, eye_of(p), blend)
+    if is_hexen() {
+        let (x, y) = hexen.shake(p.index())
+        eye.x += x
+        eye.y += y
+        set_seen_x(seen_x() + x)
+        set_seen_y(seen_y() + y)
+    }
     set_validcount(validcount() + 1)
     let w: World = world_now()
     w.blend = blend
     begin(mut r, w, eye)
     r.only_look = chip_alone()
-    if chip_on() && sharp() { begin_scene(r, w, eye, viewangleoffset() == 0) }
-    catch_up()
-    // In an earthquake, players don't see themselves from where they aren't.
+    // In an earthquake, players don't see themselves from where they aren't. That also ends how a cleric hides, and so how the weapon looks.
     let hides: bool = is_hexen() && quake(displayplayer()) != 0
-    if hides { hexen.turn_on_2(p.mo(), hexen.MF2_DONTDRAW) }
-    draw_node(mut r, mut screen, w, w.node_count - 1)
-    // That also ends how a cleric hides, and so how the weapon looks.
     if hides {
         hexen.turn_off_2(p.mo(), hexen.MF2_DONTDRAW)
         eye.shadowed = hexen.hand_look(p)
+        hexen.turn_on_2(p.mo(), hexen.MF2_DONTDRAW)
     }
+    // The walls of polyobjects are on their way too, until this frame is done.
+    let polys: bool = is_hexen() && blend != FRACUNIT
+    if polys { hexen.put_polys_between(blend) }
+    if chip_on() && sharp() { begin_scene(r, w, eye, viewangleoffset() == 0) }
+    catch_up()
+    draw_node(mut r, mut screen, w, w.node_count - 1)
+    if hides { hexen.turn_off_2(p.mo(), hexen.MF2_DONTDRAW) }
     if chip_on() && sharp() { end_scene(w) }
     catch_up()
-    if r.only_look { return }
+    if r.only_look { if polys { hexen.put_polys_back() }; return }
     draw_planes(mut r, mut screen, w)
     catch_up()
     // A view to one side shows no weapon.
     draw_masked(mut r, mut screen, w, eye, viewangleoffset() == 0)
+    if polys { hexen.put_polys_back() }
     if extra(EXTRA_CROSSHAIR) && viewangleoffset() == 0 && p.health() > 0 { draw_crosshair(r, mut screen, crosshair().to_u8()) }
     catch_up()
 }

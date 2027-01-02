@@ -2,15 +2,15 @@
 """Checks that Crispy mode changes only what shows: the state of the game and its sounds must be the same with it as without.
 
 Usage: tools/compare-crispy [PROGRAM [GAME...]]     (default: ./blibbed; it can be the Windows one)
-GAME is doom, doom2, tnt, plutonia or heretic, and without any it takes all of them.
-Every level of each game in DOOM_WADS, and of HERETIC_WAD (default: Steam's), is played twice by the same random input, once with the finer picture.
+GAME is doom, doom2, tnt, plutonia, heretic or hexen, and without any it takes all of them.
+Every level of each game in DOOM_WADS, and of HERETIC_WAD and HEXEN_WAD (default: Steam's), is played twice by the same random input, once with the finer picture.
 All the extras of Crispy mode are on then, and the view fills the screen in some, as one of them needs.
 There are more frames with the smoother motion, so input that goes by frames would come at other times. Demos go by tics, so
 those are played with all of it, and so is every other level with nobody touching a key; those compare each tic. The window has
 another shape from game to game, and in some it changes on the way. When more sounds
 overlap than there is room for, which are left out depends on when frames show, as on a faster computer: one in 50 may differ. In
-Heretic, that's one in 10. Only a few of a kind can play at once there, so when the end of one is noticed decides more: 27 of the
-343 in its first demo differ. In a trial where that went by tics, none did in any of the demos.
+Heretic and Hexen, that's one in 10. Only a few of a kind can play at once there, so when the end of one is noticed decides more: 27 of the
+343 in Heretic's first demo differ. In a trial where that went by tics, none did in any of the demos.
 See src/crispy.blood."""
 import collections, concurrent.futures, itertools, json, os, random, shutil, subprocess, sys, tempfile, zlib
 
@@ -21,6 +21,7 @@ base = os.environ.get("DOOM_WADS", "/mnt/c/Program Files (x86)/Steam/steamapps/c
 wads = {n: f"{base}/{p}" for n, p in dict(doom2="doom2/DOOM2.WAD", doom="DOOM.WAD", tnt="tnt/TNT.WAD", plutonia="plutonia/PLUTONIA.WAD").items()}
 steam = "~/Library/Application Support/Steam" if sys.platform == "darwin" else "/mnt/c/Program Files (x86)/Steam"
 wads["heretic"] = os.environ.get("HERETIC_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/heretic/HERETIC.WAD"))
+wads["hexen"] = os.environ.get("HEXEN_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/hexen/HEXEN.WAD"))
 if set(sys.argv[2:]) - set(wads): sys.exit(__doc__)
 wads = {n: p for n, p in wads.items() if os.path.exists(p) and (len(sys.argv) < 3 or n in sys.argv[2:])}
 scratch = tempfile.mkdtemp(prefix="crispy.", dir=os.path.dirname(program) if windows else None)
@@ -34,6 +35,9 @@ def path(p): return subprocess.check_output(["wslpath", "-w", p], text=True).str
 
 
 paths = {n: path(p) for n, p in wads.items()}
+
+
+def is_raven(name): return "heretic" in name or "hexen" in name
 
 
 def script(seed):
@@ -74,8 +78,8 @@ def play(name, args, orders, sharp, smooth):
     sounds = [l.split(None, 1) for l in open(f"{home}/sounds")]
     shutil.rmtree(home)
     if not smooth and not name.startswith(("demo", "idle")): return [f[2] for f in frames] + [trouble], sounds, [f[1] for f in frames]
-    # Each tic once, and which sounds start, how loud and where. Heretic's have a random pitch too, which goes by when others end.
-    if "heretic" in name: sounds = [[s[0], s[1].rsplit(None, 1)[0]] for s in sounds if s[1].startswith("start")]
+    # Each tic once, and which sounds start, how loud and where. Heretic's and Hexen's have a random pitch too, which goes by when others end.
+    if is_raven(name): sounds = [[s[0], s[1].rsplit(None, 1)[0]] for s in sounds if s[1].startswith("start")]
     return [k for k, _ in itertools.groupby(f[2] for f in frames)], [" ".join(s[1].split()[2:]) for s in sounds if s[1].startswith("start")], [f[1] for f in frames]
 
 
@@ -91,7 +95,7 @@ def both(job):
     wrong = [w for w, a, b in zip(("state", "sounds"), was, now) if a != b]
     if name.startswith("demo"):
         a, b = collections.Counter(was[1]), collections.Counter(now[1])
-        if (a - b + (b - a)).total() * (10 if "heretic" in name else 50) <= len(was[1]): wrong = [w for w in wrong if w != "sounds"]
+        if (a - b + (b - a)).total() * (10 if is_raven(name) else 50) <= len(was[1]): wrong = [w for w in wrong if w != "sounds"]
     if len(was[0]) < 100: wrong.append("nothing played")
     if was[2] == now[2]: wrong.append("the picture is no different")
     if "state" in wrong: wrong.append(f"first at {next((i for i, (a, b) in enumerate(zip(was[0], now[0])) if a != b), 'the end')} of {len(was[0])} and {len(now[0])}")
@@ -100,7 +104,7 @@ def both(job):
 
 jobs = []
 for game, wad in paths.items():
-    maps = [f"{e} {m}" for e in range(1, 5) for m in range(1, 10)] if game == "doom" else [f"{e} {m}" for e in range(1, 6) for m in range(1, 10)] if game == "heretic" else [str(m) for m in range(1, 33)]
+    maps = [f"{e} {m}" for e in range(1, 5) for m in range(1, 10)] if game == "doom" else [f"{e} {m}" for e in range(1, 6) for m in range(1, 10)] if game == "heretic" else [str(m) for m in range(1, 32)] if game == "hexen" else [str(m) for m in range(1, 33)]
     for i in range(1, 5 if game == "doom" else 4): jobs.append((f"demo-{game}-{i}", ["--wad", wad, "--demo", f"demo{i}"], [f"1 window {SHAPES[i % 5]}", "60000 quit"], True, True))
     for i, m in enumerate(maps):
         where = ["--wad", wad, "--warp", m, "--skill", "4"]

@@ -9,7 +9,8 @@
 /// see-through is mixed in the display's colours, as a shader can't look up what is behind it.
 ///
 /// Heretic's levels differ in what `src/heretic/drawing.blood` draws in another way. What its bar mixes with the level behind it
-/// comes over the level as a picture of its own, the veil.
+/// comes over the level as a picture of its own, the veil. Hexen's differ in what `src/hexen/drawing.blood` does besides. Its polyobjects
+/// move, so their walls go to the chip for each picture.
 ///
 /// Sprites go by the original's rules: the farthest is drawn first, and a wall only hides one that is behind it. So the chip
 /// gets the walls that a sprite sticks into, its `edges`, and shows or hides it there as the original does.
@@ -25,6 +26,8 @@ priv struct ChipScene {
     /// and so has `tilt`: how far below that the eye looks straight ahead.
     middle_x: i32, middle_y: i32, tilt: i32, scaled: i32,
     sky_flat: i32, sky_texture: i32, texture_count: i32, first_flat: i32, first_sprite: i32,
+    /// How many parts of walls of polyobjects there are.
+    poly_walls: i32,
 }
 
 /// A line that a sprite's picture sticks into, and the sides of the part of the screen where that counts. If it `hides` the sprite,
@@ -47,6 +50,9 @@ priv const MOST_EDGES: i32 = 16384
 /// The most edges for one sprite.
 priv const OWN_EDGES: i32 = 16
 priv const MOST_STRETCHES: i32 = 8192
+priv const MOST_POLY_WALLS: i32 = 8192
+/// What `Edge` has in `hides` for a see-through texture that hides the sprite: all of it that is behind what isn't clear there.
+priv const HIDES_ALL: i32 = 2
 /// The numbers for each sprite, for each wall, and before the sectors.
 priv const SPRITE_WORDS: i32 = 12
 priv const EDGE_WORDS: i32 = 9
@@ -62,13 +68,17 @@ priv const HELD: i32 = 8
 priv const CLEAR: i32 = 16
 /// Always as bright as its place, whatever else would light it.
 priv const PLACE_LIT: i32 = 32
+/// See-through, but less so: Hexen has both.
+priv const LESS_FAINT: i32 = 64
 /// Above the flags is how many rows of the picture are hidden in what the thing stands in.
 priv const SUNK_SHIFT: u32 = 8
 
 /// The rows of `Works.shades`: all shades of each kind of colours that shine, as in `src/lights.blood`, or only the game's own.
-/// After them come the recolourings: those of the other three players, then green, gold, blue and violet.
+/// After them come the recolourings: those of the other players, of which Hexen has seven for each of its three classes, then green, gold,
+/// blue and violet.
 priv const SHADE_ROWS: i32 = SHINE_KINDS * KIND_SIZE / 256
-priv const DYE_ROWS: i32 = 3 + INKS
+priv const OWN_DYES: i32 = 21
+priv const DYE_ROWS: i32 = OWN_DYES + INKS
 /// Of the shades from 0 to 31, the one that `own_parts` came nearest with, for flames in front of light and dark places.
 priv const BEHIND_SHADE: u64 = 20
 
@@ -85,6 +95,8 @@ priv fn sprite_words() -> u64 needs { Vars, std.Unsafe } { chip_room() + std.mem
 priv fn edge_room() -> u64 needs { Vars, std.Unsafe } { sprite_words() + (MOST_SPRITES * SPRITE_WORDS * 4).to_u64() }
 priv fn stretch_room() -> u64 needs { Vars, std.Unsafe } { edge_room() + (MOST_EDGES * EDGE_WORDS * 4).to_u64() }
 
+priv fn poly_room() -> u64 needs { Vars, std.Unsafe } { stretch_room() + MOST_STRETCHES.to_u64() * std.mem.size_of<Stretch>() }
+
 /// Whether the chip draws the level now, and the processor doesn't.
 pub fn chip_alone() -> bool needs { Vars, std.Unsafe } { chip_only() && sharp() }
 
@@ -96,8 +108,9 @@ pub fn begin_scene(r: Render, w: World, eye: Eye, hands: bool) needs { Raw } {
         x: eye.x, y: eye.y, z: eye.z, angle: eye.angle, sine: sine(w, eye.angle), cosine: cosine(w, eye.angle),
         extra_light: eye.extra_light, fixed_shade: eye.fixed_shade, blend: w.blend, sprites: 0, edges: 0, stretches: 0,
         middle_x: side + r.plain.x + r.plain.scaled / 2, middle_y: r.plain.y * FRACUNIT + r.plain.height * (FRACUNIT / 2), tilt: eye.tilt, scaled: r.plain.scaled,
-        sky_flat: w.sky_flat, sky_texture: w.sky_texture, texture_count: w.texture_count, first_flat: w.first_flat, first_sprite: w.first_sprite,
+        sky_flat: w.sky_flat, sky_texture: w.sky_texture, texture_count: w.texture_count, first_flat: w.first_flat, first_sprite: w.first_sprite, poly_walls: 0,
     }
+    if w.hexen { s.poly_walls = note_polys(w) }
     store<ChipScene>(chip_room(), s)
     if !hands { return }
     for h in eye.hands {
@@ -106,20 +119,63 @@ pub fn begin_scene(r: Render, w: World, eye: Eye, hands: bool) needs { Raw } {
         let lump: i32 = frame.lumps[0].to_i32()
         let size: SpriteSize = load_at<SpriteSize>(w.sprite_sizes, lump)
         // As `draw_hand` has them.
-        let looks: i32 = if eye.shadowed != 0 && w.heretic { CLEAR | (if r.fades { 0 } else { PLACE_LIT }) }
+        let mixing: i32 = if w.hexen && eye.shadowed == hexen.HAND_PLAIN { 0 } else if w.hexen && eye.shadowed == hexen.HAND_FAINT { CLEAR | LESS_FAINT } else { CLEAR }
+        let looks: i32 = if eye.shadowed != 0 && w.heretic { mixing | (if r.fades { 0 } else { PLACE_LIT }) }
             else { (if (h.frame & BRIGHT) != 0 { IS_BRIGHT } else { 0 }) | (if eye.shadowed != 0 { SHADOWY } else { 0 }) }
         let flags: i32 = HELD | looks | (if frame.mirrored[0] != 0 { FLIPPED } else { 0 })
-        add_note([h.sx - 160 * FRACUNIT - size.left, 0, h.sy - size.top + (if w.heretic { heretic.hand_lower(r) } else { 0 }), 0, lump, flags, eye.light, 0, 0, 0, 0, 0])
+        add_note([h.sx - 160 * FRACUNIT - size.left, 0, h.sy - size.top + (if w.hexen { hexen.hand_lower(r) } else if w.heretic { heretic.hand_lower(r) } else { 0 }), 0, lump, flags, eye.light, 0, 0, 0, 0, 0])
     }
 }
 
 /// How a sprite looks different, in one number: its row of the recolourings, from 1 on, then the kind of colours that shine, and
-/// how many rows of it do, or 0 for all.
-priv fn look_of(thing_flags: i32, g: Guise, rows: i32) -> i32 needs { Vars, std.Unsafe } {
-    let player: i32 = (thing_flags & PLAYER_COLOR) >> 26
-    let dye: i32 = if player != 0 { player } else if g.dye != RED_INK { 4 + ((g.dye - dyes_address()) / 256).to_i32() } else { 0 }
+/// how many rows of it do, or 0 for all. `player` is the row for a player's colour, or 0.
+priv fn look_of(player: i32, g: Guise, rows: i32) -> i32 needs { Vars, std.Unsafe } {
+    let dye: i32 = if player != 0 { player } else if g.dye != RED_INK { OWN_DYES + 1 + ((g.dye - dyes_address()) / 256).to_i32() } else { 0 }
     let kind: i32 = g.shine / KIND_SIZE
-    dye | kind << 4 | (if kind != 0 { rows } else { 0 }) << 8
+    dye | kind << 6 | (if kind != 0 { rows } else { 0 }) << 10
+}
+
+/// The row of the recolourings for a player's colour, or 0.
+priv fn player_row(w: World, at: u64, thing_flags: i32) -> i32 needs { std.Unsafe } {
+    if !w.hexen { return (thing_flags & PLAYER_COLOR) >> 26 }
+    let dye: u64 = hexen.dye_of(w, Mobj { at })
+    if dye == 0 { 0 } else { 1 + ((dye - w.translations) / 256).to_i32() }
+}
+
+/// Which of `CLEAR`, `LESS_FAINT` and `SHADOWY` a thing is.
+priv fn mixing_of(w: World, thing_flags: i32, g: Guise) -> i32 {
+    if w.hexen {
+        let own: u64 = hexen.mixes_of(w, thing_flags)
+        if own != 0 { return if own == w.faint { CLEAR | LESS_FAINT } else { CLEAR } }
+    } else if (thing_flags & IS_SHADOW) != 0 { return if w.heretic { CLEAR } else { SHADOWY } }
+    if g.mixes != 0 { CLEAR } else { 0 }
+}
+
+/// Notes the walls of Hexen's polyobjects, where they are now. Says how many parts there are.
+priv fn note_polys(w: World) -> i32 needs { Vars, std.Unsafe } {
+    let words: Vec<u32> = []
+    for n in 0i32..w.subsector_count {
+        let sub: Subsector = load_at<Subsector>(w.subsectors, n)
+        if sub.poly == 0 { continue }
+        let p: PolyRef = PolyRef { at: sub.poly }
+        for i in 0i32..p.numparts() {
+            let s: Seg = load<Seg>(p.part(i).at)
+            // As in `add_poly`, they are in front of the sector they're in.
+            s.front = sub.sector
+            let (a, b) = (load<Vertex>(s.v1), load<Vertex>(s.v2))
+            add_parts(w, s, whole(a.x), whole(a.y), whole(b.x), whole(b.y), false, mut words)
+        }
+    }
+    let count: i32 = std.num.min(words.len().to_i32() / WALL_WORDS, MOST_POLY_WALLS)
+    for i in 0i32..count * WALL_WORDS { store_at<u32>(poly_room(), i, words[i.to_u64()]) }
+    count
+}
+
+/// Which pieces of walls are parts of polyobjects, by their numbers. None are in a level without any.
+priv fn moving_walls() -> Vec<bool> needs { Vars, std.Unsafe } {
+    let out: Vec<bool> = std.Vec.filled(numsegs().to_u64(), false)
+    for i in 0i32..polys() { for k in 0i32..poly_at(i).numparts() { out[poly_at(i).part(k).index().to_u64()] = true } }
+    out
 }
 
 priv fn add_note(words: [i32; 12]) needs { Vars, std.Unsafe } {
@@ -150,15 +206,15 @@ pub fn note_sprite(r: Render, w: World, at: u64, sector: u64) needs { Engine, Va
     let guise: Guise = if w.guises { guise_of(Mobj { at }, t.sprite, t.frame) } else { NO_GUISE }
     let mirrored: bool = guise.mirrored && frame.turns == 0
     let left: i32 = if mirrored { size.width - size.left } else { size.left }
-    let mixing: i32 = if (thing_flags & IS_SHADOW) != 0 { if w.heretic { CLEAR } else { SHADOWY } } else if guise.mixes != 0 { CLEAR } else { 0 }
-    let flags: i32 = mixing | (if (frame.mirrored[turn] != 0) != mirrored { FLIPPED } else { 0 }) | (if (t.frame & BRIGHT) != 0 { IS_BRIGHT } else { 0 })
-        | (if w.heretic && !w.hexen { heretic.sunk_rows(Mobj { at }) << SUNK_SHIFT.to_i32() } else { 0 })
+    let sunk: i32 = if w.hexen { Mobj { at }.floorclip() >> 16 } else if w.heretic { heretic.sunk_rows(Mobj { at }) } else { 0 }
+    let flags: i32 = mixing_of(w, thing_flags, guise) | (if (frame.mirrored[turn] != 0) != mirrored { FLIPPED } else { 0 }) | (if (t.frame & BRIGHT) != 0 && w.glows { IS_BRIGHT } else { 0 })
+        | sunk << SUNK_SHIFT.to_i32()
     // As `add_sprite` has them.
     let scale: i32 = div(r.projection, mul(t.x - r.x, r.cos) + mul(t.y - r.y, r.sin))
     let from: i32 = -(mul(t.y - r.y, r.cos) - mul(t.x - r.x, r.sin)) - left
     let first: i32 = std.num.clamp((r.center_xf + mul(from, scale)) >> 16, 0, r.view.width - 1)
     let last: i32 = std.num.clamp(((r.center_xf + mul(from + size.width, scale)) >> 16) - 1, 0, r.view.width - 1)
-    add_note([t.x, t.y, t.z + size.top, std.num.max(s.floor, t.z), lump, flags, s.light.to_i32(), left, s.ceiling, scale << r.low, first | last << 16, look_of(thing_flags, guise, if w.heretic { 0 } else { lit_rows(t.sprite, t.frame & 0x7fff) })])
+    add_note([t.x, t.y, t.z + size.top, std.num.max(s.floor, t.z), lump, flags, s.light.to_i32(), left, s.ceiling, scale << r.low, first | last << 16, look_of(player_row(w, at, thing_flags), guise, if w.heretic { 0 } else { lit_rows(t.sprite, t.frame & 0x7fff) })])
 }
 
 /// Notes a piece of a wall, as much of it as shows between two others, for `end_scene`. `bars` says that it has a see-through
@@ -179,7 +235,7 @@ pub fn note_stretch(r: Render, wall: Wall, ds: DrawSeg, bars: bool) needs { Vars
         edge: Edge {
             x1: l.v1().x(), y1: l.v1().y(), x2: l.v2().x(), y2: l.v2().y(),
             left: (r.view.x + ds.x1) * FRACUNIT / r.fine, right: (r.view.x + ds.x2 + 1) * FRACUNIT / r.fine,
-            low: if wall.open { std.num.max(a.floor, b.floor) } else { HIGHEST }, high: if wall.open { std.num.min(a.ceiling, b.ceiling) } else { -HIGHEST }, hides: 0,
+            low: if wall.open { std.num.max(a.floor, b.floor) } else { HIGHEST }, high: if wall.open { std.num.min(a.ceiling, b.ceiling) } else { -HIGHEST }, hides: if bars { HIDES_ALL } else { 0 },
         },
     })
     s.stretches += 1
@@ -199,7 +255,7 @@ priv fn edge_for(p: Stretch, scale: i32, most: i32, behind: bool, bottom: i32, t
     let (below, above) = (hides && bottom < p.bottom, hides && top > p.top)
     if !below { e.low = -HIGHEST }
     if !above { e.high = HIGHEST }
-    if below || above { e.hides = 1 }
+    e.hides = if !below && !above { 0 } else if e.hides == HIDES_ALL { HIDES_ALL } else { 1 }
     .Some(e)
 }
 
@@ -278,19 +334,20 @@ priv fn level_edges(w: World) -> (f64, f64, f64, f64) needs { Engine, Vars, std.
     (left - 8.0, low - 8.0, right + 8.0, high + 8.0)
 }
 
-/// Adds the floor and the ceiling of what is under node `n`, whose shape is `shape`.
+/// Adds the floor and the ceiling of what is under node `n`, whose shape is `shape`. Walls that are `moving` aren't the edge of anything.
 @overflow(wrap)
-priv fn add_floors(w: World, n: i32, shape: [f64], mut out: Vec<u32>) needs { Engine, std.Unsafe } {
+priv fn add_floors(w: World, n: i32, shape: [f64], moving: [bool], mut out: Vec<u32>) needs { Engine, std.Unsafe } {
     if n != -1 && (n & IS_SUBSECTOR) == 0 {
         let d: Node = load_at<Node>(w.nodes, n)
         let (x, y, dx, dy) = (whole(d.x), whole(d.y), whole(d.dx), whole(d.dy))
-        add_floors(w, d.children[0], cut_shape(shape, x, y, dx, dy), mut out)
-        add_floors(w, d.children[1], cut_shape(shape, x, y, -dx, -dy), mut out)
+        add_floors(w, d.children[0], cut_shape(shape, x, y, dx, dy), moving, mut out)
+        add_floors(w, d.children[1], cut_shape(shape, x, y, -dx, -dy), moving, mut out)
         return
     }
     let sub: Subsector = load_at<Subsector>(w.subsectors, if n == -1 { 0 } else { n & 0x7fffffff })
     let own: Vec<f64> = shape.to_vec()
     for i in 0i32..sub.count {
+        if moving[(sub.first + i).to_u64()] { continue }
         let s: Seg = load_at<Seg>(w.segs, sub.first + i)
         let (x, y, dx, dy) = line_of(s)
         own = cut_shape(own, x, y, dx, dy)
@@ -333,11 +390,16 @@ priv fn add_wall_parts(w: World, s: Seg, behind: bool, mut out: Vec<u32>) needs 
         ends[i * 2] = x + dx * t
         ends[i * 2 + 1] = y + dy * t
     }
-    let (ax, ay, bx, by) = (ends[0], ends[1], ends[2], ends[3])
+    add_parts(w, s, ends[0], ends[1], ends[2], ends[3], behind, mut out)
+}
+
+/// The same for a piece from (`ax`, `ay`) to (`bx`, `by`).
+@overflow(wrap)
+priv fn add_parts(w: World, s: Seg, ax: f64, ay: f64, bx: f64, by: f64, behind: bool, mut out: Vec<u32>) needs { std.Unsafe } {
     let long: f64 = ((bx - ax) * (bx - ax) + (by - ay) * (by - ay)).sqrt()
     let flags: u16 = load<u16>(s.line + LINE_FLAGS_AT)
     let (v1, v2) = (load<Vertex>(s.v1), load<Vertex>(s.v2))
-    let contrast: i32 = if v1.y == v2.y { -1 } else if v1.x == v2.x { 1 } else { 0 }
+    let contrast: i32 = if w.hexen { 0 } else if v1.y == v2.y { -1 } else if v1.x == v2.x { 1 } else { 0 }
     let front: u32 = ((s.front - w.sectors) / SECTOR_SIZE).to_u32()
     let back: u32 = if s.back == 0 { 0xffff_ffff } else { ((s.back - w.sectors) / SECTOR_SIZE).to_u32() }
     let side: u32 = ((s.side - w.sides) / std.mem.size_of<Side>()).to_u32()
@@ -422,6 +484,8 @@ priv linear struct Works {
     veil: ferritin.any.Texture
     /// The level's walls and corners, its sectors and sides, where the pictures are, and the sprites.
     wall_list: ferritin.any.Buffer
+    /// The walls of polyobjects.
+    poly_list: ferritin.any.Buffer
     corner_list: ferritin.any.Buffer
     sector_list: ferritin.any.Buffer
     side_list: ferritin.any.Buffer
@@ -443,6 +507,8 @@ pub linear struct ChipView {
     /// How many of those are drawn before the floors. The rest run on to the edge of the screen behind everything.
     priv early_count: u64 = 0
     priv corner_count: u64 = 0
+    /// The walls of polyobjects that the chip has.
+    priv polys: Vec<u32> = []
     /// Which level the lists are for, and which game the pictures are.
     priv level: [i64; 6] = [0; 6]
     priv game: i32 = 0
@@ -472,19 +538,12 @@ pub fn chip_fits() -> bool { on_mac() || on_windows() || on_linux() }
 /// Switches between the chip and the processor, as Alt+G does. `ChipView.follow` sees to it before the next frame.
 pub fn switch_chip() needs { Vars, std.Unsafe } {
     if !chip_fits() { return }
-    if is_hexen() { refuse_crispy(); return }
     let can: bool = wants_sharp()
     if can { set_crispy_chip(!crispy_chip()) }
     if !crispy() { tell_player(c"The chip needs Crispy mode", c"THE CHIP NEEDS CRISPY MODE") }
     else if !can { tell_player(c"The chip needs a sharper picture", c"THE CHIP NEEDS A SHARPER PICTURE") }
     else if crispy_chip() { tell_player(c"Graphics chip ON", c"GRAPHICS CHIP ON") }
     else { tell_player(c"Graphics chip OFF", c"GRAPHICS CHIP OFF") }
-}
-
-/// Says something to the player in a level. Heretic only has capitals.
-priv fn tell_player(words: std.ffi.CStr, capitals: std.ffi.CStr) needs { Vars, std.Unsafe } {
-    if gamestate() != GS_LEVEL { return }
-    if is_heretic() { heretic.insist(player_at(consoleplayer()), capitals) } else { player_at(consoleplayer()).say(words) }
 }
 
 /// Notes that colour `c` mixes with the level at a place on the screen, over what mixes there already.
@@ -512,7 +571,7 @@ pub fn ChipView.follow(mut c: ChipView) needs { ferritin.any.Chip, Play } {
         if move old is .Some(o) { o.close() }
         if c.works is .None { chip_fails(); return }
         if chip_room() == 0 {
-            set_chip_room(make_room(std.mem.size_of<ChipScene>() + ((MOST_SPRITES * SPRITE_WORDS + MOST_EDGES * EDGE_WORDS) * 4).to_u64() + MOST_STRETCHES.to_u64() * std.mem.size_of<Stretch>()))
+            set_chip_room(make_room(std.mem.size_of<ChipScene>() + ((MOST_SPRITES * SPRITE_WORDS + MOST_EDGES * EDGE_WORDS) * 4).to_u64() + MOST_STRETCHES.to_u64() * std.mem.size_of<Stretch>() + (MOST_POLY_WALLS * WALL_WORDS * 4).to_u64()))
         }
         warn("blibbed: the graphics chip draws the level\n")
     }
@@ -564,7 +623,7 @@ priv fn open_works(window: u64, any_driver: bool) -> Works needs { ferritin.any.
     errdefer colours.close()
     let numbers = device.texture(256, 1, .Bgra8)?
     errdefer numbers.close()
-    let parts = device.texture(256, 1, .Bgra8)?
+    let parts = device.texture(256, 2, .Bgra8)?
     errdefer parts.close()
     let reds: Vec<u32> = []
     for i in 0u32..256 { reds.push(0xff00_0000 | i << 16) }
@@ -579,6 +638,8 @@ priv fn open_works(window: u64, any_driver: bool) -> Works needs { ferritin.any.
     errdefer veil.close()
     let wall_list = device.buffer(4)?
     errdefer wall_list.close()
+    let poly_list = device.buffer(4)?
+    errdefer poly_list.close()
     let corner_list = device.buffer(4)?
     errdefer corner_list.close()
     let sector_list = device.buffer(4)?
@@ -595,7 +656,7 @@ priv fn open_works(window: u64, any_driver: bool) -> Works needs { ferritin.any.
     let target = device.target_with_depth(1, 1)?
     Works {
         device, walls, floors, sprites, shadows, clears, cover, veils, sheet, shades, colours, numbers, parts, screen, covers, beside, veil,
-        wall_list, corner_list, sector_list, side_list, spots, notes, surface, target, target_size: (1, 1),
+        wall_list, poly_list, corner_list, sector_list, side_list, spots, notes, surface, target, target_size: (1, 1),
     }
 }
 
@@ -604,11 +665,11 @@ priv fn close_all(move list: Vec<ferritin.any.Surface>) needs { ferritin.any.Chi
 priv fn Works.close(move k: Works) needs { ferritin.any.Chip } {
     let Works {
         device, walls, floors, sprites, shadows, clears, cover, veils, sheet, shades, colours, numbers, parts, screen, covers, beside, veil,
-        wall_list, corner_list, sector_list, side_list, spots, notes, surface, target, ..
+        wall_list, poly_list, corner_list, sector_list, side_list, spots, notes, surface, target, ..
     } = move k
     walls.close(); floors.close(); sprites.close(); shadows.close(); clears.close(); cover.close(); veils.close()
     sheet.close(); shades.close(); colours.close(); numbers.close(); parts.close(); screen.close(); covers.close(); beside.close(); veil.close()
-    wall_list.close(); corner_list.close(); sector_list.close(); side_list.close(); spots.close(); notes.close()
+    wall_list.close(); poly_list.close(); corner_list.close(); sector_list.close(); side_list.close(); spots.close(); notes.close()
     close_all(move surface); target.close()
     device.close()
 }
@@ -690,18 +751,19 @@ priv fn ChipView.draw(mut c: ChipView, mut k: Works) needs { ferritin.any.Chip, 
     let s: ChipScene = load<ChipScene>(chip_room())
     w.blend = s.blend
     if c.game != chip_games() { c.places = load_pictures(mut k, w)?; c.game = chip_games(); c.level = [0; 6]; c.tables = -1; c.parts = [] }
-    // The extras make theirs once they're first turned on.
-    let tables: i32 = (if has_lights() { 1 } else { 0 }) | (if has_colours() { 2 } else { 0 })
-    if tables != c.tables { load_tables(mut k, w, c.places)?; c.tables = tables }
+    // The extras make theirs once they're first turned on. In Hexen, levels with fog have other shades.
+    let tables: i32 = (if has_lights() { 1 } else { 0 }) | (if has_colours() { 2 } else { 0 }) | shades_from() << 2
+    if tables != c.tables { load_tables(mut k, w, c.places)?; c.tables = tables; c.parts = [] }
     let level: [i64; 6] = [w.segs.to_i64(), numsegs().to_i64(), w.sector_count.to_i64(), w.side_count.to_i64(), gameepisode().to_i64() * 100 + gamemap().to_i64(), chip_games().to_i64()]
     if level != c.level {
         let walls: Vec<u32> = []
-        for i in 0i32..numsegs() { add_wall_parts(w, load_at<Seg>(w.segs, i), false, mut walls) }
+        let moving: Vec<bool> = moving_walls()
+        for i in 0i32..numsegs() { if !moving[i.to_u64()] { add_wall_parts(w, load_at<Seg>(w.segs, i), false, mut walls) } }
         c.early_count = walls.len() / WALL_WORDS.to_u64()
-        for i in 0i32..numsegs() { add_wall_parts(w, load_at<Seg>(w.segs, i), true, mut walls) }
+        for i in 0i32..numsegs() { if !moving[i.to_u64()] { add_wall_parts(w, load_at<Seg>(w.segs, i), true, mut walls) } }
         let corners: Vec<u32> = []
         let (left, low, right, high) = level_edges(w)
-        add_floors(w, w.node_count - 1, [left, low, left, high, right, high, right, low], mut corners)
+        add_floors(w, w.node_count - 1, [left, low, left, high, right, high, right, low], moving, mut corners)
         c.wall_count = walls.len() / WALL_WORDS.to_u64()
         c.corner_count = corners.len() / 4
         refill(k.device, mut k.wall_list, walls)?
@@ -709,6 +771,10 @@ priv fn ChipView.draw(mut c: ChipView, mut k: Works) needs { ferritin.any.Chip, 
         c.sides = []
         c.level = level
     }
+
+    let moved: Vec<u32> = []
+    for i in 0i32..s.poly_walls * WALL_WORDS { moved.push(load_at<u32>(poly_room(), i)) }
+    if moved != c.polys { refill(k.device, mut k.poly_list, moved)?; c.polys = moved }
 
     // Where the eye is, and then each sector.
     let sectors: Vec<u32> = [s.x.to_u32(), s.y.to_u32(), s.z.to_u32(), 0, 0, 0, 0, 0]
@@ -718,7 +784,7 @@ priv fn ChipView.draw(mut c: ChipView, mut k: Works) needs { ferritin.any.Chip, 
         sectors.push(r.ceiling.to_u32())
         sectors.push(flat_spot_of(w, r.floor_flat.to_i32()) | flat_spot_of(w, r.ceiling_flat.to_i32()) << 16)
         sectors.push(r.light.to_i32().to_u32())
-        sectors.push(if w.heretic { heretic.drift(r.special.to_i32()).to_u32() } else { 0 })
+        sectors.push(if w.hexen { hexen.chip_drift(r.special.to_i32()).to_u32() } else if w.heretic { heretic.drift(r.special.to_i32()).to_u32() } else { 0 })
     }
     if sectors != c.sectors { refill(k.device, mut k.sector_list, sectors)?; c.sectors = sectors }
     // Few sides change, and in most pictures none does.
@@ -734,10 +800,14 @@ priv fn ChipView.draw(mut c: ChipView, mut k: Works) needs { ferritin.any.Chip, 
     let colours: Vec<u32> = []
     for i in 0i32..256 { colours.push(load_at<u32>(colour_at_address(), i) | 0xff00_0000) }
     if colours != c.colours { k.colours.write_colors(colours)?; c.colours = colours; c.parts = [] }
-    // Heretic always has things that can be seen through.
-    let through: i32 = if w.heretic { heretic.SHOWS_THROUGH } else { SHOWS_THROUGH }
+    // Heretic and Hexen always have things that can be seen through.
+    let through: i32 = if w.hexen { hexen.SHOWS_THROUGH } else if w.heretic { heretic.SHOWS_THROUGH } else { SHOWS_THROUGH }
     if c.parts.is_empty() && (w.heretic || extra(EXTRA_CLEAR) && has_colours()) {
-        c.parts = own_parts(c.colours, bytes_at(mixes_address(), 65536), bytes_at(colormaps() + BEHIND_SHADE * 256, 256), through)
+        let behind: Vec<u8> = bytes_at(colormaps() + BEHIND_SHADE * 256, 256)
+        c.parts = own_parts(c.colours, bytes_at(mixes_address(), 65536), behind, through)
+        // Then those for what is less faint.
+        let fainter: Vec<u32> = if w.hexen { own_parts(c.colours, bytes_at(w.faint, 65536), behind, hexen.SHOWS_FAINTLY) } else { c.parts.clone() }
+        for n in fainter { c.parts.push(n) }
         k.parts.write_colors(c.parts)?
     }
     let notes: Vec<u32> = []
@@ -773,11 +843,13 @@ priv fn ChipView.draw(mut c: ChipView, mut k: Works) needs { ferritin.any.Chip, 
         s.sine.to_f32() / 65536.0, s.cosine.to_f32() / 65536.0, s.angle.to_f32() / 4294967296.0, s.scaled.to_f32() / 2.0,
         screen_wide().to_f32(), 200.0, s.middle_x.to_f32(), (s.middle_y + s.tilt).to_f32() / 65536.0,
         0.0, 0.0, s.extra_light.to_f32(), if s.fixed_shade != 0 { s.fixed_shade.to_f32() } else { -1.0 },
-        sky_spot(w, s.sky_texture).to_f32(), (w.texture_count + w.sky_flat).to_f32(), (w.texture_count + w.flat_count).to_f32(), side_rows().to_f32(),
+        sky_spot(w, if w.hexen { texture_now(sky_now(0)) } else { s.sky_texture }).to_f32(), (w.texture_count + w.sky_flat).to_f32(), (w.texture_count + w.flat_count).to_f32(), side_rows().to_f32(),
         (gametic() & 1023).to_f32(), (s.sprites * SPRITE_WORDS).to_f32(),
         if w.fades { 1.0 } else { 0.0 }, if w.shines { 1.0 } else { 0.0 }, if aims { crosshair().to_f32() } else { -1.0 },
-        // Metal counts the shaders' `Look` in eights of bytes, and wants all of it.
-        s.middle_y.to_f32() / 65536.0, through.to_f32() / 256.0, if w.heretic { 1.0 } else { 0.0 },
+        s.middle_y.to_f32() / 65536.0, through.to_f32() / 256.0, if w.hexen { 2.0 } else if w.heretic { 1.0 } else { 0.0 },
+        // Hexen's skies move, and there can be one behind the other. Metal counts the shaders' `Look` in eights of bytes, and wants all of it.
+        if w.hexen { ((sky_moved(0) >> 16) & 1023).to_f32() } else { 0.0 }, if w.hexen { sky_spot(w, texture_now(sky_now(1))).to_f32() } else { 0.0 },
+        if w.hexen { ((sky_moved(1) >> 16) & 1023).to_f32() } else { 0.0 }, if w.hexen && two_skies() { 1.0 } else { 0.0 }, hexen.SHOWS_FAINTLY.to_f32() / 256.0, 0.0,
     ]
 
     let (wide, high) = c.size_now(mut k)?
@@ -845,6 +917,7 @@ priv fn ChipView.paint(c: ChipView, k: Works, mut f: ferritin.any.Frame, wide: u
     f.set_buffer(0, k.wall_list)
     f.use_pipeline(k.walls)
     f.draw(0, c.early_count * 6)
+    if !c.polys.is_empty() { f.set_buffer(0, k.poly_list); f.draw(0, c.polys.len() / WALL_WORDS.to_u64() * 6) }
     f.set_buffer(0, k.corner_list)
     f.use_pipeline(k.floors)
     f.draw(0, c.corner_count)
@@ -899,13 +972,19 @@ priv fn bytes_at(at: u64, size: u64) -> Vec<u8> needs { Engine } {
 /// The number of a flat's place on the sheet, as it is now.
 priv fn flat_spot_of(w: World, flat: i32) -> u32 needs { std.Unsafe } { (w.texture_count + load_at<i32>(w.flat_now, flat)).to_u32() }
 
-/// How many pictures there are before Heretic's skies.
+/// How many pictures there are before the skies of Heretic and Hexen.
 priv fn first_sky(w: World) -> i32 { w.texture_count + w.flat_count + w.sprite_lumps }
 
 /// The textures of the skies that have a second picture, with all the rows that can show.
 priv fn tall_skies(w: World) -> Vec<i32> needs { Vars, std.Unsafe } {
     let all: Vec<i32> = []
     if !w.heretic { return all }
+    if w.hexen {
+        for m in 0i32..world_maps() + 1 {
+            for i in 0i32..2 { let n: i32 = world_map(m).sky(i); if n > 0 && !all.any({ t => t == n }) { all.push(n) } }
+        }
+        return all
+    }
     for name in heretic.SKIES { all.push(std.num.max(find_texture(key_of(worded(name))), 0)) }
     // And those that add-ons name.
     let last: u64 = 0
@@ -1005,8 +1084,9 @@ priv fn load_tables(mut k: Works, w: World, places: [SheetSpot]) needs { ferriti
     refill(k.device, mut k.spots, words)?
     let (at, rows) = if has_lights() { (lit_shades_address(), SHADE_ROWS) } else { (colormaps(), 34i32) }
     k.shades.write_part(ferritin.Part { w: 256, h: rows.to_u32() }, bytes_at(at, (rows * 256).to_u64()), 256)?
-    k.shades.write_part(ferritin.Part { y: SHADE_ROWS.to_u32(), w: 256, h: 3 }, bytes_at(translations(), 768), 256)?
-    if has_colours() { k.shades.write_part(ferritin.Part { y: SHADE_ROWS.to_u32() + 3, w: 256, h: INKS.to_u32() }, bytes_at(dyes_address(), (INKS * 256).to_u64()), 256)? }
+    let own: i32 = if w.hexen { OWN_DYES } else { 3 }
+    k.shades.write_part(ferritin.Part { y: SHADE_ROWS.to_u32(), w: 256, h: own.to_u32() }, bytes_at(translations(), (own * 256).to_u64()), 256)?
+    if has_colours() { k.shades.write_part(ferritin.Part { y: (SHADE_ROWS + OWN_DYES).to_u32(), w: 256, h: INKS.to_u32() }, bytes_at(dyes_address(), (INKS * 256).to_u64()), 256)? }
 }
 
 /// What each colour adds to what's behind it when it's see-through, so that the sum is as near as it can be to what the game
@@ -1060,8 +1140,10 @@ struct Look {
     float sky, sky_flat, sprites, side_rows;
     float time, edges;
     float fades, shines, crosshair;
-    // Where the view's middle is for what doesn't tilt, how much shows through what is see-through, and whether this is Heretic.
+    // Where the view's middle is for what doesn't tilt, how much shows through what is see-through, and whether this is Heretic, or 2 for Hexen.
     float upright, through, heretic;
+    // How far Hexen's sky has moved, and its second one, which shows behind the first if there are `two`. And how much shows through what is less faint.
+    float moved, sky_2, moved_2, two, faintly, unused;
 };
 struct Sector { int floor, ceiling; uint flats; int light, drift; };
 struct Side { int x, y; uint upper_lower, middle; };
@@ -1113,15 +1195,21 @@ static int number(Sheet from, int x, int y) { return int(from.read(uint2(x, y)).
 static float4 colour(Sheet shades, Sheet colours, int texel, int shade) {
     return float4(colours.read(uint2(number(shades, texel, shade), 0)).rgb, 1);
 }
-static float4 sky(constant Look &k, float2 at, Sheet sheet, Sheet colours, const device Spot *spots) {
+static int sky_number(constant Look &k, float2 at, float picture, float moved, Sheet sheet, const device Spot *spots) {
     float2 p = at / k.pixels * k.screen - k.middle;
-    Spot s = spots[int(k.sky)];
+    Spot s = spots[int(picture)];
     float turn = k.angle - atan2(p.x, k.zoom) / (2 * M_PI_F);
-    uint u = uint(int(floor(turn * 1024)) & 1023) % s.w;
+    uint u = uint((int(floor(turn * 1024)) + int(moved)) & 1023) % s.w;
     uint v = uint(max(100 + p.y * 160 / k.zoom, 0.0f)) % s.h;
     // Heretic's is as high as the screen's rows, whatever the size of the view.
     if (k.heretic > 0) v = uint(clamp(200 + p.y, 0.0f, float(s.h - 1)));
-    int c = int(sheet.read(uint2(s.x + u, s.y + v)).r * 255 + 0.5);
+    return int(sheet.read(uint2(s.x + u, s.y + v)).r * 255 + 0.5);
+}
+// A floor of Hexen's can show the second sky by itself. With two, that one shows where the first is black.
+static float4 sky(constant Look &k, float2 at, int drift, Sheet sheet, Sheet colours, const device Spot *spots) {
+    bool other = drift >= 8192;
+    int c = sky_number(k, at, other ? k.sky_2 : k.sky, other ? k.moved_2 : k.moved, sheet, spots);
+    if (c == 0 && k.two > 0) c = sky_number(k, at, k.sky_2, k.moved_2, sheet, spots);
     return float4(colours.read(uint2(c, 0)).rgb, 1);
 }
 
@@ -1166,7 +1254,7 @@ vertex WallOut wall_corner(uint i [[vertex_id]], const device Wall *walls [[buff
         if (front_sky && back_sky) return out;
         out.texture = s.upper_lower & 0xffff; top = f.ceiling; bottom = max(o.ceiling, f.floor);
         from = top_peg ? f.ceiling : o.ceiling + (int(spots[out.texture].h) << 16);
-        if (out.texture == 0 && !closed && (o.ceiling > eye || back_sky)) { plane = o.ceiling; plane_flat = o.flats >> 16; plane_light = o.light; }
+        if (out.texture == 0 && !closed && (o.ceiling > eye || back_sky)) { plane = o.ceiling; plane_flat = o.flats >> 16; plane_light = o.light; out.drift = o.drift & 8192; }
     } else if (w.part == 2) {
         out.texture = s.upper_lower >> 16; top = min(o.floor, front_sky && back_sky ? o.ceiling : f.ceiling); bottom = f.floor;
         // Between two skies the ceilings count as the back one's, as in the original.
@@ -1191,7 +1279,7 @@ vertex WallOut wall_corner(uint i [[vertex_id]], const device Wall *walls [[buff
         // As in the original, the sky is nowhere above a sector, only over the walls around all that is open to it: what is
         // farther and higher shows over a low sky. It also starts between two such sectors if one is closed or not as light.
         if (!front_sky) return out;
-        out.texture = -1;
+        out.texture = -1; out.drift = f.drift;
         top = 0x40000000; bottom = f.ceiling;
         if (back_sky) {
             if (o.ceiling > f.floor && o.floor < f.ceiling && o.light == f.light) return out;
@@ -1218,7 +1306,7 @@ vertex WallOut wall_corner(uint i [[vertex_id]], const device Wall *walls [[buff
 fragment float4 wall_dot(WallOut in [[stage_in]], const device int *head [[buffer(1)]], constant Look &k [[buffer(4)]],
     const device Spot *spots [[buffer(3)]], Sheet sheet [[texture(0)]], Sheet shades [[texture(1)]], Sheet colours [[texture(2)]])
 {
-    if (in.texture < 0) return sky(k, in.at.xy, sheet, colours, spots);
+    if (in.texture < 0) return sky(k, in.at.xy, in.drift, sheet, colours, spots);
     if (in.flat_there >= 0) {
         // Where the floor or the ceiling is, in the direction of this pixel.
         float2 p = (in.at.xy / k.pixels * k.screen - k.middle) / k.zoom;
@@ -1227,8 +1315,8 @@ fragment float4 wall_dot(WallOut in [[stage_in]], const device int *head [[buffe
         return flat_colour(k, there, ahead, in.flat_there, in.light, in.drift, spots, sheet, shades, colours);
     }
     Spot s = spots[in.texture];
-    // Every texture repeats after 128 rows, as in the original, also one that has fewer. Taller ones came later.
-    int u = int(floor(in.uv.x)) & int(s.w - 1), v = int(floor(in.uv.y + 1.0 / 1024)), rows = max(int(s.h), 128);
+    // Every texture repeats after 128 rows, as in the original, also one that has fewer. Taller ones came later, but not to Hexen.
+    int u = int(floor(in.uv.x)) & int(s.w - 1), v = int(floor(in.uv.y + 1.0 / 1024)), rows = k.heretic > 1 ? 128 : max(int(s.h), 128);
     v = min((v % rows + rows) % rows, int(s.h) - 1);
     float2 t = sheet.read(uint2(s.x + u, s.y + v)).rg;
     if (t.g == 0) discard_fragment();
@@ -1260,7 +1348,7 @@ vertex FloorOut floor_corner(uint i [[vertex_id]], const device Corner *corners 
 fragment float4 floor_dot(FloorOut in [[stage_in]], constant Look &k [[buffer(4)]], const device Spot *spots [[buffer(3)]],
     Sheet sheet [[texture(0)]], Sheet shades [[texture(1)]], Sheet colours [[texture(2)]])
 {
-    if (in.texture < 0) return sky(k, in.at.xy, sheet, colours, spots);
+    if (in.texture < 0) return sky(k, in.at.xy, in.drift, sheet, colours, spots);
     return flat_colour(k, in.where + float2(whole(in.eye.x), whole(in.eye.y)), in.ahead, in.texture, in.light, in.drift, spots, sheet, shades, colours);
 }
 
@@ -1311,7 +1399,7 @@ static float sprite_depth(SpriteOut in, constant Look &k, const device Note *not
     if (floor < 0 && p.y > 0) ahead = min(ahead, floor / -p.y);
     if (ceiling > 0 && p.y < 0) ahead = min(ahead, ceiling / -p.y);
     const device Edge *edges = (const device Edge *)((const device int *)notes + int(k.edges)) + n.first;
-    float x = in.at.x / k.pixels.x * k.screen.x, front = 1e9, behind = 0;
+    float x = in.at.x / k.pixels.x * k.screen.x, front = 1e9, behind = 0, bars = 0;
     for (int i = 0; i < n.edges; i++) {
         Edge e = edges[i];
         float2 a = turned(k, float2(whole(e.x1 - head[0]), whole(e.y1 - head[1])));
@@ -1323,9 +1411,12 @@ static float sprite_depth(SpriteOut in, constant Look &k, const device Note *not
         float z = whole(head[2]) - p.y * there;
         if (z < whole(e.low) || z > whole(e.high)) return -1;
         behind = max(behind, there);
+        if (e.hides == 2) bars = max(bars, there);
     }
     ahead = min(ahead, front);
     if (behind > ahead && behind < front) ahead = behind * 1.002;
+    // What a see-through wall hides stays behind that, also where one that hides nothing is nearer, as around Hexen's portals.
+    if (bars > ahead) ahead = bars * 1.002;
     float4 q = seen(k, max(ahead * 0.999, near_edge + 0.001), 0, 0);
     return q.z / q.w;
 }
@@ -1339,7 +1430,7 @@ static int sprite_number(SpriteOut in, const device Note *notes, const device Sp
     uint2 at = place(in, s);
     float2 t = sheet.read(uint2(s.x, s.y) + at).rg;
     if (t.g == 0) return -1;
-    int c = int(t.r * 255 + 0.5), dye = n.look & 15, kind = n.look >> 4 & 15, rows = n.look >> 8, shade = in.shade;
+    int c = int(t.r * 255 + 0.5), dye = n.look & 63, kind = n.look >> 6 & 15, rows = n.look >> 10, shade = in.shade;
     if (dye != 0) c = number(shades, c, dye_rows + dye - 1);
     if (!(n.flags & 2) && k.fixed < 0 && (rows == 0 || int(at.y) < rows)) shade += kind * kind_rows;
     return number(shades, c, shade);
@@ -1365,7 +1456,8 @@ fragment SpriteDot clear_dot(SpriteOut in [[stage_in]], const device Note *notes
     if (c < 0) discard_fragment();
     float depth = sprite_depth(in, k, notes, head);
     if (depth < 0) discard_fragment();
-    return { float4(parts.read(uint2(max(c, 0), 0)).rgb, 1 - k.through), depth };
+    bool faint = notes[in.note].flags & 64;
+    return { float4(parts.read(uint2(max(c, 0), faint ? 1 : 0)).rgb, 1 - (faint ? k.faintly : k.through)), depth };
 }
 
 // Spectres: the game darkens what's behind them, and so does this, with a shimmer as coarse as the screen. It goes towards the
@@ -1428,7 +1520,7 @@ test "the shaders work with Vulkan too" { assert !(ferritin.shading.spirv(METAL)
 test "the shaders know how the shades are laid out" {
     for line in [
         "kind_rows = ${KIND_SIZE / 256}, first_fade = 34, dye_rows = $SHADE_ROWS;",
-        "n.flags & $IS_BRIGHT)", "n.flags & $HELD)", "n.flags & $PLACE_LIT ?", "n.flags >> $SUNK_SHIFT,",
+        "n.flags & $IS_BRIGHT)", "n.flags & $HELD)", "n.flags & $PLACE_LIT ?", "e.hides == $HIDES_ALL)", ".flags & $LESS_FAINT;", "drift >= ${hexen.OTHER_SKY}", "n.flags >> $SUNK_SHIFT,",
         "w.part == $PART_UPPER)", "w.part == $PART_LOWER)", "w.part == $PART_BARS)", "w.part == $PART_BELOW)", "w.part == $PART_ABOVE)", "w.part >= $PART_BELOW)",
     ] { assert METAL.contains(line) }
     assert depth_fade(240, 0x7fffffff) == 34 * 256 && KIND_SIZE == (34 + 125) * 256
@@ -1448,6 +1540,11 @@ test "which walls hide a sprite" {
         let .Some(g) = edge_for(p, 200, 200, behind, bottom, top) else { assert false; return }
         assert g.low == low && g.high == high && g.hides == hides
     }
+    // A see-through texture hides all that is behind it, and nothing else.
+    let bars: Stretch = Stretch { bottom: std.i32.MAX, top: std.i32.MIN, edge: Edge { hides: HIDES_ALL, ..e }, ..p }
+    let .Some(there) = edge_for(bars, 200, 200, true, 0, 200) else { assert false; return }
+    let .Some(before) = edge_for(bars, 200, 200, false, 0, 200) else { assert false; return }
+    assert there.hides == HIDES_ALL && before.hides == 0
     // Up to twice as near, for a picture that ends as far below the floor as that is below the eye.
     assert nearest_place(100, -80, 10, -40, 90) == 200 && nearest_place(100, -30, 10, -40, 90) == 100 && nearest_place(100, -80, 300, -40, 100) == 300
     assert nearest_place(100, 10, 30, 20, 90) == 100 && nearest_place(0x100000, -0x7fffffff, 0, -1, 9) == 0x7fffffff
@@ -1487,13 +1584,13 @@ test "how a sprite looks different" {
         assert look_of(0, NO_GUISE, 25) == 0
         let g: Guise = NO_GUISE
         g.dye = blue_ink()
-        assert look_of(IS_SHADOW, g, 0) == 6
+        assert look_of(0, g, 0) == OWN_DYES + 3
         g.dye = violet_ink()
-        assert look_of(0, g, 0) == 7
+        assert look_of(0, g, 0) == DYE_ROWS && DYE_ROWS < 64
         // Another player's colour comes before that of blood.
-        for n in 1i32..4 { assert look_of(n << 26, g, 0) == n }
+        for n in 1i32..4 { assert look_of(n, g, 0) == n }
         g.dye = green_ink()
         g.shine = 10 * KIND_SIZE
-        assert look_of(0, g, 25) == 4 + 160 + 25 * 256
+        assert look_of(0, g, 25) == OWN_DYES + 1 + 640 + 25 * 1024
     }
 }

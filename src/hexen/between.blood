@@ -91,9 +91,11 @@ pub fn Between.tic(mut b: Between) needs { doom.Play } {
     if on || (doom.deathmatch() == 0 && b.story == 0) { b.leaves = true; b.left = LEAVES_IN }
 }
 
+/// Whether it draws anything. Without a story, the last frame of the level stays.
+pub fn Between.shows(b: Between) -> bool { b.on && !b.leaves }
+
 pub fn Between.draw(mut b: Between) needs { doom.Play } {
-    // Without a story, the last frame of the level stays.
-    if !b.on || b.leaves { return }
+    if !b.shows() { return }
     heretic.show_page("INTERPIC")
     if doom.deathmatch() != 0 { b.draw_sums() } else if b.story != 0 { write_story(b.story, 10, 5, b.time) }
 }

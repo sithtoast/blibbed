@@ -441,6 +441,7 @@ priv fn leave_trail(m: doom.Mobj) needs { doom.Play } {
 pub fn splatter(x: i32, y: i32, z: i32, from: doom.Mobj) needs { doom.Play } {
     let m: doom.Mobj = doom.spawn_mobj(x, y, z, MT_BLOODSPLATTER)
     m.set_target(from)
+    doom.note_blood(m, from.kind())
     m.set_momx(heretic.spread(10))
     m.set_momy(heretic.spread(10))
     m.set_momz(3 * FRACUNIT)
@@ -451,16 +452,19 @@ pub fn splatter(x: i32, y: i32, z: i32, from: doom.Mobj) needs { doom.Play } {
 pub fn gash(x: i32, y: i32, z: i32, from: doom.Mobj) needs { doom.Play } {
     let along_y: i32 = (doom.random() - 128) << 11
     let along_x: i32 = (doom.random() - 128) << 11
-    doom.spawn_mobj(x + along_x, y + along_y, z, MT_AXEBLOOD).set_target(from)
+    let m: doom.Mobj = doom.spawn_mobj(x + along_x, y + along_y, z, MT_AXEBLOOD)
+    m.set_target(from)
+    doom.note_blood(m, from.kind())
 }
 
 /// The blood of what a missile goes on through.
 @overflow(wrap)
-priv fn bleed_through(missile: doom.Mobj) needs { doom.Play } {
+priv fn bleed_through(missile: doom.Mobj, from: doom.Mobj) needs { doom.Play } {
     let x: i32 = missile.x() + heretic.spread(12)
     let y: i32 = missile.y() + heretic.spread(12)
     let z: i32 = missile.z() + heretic.spread(12)
     let m: doom.Mobj = doom.spawn_mobj(x, y, z, MT_BLOOD)
+    doom.note_blood(m, from.kind())
     m.set_momx(missile.momx() >> 1)
     m.set_momy(missile.momy() >> 1)
     m.set_tics(m.tics() + (doom.random() & 3))

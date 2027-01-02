@@ -194,7 +194,7 @@ priv fn missile_passes(mover: doom.Mobj, m: doom.Mobj) -> bool needs { doom.Play
     }
     if !m.has(MF_SHOOTABLE) { return !m.has(MF_SOLID) }
     if has_2(mover, MF2_RIP) {
-        if bleeds(m) { bleed_through(mover) }
+        if bleeds(m) { bleed_through(mover, m) }
         let damage: i32 = ((doom.random() & 3) + 2) * mover.damage()
         doom.damage_mobj(m, mover, mover.target(), damage)
         push_along(m, doom.tmthing())
@@ -396,6 +396,7 @@ pub fn squeeze(m: doom.Mobj) needs { doom.Play } {
     doom.damage_mobj(m, doom.NO_MOBJ, doom.NO_MOBJ, doom.crushchange().to_i32())
     if m.has(MF_NOBLOOD) || has_2(m, MF2_INVULNERABLE) { return }
     let blood: doom.Mobj = doom.spawn_mobj(m.x(), m.y(), m.z() + m.height() / 2, MT_BLOOD)
+    doom.note_blood(blood, m.kind())
     blood.set_momx(heretic.spread(12))
     blood.set_momy(heretic.spread(12))
 }

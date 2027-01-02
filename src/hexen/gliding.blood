@@ -1,0 +1,65 @@
+/// The walls of polyobjects between two tics, for the smooth motion of Crispy mode: see `src/crispy.blood`. A frame is drawn with them on their
+/// way, and then they go back to where the game has them.
+namespace hexen
+
+/// How many parts of walls there is room for. All of Hexen's levels have far fewer. What is beyond goes from tic to tic.
+priv const PARTS_KNOWN: i32 = 4096
+
+/// Notes where the walls are, before a tic moves them.
+pub fn remember_polys() needs { doom.Vars, std.Unsafe } {
+    let n: i32 = 0
+    for i in 0i32..doom.polys() {
+        let p: doom.PolyRef = doom.poly_at(i)
+        for k in 0i32..p.numparts() {
+            if n >= PARTS_KNOWN { return }
+            let wall: doom.SegRef = p.part(k)
+            doom.set_was_poly(n * 3, wall.v1().x())
+            doom.set_was_poly(n * 3 + 1, wall.v1().y())
+            doom.set_was_poly(n * 3 + 2, wall.angle().to_i32())
+            n += 1
+        }
+    }
+}
+
+/// Puts the walls `blend` of the way from there to where they are now.
+@overflow(wrap)
+pub fn put_polys_between(blend: i32) needs { doom.Vars, std.Unsafe } {
+    let n: i32 = 0
+    for i in 0i32..doom.polys() {
+        let p: doom.PolyRef = doom.poly_at(i)
+        let from: i32 = n
+        // Two walls can share a corner, so first all are noted.
+        for k in 0i32..p.numparts() {
+            if n >= PARTS_KNOWN { return }
+            let wall: doom.SegRef = p.part(k)
+            doom.set_now_poly(n * 3, wall.v1().x())
+            doom.set_now_poly(n * 3 + 1, wall.v1().y())
+            doom.set_now_poly(n * 3 + 2, wall.angle().to_i32())
+            n += 1
+        }
+        for k in 0i32..p.numparts() {
+            let (wall, at) = (p.part(k), (from + k) * 3)
+            let (x, y, angle) = (doom.now_poly(at), doom.now_poly(at + 1), doom.now_poly(at + 2))
+            if doom.leaps(doom.was_poly(at), x) || doom.leaps(doom.was_poly(at + 1), y) { continue }
+            wall.v1().set_x(doom.between(doom.was_poly(at), x, blend))
+            wall.v1().set_y(doom.between(doom.was_poly(at + 1), y, blend))
+            wall.set_angle((doom.was_poly(at + 2) + doom.mul(angle - doom.was_poly(at + 2), blend)).to_u32())
+        }
+    }
+}
+
+/// Puts them back.
+pub fn put_polys_back() needs { doom.Vars, std.Unsafe } {
+    let n: i32 = 0
+    for i in 0i32..doom.polys() {
+        let p: doom.PolyRef = doom.poly_at(i)
+        for k in 0i32..p.numparts() {
+            if n >= PARTS_KNOWN { return }
+            let wall: doom.SegRef = p.part(k)
+            wall.v1().set_x(doom.now_poly(n * 3))
+            wall.v1().set_y(doom.now_poly(n * 3 + 1))
+            wall.set_angle(doom.now_poly(n * 3 + 2).to_u32())
+            n += 1
+        }
+    }
+}

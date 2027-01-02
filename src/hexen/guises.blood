@@ -1,0 +1,88 @@
+/// The extras of Crispy mode in Hexen: what looks different, and the counts on the map. See `src/extras.blood`.
+namespace hexen
+
+/// How the thing `m` looks, whose picture is `frame` of `sprite`. What the game itself does with its colours comes before this.
+pub fn guise_of(m: doom.Mobj, sprite: i32, frame: i32) -> doom.Guise needs { doom.Vars, std.Unsafe } {
+    let g: doom.Guise = doom.NO_GUISE
+    if doom.has_shine() { g.shine = lit_sprite(sprite, frame) * doom.KIND_SIZE }
+    if doom.extra(doom.EXTRA_CLEAR) && is_clear(sprite, frame) { g.mixes = doom.mixes_address() }
+    // Both kinds of splashes have this picture. What the axe leaves has one of its own.
+    if doom.extra(doom.EXTRA_BLOOD) && (sprite == SPR_BLOD || m.kind() == MT_AXEBLOOD) { g.dye = blood_of(doom.whose_blood(m.at)) }
+    // What is frozen falls to pieces where it stands.
+    if doom.extra(doom.EXTRA_MIRROR) && m.has(MF_CORPSE) && m.has(MF_COUNTKILL) && !m.has(MF_ICECORPSE) {
+        let start: doom.MapThing = m.spawnpoint()
+        g.mirrored = doom.falls_mirrored(start.x(), start.y(), m.health())
+    }
+    g
+}
+
+/// Whether a sprite is of fire, magic or smoke. Much else of that kind is see-through without this.
+priv fn is_clear(sprite: i32, frame: i32) -> bool {
+    match sprite {
+        // Explosions, and the fog and glitter of teleporters.
+        SPR_XPL1 | SPR_TELE | SPR_TLGL | SPR_TSMK | SPR_TRNG | SPR_RADE => true,
+        // A hammer once it hits something, and the magic of the other weapons.
+        SPR_FHFX => frame >= 8,
+        SPR_FSFX | SPR_CFFX | SPR_CFCF | SPR_SHEX | SPR_MLFX | SPR_MLF2 | SPR_MSP1 | SPR_MSP2 => true,
+        // What monsters, statues and traps throw. The cubes around the Heresiarch are solid.
+        SPR_SSFX | SPR_CTFX | SPR_DMFX | SPR_D2FX | SPR_WRBL | SPR_DRFX | SPR_BPFX | SPR_FDMB | SPR_ICPR | SPR_FX12 | SPR_FX13 | SPR_FBL1 => true,
+        SPR_SBFX | SPR_SBS1 | SPR_SBS3 | SPR_SBS4 => true,
+        _ => false,
+    }
+}
+
+/// The recolouring for a kind of thing's blood: Korax shows green inside as he dies, and an Afrit is all fire.
+priv fn blood_of(kind: i32) -> u64 needs { doom.Vars, std.Unsafe } {
+    match kind {
+        MT_KORAX => doom.green_ink(),
+        MT_FIREDEMON => doom.gold_ink(),
+        _ => doom.RED_INK,
+    }
+}
+
+// Numbers on the bar. The game's own are gold, and red over a full view.
+
+pub fn health_ink(p: doom.Player, health: i32, own: i32) -> u64 needs { doom.Vars, std.Unsafe } {
+    heretic.amount_ink(doom.percent_of(health, if p.morphtics() != 0 { PIG_HEALTH } else { MOST_HEALTH }), own)
+}
+pub fn mana_ink(p: doom.Player, kind: i32) -> u64 needs { doom.Vars, std.Unsafe } { heretic.amount_ink(doom.percent_of(p.mana(kind), MOST_MANA), heretic.GOLD) }
+/// How much armour there can be depends on the class.
+pub fn armor_ink(p: doom.Player) -> u64 needs { doom.Vars, std.Unsafe } {
+    heretic.amount_ink(doom.percent_of(armor_of(p), MOST_ARMOR[p.class().to_u64()] * 5 * FRACUNIT), heretic.GOLD)
+}
+
+/// Where the counts start on the map, above the level's name, and how far apart they are.
+priv const COUNTS_X: i32 = 38
+priv const COUNTS_Y: i32 = 124
+priv const COUNTS_STEP: i32 = 10
+
+/// Shows how many monsters are left in the level, and for how long it has been played. The game doesn't count who was killed, and has no
+/// secrets. In a deathmatch it's only the time.
+pub fn draw_counts() needs { doom.Raw } {
+    if doom.deathmatch() == 0 { heretic.write(COUNTS_X, COUNTS_Y, "MONSTERS LEFT: ${monsters_left()}") }
+    heretic.write(COUNTS_X, COUNTS_Y + COUNTS_STEP, "TIME HERE: ${doom.as_time(doom.leveltime() / doom.TICRATE)}")
+}
+
+priv fn monsters_left() -> i32 needs { doom.Vars, std.Unsafe } {
+    let n: i32 = 0
+    let t: doom.Thinker = doom.thinkercap().next()
+    while t != doom.thinkercap() {
+        if t.run() == doom.RUN_THING {
+            let m: doom.Mobj = doom.Mobj { at: t.at }
+            if m.has(MF_COUNTKILL) && m.health() > 0 { n += 1 }
+        }
+        t = t.next()
+    }
+    n
+}
+
+test "what is see-through in Hexen" {
+    assert is_clear(SPR_MSP1, 0) && is_clear(SPR_FHFX, 8) && !is_clear(SPR_FHFX, 7) && !is_clear(SPR_SBS2, 0) && !is_clear(SPR_BLOD, 0) && !is_clear(SPR_PLAY, 0)
+}
+
+test "colours of blood in Hexen" {
+    provide { doom.Vars, std.Unsafe } {
+        let _ = doom.make_memory()
+        assert blood_of(MT_KORAX) == doom.green_ink() && blood_of(MT_FIREDEMON) == doom.gold_ink() && blood_of(MT_ETTIN) == doom.RED_INK && blood_of(-1) == doom.RED_INK
+    }
+}

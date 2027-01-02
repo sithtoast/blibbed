@@ -147,6 +147,9 @@ pub fn fill_level(lump: i32) needs { doom.Play } {
     start_specials()
     let light: i32 = map_info(doom.gamemap()).fade()
     doom.read_lump(light.to_u32(), std.ffi.MutPtr.from_raw<u8>(doom.colormaps()))
+    // What Crispy mode made of the shades before is for those.
+    if light != doom.shades_from() { doom.set_has_lights(false) }
+    doom.set_shades_from(light)
     // In a fog, nothing glows.
     doom.set_full_bright(light == doom.must_find_named("COLORMAP"))
     if doom.precaching() { doom.precache_level() }

@@ -99,7 +99,7 @@ To change those, press K in the picker, and then 3 until Hexen's page shows. F5 
 
 Its saved games are in `games/hexen`, in [the folder of the others](#saved-games-and-settings). Each is several files, one for every level of the hub that you've been in. They and its demos are the same as in Chocolate Doom's Hexen, so each can go on with the other's.
 
-Up to four can [play together](#play-with-others) or against each other, and each chooses a class. [Crispy mode](#crispy-mode), the graphics chip, add-ons and DeHackEd patches don't work in Hexen yet.
+Up to four can [play together](#play-with-others) or against each other, and each chooses a class. [Crispy mode](#crispy-mode) works in Hexen too, with the graphics chip and the extras. Add-ons and DeHackEd patches don't yet.
 
 ## Keys and mouse
 
@@ -198,6 +198,17 @@ In Heretic:
 - **Coloured blood** goes by how they die: undead warriors bleed green, Disciples of D'Sparil violet, and D'Sparil blue once he's off his serpent.
 - **Brightmaps** are runes at the exit, lit switches, gems and a skull's eyes in walls, stained glass, lava, teleporters, torches, chandeliers and volcanoes, most ammunition, the eyes of Iron Liches and weredragons, and the fire and magic of undead warriors, Disciples and D'Sparil.
 
+In Hexen:
+
+- The map and the stories fill a wide window. Other pictures keep their bars. Walls that swing and slide move smoothly too.
+- **Level counts** are how many monsters are left and the time. Hexen has no secrets and doesn't count what you kill, so **Secret found** does nothing.
+- **Numbers without the bar** are armor, keys and both kinds of mana, as your health shows there anyway.
+- **Coloured numbers** are for health, armor and mana. How much armor is enough depends on your class.
+- **See-through effects** are explosions, the glitter of teleporters, and the magic of weapons, monsters and traps. Much else is see-through without them.
+- **Coloured blood** is green for Korax and gold for Afrits.
+- **Brightmaps** are the gates between levels, stained glass, fire in walls, gems, lava, pools that take you elsewhere, and some monsters' eyes. In levels with fog, nothing shines.
+- The graphics chip draws its levels too, with fog, moving skies and all that's see-through.
+
 Crispy mode changes only what you see: the rules, demos and saved games are the same.
 
 ## Play with others
@@ -225,7 +236,7 @@ The host's options say how it's played:
 - `--players 3` starts by itself once three are there.
 - `--port 2343` uses another UDP port than 2342. Then the others add it to the address, as in `--join 192.168.1.20:2343`.
 
-`--name Ann` is what the others see on that page. In the game, players go by their colours: green, indigo, brown and red, in Heretic green, yellow, red and blue, and in Hexen blue, red, yellow and green. There, each player gives a class with `--class mage`, also with `--join`. Press T to write to all of them. Except in Hexen, everyone can have Crispy mode as they like it, as it doesn't change the game.
+`--name Ann` is what the others see on that page. In the game, players go by their colours: green, indigo, brown and red, in Heretic green, yellow, red and blue, and in Hexen blue, red, yellow and green. There, each player gives a class with `--class mage`, also with `--join`. Press T to write to all of them. Everyone can have Crispy mode as they like it, as it doesn't change the game.
 
 Some things to know:
 

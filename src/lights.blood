@@ -9,7 +9,7 @@
 ///
 /// What shines goes by colour: the red of a lamp on a grey wall, say. For each kind of colours there's a copy of all the
 /// shades in which those stay bright. Which pictures have parts that shine, and which kind, is in the lists below. They're
-/// Blibbed's own, made by looking at the pictures of Doom, Doom II and Final Doom. Heretic's are in `src/heretic/lights.blood`.
+/// Blibbed's own, made by looking at the pictures of Doom, Doom II and Final Doom. Heretic's are in `src/heretic/lights.blood`, and Hexen's in `src/hexen/shining.blood`.
 namespace doom
 
 /// The game's own shades come first: 32, the white one for invulnerability, and a black one.
@@ -53,7 +53,7 @@ priv const LIT_WALLS: [(i32, str); 11] = [
     (BRIGHTEST, "BRICKLIT BSTONE3"),
 ]
 
-/// `lit_flat` has room for these, and Heretic has fewer.
+/// `lit_flat` has room for these, and Heretic and Hexen have fewer.
 priv const LIT_FLATS: [(i32, str); 14] = [
     (BRIGHTEST, "FLOOR1_7"), (BRIGHTEST, "TLITE6_1"), (BRIGHTEST, "TLITE6_4"), (BRIGHTEST, "TLITE6_5"), (BRIGHTEST, "TLITE6_6"),
     (BRIGHTEST, "CEIL1_2"), (BRIGHTEST, "CEIL1_3"), (BRIGHTEST, "FLAT2"), (BRIGHTEST, "FLAT17"), (BRIGHTEST, "GRNLITE1"),
@@ -110,7 +110,7 @@ priv fn shines(kind: i32, c: Rgb) -> bool {
 /// Whether either of the two is on.
 priv fn wants_lights() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_FADE) || extra(EXTRA_SHINE) }
 
-/// Makes the shades and finds the pictures, once, if either extra is on.
+/// Makes the shades and finds the pictures, if either extra is on: once, and again when the next level of Hexen has other shades.
 pub fn prepare_lights() needs { Raw } {
     if has_lights() || !wants_lights() { return }
     let palette: u64 = cache_lump(must_find_named("PLAYPAL"), PU_CACHE).raw()
@@ -121,12 +121,12 @@ pub fn prepare_lights() needs { Raw } {
     let all: Vec<u8> = with_fades(own, colours)
     for kind in 0i32..SHINE_KINDS {
         for c in 0i32..256 {
-            let lit: bool = if is_heretic() { heretic.shines(kind, colours[c.to_u64()]) } else { shines(kind, colours[c.to_u64()]) }
+            let lit: bool = if is_heretic() { heretic.shines(kind, colours[c.to_u64()]) } else if is_hexen() { hexen.shines(kind, colours[c.to_u64()]) } else { shines(kind, colours[c.to_u64()]) }
             for s in 0i32..KIND_SIZE / 256 { set_lit_shades(kind * KIND_SIZE + s * 256 + c, all[(if lit { c } else { s * 256 + c }).to_u64()].to_i32()) }
         }
     }
     set_has_lights(true)
-    let (walls, flats): ([(i32, str)], [(i32, str)]) = if is_heretic() { (heretic.LIT_WALLS, heretic.LIT_FLATS) } else { (LIT_WALLS, LIT_FLATS) }
+    let (walls, flats): ([(i32, str)], [(i32, str)]) = if is_heretic() { (heretic.LIT_WALLS, heretic.LIT_FLATS) } else if is_hexen() { (hexen.LIT_WALLS, hexen.LIT_FLATS) } else { (LIT_WALLS, LIT_FLATS) }
     for (kind, names) in walls {
         for name in names.split(" ") {
             let n: i32 = find_texture(key_of(name))
@@ -172,8 +172,8 @@ pub fn shades_at() -> u64 needs { Vars, std.Unsafe } { if wants_lights() && has_
 /// Whether light fades smoothly.
 pub fn has_fades() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_FADE) && has_lights() }
 
-/// Whether parts of some pictures shine.
-pub fn has_shine() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_SHINE) && has_lights() }
+/// Whether parts of some pictures shine. In the fog of some levels of Hexen nothing does.
+pub fn has_shine() -> bool needs { Vars, std.Unsafe } { extra(EXTRA_SHINE) && has_lights() && (!is_hexen() || full_bright()) }
 
 /// What to add to the shade of a sprite for parts that shine, or 0.
 pub fn sprite_shine(sprite: i32, frame: i32) -> i32 needs { Vars, std.Unsafe } { if has_shine() { lit_sprite(sprite, frame) * KIND_SIZE } else { 0 } }
@@ -193,7 +193,7 @@ pub fn Render.flat_shine(r: Render, w: World, lump: i32) -> i32 needs { Vars, st
 pub fn shine_of_flat(lump: i32) -> i32 needs { Vars, std.Unsafe } {
     for i in 0i32..LIT_FLATS.len().to_i32() {
         if lit_flat(i) != lump { continue }
-        let (kind, _) = if is_heretic() { heretic.LIT_FLATS[i.to_u64()] } else { LIT_FLATS[i.to_u64()] }
+        let (kind, _) = if is_heretic() { heretic.LIT_FLATS[i.to_u64()] } else if is_hexen() { hexen.LIT_FLATS[i.to_u64()] } else { LIT_FLATS[i.to_u64()] }
         return kind * KIND_SIZE
     }
     0
