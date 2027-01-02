@@ -2,6 +2,13 @@
 
 Versions follow the port's progress: a new minor version for each part of the engine that moves to Blood. The build number is the number of commits, so it goes up with every change. `./blibbed --version` shows both.
 
+## Unreleased
+
+- Hexen can have add-ons: levels with their scripts, pictures, sprites, floors, sounds, music, and what they say in `MAPINFO` and Hexen's other lists. Deathkings of the Dark Citadel works, which comes with Steam's Heretic + Hexen. The picker finds it there and shows which add-ons are for Hexen, and `--add` and network games take them too. Those that need a newer engine are shown dimmed. DeHackEd patches don't work in Hexen.
+- In Hexen, a script that never waits ends after two million orders instead of freezing the game, as two in Deathkings could. Something that bounces off a wall before anything has touched one no longer stops the game. And a line that waits for a piece of a puzzle looks at as many places in the bag as the original did.
+- Looking at a wall from thousands of units above or below it no longer crashes the game, in Doom and Heretic too.
+- `tools/hexen add-ons` compares Hexen with add-ons with the reference: some that it makes from the game's own WAD, and Deathkings. `tools/compare-crispy`, `tools/compare-net` and `tools/compare-change` play Deathkings too.
+
 ## 0.30.1 - 2027-01-02
 
 - An add-on that changes walls but has no level of its own no longer crashes the game or shows stripes, in Doom and Heretic. That could happen in the game's own levels where it gave them a see-through wall that several pictures make up, or one taller than 128. 0.30.0 had put that right only in levels from add-ons.

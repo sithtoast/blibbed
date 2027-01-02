@@ -29,8 +29,10 @@ priv const CLASSES_SAID: [str; 3] = ["Fighter", "Cleric", "Mage"]
 priv const HEXEN_SKILLS_SAID: [[str; 5]; 3] = [
     ["Squire", "Knight", "Warrior", "Berserker", "Titan"], ["Altar boy", "Acolyte", "Priest", "Cardinal", "Pope"], ["Apprentice", "Enchanter", "Sorcerer", "Warlock", "Archimage"],
 ]
-/// How many levels Hexen can start on.
+/// How many levels Hexen can start on. The numbers of an add-on's can be higher, and go up to 38 in Deathkings of the Dark Citadel. One that
+/// isn't there is the first level.
 priv const HEXEN_LEVELS: i64 = 31
+priv const ADDED_HEXEN_LEVELS: i64 = 40
 priv const FIGHTS: [str; 3] = ["Fight the monsters together", "Fight each other", "Fight each other, and items come back"]
 priv const MINUTES: [i64; 8] = [0, 5, 10, 15, 20, 30, 45, 60]
 /// The longest name that the others see, and the longest address.
@@ -68,6 +70,8 @@ pub struct Others {
     /// Whether it's Heretic or Hexen, which have only one way to fight each other.
     heretic: bool = false,
     hexen: bool = false,
+    /// How many levels Hexen can start on, with the add-ons.
+    hexen_levels: i64 = HEXEN_LEVELS,
     /// What's played: the game and its add-ons.
     what: str = "",
     /// Whether Shift is down.
@@ -99,6 +103,9 @@ pub fn Others.play(mut o: Others, game: Found, add_ons: Vec<Found>) {
     o.hexen = hexen
     if !hexen && o.at == ROW_CLASS { o.at = ROW_NAME }
     o.episodes = episodes
+    let hexen_levels: i64 = if add_ons.any({ a => !a.levels.is_empty() }) { ADDED_HEXEN_LEVELS } else { HEXEN_LEVELS }
+    if hexen && hexen_levels != o.hexen_levels { o.party.level = 0 }
+    o.hexen_levels = hexen_levels
     o.what = game.title.clone()
     for i in 0u64..add_ons.len() { o.what = "${o.what}${if i == 0 { " with " } else { ", " }}${add_ons[i].title}" }
 }
@@ -136,7 +143,7 @@ priv fn round(n: i64, by: i64, count: i64) -> i64 { (n + by + count) % count }
 priv fn Others.turn(mut o: Others, by: i64) {
     match o.at {
         ROW_CLASS => o.party.class = round(o.party.class, by, 3),
-        ROW_LEVEL => o.party.level = round(o.party.level, by, if o.hexen { HEXEN_LEVELS + 1 } else if o.second { 33 } else { o.episodes * 9 + 1 }),
+        ROW_LEVEL => o.party.level = round(o.party.level, by, if o.hexen { o.hexen_levels + 1 } else if o.second { 33 } else { o.episodes * 9 + 1 }),
         ROW_SKILL => o.party.skill = round(o.party.skill - 1, by, 5) + 1,
         ROW_FIGHT => o.party.fight = round(o.party.fight, by, if o.heretic || o.hexen { 2 } else { 3 }),
         ROW_MINUTES => {

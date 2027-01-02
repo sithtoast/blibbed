@@ -89,7 +89,12 @@ pub fn forget_world() needs { doom.Play } {
     empty_slot(NOW_SLOT)
     empty_slot(REBORN_SLOT)
     for i in 0i32..64 { doom.set_world_number(i, 0) }
-    for i in 0i32..21 { doom.later_script(i).set_map(0) }
+    for i in 0i32..21 {
+        let s: doom.LaterScript = doom.later_script(i)
+        s.set_map(0)
+        s.set_number(0)
+        for n in 0i32..4 { s.set_arg(n, 0) }
+    }
     doom.set_start_group(0)
 }
 
@@ -178,9 +183,10 @@ pub fn doom.LevelSpot.copy_from(to: doom.LevelSpot, from: doom.LevelSpot) needs 
 /// The start of player `n` for one of the ways into the level.
 pub fn start_of(group: i32, n: i32) -> doom.LevelSpot needs { doom.Vars, std.Unsafe } { doom.start_spot(group * START_PLAYERS + n) }
 
-/// Notes where a player starts. Those of the first group start there, unless it's a deathmatch.
+/// Notes where a player starts. Those of the first group start there, unless it's a deathmatch. Nobody can come to a group that there isn't,
+/// which one of Deathkings' levels has: the C writes that outside its list.
 priv fn put_start(t: doom.LevelSpot, n: i32) needs { doom.Play } {
-    if t.arg(0) >= START_GROUPS { doom.stop_with("P_SpawnMapThing: there is no group ${t.arg(0)} of starts") }
+    if t.arg(0) >= START_GROUPS { return }
     let start: doom.LevelSpot = start_of(t.arg(0), n)
     start.copy_from(t)
     start.set_kind(n + 1)
@@ -197,6 +203,12 @@ priv fn is_for_this_game(t: doom.LevelSpot) -> bool needs { doom.Vars, std.Unsaf
     if doom.deathmatch() != 0 { return true }
     for i in 0i32..doom.MAX_PLAYERS { if doom.playing(i) && (options & (FOR_FIGHTER << doom.class_of(i))) != 0 { return true } }
     false
+}
+
+/// Whether a number in a list of things means anything in Hexen.
+pub fn knows_thing(number: i32) -> bool {
+    if number <= 4 || (number >= FIFTH_START && number <= EIGHTH_START) || (number >= FIRST_SOUNDS && number <= LAST_SOUNDS) { return true }
+    number == DEATHMATCH_START || number == POLY_ANCHOR || number == POLY_START || number == POLY_CRUSHER || is_kind(number)
 }
 
 /// Puts one of the level's things in it, if it belongs in this game.

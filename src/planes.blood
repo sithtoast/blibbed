@@ -119,11 +119,15 @@ priv fn next_column(mut r: Render, mut screen: [u8], w: World, f: Fill, x: i32, 
     while b2 > b1 && b2 >= t2 { r.span_start[b2.to_u64()] = x; b2 -= 1 }
 }
 
+/// The last row that a plane shows in a column, which is never outside the view: see `draw_part`.
+@inline
+priv fn Render.last_row(r: Render, n: u64, i: u64) -> i32 { std.num.min(r.planes[n].bottom[i].to_i32(), r.view.height - 1) }
+
 @overflow(wrap)
 priv fn draw_sky(mut r: Render, mut screen: [u8], w: World, n: u64) needs { Raw } {
     for x in r.planes[n].min_x..r.planes[n].max_x + 1 {
         let y1: i32 = r.planes[n].top[(x + 1).to_u64()].to_i32()
-        let y2: i32 = r.planes[n].bottom[(x + 1).to_u64()].to_i32()
+        let y2: i32 = r.last_row(n, (x + 1).to_u64())
         if y1 > y2 { continue }
         let u: i32 = ((r.angle + r.x_angle[x.to_u64()]) >> 22).to_i32()
         if w.hexen { hexen.draw_sky(r, mut screen, w, r.planes[n].special, u, x, y1, y2); continue }
@@ -156,9 +160,9 @@ pub fn draw_planes(mut r: Render, mut screen: [u8], w: World) needs { Raw } {
         for x in min_x..max_x + 2 {
             let i: u64 = x.to_u64()
             let t1: i32 = r.planes[n].top[i].to_i32()
-            let b1: i32 = r.planes[n].bottom[i].to_i32()
+            let b1: i32 = r.last_row(n, i)
             let t2: i32 = r.planes[n].top[i + 1].to_i32()
-            let b2: i32 = r.planes[n].bottom[i + 1].to_i32()
+            let b2: i32 = r.last_row(n, i + 1)
             next_column(mut r, mut screen, w, f, x, t1, b1, t2, b2)
         }
         release_lump(lump)

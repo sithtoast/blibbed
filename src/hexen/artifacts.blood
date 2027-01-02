@@ -243,11 +243,13 @@ priv fn use_up(p: doom.Player, slot: i32, count: i32, heals: i32) needs { doom.V
     }
 }
 
-/// Uses the piece of a puzzle that a line waits for, if the player has it.
+/// Uses the piece of a puzzle that a line waits for, if the player has it. As in the original, this looks at as many places in the bag as
+/// the player has things in it, and not kinds of them. So it also finds what is left in places that are no longer used. With more things than
+/// there are places, the original went on through the player's other numbers, and took those for pieces.
 pub fn use_puzzle_piece(line: doom.LineRef, m: doom.Mobj) -> bool needs { doom.Play } {
     if !m.some() || !m.player().some() { return false }
     let p: doom.Player = m.player()
-    for i in 0i32..p.artifact_kinds() {
+    for i in 0i32..std.num.min(p.artifacts(), BAG_PLACES) {
         let piece: i32 = p.bag_kind(i) - FIRST_PUZZLE_PIECE
         if piece < 0 || piece != line.arg(0) || !works(p, piece + FIRST_PUZZLE_PIECE) { continue }
         remove_artifact(p, i)

@@ -88,7 +88,7 @@ pub fn new_picker(found: Vec<Found>, last: Picked, folder: str) -> Picker {
 pub fn Picker.has_choice(p: Picker) -> bool { p.games.len() != 1 || p.add_ons.any({ a => goes_with_game(p.games[0], a) && a.trouble.is_empty() }) }
 
 /// Whether an add-on is for this game, whether it works or not.
-priv fn goes_with_game(game: Found, add_on: Found) -> bool { !game.shareware && (game.goes_with != HEXEN_GAME || add_on.goes_with == HEXEN_GAME) && (add_on.goes_with == ANY_GAME || add_on.goes_with == game.goes_with || (add_on.goes_with == DOOM_GAMES && game.goes_with != HERETIC_GAME)) }
+priv fn goes_with_game(game: Found, add_on: Found) -> bool { !game.shareware && (add_on.goes_with == ANY_GAME || add_on.goes_with == game.goes_with || (add_on.goes_with == DOOM_GAMES && game.goes_with != HERETIC_GAME && game.goes_with != HEXEN_GAME)) }
 
 /// Which add-ons are for the chosen game.
 priv fn Picker.shown(p: Picker) -> Vec<u64> {
@@ -292,7 +292,7 @@ pub fn Picker.draw(p: Picker) -> Sheet {
     let shown: Vec<u64> = p.shown()
     let picked: Vec<Found> = p.picked()
     if shown.is_empty() {
-        s.write(ADDS_X, LIST_Y, ADDS_W, if game.goes_with == HEXEN_GAME { "Hexen can't have any here yet." } else if game.shareware { "The first episode alone can't have any." } else { "None for this game." }, DIM)
+        s.write(ADDS_X, LIST_Y, ADDS_W, if game.shareware { "The first episode alone can't have any." } else { "None for this game." }, DIM)
     }
     for row in 0u64..LIST_ROWS {
         let i: u64 = p.top + row
@@ -655,10 +655,11 @@ test "Heretic's page of keys" {
     assert paths_of(p.picked()) == "/songs /d "
     p = new_picker(wads, Picked { game: "/heretic.wad" }, "/own")
     assert p.press('n') == .Stay && p.others.heretic && !p.others.second
-    // Hexen takes none so far, not even those for any game.
+    // Hexen has its own, and those for any game.
     wads.push(Found { path: "/hexen.wad", title: "Hexen", file: "hexen.wad", whole: true, goes_with: HEXEN_GAME })
-    let q: Picker = new_picker(wads, Picked { game: "/hexen.wad", add_ons: ["/songs", "/d", "/h"] }, "/own")
-    assert q.picked().is_empty() && q.draw().row(LIST_Y).ends_with("Hexen can't have any here yet.") && q.press(13) == .Play
+    wads.push(Found { path: "/x", title: "Hub", file: "x.wad", goes_with: HEXEN_GAME, levels: "MAP41-60" })
+    let q: Picker = new_picker(wads, Picked { game: "/hexen.wad", add_ons: ["/songs", "/d", "/h", "/x"] }, "/own")
+    assert paths_of(q.picked()) == "/songs /x " && q.shown().len() == 2 && q.press(13) == .Play
     assert q.press('k') == .Stay && q.press('3') == .Stay && q.press('3') == .Stay && q.draw().row(0) == "Hexen's keys" && q.press(27) == .Stay && q.press('n') == .Stay && q.others.hexen
     provide { Vars, std.Unsafe } {
         let _ = make_memory()

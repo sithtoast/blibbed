@@ -2,7 +2,7 @@
 """Checks that Crispy mode changes only what shows: the state of the game and its sounds must be the same with it as without.
 
 Usage: tools/compare-crispy [PROGRAM [GAME...]]     (default: ./blibbed; it can be the Windows one)
-GAME is doom, doom2, tnt, plutonia, heretic or hexen, and without any it takes all of them.
+GAME is doom, doom2, tnt, plutonia, heretic, hexen or deathkings, and without any it takes all of them.
 Every level of each game in DOOM_WADS, and of HERETIC_WAD and HEXEN_WAD (default: Steam's), is played twice by the same random input, once with the finer picture.
 All the extras of Crispy mode are on then, and the view fills the screen in some, as one of them needs.
 There are more frames with the smoother motion, so input that goes by frames would come at other times. Demos go by tics, so
@@ -22,7 +22,10 @@ wads = {n: f"{base}/{p}" for n, p in dict(doom2="doom2/DOOM2.WAD", doom="DOOM.WA
 steam = "~/Library/Application Support/Steam" if sys.platform == "darwin" else "/mnt/c/Program Files (x86)/Steam"
 wads["heretic"] = os.environ.get("HERETIC_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/heretic/HERETIC.WAD"))
 wads["hexen"] = os.environ.get("HEXEN_WAD", os.path.expanduser(steam + "/steamapps/common/Heretic + Hexen/dos/base/hexen/HEXEN.WAD"))
+# An add-on, which comes with the game that it's for.
+wads["deathkings"] = os.path.join(os.path.dirname(wads["hexen"]), "../hexendk/HEXDD.WAD")
 if set(sys.argv[2:]) - set(wads): sys.exit(__doc__)
+hexen = wads["hexen"]
 wads = {n: p for n, p in wads.items() if os.path.exists(p) and (len(sys.argv) < 3 or n in sys.argv[2:])}
 scratch = tempfile.mkdtemp(prefix="crispy.", dir=os.path.dirname(program) if windows else None)
 UP, DOWN, LEFT, RIGHT, CTRL, SHIFT = 0x40000052, 0x40000051, 0x40000050, 0x4000004f, 0x400000e0, 0x400000e1
@@ -34,10 +37,11 @@ SHAPES = ["1920 1080", "960 720", "1280 800", "3440 1440", "3840 1080"]
 def path(p): return subprocess.check_output(["wslpath", "-w", p], text=True).strip() if windows else p
 
 
-paths = {n: path(p) for n, p in wads.items()}
+paths = {n: ["--wad", path(p)] for n, p in wads.items() if n != "deathkings"}
+if "deathkings" in wads: paths["deathkings"] = ["--wad", path(hexen), "--add", path(os.path.realpath(wads["deathkings"]))]
 
 
-def is_raven(name): return "heretic" in name or "hexen" in name
+def is_raven(name): return "heretic" in name or "hexen" in name or "deathkings" in name
 
 
 def script(seed):
@@ -104,10 +108,10 @@ def both(job):
 
 jobs = []
 for game, wad in paths.items():
-    maps = [f"{e} {m}" for e in range(1, 5) for m in range(1, 10)] if game == "doom" else [f"{e} {m}" for e in range(1, 6) for m in range(1, 10)] if game == "heretic" else [str(m) for m in range(1, 32)] if game == "hexen" else [str(m) for m in range(1, 33)]
-    for i in range(1, 5 if game == "doom" else 4): jobs.append((f"demo-{game}-{i}", ["--wad", wad, "--demo", f"demo{i}"], [f"1 window {SHAPES[i % 5]}", "60000 quit"], True, True))
+    maps = [f"{e} {m}" for e in range(1, 5) for m in range(1, 10)] if game == "doom" else [f"{e} {m}" for e in range(1, 6) for m in range(1, 10)] if game == "heretic" else [str(m) for m in range(1, 32)] if game == "hexen" else [str(m) for m in (*range(1, 21), *range(33, 39))] if game == "deathkings" else [str(m) for m in range(1, 33)]
+    for i in range(1, 5 if game == "doom" else 4): jobs.append((f"demo-{game}-{i}", [*wad, "--demo", f"demo{i}"], [f"1 window {SHAPES[i % 5]}", "60000 quit"], True, True))
     for i, m in enumerate(maps):
-        where = ["--wad", wad, "--warp", m, "--skill", "4"]
+        where = [*wad, "--warp", m, "--skill", "4"]
         jobs.append((f"play-{game}-{m.replace(' ', '')}", where, window(i) + [f"{FRAMES} quit"], True, False))
         if i % 2 == 0: jobs.append((f"idle-{game}-{m.replace(' ', '')}", where, [f"1 window {SHAPES[i // 2 % 5]}", "500 quit"], i % 4 == 0, True))
 bad = 0

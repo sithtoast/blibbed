@@ -207,8 +207,9 @@ pub fn add_sprites(mut r: Render, w: World, sector: u64) needs { Engine, Vars, s
 /// it looks, `top` is where row 0 is on the screen, and the clips are as in `DrawSeg`.
 @overflow(wrap)
 pub fn draw_posts(mut r: Render, mut screen: [u8], w: World, c: Column, scale: i32, top: i32, top_clip: i32, bottom_clip: i32) needs { Engine, std.Unsafe } {
-    let ceiling: i32 = r.clip_at(top_clip, c.x)
-    let floor: i32 = r.clip_at(bottom_clip, c.x)
+    // As in `draw_part`, no row is outside the view.
+    let ceiling: i32 = std.num.max(r.clip_at(top_clip, c.x), -1)
+    let floor: i32 = std.num.min(r.clip_at(bottom_clip, c.x), r.view.height)
     let post: u64 = c.source
     let plain: bool = is_plain(r, c.shade, c.dye, c.mixes)
     let shades: u64 = w.colormaps + c.shade.to_u64()

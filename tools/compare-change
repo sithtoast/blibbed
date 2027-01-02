@@ -15,6 +15,7 @@ wads = {n: f"{base}/{p}" for n, p in dict(doom2="doom2/DOOM2.WAD", doom="DOOM.WA
         teeth="master/wads/TEETH.WAD", attack="master/wads/ATTACK.WAD", sigil="../rerelease/sigil.wad", sigil2="../rerelease/sigil2.wad").items()}
 wads["heretic"] = os.environ.get("HERETIC_WAD", f"{base}/../../Heretic + Hexen/dos/base/heretic/HERETIC.WAD")
 wads["hexen"] = os.environ.get("HEXEN_WAD", f"{base}/../../Heretic + Hexen/dos/base/hexen/HEXEN.WAD")
+wads["deathkings"] = os.path.join(os.path.dirname(wads["hexen"]), "../hexendk/HEXDD.WAD")
 wads = {n: p for n, p in wads.items() if os.path.exists(p)}
 UP, CTRL, F2, F3, LEFT = 0x40000052, 0x400000e0, 0x4000003b, 0x4000003c, 0x40000050
 # Starts a game from the menu, walks, shoots, saves, turns, loads and finishes the level.
@@ -127,7 +128,8 @@ pairs = [["doom2", "doom"], ["doom", "doom2"], ["tnt", "plutonia"], ["doom2", "d
          ["doom+sigil", "doom"], ["doom2", "doom+sigil"], ["doom+sigil+sigil2", "doom+sigil2"],
          ["doom2", "heretic"], ["heretic", "doom2"], ["heretic", "doom"], ["heretic", "heretic"], ["doom+patch", "heretic"], ["heretic", "tnt", "heretic", "doom2+attack"],
          ["doom2+teeth", "heretic", "doom", "heretic"],
-         ["doom2", "hexen"], ["hexen", "doom2"], ["hexen", "doom"], ["hexen", "heretic"], ["heretic", "hexen"], ["hexen", "hexen"], ["doom+patch", "hexen"], ["hexen", "heretic", "tnt", "hexen"]]
+         ["doom2", "hexen"], ["hexen", "doom2"], ["hexen", "doom"], ["hexen", "heretic"], ["heretic", "hexen"], ["hexen", "hexen"], ["doom+patch", "hexen"], ["hexen", "heretic", "tnt", "hexen"],
+         ["hexen+deathkings", "hexen"], ["hexen", "hexen+deathkings"], ["heretic", "hexen+deathkings", "doom2", "hexen+deathkings"]]
 split = lambda games: [g.split("+") for g in games]
 pairs = [p for p in pairs if all(w in wads for g in split(p) for w in g)]
 jobs = {"+".join(g): [g] for p in pairs for g in split(p[-1:])} | {"-".join(p): split(p) for p in pairs}

@@ -172,6 +172,9 @@ pub fn tag_finished(tag: i32) needs { doom.Vars, std.Unsafe } {
 /// The same for a polyobject.
 pub fn poly_finished(p: doom.PolyRef) needs { doom.Vars, std.Unsafe } { if p.specialdata() == 0 { wake_scripts(SCRIPT_AWAITS_POLY, p.number()) } }
 
+/// More orders than any script has for one turn.
+priv const MOST_ORDERS: i32 = 2000000
+
 /// A script's turn. It runs until it waits for something, or ends.
 @overflow(wrap)
 pub fn script_think(s: doom.Script) needs { doom.Play } {
@@ -188,7 +191,13 @@ pub fn script_think(s: doom.Script) needs { doom.Play } {
     if s.delay() != 0 { s.set_delay(s.delay() - 1); return }
     doom.set_script_now(s)
     let r: Run = Run { script: s.at, at: s.at_word(), stops: false, ends: false }
-    while !r.stops { r.step() }
+    // One that never waits would go on for good, and did in the original. It ends instead.
+    let orders: i32 = 0
+    while !r.stops {
+        orders += 1
+        if orders > MOST_ORDERS { r.ends = true; break }
+        r.step()
+    }
     s.set_at_word(r.at)
     if r.ends {
         info.set_state(SCRIPT_RESTING)

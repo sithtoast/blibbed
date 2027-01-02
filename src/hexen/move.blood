@@ -328,10 +328,15 @@ priv fn bounce_off_wall(m: doom.Mobj) needs { doom.Play } {
     let _ = doom.trace_path(x, y, x + m.momx(), y + m.momy(), false, .Bounce)
     // If it finds no wall, that is the last that anything slid along or bounced off.
     let line: doom.LineRef = doom.bestslideline()
-    if !line.some() { doom.stop_with("P_BounceWall: No bestslideline was set. Try bumping walls.") }
-    let along: u32 = doom.angle_to(0, 0, line.dx(), line.dy())
-    if doom.line_side(m.x(), m.y(), line) == 1 { along += ANG180 }
-    let way: u32 = 2 * along - doom.angle_to(0, 0, m.momx(), m.momy())
+    let back: u32 = doom.angle_to(0, 0, m.momx(), m.momy())
+    let way: u32 = if line.some() {
+        let along: u32 = doom.angle_to(0, 0, line.dx(), line.dy())
+        if doom.line_side(m.x(), m.y(), line) == 1 { along += ANG180 }
+        2 * along - back
+    } else {
+        // There was none yet. Chocolate Doom takes a wall from north to south for it in a game that was loaded, and ends any other.
+        ANG180 - back
+    }
     let speed: i32 = doom.mul(doom.distance(m.momx(), m.momy()), FRACUNIT * 3 / 4)
     heretic.launch(m, way, if speed < FRACUNIT { 2 * FRACUNIT } else { speed })
 }

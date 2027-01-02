@@ -16,7 +16,7 @@ Blibbed (blood and gibbed) plays Doom, Doom II, Final Doom, [Heretic](docs/playi
 
 - **As in 1994.** It looks and plays like the original, and every step was checked against the C engine, frame by frame.
 - **[Crispy mode](docs/playing.md#crispy-mode).** Alt+C gives you a sharper picture, smoother motion and wide screens. Ten extras, from a crosshair to lamps that shine in the dark, are off until you turn them on.
-- **Add-ons.** Pick them from a list. Sigil, Sigil II and [DeHackEd patches](docs/playing.md#dehacked-patches) work.
+- **Add-ons.** Pick them from a list. Sigil, Sigil II, Deathkings of the Dark Citadel and [DeHackEd patches](docs/playing.md#dehacked-patches) work.
 - **[With others](docs/playing.md#play-with-others).** Up to four can play over a network, together or against each other, also with Chocolate Doom and Crispy Doom.
 - **Blood all the way down.** The window, the mouse, the sound and the FM chip that plays the music are Blood too. It needs no SDL and no other game library.
 

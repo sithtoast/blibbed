@@ -75,7 +75,7 @@ DeHackEd patches for Heretic, which are also called HHE, work like [those for Do
 
 ## Hexen
 
-Blibbed plays Hexen's version for DOS, 1.1. It comes with Steam's Heretic + Hexen, and the picker finds it there. If you have it from elsewhere, put its `HEXEN.WAD` with [your own WADs](#your-own-wads). The WAD of the newest version, the one with only the first levels, and Deathkings of the Dark Citadel don't work here.
+Blibbed plays Hexen's version for DOS, 1.1. It comes with Steam's Heretic + Hexen, and the picker finds it there. If you have it from elsewhere, put its `HEXEN.WAD` with [your own WADs](#your-own-wads). The WAD of the newest version and the one with only the first levels don't work here.
 
 New Game asks which class you are before it asks how hard it should be. With `--warp`, `--class` says it: `fighter`, `cleric` or `mage`. The number for `--warp` is the original's, from 1 to 31.
 
@@ -99,7 +99,11 @@ To change those, press K in the picker, and then 3 until Hexen's page shows. F5 
 
 Its saved games are in `games/hexen`, in [the folder of the others](#saved-games-and-settings). Each is several files, one for every level of the hub that you've been in. They and its demos are the same as in Chocolate Doom's Hexen, so each can go on with the other's.
 
-Up to four can [play together](#play-with-others) or against each other, and each chooses a class. [Crispy mode](#crispy-mode) works in Hexen too, with the graphics chip and the extras. Add-ons and DeHackEd patches don't yet.
+Up to four can [play together](#play-with-others) or against each other, and each chooses a class. [Crispy mode](#crispy-mode) works in Hexen too, with the graphics chip and the extras.
+
+Add-ons for Hexen work: levels, pictures, sprites, floors, sounds and music, with the scripts of their levels, and what they say in Hexen's own lists, such as `MAPINFO` and `SNDINFO`. Choose them in the picker, which shows those that are for Hexen, or use `--add`. Deathkings of the Dark Citadel is one of them. It comes with Steam's Heretic + Hexen too, as `HEXDD.WAD`, and the picker finds it there. With it, New Game starts its own three hubs, and `--warp` takes 1 to 20, and 33 to 38 for its deathmatch levels. Each set of levels has saved games of its own.
+
+Add-ons made for newer engines are shown dimmed, such as Vestiges of Grandeur, the Enhanced Maps and others of Steam's newest version, which need walls or things that only that has. So are Doom's that use Hexen's kind of levels. An add-on that only has pictures or music can show up under the other games too, if nothing in it says which one it's for. DeHackEd patches don't work in Hexen.
 
 ## Keys and mouse
 

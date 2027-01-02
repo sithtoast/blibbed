@@ -210,9 +210,8 @@ pub fn main() -> u8 {
             }
         }
         let .Some(wad) = game else { return 2 }
-        if wad.goes_with == HEXEN_GAME && !add_ons.is_empty() { complain("Hexen can't have add-ons here yet"); return 2 }
         for a in add_ons {
-            if !is_patch(a.path) || a.goes_with == ANY_GAME || (a.goes_with == HERETIC_GAME) == (wad.goes_with == HERETIC_GAME) { continue }
+            if !is_patch(a.path) || a.goes_with == ANY_GAME || (wad.goes_with != HEXEN_GAME && (a.goes_with == HERETIC_GAME) == (wad.goes_with == HERETIC_GAME)) { continue }
             complain("${shown_path(a.path)} is a patch for ${if a.goes_with == HERETIC_GAME { "Heretic" } else { "Doom" }}")
             return 2
         }
